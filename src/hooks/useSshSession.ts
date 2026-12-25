@@ -194,6 +194,11 @@ export function useSshSession({
           onOutputRef.current(
             `\r\n\x1b[31mReconnect failed: ${errorMessage(err)}\x1b[0m\r\n`,
           );
+          // The user declined the server's key; retrying would only ask again.
+          if (errorMessage(err).includes("Host key verification failed")) {
+            updateStatus("disconnected");
+            return;
+          }
           scheduleReconnect();
         }
       }, delay);

@@ -113,6 +113,7 @@ pub async fn ssh_connect(
 
     let sid = session_id.clone();
     let app_handle = app.clone();
+    let verify_app = app.clone();
 
     let live = tokio::task::spawn_blocking(move || -> Result<LiveSshSession, String> {
         let addr = format!("{}:{}", host, port);
@@ -138,6 +139,7 @@ pub async fn ssh_connect(
         session
             .handshake()
             .map_err(|e| format!("SSH handshake failed: {}", e))?;
+        crate::commands::ssh_host_key::verify(&verify_app, &session, &host, port)?;
 
         // Authenticate
         match auth_type.as_str() {

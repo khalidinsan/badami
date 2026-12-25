@@ -7,6 +7,7 @@ use sqlx::{
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
+use tauri::AppHandle;
 use tokio::sync::Mutex;
 
 use super::ssh_tunnel::{SshTunnel, SshTunnelParams};
@@ -183,6 +184,7 @@ async fn open_sqlite(params: &ConnectParams) -> Result<DbPool, String> {
 /// Open a pool, going through an SSH tunnel when one is configured. The tunnel
 /// must be kept alive for as long as the pool is in use.
 async fn open_pool(
+    app: AppHandle,
     mut params: ConnectParams,
     max_connections: u32,
 ) -> Result<(DbPool, Option<SshTunnel>), String> {
@@ -205,7 +207,7 @@ async fn open_pool(
             )
         }
         Some(ssh) => {
-            let tunnel = SshTunnel::open(ssh, host, port).await?;
+            let tunnel = SshTunnel::open(app, ssh, host, port).await?;
             host = "127.0.0.1".into();
             port = tunnel.local_port;
             Some(tunnel)
@@ -241,11 +243,12 @@ async fn open_pool(
 
 #[tauri::command]
 pub async fn dbc_connect(
+    app: AppHandle,
     state: tauri::State<'_, DbClientState>,
     params: ConnectParams,
 ) -> Result<String, String> {
     let pool_id = params.connection_id.clone();
-    let (pool, tunnel) = open_pool(params, 5).await?;
+    let (pool, tunnel) = open_pool(app, params, 5).await?;
 
     state.pools.lock().await.insert(pool_id.clone(), pool);
     let mut tunnels = state.tunnels.lock().await;
@@ -274,8 +277,8 @@ pub async fn dbc_disconnect(
     Ok(())
 }
 
-async fn test_connection(params: ConnectParams) -> Result<(), String> {
-    let (pool, _tunnel) = open_pool(params, 1).await?;
+async fn test_connection(app: AppHandle, params: ConnectParams) -> Result<(), String> {
+    let (pool, _tunnel) = open_pool(app, params, 1).await?;
     match pool {
         DbPool::MySQL(p) => p.close().await,
         DbPool::Postgres(p) => p.close().await,
@@ -289,10 +292,11 @@ async fn test_connection(params: ConnectParams) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn dbc_test_connection(
+    app: AppHandle,
     params: ConnectParams,
 ) -> Result<ConnectionTestResult, String> {
     let start = std::time::Instant::now();
-    let result = test_connection(params).await;
+    let result = test_connection(app, params).await;
     let latency = start.elapsed().as_millis() as u64;
 
     match result {

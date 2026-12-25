@@ -112,5 +112,7 @@
   "Removes the remote file.": "Menghapus file di server.",
   "Protocol limits": "Batasan protokol",
   "Terminal and Editor are SSH-only features. On an FTP or FTPS server they only show a toast, so plan on using Files for those protocols.": "Terminal dan Editor hanya tersedia untuk SSH. Pada server FTP atau FTPS keduanya hanya menampilkan toast, jadi gunakan Berkas untuk protokol tersebut.",
-  "Servers": "Server"
+  "Servers": "Server",
+  "Host key verification": "Verifikasi host key",
+  "The first time you connect to an SSH server, Badami shows its host key fingerprint and asks whether to trust it. If the key later changes, Badami warns you before any password or key is used. This covers terminals, files, the IDE, connection tests, and database SSH tunnels.": "Saat pertama kali terhubung ke server SSH, Badami menampilkan fingerprint host key-nya dan menanyakan apakah server itu dipercaya. Kalau key-nya kemudian berubah, Badami memperingatkan Anda sebelum password atau key apa pun dipakai. Ini berlaku untuk terminal, file, IDE, tes koneksi, dan tunnel SSH database."
 }

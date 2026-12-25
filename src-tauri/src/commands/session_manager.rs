@@ -3,6 +3,7 @@ use std::net::TcpStream;
 
 #[tauri::command]
 pub async fn test_server_connection(
+    app: tauri::AppHandle,
     host: String,
     port: u16,
     username: String,
@@ -25,6 +26,7 @@ pub async fn test_server_connection(
         session
             .handshake()
             .map_err(|e| format!("SSH handshake failed: {}", e))?;
+        super::ssh_host_key::verify(&app, &session, &host, port)?;
 
         match auth_type.as_str() {
             "password" => {

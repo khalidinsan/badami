@@ -4,6 +4,13 @@
 export function classifyConnectionError(error: unknown): { title: string; detail: string } {
   const msg = String(error).toLowerCase();
 
+  if (msg.includes("host key verification failed")) {
+    return {
+      title: "Host Key Not Trusted",
+      detail: String(error),
+    };
+  }
+
   // Connection refused / unreachable
   if (msg.includes("connection refused")) {
     return {

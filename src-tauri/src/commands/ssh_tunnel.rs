@@ -11,6 +11,7 @@ use std::sync::{
 };
 use std::thread;
 use std::time::{Duration, Instant};
+use tauri::AppHandle;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const KEEPALIVE_SECS: u32 = 15;
@@ -44,12 +45,13 @@ impl SshTunnel {
     /// Connect to the SSH server and forward a loopback port to
     /// `remote_host:remote_port`, as resolved from that server.
     pub async fn open(
+        app: AppHandle,
         params: SshTunnelParams,
         remote_host: String,
         remote_port: u16,
     ) -> Result<Self, String> {
         tokio::task::spawn_blocking(move || {
-            let session = connect_session(&params)?;
+            let session = connect_session(&app, &params)?;
             let listener = bind_local(params.local_port)
                 .map_err(|e| format!("cannot open a local port: {e}"))?;
             let local_port = listener.local_addr().map_err(|e| e.to_string())?.port();
@@ -85,7 +87,7 @@ impl Drop for SshTunnel {
     }
 }
 
-fn connect_session(params: &SshTunnelParams) -> Result<Session, String> {
+fn connect_session(app: &AppHandle, params: &SshTunnelParams) -> Result<Session, String> {
     let tcp = connect_tcp(&params.host, params.port)
         .map_err(|e| format!("cannot reach {}:{}: {e}", params.host, params.port))?;
     tcp.set_nodelay(true).ok();
@@ -96,6 +98,7 @@ fn connect_session(params: &SshTunnelParams) -> Result<Session, String> {
     session
         .handshake()
         .map_err(|e| format!("handshake failed: {e}"))?;
+    super::ssh_host_key::verify(app, &session, &params.host, params.port)?;
 
     match params.auth_type.as_str() {
         "password" => session

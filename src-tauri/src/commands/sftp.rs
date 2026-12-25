@@ -128,6 +128,7 @@ pub async fn sftp_connect(
         }
     }
 
+    let app_handle = app.clone();
     let conn = tokio::task::spawn_blocking(move || -> Result<SftpConnection, String> {
         let addr = format!("{}:{}", host, port);
         let tcp = TcpStream::connect(&addr)
@@ -153,6 +154,7 @@ pub async fn sftp_connect(
         session
             .handshake()
             .map_err(|e| format!("SSH handshake failed: {}", e))?;
+        crate::commands::ssh_host_key::verify(&app_handle, &session, &host, port)?;
 
         match auth_type.as_str() {
             "password" => {
