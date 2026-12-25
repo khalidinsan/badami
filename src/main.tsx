@@ -1,14 +1,22 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, type ReactNode } from "react";
 import ReactDOM from "react-dom/client";
 import { RouterProvider, createRouter } from "@tanstack/react-router";
+import { MotionConfig } from "framer-motion";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { routeTree } from "./routeTree.gen";
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { Loader2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { initDatabase } from "@/db/client";
-import { migrateOpenRouterKey } from "@/lib/aiProviders";
+import { createNotification } from "@/db/queries/notifications";
+import { moveKeysToDevice } from "@/lib/aiProviders";
+import { errorText } from "@/lib/errors";
+import { useCredentialStore } from "@/stores/credentialStore";
 import { useSettingsStore } from "@/stores/settingsStore";
-import { useSyncStore } from "@/stores/syncStore";
-import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { syncNow, useSyncStore, watchSync } from "@/stores/syncStore";
+import { applyTheme, initTheme, useResolvedTheme } from "@/lib/theme";
+import { CrashScreen, ErrorBoundary } from "@/components/ErrorBoundary";
 import "@fontsource-variable/plus-jakarta-sans";
 import "./index.css";
 
@@ -17,26 +25,11 @@ import "./index.css";
 document.addEventListener("contextmenu", (e) => e.preventDefault());
 
 // Apply theme immediately from localStorage (no db wait needed)
-const savedTheme = localStorage.getItem("app_theme") ?? "dark";
-applyTheme(savedTheme);
+initTheme();
 
 const router = createRouter({
   routeTree,
-  defaultErrorComponent: ({ error }) => (
-    <div className="flex h-full min-h-[200px] flex-col items-center justify-center gap-3 p-8 text-center">
-      <p className="text-sm font-medium text-foreground">Navigation error</p>
-      <p className="max-w-md break-all font-mono text-[11px] text-muted-foreground">
-        {error instanceof Error ? error.message : String(error)}
-      </p>
-      <button
-        type="button"
-        className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground"
-        onClick={() => window.location.reload()}
-      >
-        Reload app
-      </button>
-    </div>
-  ),
+  defaultErrorComponent: ({ error, reset }) => <CrashScreen error={error} onRetry={reset} />,
   defaultNotFoundComponent: () => (
     <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
       Page not found
@@ -50,166 +43,244 @@ declare module "@tanstack/react-router" {
   }
 }
 
+const isMainWindow = getCurrentWindow().label === "main";
+
+/**
+ * Open the database and load what every screen needs. Rejects only when the
+ * database can't be opened, and can be called again then. Resolves to text for
+ * the user when the app opened but something needs attention.
+ */
+async function boot(): Promise<string[]> {
+  await watchSync();
+  const { sync, warning } = await initDatabase();
+  useSyncStore.setState(sync);
+  // Not awaited: the keychain may ask the user for permission first
+  void useCredentialStore.getState().initVault();
+
+  const problems = warning ? [warning] : [];
+  const settings = useSettingsStore.getState();
+  try {
+    await settings.loadSettings();
+    applyTheme(settings.getSetting("app_theme", "dark"));
+  } catch (err) {
+    console.error("Couldn't load the settings:", err);
+    problems.push(`Your settings could not be loaded, so defaults are used: ${errorText(err)}`);
+    return problems;
+  }
+  if (isMainWindow && !sync.read_only) {
+    try {
+      if ((await moveKeysToDevice()) && sync.enabled) {
+        // In the bell, which syncs: other devices have to add their keys again
+        await createNotification({
+          type: "ai_keys",
+          title: "AI keys no longer sync",
+          body: "They are now kept on one device only. If AI has no provider on another device, add it there under Settings, AI Assistant.",
+        });
+      }
+    } catch (err) {
+      // Runs again on the next start
+      console.error("Couldn't move the AI keys out of the synced settings:", err);
+    }
+  }
+  return problems;
+}
+
+type Startup =
+  | { stage: "opening" }
+  | { stage: "failed"; error: unknown }
+  | { stage: "open"; problems: string[] };
+
 function AppWrapper() {
-  const [ready, setReady] = useState(false);
-  const [error, setError] = useState("");
+  const [startup, setStartup] = useState<Startup>({ stage: "opening" });
+  const [attempt, setAttempt] = useState(0);
+  const [useOldCopy, setUseOldCopy] = useState(false);
+  const readOnly = useSyncStore((s) => s.read_only);
 
   useEffect(() => {
-    initDatabase()
-      .then(async (result) => {
-        if (result.sync_enabled) {
-          useSyncStore.getState().setStatus("pending");
-        }
+    let current = true;
+    setStartup({ stage: "opening" });
+    boot().then(
+      (problems) => current && setStartup({ stage: "open", problems }),
+      (error) => {
+        console.error("Couldn't open the database:", error);
+        if (current) setStartup({ stage: "failed", error });
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [attempt]);
 
-        const store = useSettingsStore.getState();
-        await store.loadSettings();
-        await migrateOpenRouterKey();
+  if (startup.stage === "opening") return <SplashScreen />;
 
-        // Auto-repair: settings say sync is on but backend didn't init the replica
-        // (happens when sync-config.json is deleted but settings weren't reset).
-        // db_enable_sync reads the token from keychain internally — no token needed here.
-        if (
-          !result.sync_enabled &&
-          store.getSetting("sync_enabled", "false") === "true"
-        ) {
-          const syncUrl = store.getSetting("sync_turso_url", "");
-          const syncInterval =
-            parseInt(store.getSetting("sync_interval_minutes", "5")) || 5;
-          if (syncUrl) {
-            useSyncStore.getState().setStatus("pending");
-            invoke<{ success: boolean; duration_ms: number }>("db_enable_sync", {
-              url: syncUrl,
-              syncIntervalMinutes: syncInterval,
-            })
-              .then(async () => {
-                // Re-write all settings to the newly-active replica connection
-                const currentSettings = { ...useSettingsStore.getState().settings };
-                for (const [key, value] of Object.entries(currentSettings)) {
-                  await store.setSetting(key, value);
-                }
-              })
-              .catch((err) => {
-                console.error("[sync-repair] failed:", err);
-                // Reset sync_enabled so the UI shows setup form instead of broken sync
-                store.setSetting("sync_enabled", "false").catch(() => {});
-                useSyncStore.getState().setStatus("disabled");
-              });
-          }
-        }
-
-        const theme = store.getSetting("app_theme", "dark");
-        // Persist to localStorage so next boot applies theme before db_init
-        localStorage.setItem("app_theme", theme);
-        applyTheme(theme);
-
-        setReady(true);
-      })
-      .catch((err) => {
-        console.error("Failed to initialize database:", err);
-        setError(String(err));
-      });
-  }, []);
-
-  if (error) {
+  if (startup.stage === "failed") {
     return (
-      <div
-        style={{
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          justifyContent: "center",
-          height: "100vh",
-          gap: "12px",
-          fontFamily: "system-ui, sans-serif",
-          color: "#ff453a",
-          background: "#000",
-          fontSize: "13px",
-        }}
+      <StartupScreen
+        title="Badami couldn't open your data"
+        description="Nothing was deleted. Try again, or restart your computer if another copy of Badami is still running."
+        details={errorText(startup.error)}
       >
-        <span>Failed to start Badami</span>
-        <span style={{ color: "#98989d", maxWidth: 360, textAlign: "center" }}>{error}</span>
-      </div>
+        <Button size="sm" onClick={() => setAttempt((n) => n + 1)}>
+          Retry
+        </Button>
+      </StartupScreen>
     );
   }
 
-  if (!ready) {
-    return <SplashScreen />;
+  if (isMainWindow && readOnly && !useOldCopy) {
+    return <MissingSyncedData onUseOldCopy={() => setUseOldCopy(true)} />;
+  }
+
+  if (isMainWindow && startup.problems.length > 0) {
+    return (
+      <StartupScreen
+        title="Badami opened with a problem"
+        description="Your data is still there, but some features may not work. Restart Badami to try again."
+        details={startup.problems.join("\n\n")}
+      >
+        <Button size="sm" onClick={() => setStartup({ stage: "open", problems: [] })}>
+          Continue
+        </Button>
+      </StartupScreen>
+    );
   }
 
   return (
-    <ErrorBoundary label="application">
+    <ErrorBoundary label="Badami">
       <RouterProvider router={router} />
     </ErrorBoundary>
   );
 }
 
-function SplashScreen() {
-  const isDark = document.documentElement.classList.contains("dark");
-  const iconSrc = isDark ? "/icon-white.png" : "/icon.png";
+/** Goes away by itself as soon as the synced database has been downloaded. */
+function MissingSyncedData({ onUseOldCopy }: { onUseOldCopy: () => void }) {
+  const syncing = useSyncStore((s) => s.status === "syncing");
+  const error = useSyncStore((s) => s.error);
+  return (
+    <StartupScreen
+      title="Your synced data isn't on this device yet"
+      description="It has to be downloaded again, and the sync server can't be used right now. You can look at the local copy from before sync was turned on. It may be old, and changes to it are turned off."
+      details={error}
+    >
+      <Button size="sm" disabled={syncing} onClick={() => void syncNow()}>
+        {syncing ? "Connecting..." : "Retry"}
+      </Button>
+      <Button size="sm" variant="outline" onClick={onUseOldCopy}>
+        View the old copy
+      </Button>
+    </StartupScreen>
+  );
+}
+
+function StartupScreen({
+  title,
+  description,
+  details,
+  children,
+}: {
+  title: string;
+  description: string;
+  details: string | null;
+  /** Buttons */
+  children: ReactNode;
+}) {
+  const [note, setNote] = useState("");
+
+  const copyDetails = async () => {
+    try {
+      await navigator.clipboard.writeText(`${title}\n${details}`);
+      setNote("Copied");
+    } catch {
+      setNote("Couldn't copy. Select the text above instead.");
+    }
+  };
+  const openDataFolder = async () => {
+    try {
+      await invoke("open_data_folder");
+      setNote("");
+    } catch (err) {
+      setNote(errorText(err));
+    }
+  };
 
   return (
     <div
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "center",
-        justifyContent: "center",
-        height: "100vh",
-        gap: "16px",
-        background: "var(--color-background, #000000)",
-        color: "var(--color-foreground, #f5f5f7)",
-        fontFamily: '"Plus Jakarta Sans Variable", "Plus Jakarta Sans", system-ui, sans-serif',
-      }}
+      role="alert"
+      className="flex h-screen flex-col items-center justify-center gap-4 bg-background p-8 text-center text-foreground"
+    >
+      <div className="max-w-md space-y-1.5">
+        <h1 className="text-sm font-semibold">{title}</h1>
+        <p className="text-xs text-muted-foreground">{description}</p>
+      </div>
+      <div className="flex flex-wrap items-center justify-center gap-2">
+        {children}
+        <Button size="sm" variant="ghost" onClick={() => void openDataFolder()}>
+          Open data folder
+        </Button>
+      </div>
+      {details && (
+        <details className="w-full max-w-md text-xs text-muted-foreground">
+          <summary className="cursor-pointer">Details</summary>
+          <pre className="mt-2 max-h-40 select-text overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted/50 p-2 text-left font-mono text-[11px]">
+            {details}
+          </pre>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="mt-1 h-7 text-xs"
+            onClick={() => void copyDetails()}
+          >
+            Copy details
+          </Button>
+        </details>
+      )}
+      <p role="status" className="min-h-4 text-xs text-muted-foreground">
+        {note}
+      </p>
+    </div>
+  );
+}
+
+const SLOW_AFTER_MS = 10_000;
+
+function SplashScreen() {
+  const isDark = useResolvedTheme() === "dark";
+  const [slow, setSlow] = useState(false);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), SLOW_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, []);
+
+  return (
+    <div
+      role="status"
+      className="flex h-screen flex-col items-center justify-center gap-4 bg-background text-foreground"
     >
       <img
-        src={iconSrc}
+        src={isDark ? "/icon-white.png" : "/icon.png"}
         width="48"
         height="48"
-        alt="Badami"
-        style={{ opacity: 0.9 }}
+        alt=""
+        className="opacity-90"
       />
-      <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "6px" }}>
-        <span style={{ fontSize: "15px", fontWeight: 600, letterSpacing: "-0.01em" }}>Badami</span>
-        <span style={{ fontSize: "12px", color: "var(--color-muted-foreground, #98989d)" }}>
-          Initializing...
+      <div className="flex flex-col items-center gap-1.5 text-center">
+        <span className="text-[15px] font-semibold tracking-tight">Badami</span>
+        <span className="text-xs text-muted-foreground">
+          {slow ? "Still opening your data. This can take longer after an update." : "Opening..."}
         </span>
       </div>
-      <style>{`
-        @keyframes spin { to { transform: rotate(360deg); } }
-      `}</style>
-      <div
-        style={{
-          width: 18,
-          height: 18,
-          borderRadius: "50%",
-          border: "2px solid rgba(10,132,255,0.2)",
-          borderTopColor: "#0a84ff",
-          animation: "spin 0.8s linear infinite",
-        }}
-      />
+      <Loader2 className="h-4 w-4 animate-spin text-primary" aria-hidden />
     </div>
   );
 }
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    <TooltipProvider>
-      <AppWrapper />
-    </TooltipProvider>
+    <MotionConfig reducedMotion="user">
+      <TooltipProvider>
+        <AppWrapper />
+      </TooltipProvider>
+    </MotionConfig>
   </React.StrictMode>,
 );
-
-function applyTheme(theme: string) {
-  const root = document.documentElement;
-  if (theme === "dark") {
-    root.classList.add("dark");
-  } else if (theme === "light") {
-    root.classList.remove("dark");
-  } else {
-    // system
-    const prefersDark = window.matchMedia(
-      "(prefers-color-scheme: dark)",
-    ).matches;
-    root.classList.toggle("dark", prefersDark);
-  }
-}

@@ -1,4 +1,5 @@
 import { v4 as uuidv4 } from "uuid";
+import { db } from "@/db/client";
 import { requestAi } from "@/lib/aiTransport";
 import { useSettingsStore } from "@/stores/settingsStore";
 
@@ -44,9 +45,12 @@ export const AI_PROVIDER_TYPES: Record<
 type GetSetting = (key: string, defaultValue?: string) => string;
 
 // ─── Saved configuration ────────────────────────────────────────────
-// Kept in `settings`, the one table that never syncs, because it holds keys.
+// Providers hold API keys, so the settings store keeps them in `device_settings`,
+// which never syncs. The model choices sync with the other settings.
 
 const PROVIDERS_KEY = "ai_providers";
+const OLD_OPENROUTER_KEY = "openrouter_api_key";
+const OPENROUTER_ID = "openrouter";
 const ACTIVE_KEY = "ai_active_models";
 const DEFAULT_KEY = "ai_model";
 
@@ -80,8 +84,11 @@ function currentConfig(): AiConfig {
 
 async function saveModels(activeModels: string[], defaultModel: string | null) {
   const { setSetting } = useSettingsStore.getState();
-  await setSetting(ACTIVE_KEY, activeModels.join(","));
-  await setSetting(DEFAULT_KEY, defaultModel ?? "");
+  // Together, so a quick second change never starts from half of this one.
+  await Promise.all([
+    setSetting(ACTIVE_KEY, activeModels.join(",")),
+    setSetting(DEFAULT_KEY, defaultModel ?? ""),
+  ]);
 }
 
 function saveProviders(providers: AiProvider[]) {
@@ -103,12 +110,13 @@ export async function saveProvider(data: Omit<AiProvider, "id"> & { id?: string 
 /** Delete a provider along with its active models. */
 export async function deleteProvider(id: string): Promise<void> {
   const { providers, activeModels, defaultModel } = currentConfig();
+  await saveProviders(providers.filter((p) => p.id !== id));
+  localStorage.removeItem(cacheKey(id));
+  // Leftover references are ignored, so failing here does not undo the deletion.
   await saveModels(
     activeModels.filter((ref) => parseModelRef(ref).providerId !== id),
     defaultModel,
-  );
-  await saveProviders(providers.filter((p) => p.id !== id));
-  localStorage.removeItem(cacheKey(id));
+  ).catch((err) => console.error("Couldn't clean up active models", err));
 }
 
 export async function setModelActive(ref: string, active: boolean): Promise<void> {
@@ -122,26 +130,89 @@ export async function setDefaultModel(ref: string): Promise<void> {
   await saveModels(activeModels.includes(ref) ? activeModels : [...activeModels, ref], ref);
 }
 
-/** Turn the single OpenRouter key of older versions into a provider. Run at startup. */
-export async function migrateOpenRouterKey(): Promise<void> {
-  const { getSetting, setSetting } = useSettingsStore.getState();
-  const apiKey = getSetting("openrouter_api_key", "");
-  if (!apiKey || getSetting(PROVIDERS_KEY, "")) return;
+/** Whether two providers would send the same requests, whatever their id or name. */
+function isSameProvider(a: AiProvider, b: AiProvider) {
+  return a.type === b.type && a.apiKey === b.apiKey && (a.baseUrl ?? "") === (b.baseUrl ?? "");
+}
 
-  const id = "openrouter";
+function parseProviders(json: string | undefined): AiProvider[] {
+  return getAiConfig(() => json ?? "").providers;
+}
+
+/**
+ * Move API keys of older versions out of `settings`, which syncs. Run at
+ * startup. Another device can still run an older version and add keys there, so
+ * providers that this device doesn't have are added to its own.
+ *
+ * Everything is saved on this device before it is deleted there, so an
+ * interrupted run loses nothing and can be repeated. Resolves to whether keys
+ * were removed from `settings`.
+ */
+export async function moveKeysToDevice(): Promise<boolean> {
+  const rows = (
+    await db
+      .selectFrom("settings")
+      .selectAll()
+      .where("key", "in", [PROVIDERS_KEY, OLD_OPENROUTER_KEY])
+      .execute()
+  ).filter((row) => row.value);
+  if (rows.length === 0) return false;
+  const synced = Object.fromEntries(rows.map((row) => [row.key, row.value]));
+
+  // Not from the store, which goes on without this table when it can't be read
+  const own = await db
+    .selectFrom("device_settings")
+    .select("value")
+    .where("key", "=", PROVIDERS_KEY)
+    .executeTakeFirst();
+  const providers = parseProviders(own?.value);
+  const found = parseProviders(synced[PROVIDERS_KEY]);
+  if (synced[OLD_OPENROUTER_KEY]) {
+    if (providers.length === 0 && found.length === 0) await convertOpenRouterModels();
+    found.push({
+      id: OPENROUTER_ID,
+      type: "openrouter",
+      name: "OpenRouter",
+      apiKey: synced[OLD_OPENROUTER_KEY],
+      baseUrl: "",
+      compatibility: "openai",
+    });
+  }
+
+  const count = providers.length;
+  for (const provider of found) {
+    if (providers.some((p) => isSameProvider(p, provider))) continue;
+    const idTaken = providers.some((p) => p.id === provider.id);
+    providers.push(
+      idTaken
+        ? { ...provider, id: uuidv4(), name: `${provider.name} (from sync)` }
+        : provider,
+    );
+  }
+  if (providers.length > count) await saveProviders(providers);
+
+  for (const { key, value } of rows) {
+    // A value that another device wrote in the meantime is for the next run
+    await db.deleteFrom("settings").where("key", "=", key).where("value", "=", value).execute();
+  }
+  return true;
+}
+
+/** Point the model choices of the single OpenRouter key to its provider. */
+async function convertOpenRouterModels() {
+  const { getSetting } = useSettingsStore.getState();
   const refs = [
     getSetting(DEFAULT_KEY, "") || "deepseek/deepseek-v4-flash",
     ...getSetting(ACTIVE_KEY, "").split(","),
   ]
     .map((model) => model.trim())
     // OpenRouter ids never look like this; early multi-provider builds saved such references.
-    .filter((model) => model && !/^(openai|anthropic|openrouter|custom):/.test(model))
-    .map((model) => modelRef(id, model));
+    .filter((model) => model && !/^(openai|anthropic|custom):/.test(model))
+    // Converted already when an earlier run was interrupted
+    .map((model) =>
+      model.startsWith(`${OPENROUTER_ID}:`) ? model : modelRef(OPENROUTER_ID, model),
+    );
   await saveModels([...new Set(refs)], refs[0] ?? null);
-  await saveProviders([
-    { id, type: "openrouter", name: "OpenRouter", apiKey, baseUrl: "", compatibility: "openai" },
-  ]);
-  await setSetting("openrouter_api_key", "");
 }
 
 // ─── Model references ───────────────────────────────────────────────

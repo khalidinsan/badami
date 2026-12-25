@@ -24,10 +24,34 @@ import migration019 from "./migrations/019_remove_daily_plan_fk.sql?raw";
 import migration020 from "./migrations/020_notifications.sql?raw";
 import migration021 from "./migrations/021_local_dev_module.sql?raw";
 import migration022 from "./migrations/022_local_dev_tls.sql?raw";
+import migration023 from "./migrations/023_vault_verifier.sql?raw";
+import migration024 from "./migrations/024_api_history_request.sql?raw";
+import migration025 from "./migrations/025_device_settings.sql?raw";
 
-interface DbInitResult {
-  success: boolean;
-  sync_enabled: boolean;
+/** How sync is doing. Also the payload of the "sync-status-changed" event. */
+export interface SyncStatusReport {
+  status: "disabled" | "pending" | "syncing" | "synced" | "offline" | "error";
+  last_synced_at: string | null;
+  duration_ms: number | null;
+  error: string | null;
+  /** The active database has other data now, so open screens are out of date */
+  changed: boolean;
+}
+
+export interface SyncInfo extends SyncStatusReport {
+  /** Sync is set up on this device, even when the server can't be reached */
+  enabled: boolean;
+  /** Showing the local copy from before sync, because the synced data is not here yet */
+  read_only: boolean;
+  url: string;
+  interval_minutes: number;
+  sync_db_size: number;
+}
+
+export interface DbInitResult {
+  sync: SyncInfo;
+  /** The database opened, but something needs attention */
+  warning: string | null;
 }
 
 export async function initDatabase(): Promise<DbInitResult> {
@@ -54,6 +78,9 @@ export async function initDatabase(): Promise<DbInitResult> {
     migration020,
     migration021,
     migration022,
+    migration023,
+    migration024,
+    migration025,
   ];
 
   return await invoke<DbInitResult>("db_init", { migrations });

@@ -21,6 +21,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
+import { errorText, toastError } from "@/lib/errors";
 
 interface TursoDatabaseCreatorProps {
   onUseDatabase: (url: string, token: string) => void;
@@ -93,7 +94,7 @@ export function TursoDatabaseCreator({ onUseDatabase }: TursoDatabaseCreatorProp
 
       setStep("configure");
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     } finally {
       setLoading(false);
     }
@@ -123,33 +124,37 @@ export function TursoDatabaseCreator({ onUseDatabase }: TursoDatabaseCreatorProp
         return;
       }
 
-      // Generate auth token for the database
-      const tokenResult = await invoke<{ jwt?: string }>("turso_create_token", {
-        platformToken: platformToken.trim(),
-        orgSlug: selectedOrg,
-        dbName: dbName.trim(),
-      });
-
-      const jwt = tokenResult.jwt ?? "";
-      if (!jwt) {
-        setError("Database created but failed to generate token. Generate manually from Turso dashboard.");
-        setCreatedUrl(url);
-        return;
-      }
-
+      // The database exists from here on, so creating it again would fail
       setCreatedUrl(url);
-      setCreatedToken(jwt);
+      setCreatedToken("");
       setStep("created");
+      try {
+        const tokenResult = await invoke<{ jwt?: string }>("turso_create_token", {
+          platformToken: platformToken.trim(),
+          orgSlug: selectedOrg,
+          dbName: dbName.trim(),
+        });
+        if (!tokenResult.jwt) throw new Error("Turso sent no token");
+        setCreatedToken(tokenResult.jwt);
+      } catch (err) {
+        setError(
+          `The database was created, but its access token was not: ${errorText(err)}. Create a token in the Turso dashboard and paste it in the next step.`,
+        );
+      }
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     } finally {
       setCreating(false);
     }
   }, [platformToken, selectedOrg, dbName, selectedRegion]);
 
-  const copyToClipboard = (text: string, label: string) => {
-    navigator.clipboard.writeText(text);
-    toast.success(`${label} copied to clipboard`);
+  const copyToClipboard = async (text: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success(`${label} copied`);
+    } catch (err) {
+      toastError(`Couldn't copy the ${label.toLowerCase()}`, err);
+    }
   };
 
   return (
@@ -189,6 +194,7 @@ export function TursoDatabaseCreator({ onUseDatabase }: TursoDatabaseCreatorProp
               />
               <button
                 type="button"
+                aria-label={showToken ? "Hide token" : "Show token"}
                 onClick={() => setShowToken(!showToken)}
                 className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
               >
@@ -313,7 +319,7 @@ export function TursoDatabaseCreator({ onUseDatabase }: TursoDatabaseCreatorProp
         <>
           <div className="flex items-center gap-1.5 text-xs text-green-500 font-medium">
             <Check className="h-3 w-3" />
-            Database created successfully!
+            Database created
           </div>
 
           <div className="space-y-2 rounded-lg border border-border/40 bg-muted/20 p-3">
@@ -324,7 +330,8 @@ export function TursoDatabaseCreator({ onUseDatabase }: TursoDatabaseCreatorProp
                   {createdUrl}
                 </code>
                 <button
-                  onClick={() => copyToClipboard(createdUrl, "URL")}
+                  aria-label="Copy URL"
+                  onClick={() => void copyToClipboard(createdUrl, "URL")}
                   className="text-muted-foreground hover:text-foreground"
                 >
                   <Copy className="h-3 w-3" />
@@ -340,7 +347,8 @@ export function TursoDatabaseCreator({ onUseDatabase }: TursoDatabaseCreatorProp
                     {createdToken.slice(0, 32)}...
                   </code>
                   <button
-                    onClick={() => copyToClipboard(createdToken, "Token")}
+                    aria-label="Copy token"
+                    onClick={() => void copyToClipboard(createdToken, "Token")}
                     className="text-muted-foreground hover:text-foreground"
                   >
                     <Copy className="h-3 w-3" />
@@ -360,6 +368,7 @@ export function TursoDatabaseCreator({ onUseDatabase }: TursoDatabaseCreatorProp
                 setPlatformToken("");
                 setCreatedUrl("");
                 setCreatedToken("");
+                setError("");
               }}
             >
               Start Over
@@ -368,7 +377,7 @@ export function TursoDatabaseCreator({ onUseDatabase }: TursoDatabaseCreatorProp
               size="sm"
               className="text-xs"
               onClick={() => onUseDatabase(createdUrl, createdToken)}
-              disabled={!createdUrl || !createdToken}
+              disabled={creating}
             >
               <ArrowRight className="mr-1.5 h-3 w-3" />
               Use This Database

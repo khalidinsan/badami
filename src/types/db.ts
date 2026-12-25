@@ -8,6 +8,8 @@ export interface Database {
   task_labels: TaskLabelTable;
   pomodoro_sessions: PomodoroSessionTable;
   settings: SettingTable;
+  /** Never synced */
+  device_settings: SettingTable;
   project_categories: ProjectCategoryTable;
   server_credentials: ServerCredentialTable;
   pem_keys: PemKeyTable;
@@ -258,6 +260,9 @@ export interface VaultConfigTable {
   has_master_password: ColumnType<number, number | undefined, number>;
   password_hint: ColumnType<string | null, string | null, string | null>;
   argon2_salt: ColumnType<unknown | null, unknown | null, unknown | null>;
+  verifier: ColumnType<unknown | null, unknown | null | undefined, unknown | null>;
+  verifier_iv: ColumnType<unknown | null, unknown | null | undefined, unknown | null>;
+  verifier_salt: ColumnType<unknown | null, unknown | null | undefined, unknown | null>;
   auto_lock_minutes: ColumnType<number, number | undefined, number>;
   created_at: string;
   updated_at: string;
@@ -345,6 +350,8 @@ export interface ApiHistoryTable {
   url: string;
   request_headers: ColumnType<string | null, string | null, string | null>;
   request_body: ColumnType<string | null, string | null, string | null>;
+  params: ColumnType<string | null, string | null | undefined, string | null>;
+  body_type: ColumnType<string | null, string | null | undefined, string | null>;
   auth_type: ColumnType<string | null, string | null, string | null>;
   status_code: ColumnType<number | null, number | null, number | null>;
   response_headers: ColumnType<string | null, string | null, string | null>;

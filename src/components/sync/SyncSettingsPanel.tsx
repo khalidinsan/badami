@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import {
   RefreshCw,
   Check,
@@ -7,7 +7,6 @@ import {
   EyeOff,
   Loader2,
   Wifi,
-  WifiOff,
   Info,
   Rocket,
   Settings2,
@@ -25,7 +24,21 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { useSync } from "@/hooks/useSync";
+import { openSettings } from "@/components/settings/openSettings";
+import { confirmAction } from "@/lib/confirm";
+import { errorText, toastError } from "@/lib/errors";
+import { useCredentialStore } from "@/stores/credentialStore";
+import { useSettingsStore } from "@/stores/settingsStore";
+import {
+  describeSyncError,
+  disableSync,
+  enableSync,
+  setSyncInterval,
+  syncNow,
+  useSyncStore,
+} from "@/stores/syncStore";
+import { toast } from "sonner";
+import { useSyncLook } from "./syncStatus";
 import { TursoDatabaseCreator } from "./TursoDatabaseCreator";
 import { invoke } from "@tauri-apps/api/core";
 import dayjs from "dayjs";
@@ -37,29 +50,24 @@ dayjs.extend(relativeTime);
 
 type SetupTab = "quick" | "manual";
 
-export function SyncSettingsPanel() {
-  const {
-    status,
-    lastSyncedAt,
-    errorMessage,
-    durationMs,
-    syncEnabled,
-    syncUrl,
-    syncInterval,
-    syncOnLaunch,
-    syncOnClose,
-    showStatus,
-    triggerSync,
-    testConnection,
-    enableSync,
-    disableSync,
-    updateSyncInterval,
-    setSyncOnLaunch,
-    setSyncOnClose,
-    setShowStatus,
-  } = useSync();
+/** Older versions kept the sync setup in the settings table. */
+function useForgottenSetup() {
+  const settings = useSettingsStore((s) => s.settings);
+  const enabled = useSyncStore((s) => s.enabled);
+  return !enabled && settings.sync_enabled === "true" ? (settings.sync_turso_url ?? "") : "";
+}
 
-  const [url, setUrl] = useState(syncUrl);
+export function SyncSettingsPanel() {
+  const sync = useSyncStore();
+  const look = useSyncLook();
+  const forgottenUrl = useForgottenSetup();
+  const hasMasterPassword = useCredentialStore((s) => s.vaultConfig?.has_master_password === 1);
+  const settings = useSettingsStore((s) => s.settings);
+  const saveSetting = useSettingsStore((s) => s.saveSetting);
+  const isOn = (key: string) => settings[key] !== "false";
+  const saveSwitch = (key: string) => (on: boolean) => void saveSetting(key, String(on));
+
+  const [url, setUrl] = useState(forgottenUrl);
   const [token, setToken] = useState("");
   const [showToken, setShowToken] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -68,116 +76,99 @@ export function SyncSettingsPanel() {
     latency_ms?: number;
     error?: string;
   } | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState("");
-  const [disabling, setDisabling] = useState(false);
-  const [showDisableConfirm, setShowDisableConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState("");
   const [showSetupInfo, setShowSetupInfo] = useState(false);
   const [setupTab, setSetupTab] = useState<SetupTab>("quick");
-  const [syncDbSize, setSyncDbSize] = useState<number | null>(null);
 
-  // Fetch sync stats when enabled
-  useEffect(() => {
-    if (!syncEnabled) return;
-    invoke<{ sync_db_size?: number }>("db_get_sync_status")
-      .then((r) => setSyncDbSize(r.sync_db_size ?? null))
-      .catch(() => {});
-  }, [syncEnabled, status]);
+  const syncing = sync.status === "syncing";
+  const problem = sync.enabled && sync.error ? describeSyncError(sync.error) : null;
 
   const handleTest = async () => {
-    if (!url || !token) return;
     setTesting(true);
     setTestResult(null);
     try {
-      const result = await testConnection(url, token);
-      setTestResult(result);
-    } catch (err: unknown) {
-      setTestResult({
-        ok: false,
-        error: err instanceof Error ? err.message : String(err),
-      });
+      setTestResult(
+        await invoke<{ ok: boolean; latency_ms: number }>("test_sync_connection", {
+          url: url.trim(),
+          token: token.trim(),
+        }),
+      );
+    } catch (err) {
+      setTestResult({ ok: false, error: errorText(err) });
     } finally {
       setTesting(false);
     }
   };
 
-  const handleEnable = async () => {
-    if (!url || !token) {
-      setSaveError("URL and token are required");
-      return;
-    }
-    setSaving(true);
-    setSaveError("");
+  const confirmWithoutPassword = () =>
+    hasMasterPassword ||
+    confirmAction({
+      title: "Turn on sync without a master password?",
+      description:
+        "Saved credentials are locked to this computer until you set a master password. Your other devices will show them, but can't read their secrets. You can set one now under Settings, Credential Vault.",
+      confirmLabel: "Turn on anyway",
+    });
+
+  const handleEnable = async (syncUrl: string, syncToken: string | null) => {
+    if (busy) return;
+    setBusy(true);
+    setFailure("");
     try {
-      await enableSync(url, token, syncInterval);
-      setToken(""); // Clear token from state after saving to keychain
-    } catch (err: unknown) {
-      setSaveError(err instanceof Error ? err.message : String(err));
+      if (!(await confirmWithoutPassword())) return;
+      await enableSync(syncUrl, syncToken);
+      setToken("");
+      setTestResult(null);
+      toast.success("Sync is on");
+    } catch (err) {
+      const { title, hint } = describeSyncError(errorText(err));
+      setFailure(`${title}. ${hint}`);
     } finally {
-      setSaving(false);
+      setBusy(false);
     }
   };
 
   const handleDisable = async () => {
-    setDisabling(true);
+    if (busy) return;
+    setBusy(true);
+    setFailure("");
     try {
-      await disableSync();
+      const confirmed = await confirmAction({
+        title: "Turn off sync?",
+        description: sync.read_only
+          ? "Your synced data isn't on this device, so you go on with the local copy from before sync was turned on. The synced data stays in your Turso database."
+          : "Your data is copied to this device first. After that, changes here and on your other devices no longer reach each other. The Turso database is not deleted.",
+        confirmLabel: "Turn off sync",
+        destructive: sync.read_only,
+      });
+      if (!confirmed) return;
+      try {
+        await disableSync(false);
+      } catch (err) {
+        if (!errorText(err).startsWith("The last sync failed")) throw err;
+        const goOn = await confirmAction({
+          title: "Turn off sync without the latest changes?",
+          description:
+            "The last sync failed, so recent changes may be missing on this device. They stay in your Turso database. You can cancel and try again when the server can be reached.",
+          confirmLabel: "Turn off anyway",
+          destructive: true,
+        });
+        if (!goOn) return;
+        await disableSync(true);
+      }
       setUrl("");
-      setToken("");
-      setTestResult(null);
-      setShowDisableConfirm(false);
-    } catch (err: unknown) {
-      setSaveError(err instanceof Error ? err.message : String(err));
+      toast.success(sync.read_only ? "Sync is off" : "Sync is off. Your data is on this device.");
+    } catch (err) {
+      setFailure(`Sync is still on. ${errorText(err)}`);
     } finally {
-      setDisabling(false);
+      setBusy(false);
     }
   };
 
-  const statusIndicator = () => {
-    switch (status) {
-      case "synced":
-        return (
-          <span className="flex items-center gap-1.5 text-xs text-green-500">
-            <span className="h-2 w-2 rounded-full bg-green-500" />
-            Synced
-          </span>
-        );
-      case "syncing":
-        return (
-          <span className="flex items-center gap-1.5 text-xs text-blue-500">
-            <Loader2 className="h-3 w-3 animate-spin" />
-            Syncing...
-          </span>
-        );
-      case "pending":
-        return (
-          <span className="flex items-center gap-1.5 text-xs text-yellow-500">
-            <span className="h-2 w-2 rounded-full bg-yellow-500" />
-            Pending
-          </span>
-        );
-      case "offline":
-        return (
-          <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <WifiOff className="h-3 w-3" />
-            Offline
-          </span>
-        );
-      case "error":
-        return (
-          <span className="flex items-center gap-1.5 text-xs text-red-500">
-            <AlertCircle className="h-3 w-3" />
-            Error
-          </span>
-        );
-      default:
-        return (
-          <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <span className="h-2 w-2 rounded-full bg-muted-foreground/40" />
-            Not configured
-          </span>
-        );
-    }
+  const handleInterval = (minutes: number) => {
+    setSyncInterval(minutes).catch((err) =>
+      toastError("Couldn't change the sync interval", err, () => handleInterval(minutes)),
+    );
   };
 
   return (
@@ -188,7 +179,14 @@ export function SyncSettingsPanel() {
           <RefreshCw className="h-4 w-4 text-muted-foreground" />
           <span className="text-sm font-medium">Status</span>
         </div>
-        {statusIndicator()}
+        <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          {syncing ? (
+            <Loader2 className="h-3 w-3 animate-spin" />
+          ) : (
+            <span className={cn("h-2 w-2 rounded-full", look.dot)} />
+          )}
+          {look.label}
+        </span>
       </div>
 
       {/* macOS Local Dev settings are intentionally excluded from the sync
@@ -207,31 +205,93 @@ export function SyncSettingsPanel() {
         </div>
       )}
 
-      {syncEnabled && lastSyncedAt && (
+      {sync.enabled && sync.last_synced_at && (
         <p className="text-xs text-muted-foreground">
-          Last synced: {dayjs(lastSyncedAt).fromNow()}
-          {durationMs != null && ` (${durationMs}ms)`}
+          Last synced: {dayjs(sync.last_synced_at).fromNow()}
+          {sync.duration_ms != null && ` (${sync.duration_ms} ms)`}
         </p>
       )}
 
-      {syncEnabled && errorMessage && (
-        <div className="rounded-lg border border-red-500/20 bg-red-500/5 px-3 py-2">
-          <p className="text-xs text-red-500">{formatSyncError(errorMessage)}</p>
-          <p className="text-xs text-muted-foreground mt-1">
-            {getSyncErrorHint(errorMessage)}
-          </p>
+      {problem && (
+        <div role="alert" className="rounded-lg border border-red-500/20 bg-red-500/5 px-3 py-2">
+          <p className="text-xs text-red-500">{problem.title}</p>
+          <p className="mt-1 break-words text-xs text-muted-foreground">{problem.hint}</p>
         </div>
+      )}
+
+      {sync.read_only && (
+        <p className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs">
+          Your synced data isn't on this device yet. You see the local copy from before sync was
+          turned on, and changes are off until the download works.
+        </p>
+      )}
+
+      {failure && (
+        <p
+          role="alert"
+          className="break-words rounded-lg border border-red-500/20 bg-red-500/5 px-3 py-2 text-xs text-red-500"
+        >
+          {failure}
+        </p>
       )}
 
       <Separator />
 
-      {!syncEnabled ? (
+      {!sync.enabled ? (
         <>
           {/* Setup tabs */}
           <div className="space-y-3">
             <p className="text-xs text-muted-foreground">
               Sync your data across devices using Turso (SQLite cloud).
             </p>
+
+            {forgottenUrl && (
+              <div className="space-y-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs">
+                <p>
+                  <span className="font-medium">Sync needs attention.</span> It was set up with{" "}
+                  <span className="break-all font-mono">{forgottenUrl}</span>, but is not running.
+                </p>
+                <div className="flex gap-2">
+                  <Button
+                    size="sm"
+                    className="h-7 text-xs"
+                    disabled={busy}
+                    onClick={() => void handleEnable(forgottenUrl, null)}
+                  >
+                    {busy ? "Connecting..." : "Reconnect"}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 text-xs"
+                    disabled={busy}
+                    onClick={() => void saveSetting("sync_enabled", "false")}
+                  >
+                    Leave sync off
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {!hasMasterPassword && (
+              <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs">
+                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" />
+                <div className="space-y-1.5">
+                  <p>
+                    You have no master password, so saved credentials can only be read on this
+                    computer. Set one before you turn on sync.
+                  </p>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 text-xs"
+                    onClick={() => openSettings("vault")}
+                  >
+                    Set a master password
+                  </Button>
+                </div>
+              </div>
+            )}
 
             {/* Tab switcher */}
             <div className="flex gap-1 rounded-lg bg-muted/30 p-0.5">
@@ -268,7 +328,7 @@ export function SyncSettingsPanel() {
                   setToken(dbToken);
                   setSetupTab("manual");
                   setTestResult(null);
-                  setSaveError("");
+                  setFailure("");
                 }}
               />
             ) : (
@@ -314,7 +374,7 @@ export function SyncSettingsPanel() {
                 onChange={(e) => {
                   setUrl(e.target.value);
                   setTestResult(null);
-                  setSaveError("");
+                  setFailure("");
                 }}
                 placeholder="libsql://your-db.turso.io"
                 className="mt-1 h-8 text-sm font-mono"
@@ -333,13 +393,14 @@ export function SyncSettingsPanel() {
                   onChange={(e) => {
                     setToken(e.target.value);
                     setTestResult(null);
-                    setSaveError("");
+                    setFailure("");
                   }}
                   placeholder="eyJhbGciOiJFZERTQSIs..."
                   className="h-8 pr-9 text-sm font-mono"
                 />
                 <button
                   type="button"
+                  aria-label={showToken ? "Hide token" : "Show token"}
                   onClick={() => setShowToken(!showToken)}
                   className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
                 >
@@ -375,17 +436,19 @@ export function SyncSettingsPanel() {
               </div>
             )}
 
-            {saveError && (
-              <p className="text-xs text-red-500">{saveError}</p>
-            )}
+            <p className="text-xs text-muted-foreground">
+              Turning on sync uploads the data on this device. Badami can't be used while that runs,
+              which can take a few minutes. After that, you can read everything while offline, but
+              saving changes needs a connection.
+            </p>
 
             <div className="flex items-center gap-2">
               <Button
                 variant="outline"
                 size="sm"
                 className="text-xs"
-                onClick={handleTest}
-                disabled={testing || !url || !token}
+                onClick={() => void handleTest()}
+                disabled={testing || busy || !url.trim() || !token.trim()}
               >
                 {testing ? (
                   <>
@@ -402,16 +465,16 @@ export function SyncSettingsPanel() {
               <Button
                 size="sm"
                 className="text-xs"
-                onClick={handleEnable}
-                disabled={saving || !url || !token}
+                onClick={() => void handleEnable(url.trim(), token.trim())}
+                disabled={busy || testing || !url.trim() || !token.trim()}
               >
-                {saving ? (
+                {busy ? (
                   <>
                     <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />
-                    Enabling...
+                    Uploading your data...
                   </>
                 ) : (
-                  "Save & Enable Sync"
+                  "Turn on sync"
                 )}
               </Button>
             </div>
@@ -427,7 +490,7 @@ export function SyncSettingsPanel() {
               <div>
                 <p className="text-xs font-medium">Database</p>
                 <p className="text-xs text-muted-foreground font-mono truncate max-w-[300px]">
-                  {syncUrl}
+                  {sync.url}
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -435,29 +498,24 @@ export function SyncSettingsPanel() {
                   variant="outline"
                   size="sm"
                   className="h-7 gap-1.5 text-xs"
-                  onClick={triggerSync}
-                  disabled={status === "syncing"}
+                  onClick={() => void syncNow()}
+                  disabled={syncing || busy}
                 >
-                  {status === "syncing" ? (
+                  {syncing ? (
                     <Loader2 className="h-3 w-3 animate-spin" />
                   ) : (
                     <RefreshCw className="h-3 w-3" />
                   )}
-                  Sync Now
+                  Sync now
                 </Button>
               </div>
             </div>
 
             {/* Sync stats */}
-            {(durationMs != null || syncDbSize != null) && (
-              <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                {durationMs != null && (
-                  <span>Last sync: {durationMs}ms</span>
-                )}
-                {syncDbSize != null && syncDbSize > 0 && (
-                  <span>Database: {formatBytes(syncDbSize)}</span>
-                )}
-              </div>
+            {sync.sync_db_size > 0 && (
+              <p className="text-xs text-muted-foreground">
+                Size on this device: {formatBytes(sync.sync_db_size)}
+              </p>
             )}
 
             <Separator />
@@ -466,8 +524,8 @@ export function SyncSettingsPanel() {
             <div className="flex items-center justify-between">
               <Label className="text-sm">Sync interval</Label>
               <Select
-                value={String(syncInterval)}
-                onValueChange={(v) => updateSyncInterval(parseInt(v))}
+                value={String(sync.interval_minutes)}
+                onValueChange={(v) => handleInterval(Number(v))}
               >
                 <SelectTrigger className="w-32">
                   <SelectValue />
@@ -496,8 +554,8 @@ export function SyncSettingsPanel() {
               </div>
               <Switch
                 id="sync-on-launch"
-                checked={syncOnLaunch}
-                onCheckedChange={setSyncOnLaunch}
+                checked={isOn("sync_on_launch")}
+                onCheckedChange={saveSwitch("sync_on_launch")}
               />
             </div>
 
@@ -509,13 +567,13 @@ export function SyncSettingsPanel() {
                   Sync on app close
                 </Label>
                 <p className="text-xs text-muted-foreground">
-                  Push changes before Badami quits
+                  Get the latest changes before Badami quits
                 </p>
               </div>
               <Switch
                 id="sync-on-close"
-                checked={syncOnClose}
-                onCheckedChange={setSyncOnClose}
+                checked={isOn("sync_on_close")}
+                onCheckedChange={saveSwitch("sync_on_close")}
               />
             </div>
 
@@ -532,82 +590,29 @@ export function SyncSettingsPanel() {
               </div>
               <Switch
                 id="sync-show-status"
-                checked={showStatus}
-                onCheckedChange={setShowStatus}
+                checked={isOn("sync_show_status")}
+                onCheckedChange={saveSwitch("sync_show_status")}
               />
             </div>
 
             <Separator />
 
             {/* Disable sync */}
-            {!showDisableConfirm ? (
-              <Button
-                variant="outline"
-                size="sm"
-                className="text-xs text-destructive hover:text-destructive"
-                onClick={() => setShowDisableConfirm(true)}
-              >
-                Disable Sync
-              </Button>
-            ) : (
-              <div className="space-y-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3">
-                <p className="text-xs text-destructive font-medium">
-                  Disable sync? Your data will remain stored locally — nothing
-                  will be deleted.
-                </p>
-                <div className="flex items-center gap-2">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="text-xs"
-                    onClick={() => setShowDisableConfirm(false)}
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    variant="destructive"
-                    size="sm"
-                    className="text-xs"
-                    onClick={handleDisable}
-                    disabled={disabling}
-                  >
-                    {disabling ? (
-                      <>
-                        <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />
-                        Disabling...
-                      </>
-                    ) : (
-                      "Confirm Disable"
-                    )}
-                  </Button>
-                </div>
-              </div>
-            )}
+            <Button
+              variant="outline"
+              size="sm"
+              className="text-xs text-destructive hover:text-destructive"
+              disabled={busy || syncing}
+              onClick={() => void handleDisable()}
+            >
+              {busy && <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />}
+              Turn off sync
+            </Button>
           </div>
         </>
       )}
     </div>
   );
-}
-
-function formatSyncError(error: string): string {
-  if (error.includes("Token not found")) return "Auth token missing or expired";
-  if (error.includes("Connection failed")) return "Cannot connect to Turso database";
-  if (error.includes("Failed to open replica")) return "Failed to open sync replica";
-  if (error.includes("Sync failed")) return "Sync failed — check your connection";
-  return error;
-}
-
-function getSyncErrorHint(error: string): string {
-  if (error.includes("Token not found"))
-    return "Re-enter your token or generate a new one from Turso dashboard.";
-  if (error.includes("Connection failed"))
-    return "Check your database URL and internet connection.";
-  if (error.includes("Failed to open replica"))
-    return "The database URL may be invalid. Try disabling and re-enabling sync.";
-  if (error.includes("Sync failed"))
-    return "Will retry automatically. You can also try 'Sync Now' manually.";
-  return "Try 'Sync Now' or check your Turso dashboard for details.";
 }
 
 function formatBytes(bytes: number): string {
