@@ -339,3 +339,25 @@
   height: 100%;
   border-radius: 0;
 }
+
+/* Loading states appear only when the wait is noticeable */
+.view-state-delayed {
+  animation: view-state-in 200ms ease-out 250ms both;
+}
+@keyframes view-state-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Spinners keep turning: they are the only sign that something is running */
+@media (prefers-reduced-motion: reduce) {
+  *:not(.animate-spin),
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
