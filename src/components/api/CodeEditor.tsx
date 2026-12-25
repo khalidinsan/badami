@@ -1,12 +1,17 @@
 import { useRef } from "react";
-import Editor from "@monaco-editor/react";
-import { useSettingsStore } from "@/stores/settingsStore";
+import Editor from "@/lib/monaco";
+import { useResolvedTheme } from "@/lib/theme";
+
+export type CodeLanguage = "json" | "xml" | "text";
 
 interface CodeEditorProps {
   value: string;
   onChange?: (value: string) => void;
-  language?: "json" | "xml" | "text";
+  language?: CodeLanguage;
   readOnly?: boolean;
+  /** Turn it off for large text, where wrapping is slow. */
+  wordWrap?: boolean;
+  ariaLabel: string;
   className?: string;
   /** Explicit height passed to Monaco. Use "100%" + h-full on className for fill mode. */
   height?: string;
@@ -17,32 +22,30 @@ export function CodeEditor({
   onChange,
   language = "json",
   readOnly = false,
+  wordWrap = true,
+  ariaLabel,
   className = "",
   height = "200px",
 }: CodeEditorProps) {
-  const { getSetting } = useSettingsStore();
-  const isDark = getSetting("app_theme", "dark") === "dark";
+  const isDark = useResolvedTheme() === "dark";
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
-
-  const monacoLanguage =
-    language === "json" ? "json" : language === "xml" ? "xml" : "plaintext";
 
   return (
     <div className={`overflow-hidden border border-white/10 ${className}`}>
       <Editor
         value={value}
-        language={monacoLanguage}
+        language={language === "text" ? "plaintext" : language}
         theme={isDark ? "vs-dark" : "light"}
         height={height}
         onChange={(v) => onChangeRef.current?.(v ?? "")}
-        loading={null}
         options={{
           readOnly,
+          ariaLabel,
           fontSize: 13,
           fontFamily: '"JetBrains Mono", "Fira Code", "Menlo", "Courier New", monospace',
           minimap: { enabled: false },
-          wordWrap: "on",
+          wordWrap: wordWrap ? "on" : "off",
           scrollBeyondLastLine: false,
           automaticLayout: true,
           lineNumbers: "on",

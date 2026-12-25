@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
   Dialog,
   DialogContent,
@@ -11,6 +11,9 @@ import { Search, Key, Lock, Globe, Database, Mail, Server, Smartphone, CreditCar
 import * as credentialQueries from "@/db/queries/credentials";
 import type { CredentialRow, CredentialFieldRow } from "@/types/db";
 import { CREDENTIAL_FIELD_SCHEMAS } from "@/lib/credentialTypes";
+import { toastError } from "@/lib/errors";
+import { useCredentialStore } from "@/stores/credentialStore";
+import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state";
 import type { CredentialType } from "@/types/credential";
 
 const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
@@ -32,30 +35,34 @@ interface CredentialPickerProps {
 }
 
 export function CredentialPicker({ open, onClose, onSelect }: CredentialPickerProps) {
-  const [credentials, setCredentials] = useState<CredentialRow[]>([]);
+  const credentials = useCredentialStore((s) => s.credentials);
+  const loaded = useCredentialStore((s) => s.loaded);
+  const error = useCredentialStore((s) => s.error);
+  const loadAllCredentials = useCredentialStore((s) => s.loadAllCredentials);
   const [search, setSearch] = useState("");
   const [selectedCredentialId, setSelectedCredentialId] = useState<string | null>(null);
   const [fields, setFields] = useState<CredentialFieldRow[]>([]);
-  const [loading, setLoading] = useState(false);
+  const latestId = useRef<string | null>(null);
+
+  const selectCredential = async (id: string | null) => {
+    latestId.current = id;
+    setSelectedCredentialId(id);
+    setFields([]);
+    if (!id) return;
+    try {
+      const rows = await credentialQueries.getFieldsByCredential(id);
+      if (latestId.current === id) setFields(rows);
+    } catch (err) {
+      if (latestId.current === id) toastError("Couldn't load the credential's fields", err);
+    }
+  };
 
   useEffect(() => {
-    if (open) {
-      setSearch("");
-      setSelectedCredentialId(null);
-      setFields([]);
-      setLoading(true);
-      credentialQueries.getAllCredentials().then((creds) => {
-        setCredentials(creds);
-        setLoading(false);
-      });
-    }
-  }, [open]);
-
-  const handleSelectCredential = useCallback(async (cred: CredentialRow) => {
-    setSelectedCredentialId(cred.id);
-    const credFields = await credentialQueries.getFieldsByCredential(cred.id);
-    setFields(credFields);
-  }, []);
+    if (!open) return;
+    setSearch("");
+    void selectCredential(null);
+    void loadAllCredentials();
+  }, [open, loadAllCredentials]);
 
   const filteredCredentials = search
     ? credentials.filter(
@@ -68,7 +75,7 @@ export function CredentialPicker({ open, onClose, onSelect }: CredentialPickerPr
   const selectedCredential = credentials.find((c) => c.id === selectedCredentialId);
 
   // Get available fields from schema + actual fields
-  const getPickableFields = useCallback(() => {
+  const getPickableFields = () => {
     if (!selectedCredential) return [];
     const schema = CREDENTIAL_FIELD_SCHEMAS[selectedCredential.type as CredentialType] || [];
     const result: { key: string; label: string; fromSchema: boolean }[] = [];
@@ -86,7 +93,7 @@ export function CredentialPicker({ open, onClose, onSelect }: CredentialPickerPr
     }
 
     return result;
-  }, [selectedCredential, fields]);
+  };
 
   const getCredIcon = (iconName: string | undefined) => {
     const Icon = ICON_MAP[iconName ?? ""] ?? Key;
@@ -114,13 +121,22 @@ export function CredentialPicker({ open, onClose, onSelect }: CredentialPickerPr
 
         <ScrollArea className="max-h-72">
           <div className="space-y-0.5 px-2 pb-3">
-            {loading ? (
-              <p className="py-6 text-center text-xs text-muted-foreground">Loading...</p>
+            {!loaded && error ? (
+              <ErrorState
+                compact
+                title="Couldn't load credentials"
+                error={error}
+                onRetry={() => void loadAllCredentials()}
+              />
+            ) : !loaded ? (
+              <LoadingState compact label="Loading credentials..." />
             ) : filteredCredentials.length === 0 ? (
-              <p className="py-6 text-center text-xs text-muted-foreground">
-                No credentials found
-              </p>
-            ) : !selectedCredentialId ? (
+              <EmptyState
+                compact
+                title={search ? `No credentials match "${search}"` : "No credentials yet"}
+                description={search ? undefined : "Add one on the Credentials page first."}
+              />
+            ) : !selectedCredential ? (
               // Step 1: Pick a credential
               filteredCredentials.map((cred) => {
                 const Icon = getCredIcon(
@@ -137,7 +153,7 @@ export function CredentialPicker({ open, onClose, onSelect }: CredentialPickerPr
                 return (
                   <button
                     key={cred.id}
-                    onClick={() => handleSelectCredential(cred)}
+                    onClick={() => void selectCredential(cred.id)}
                     className="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left text-xs transition-colors hover:bg-accent"
                   >
                     <Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
@@ -159,22 +175,20 @@ export function CredentialPicker({ open, onClose, onSelect }: CredentialPickerPr
               // Step 2: Pick a field from selected credential
               <div>
                 <button
-                  onClick={() => { setSelectedCredentialId(null); setFields([]); }}
+                  onClick={() => void selectCredential(null)}
                   className="mb-2 flex items-center gap-1.5 px-2 text-[11px] text-[#007AFF] hover:underline"
                 >
                   &larr; Back to credentials
                 </button>
                 <p className="mb-1.5 px-2 text-[11px] font-medium text-muted-foreground">
-                  Select field from "{selectedCredential?.name}"
+                  Select field from "{selectedCredential.name}"
                 </p>
                 {getPickableFields().map((field) => (
                   <button
                     key={field.key}
                     onClick={() => {
-                      if (selectedCredential) {
-                        onSelect(selectedCredential, field.key, field.label);
-                        onClose();
-                      }
+                      onSelect(selectedCredential, field.key, field.label);
+                      onClose();
                     }}
                     className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-accent"
                   >

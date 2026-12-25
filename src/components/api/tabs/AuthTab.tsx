@@ -1,4 +1,5 @@
 import type { AuthType, AuthConfig } from "@/types/api";
+import type { ApiRequestRow } from "@/types/db";
 import {
   Select,
   SelectContent,
@@ -12,55 +13,18 @@ import { ApiKeyAuth } from "../auth/ApiKeyAuth";
 import { OAuth2Auth } from "../auth/OAuth2Auth";
 
 interface AuthTabProps {
-  authType: AuthType;
-  authConfig: AuthConfig | null;
+  request: ApiRequestRow;
+  config: AuthConfig | null;
   onTypeChange: (type: AuthType) => void;
-  onConfigChange: (config: AuthConfig | null) => void;
-  /** Fill in variables and linked credentials. */
-  resolveValues: (values: string[]) => Promise<string[]>;
+  onConfigChange: (config: AuthConfig) => void;
 }
 
-export function AuthTab({
-  authType,
-  authConfig,
-  onTypeChange,
-  onConfigChange,
-  resolveValues,
-}: AuthTabProps) {
+export function AuthTab({ request, config, onTypeChange, onConfigChange }: AuthTabProps) {
   return (
     <div className="p-3">
       <div className="mb-4">
-        <Select
-          value={authType}
-          onValueChange={(v) => {
-            const t = v as AuthType;
-            onTypeChange(t);
-            switch (t) {
-              case "bearer":
-                onConfigChange({ type: "bearer", token: "" });
-                break;
-              case "basic":
-                onConfigChange({ type: "basic", username: "", password: "" });
-                break;
-              case "api_key":
-                onConfigChange({ type: "api_key", key: "", value: "", add_to: "header" });
-                break;
-              case "oauth2":
-                onConfigChange({
-                  type: "oauth2",
-                  grant_type: "client_credentials",
-                  token_url: "",
-                  client_id: "",
-                  client_secret: "",
-                  scope: "",
-                });
-                break;
-              default:
-                onConfigChange(null);
-            }
-          }}
-        >
-          <SelectTrigger className="h-7 w-48 text-xs">
+        <Select value={request.auth_type} onValueChange={(v) => onTypeChange(v as AuthType)}>
+          <SelectTrigger className="h-7 w-48 text-xs" aria-label="Authorization type">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -73,30 +37,16 @@ export function AuthTab({
         </Select>
       </div>
 
-      {authType === "none" && (
+      {!config && (
         <p className="py-6 text-center text-sm text-muted-foreground">
           This request does not use any authorization
         </p>
       )}
-
-      {authType === "bearer" && authConfig?.type === "bearer" && (
-        <BearerAuth config={authConfig} onChange={onConfigChange} />
-      )}
-
-      {authType === "basic" && authConfig?.type === "basic" && (
-        <BasicAuth config={authConfig} onChange={onConfigChange} />
-      )}
-
-      {authType === "api_key" && authConfig?.type === "api_key" && (
-        <ApiKeyAuth config={authConfig} onChange={onConfigChange} />
-      )}
-
-      {authType === "oauth2" && authConfig?.type === "oauth2" && (
-        <OAuth2Auth
-          config={authConfig}
-          onChange={onConfigChange}
-          resolveValues={resolveValues}
-        />
+      {config?.type === "bearer" && <BearerAuth config={config} onChange={onConfigChange} />}
+      {config?.type === "basic" && <BasicAuth config={config} onChange={onConfigChange} />}
+      {config?.type === "api_key" && <ApiKeyAuth config={config} onChange={onConfigChange} />}
+      {config?.type === "oauth2" && (
+        <OAuth2Auth request={request} config={config} onChange={onConfigChange} />
       )}
     </div>
   );

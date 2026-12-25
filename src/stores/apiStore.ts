@@ -1,417 +1,583 @@
 import { create } from "zustand";
 import { toast } from "sonner";
 import * as apiQueries from "@/db/queries/api";
+import type { RequestPatch, VariableOwner } from "@/db/queries/api";
+import {
+  isFormBody,
+  isFormContent,
+  parseAuth,
+  parseBodyType,
+  type SendOptions,
+} from "@/lib/apiRequest";
+import { cancelAutosave, flushAutosave, scheduleAutosave } from "@/lib/autosave";
+import { emitDataChanged } from "@/lib/dataEvents";
+import { toastError } from "@/lib/errors";
 import type {
   ApiCollectionRow,
   ApiFolderRow,
   ApiRequestRow,
   ApiEnvironmentRow,
-  ApiHistoryRow,
-  ApiCollectionVariableRow,
 } from "@/types/db";
-import type { SendRequestResponse } from "@/types/api";
+import type { AuthConfig, AuthType, BodyType, SendRequestResponse } from "@/types/api";
+
+/** Rows by the id of their collection */
+type ByCollection<T> = Record<string, T[]>;
+
+export interface RunProblem {
+  /** "blocked" means that nothing was sent */
+  kind: "blocked" | "failed" | "cancelled";
+  message: string;
+  /** Where to fix a blocked request */
+  fix?: "variables" | "auth";
+}
+
+/** The latest send of a request */
+export interface ApiRun {
+  runId: string;
+  sending: boolean;
+  response: SendRequestResponse | null;
+  problem: RunProblem | null;
+}
+
+/** Bodies and auth settings of the types a request was switched away from */
+interface ParkedFields {
+  text?: string;
+  form?: string;
+  auth: Partial<Record<AuthType, AuthConfig>>;
+}
 
 interface ApiState {
-  // Data
+  // Saved data. All collections are loaded; project views filter them.
+  status: "idle" | "loading" | "ready" | "error";
+  error: unknown;
   collections: ApiCollectionRow[];
-  folders: Record<string, ApiFolderRow[]>; // keyed by collection_id
-  requests: Record<string, ApiRequestRow[]>; // keyed by collection_id
-  environments: Record<string, ApiEnvironmentRow[]>; // keyed by collection_id
-  collectionVariables: Record<string, ApiCollectionVariableRow[]>; // keyed by collection_id
-  history: ApiHistoryRow[];
+  folders: ByCollection<ApiFolderRow>;
+  requests: ByCollection<ApiRequestRow>;
+  environments: ByCollection<ApiEnvironmentRow>;
+  /** Goes up when variables change, so that views read them again */
+  variablesVersion: number;
+
+  // Per request, by request id
+  /** Edits that are not saved yet */
+  drafts: Record<string, RequestPatch>;
+  runs: Record<string, ApiRun>;
+  /** Kept until the app closes */
+  sendOptions: Record<string, SendOptions>;
 
   // UI state
-  loading: boolean;
-  loaded: boolean;
-  /** 'all' when loaded via loadAllCollections, projectId string when loaded via loadCollectionsByProject */
-  loadedContext: "all" | string | null;
-  selectedCollectionId: string | null;
   selectedRequestId: string | null;
   activeTab: "params" | "headers" | "body" | "auth";
   responseTab: "body" | "headers" | "cookies";
   showHistory: boolean;
+  /** Collections and folders that are folded in the sidebar */
+  collapsed: Record<string, boolean>;
+  /** A collection or request the sidebar has to bring into view */
+  revealId: string | null;
 
-  // Response state
-  response: SendRequestResponse | null;
-  sending: boolean;
+  /** Load everything, or refresh it quietly. Never rejects; see `status`. */
+  load: () => Promise<void>;
 
-  // Actions
-  loadAllCollections: () => Promise<void>;
-  loadCollectionsByProject: (projectId: string) => Promise<void>;
-  loadFolders: (collectionId: string) => Promise<void>;
-  loadRequests: (collectionId: string) => Promise<void>;
-  loadEnvironments: (collectionId: string) => Promise<void>;
-  loadCollectionVariables: (collectionId: string) => Promise<void>;
-  loadHistory: () => Promise<void>;
-
-  createCollection: (data: {
-    project_id?: string | null;
-    name: string;
-    description?: string | null;
-  }) => Promise<ApiCollectionRow>;
+  // Changes. All of them reject when nothing was saved.
+  createCollection: (data: { name: string; project_id: string | null }) => Promise<string>;
   updateCollection: (
     id: string,
-    data: { name?: string; description?: string | null },
+    data: { name?: string; project_id?: string | null },
   ) => Promise<void>;
   deleteCollection: (id: string) => Promise<void>;
-  duplicateCollection: (id: string) => Promise<ApiCollectionRow>;
-  assignCollectionToProject: (id: string, projectId: string | null) => Promise<void>;
-
-  createFolder: (data: {
-    collection_id: string;
-    name: string;
-  }) => Promise<ApiFolderRow>;
-  updateFolder: (id: string, data: { name?: string }) => Promise<void>;
-  deleteFolder: (id: string) => Promise<void>;
-
-  createRequest: (data: {
-    collection_id: string;
-    folder_id?: string | null;
-    name: string;
-    method?: string;
-  }) => Promise<ApiRequestRow>;
-  updateRequest: (
-    id: string,
-    data: Parameters<typeof apiQueries.updateRequest>[1],
-  ) => Promise<void>;
+  duplicateCollection: (id: string) => Promise<void>;
+  /** Add a collection that was read from a file, and bring it into view */
+  importCollection: (tree: apiQueries.CollectionTree) => Promise<void>;
+  createFolder: (collectionId: string, name: string) => Promise<void>;
+  renameFolder: (folder: ApiFolderRow, name: string) => Promise<void>;
+  deleteFolder: (folder: ApiFolderRow) => Promise<void>;
+  createRequest: (data: Parameters<typeof apiQueries.createRequest>[0]) => Promise<string>;
+  duplicateRequest: (id: string) => Promise<string>;
+  /** Change something that is not edited in the builder, such as the name */
+  updateRequest: (id: string, patch: RequestPatch) => Promise<void>;
   deleteRequest: (id: string) => Promise<void>;
+  createEnvironment: (collectionId: string, name: string) => Promise<string>;
+  renameEnvironment: (environment: ApiEnvironmentRow, name: string) => Promise<void>;
+  deleteEnvironment: (environment: ApiEnvironmentRow) => Promise<void>;
+  setActiveEnvironment: (collectionId: string, id: string | null) => Promise<void>;
+  saveVariables: (
+    owner: VariableOwner,
+    changed: apiQueries.ApiVariable[],
+    removedIds: string[],
+  ) => Promise<void>;
+
+  // Edits in the builder. Shown at once and saved shortly after.
+  editRequest: (id: string, patch: RequestPatch) => void;
+  setBodyType: (id: string, type: BodyType) => void;
+  setAuthType: (id: string, type: AuthType) => void;
+  /** Keep a fetched token, even when the user moved on to another request */
+  setOAuthToken: (id: string, token: string, expiresAt: string | undefined) => void;
+  setSendOptions: (id: string, options: Partial<SendOptions>) => void;
 
   // UI setters
-  setSelectedCollectionId: (id: string | null) => void;
-  setSelectedRequestId: (id: string | null) => void;
+  selectRequest: (id: string) => void;
+  reveal: (id: string | null) => void;
+  toggleCollapsed: (id: string) => void;
   setActiveTab: (tab: ApiState["activeTab"]) => void;
   setResponseTab: (tab: ApiState["responseTab"]) => void;
   setShowHistory: (show: boolean) => void;
-  setResponse: (response: SendRequestResponse | null) => void;
-  setSending: (sending: boolean) => void;
 }
 
-export const useApiStore = create<ApiState>((set, get) => ({
-  collections: [],
-  folders: {},
-  requests: {},
-  environments: {},
-  collectionVariables: {},
-  history: [],
-  loading: false,
-  loaded: false,
-  loadedContext: null,
-  selectedCollectionId: null,
-  selectedRequestId: null,
-  activeTab: "params",
-  responseTab: "body",
-  showHistory: false,
-  response: null,
-  sending: false,
+const DEFAULT_SEND_OPTIONS: SendOptions = { disableSslVerify: false, timeoutSeconds: 30 };
 
-  loadAllCollections: async () => {
-    set({ loading: true });
-    try {
-      const collections = await apiQueries.getAllCollections();
-      set({ collections, loading: false, loaded: true, loadedContext: "all" });
-    } catch (err) {
-      console.error(err);
-      toast.error("Failed to load API collections");
-      set({ loading: false, loaded: true });
+export const requestSaveKey = (id: string) => `api-request:${id}`;
+
+const parked = new Map<string, ParkedFields>();
+function park(id: string): ParkedFields {
+  let fields = parked.get(id);
+  if (!fields) parked.set(id, (fields = { auth: {} }));
+  return fields;
+}
+
+/** The saved row of a request. */
+export function findRequest(
+  requests: ByCollection<ApiRequestRow>,
+  id: string | null,
+): ApiRequestRow | undefined {
+  if (!id) return undefined;
+  for (const rows of Object.values(requests)) {
+    const found = rows.find((r) => r.id === id);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/** A request as it is on screen, with the edits that are not saved yet. */
+export function currentRequest(id: string): ApiRequestRow | undefined {
+  const { requests, drafts } = useApiStore.getState();
+  const row = findRequest(requests, id);
+  return row && { ...row, ...drafts[id] };
+}
+
+export const sendOptionsOf = (state: ApiState, id: string) =>
+  state.sendOptions[id] ?? DEFAULT_SEND_OPTIONS;
+
+export function setRun(id: string, run: ApiRun) {
+  useApiStore.setState((s) => ({ runs: { ...s.runs, [id]: run } }));
+}
+
+/** Save the latest edits of a collection before its saved rows are read. */
+export async function saveDrafts(collectionId: string) {
+  const ids = (useApiStore.getState().requests[collectionId] ?? []).map((r) => r.id);
+  await Promise.all(ids.map((id) => flushAutosave(requestSaveKey(id))));
+  if (ids.some((id) => useApiStore.getState().drafts[id])) {
+    throw new Error("Your latest edits couldn't be saved.");
+  }
+}
+
+function groupByCollection<T extends { collection_id: string }>(rows: T[]): ByCollection<T> {
+  const groups: ByCollection<T> = {};
+  for (const row of rows) (groups[row.collection_id] ??= []).push(row);
+  return groups;
+}
+
+interface Row {
+  id: string;
+  collection_id: string;
+}
+
+function upsert<T extends { id: string }>(rows: T[] | undefined, row: T): T[] {
+  if (!rows) return [row];
+  return rows.some((r) => r.id === row.id)
+    ? rows.map((r) => (r.id === row.id ? row : r))
+    : [...rows, row];
+}
+
+function patchRow<T extends Row>(
+  groups: ByCollection<T>,
+  row: Row,
+  patch: NoInfer<Partial<T>>,
+): ByCollection<T> {
+  return {
+    ...groups,
+    [row.collection_id]: (groups[row.collection_id] ?? []).map((r) =>
+      r.id === row.id ? { ...r, ...patch } : r,
+    ),
+  };
+}
+
+function removeRow<T extends Row>(
+  groups: ByCollection<T>,
+  row: Row,
+): ByCollection<T> {
+  return {
+    ...groups,
+    [row.collection_id]: (groups[row.collection_id] ?? []).filter((r) => r.id !== row.id),
+  };
+}
+
+function without<T>(record: Record<string, T>, ids: string[]): Record<string, T> {
+  const next = { ...record };
+  for (const id of ids) delete next[id];
+  return next;
+}
+
+/** Counts changes made here, so a load that overlapped with one is repeated. */
+let writes = 0;
+let latestLoad = 0;
+
+export const useApiStore = create<ApiState>((set, get) => {
+  /** Show a change that has been saved, and tell the other windows. */
+  function saved(update: (state: ApiState) => Partial<ApiState>, id?: string) {
+    writes++;
+    set(update);
+    emitDataChanged("api", id);
+  }
+
+  /** Forget everything about requests that are gone. */
+  function dropRequests(state: ApiState, ids: string[]): Partial<ApiState> {
+    for (const id of ids) {
+      cancelAutosave(requestSaveKey(id));
+      parked.delete(id);
     }
-  },
+    return {
+      drafts: without(state.drafts, ids),
+      runs: without(state.runs, ids),
+      sendOptions: without(state.sendOptions, ids),
+      selectedRequestId:
+        state.selectedRequestId && ids.includes(state.selectedRequestId)
+          ? null
+          : state.selectedRequestId,
+    };
+  }
 
-  loadCollectionsByProject: async (projectId) => {
-    set({ loading: true });
+  async function saveDraft(id: string, patch: RequestPatch) {
     try {
-      const collections = await apiQueries.getCollectionsByProject(projectId);
-      set({ collections, loading: false, loaded: true, loadedContext: projectId });
+      await apiQueries.updateRequest(id, patch);
     } catch (err) {
-      console.error(err);
-      toast.error("Failed to load API collections");
-      set({ loading: false, loaded: true });
-    }
-  },
-
-  loadFolders: async (collectionId) => {
-    try {
-      const folders = await apiQueries.getFoldersByCollection(collectionId);
-      set((state) => ({
-        folders: { ...state.folders, [collectionId]: folders },
-      }));
-    } catch (err) {
-      console.error(err);
-    }
-  },
-
-  loadRequests: async (collectionId) => {
-    try {
-      const requests = await apiQueries.getRequestsByCollection(collectionId);
-      set((state) => ({
-        requests: { ...state.requests, [collectionId]: requests },
-      }));
-    } catch (err) {
-      console.error(err);
-    }
-  },
-
-  loadEnvironments: async (collectionId) => {
-    try {
-      const environments =
-        await apiQueries.getEnvironmentsByCollection(collectionId);
-      set((state) => ({
-        environments: { ...state.environments, [collectionId]: environments },
-      }));
-    } catch (err) {
-      console.error(err);
-    }
-  },
-
-  loadCollectionVariables: async (collectionId) => {
-    try {
-      const vars = await apiQueries.getCollectionVariables(collectionId);
-      set((state) => ({
-        collectionVariables: { ...state.collectionVariables, [collectionId]: vars },
-      }));
-    } catch (err) {
-      console.error(err);
-    }
-  },
-
-  loadHistory: async () => {
-    try {
-      const history = await apiQueries.getHistory(200);
-      set({ history });
-    } catch (err) {
-      console.error(err);
-    }
-  },
-
-  createCollection: async (data) => {
-    try {
-      const collection = await apiQueries.createCollection(data);
-      set((state) => ({
-        collections: [...state.collections, collection],
-      }));
-      toast.success("Collection created");
-      return collection;
-    } catch (err) {
-      console.error(err);
-      toast.error("Failed to create collection");
-      throw err;
-    }
-  },
-
-  updateCollection: async (id, data) => {
-    try {
-      await apiQueries.updateCollection(id, data);
-      set((state) => ({
-        collections: state.collections.map((c) =>
-          c.id === id ? { ...c, ...data } : c,
-        ),
-      }));
-    } catch (err) {
-      console.error(err);
-      toast.error("Failed to update collection");
-    }
-  },
-
-  deleteCollection: async (id) => {
-    const prevCollections = get().collections;
-    const prevSelectedId = get().selectedCollectionId;
-    // Optimistic
-    set((state) => ({
-      collections: state.collections.filter((c) => c.id !== id),
-      selectedCollectionId:
-        state.selectedCollectionId === id ? null : state.selectedCollectionId,
-    }));
-    try {
-      await apiQueries.deleteCollection(id);
-      toast.success("Collection deleted");
-    } catch (err) {
-      set({ collections: prevCollections, selectedCollectionId: prevSelectedId });
-      console.error(err);
-      toast.error("Failed to delete collection");
-    }
-  },
-
-  duplicateCollection: async (id) => {
-    try {
-      const newCol = await apiQueries.duplicateCollection(id);
-      set((state) => ({
-        collections: [...state.collections, newCol],
-      }));
-      toast.success("Collection duplicated");
-      return newCol;
-    } catch (err) {
-      console.error(err);
-      toast.error("Failed to duplicate collection");
-      throw err;
-    }
-  },
-
-  assignCollectionToProject: async (id, projectId) => {
-    try {
-      await apiQueries.updateCollection(id, { project_id: projectId });
-      set((state) => ({
-        collections: state.collections.map((c) =>
-          c.id === id ? { ...c, project_id: projectId } : c,
-        ),
-      }));
-      toast.success(projectId ? "Assigned to project" : "Removed from project");
-    } catch (err) {
-      console.error(err);
-      toast.error("Failed to assign collection");
-    }
-  },
-
-  createFolder: async (data) => {
-    try {
-      const folder = await apiQueries.createFolder(data);
-      set((state) => ({
-        folders: {
-          ...state.folders,
-          [data.collection_id]: [
-            ...(state.folders[data.collection_id] || []),
-            folder,
-          ],
-        },
-      }));
-      return folder;
-    } catch (err) {
-      console.error(err);
-      toast.error("Failed to create folder");
-      throw err;
-    }
-  },
-
-  updateFolder: async (id, data) => {
-    try {
-      await apiQueries.updateFolder(id, data);
-      // Reload parent collection folders
-      const folder = Object.values(get().folders)
-        .flat()
-        .find((f) => f.id === id);
-      if (folder) {
-        await get().loadFolders(folder.collection_id);
+      // Deleted while it was being saved
+      if (!findRequest(get().requests, id)) return;
+      // The builder shows the failure, but only of the request that is open.
+      if (get().selectedRequestId !== id) {
+        toastError(`Couldn't save "${findRequest(get().requests, id)?.name}"`, err, () =>
+          void flushAutosave(requestSaveKey(id)),
+        );
       }
-    } catch (err) {
-      console.error(err);
-      toast.error("Failed to update folder");
+      throw err;
     }
-  },
+    saved((s) => {
+      const row = findRequest(s.requests, id);
+      if (!row) return {};
+      // Keep what was edited while saving
+      const newer = Object.entries(s.drafts[id] ?? {}).filter(
+        ([key, value]) => value !== patch[key as keyof RequestPatch],
+      );
+      return {
+        requests: patchRow(s.requests, row, patch),
+        drafts:
+          newer.length > 0
+            ? { ...s.drafts, [id]: Object.fromEntries(newer) }
+            : without(s.drafts, [id]),
+      };
+    }, id);
+  }
 
-  deleteFolder: async (id) => {
-    try {
-      const folder = Object.values(get().folders)
-        .flat()
-        .find((f) => f.id === id);
-      // Optimistic: remove folder from state
-      if (folder) {
-        set((state) => ({
-          folders: {
-            ...state.folders,
-            [folder.collection_id]: (state.folders[folder.collection_id] || []).filter(
-              (f) => f.id !== id,
+  return {
+    status: "idle",
+    error: null,
+    collections: [],
+    folders: {},
+    requests: {},
+    environments: {},
+    variablesVersion: 0,
+    drafts: {},
+    runs: {},
+    sendOptions: {},
+    selectedRequestId: null,
+    activeTab: "params",
+    responseTab: "body",
+    showHistory: false,
+    collapsed: {},
+    revealId: null,
+
+    load: async () => {
+      const load = ++latestLoad;
+      if (get().status !== "ready") set({ status: "loading", error: null });
+      try {
+        let seenWrites: number;
+        let rows: [ApiCollectionRow[], ApiFolderRow[], ApiRequestRow[], ApiEnvironmentRow[]];
+        do {
+          seenWrites = writes;
+          rows = await Promise.all([
+            apiQueries.getAllCollections(),
+            apiQueries.getAllFolders(),
+            apiQueries.getAllRequests(),
+            apiQueries.getAllEnvironments(),
+          ]);
+          if (load !== latestLoad) return;
+        } while (seenWrites !== writes);
+        const [collections, folders, requests, environments] = rows;
+        const kept = new Set(requests.map((r) => r.id));
+        const { selectedRequestId } = get();
+        if (selectedRequestId && !kept.has(selectedRequestId)) {
+          const name = findRequest(get().requests, selectedRequestId)?.name;
+          if (name) toast.info(`"${name}" was deleted in another window or on another device`);
+        }
+        set((s) => {
+          const known = [...Object.keys(s.drafts), ...Object.keys(s.runs)];
+          if (s.selectedRequestId) known.push(s.selectedRequestId);
+          return {
+            ...dropRequests(
+              s,
+              known.filter((id) => !kept.has(id)),
             ),
-          },
-        }));
+            status: "ready",
+            error: null,
+            collections,
+            folders: groupByCollection(folders),
+            requests: groupByCollection(requests),
+            environments: groupByCollection(environments),
+            variablesVersion: s.variablesVersion + 1,
+          };
+        });
+      } catch (err) {
+        if (load !== latestLoad) return;
+        console.error("Couldn't load API collections", err);
+        // A failed refresh keeps what is on screen.
+        if (get().status !== "ready") set({ status: "error", error: err });
       }
-      await apiQueries.deleteFolder(id);
-      // Reload requests for the collection since folder deletion may cascade
-      if (folder) {
-        await get().loadRequests(folder.collection_id);
-      }
-      toast.success("Folder deleted");
-    } catch (err) {
-      // Revert by reloading
-      const folder = Object.values(get().folders)
-        .flat()
-        .find((f) => f.id === id);
-      if (folder) {
-        await get().loadFolders(folder.collection_id);
-      }
-      console.error(err);
-      toast.error("Failed to delete folder");
-    }
-  },
+    },
 
-  createRequest: async (data) => {
-    try {
+    createCollection: async (data) => {
+      const collection = await apiQueries.createCollection(data);
+      saved((s) => ({
+        collections: [collection, ...s.collections.filter((c) => c.id !== collection.id)],
+      }));
+      return collection.id;
+    },
+
+    updateCollection: async (id, data) => {
+      await apiQueries.updateCollection(id, data);
+      saved((s) => ({
+        collections: s.collections.map((c) => (c.id === id ? { ...c, ...data } : c)),
+      }));
+    },
+
+    deleteCollection: async (id) => {
+      await apiQueries.deleteCollection(id);
+      saved((s) => ({
+        ...dropRequests(
+          s,
+          (s.requests[id] ?? []).map((r) => r.id),
+        ),
+        collections: s.collections.filter((c) => c.id !== id),
+        folders: without(s.folders, [id]),
+        requests: without(s.requests, [id]),
+        environments: without(s.environments, [id]),
+      }));
+    },
+
+    duplicateCollection: async (id) => {
+      await saveDrafts(id);
+      await apiQueries.duplicateCollection(id);
+      saved(() => ({}));
+      await get().load();
+    },
+
+    importCollection: async (tree) => {
+      await apiQueries.insertCollectionTree(tree);
+      saved(() => ({}));
+      await get().load();
+      get().reveal(tree.collection.id);
+    },
+
+    createFolder: async (collectionId, name) => {
+      const folder = await apiQueries.createFolder({ collection_id: collectionId, name });
+      saved((s) => ({
+        folders: { ...s.folders, [collectionId]: upsert(s.folders[collectionId], folder) },
+      }));
+    },
+
+    renameFolder: async (folder, name) => {
+      await apiQueries.updateFolder(folder.id, { name });
+      saved((s) => ({ folders: patchRow(s.folders, folder, { name }) }));
+    },
+
+    deleteFolder: async (folder) => {
+      await apiQueries.deleteFolder(folder.id);
+      saved((s) => ({
+        folders: removeRow(s.folders, folder),
+        // The database moves them to the top level of the collection.
+        requests: {
+          ...s.requests,
+          [folder.collection_id]: (s.requests[folder.collection_id] ?? []).map((r) =>
+            r.folder_id === folder.id ? { ...r, folder_id: null } : r,
+          ),
+        },
+      }));
+    },
+
+    createRequest: async (data) => {
       const request = await apiQueries.createRequest(data);
-      set((state) => ({
+      saved((s) => ({
         requests: {
-          ...state.requests,
-          [data.collection_id]: [
-            ...(state.requests[data.collection_id] || []),
-            request,
-          ],
+          ...s.requests,
+          [request.collection_id]: upsert(s.requests[request.collection_id], request),
         },
       }));
-      return request;
-    } catch (err) {
-      console.error(err);
-      toast.error("Failed to create request");
-      throw err;
-    }
-  },
+      return request.id;
+    },
 
-  updateRequest: async (id, data) => {
-    // Optimistic: update in-place
-    const req = Object.values(get().requests)
-      .flat()
-      .find((r) => r.id === id);
-    if (req) {
-      set((state) => ({
-        requests: {
-          ...state.requests,
-          [req.collection_id]: (state.requests[req.collection_id] || []).map(
-            (r) => (r.id === id ? { ...r, ...data } as ApiRequestRow : r),
-          ),
-        },
-      }));
-    }
-    try {
-      await apiQueries.updateRequest(id, data);
-    } catch (err) {
-      // Revert by reloading
-      if (req) {
-        await get().loadRequests(req.collection_id);
-      }
-      console.error(err);
-      toast.error("Failed to update request");
-    }
-  },
+    duplicateRequest: async (id) => {
+      const request = currentRequest(id);
+      if (!request) throw new Error("This request no longer exists.");
+      return get().createRequest({ ...request, name: `${request.name} (Copy)` });
+    },
 
-  deleteRequest: async (id) => {
-    const req = Object.values(get().requests)
-      .flat()
-      .find((r) => r.id === id);
-    // Optimistic
-    if (req) {
-      set((state) => ({
-        requests: {
-          ...state.requests,
-          [req.collection_id]: (state.requests[req.collection_id] || []).filter(
-            (r) => r.id !== id,
-          ),
-        },
-        selectedRequestId:
-          state.selectedRequestId === id ? null : state.selectedRequestId,
-      }));
-    }
-    try {
+    updateRequest: async (id, patch) => {
+      await apiQueries.updateRequest(id, patch);
+      saved((s) => {
+        const row = findRequest(s.requests, id);
+        return row ? { requests: patchRow(s.requests, row, patch) } : {};
+      }, id);
+    },
+
+    deleteRequest: async (id) => {
       await apiQueries.deleteRequest(id);
-      toast.success("Request deleted");
-    } catch (err) {
-      if (req) {
-        await get().loadRequests(req.collection_id);
-      }
-      console.error(err);
-      toast.error("Failed to delete request");
-    }
-  },
+      saved((s) => {
+        const row = findRequest(s.requests, id);
+        return {
+          ...dropRequests(s, [id]),
+          ...(row && { requests: removeRow(s.requests, row) }),
+        };
+      }, id);
+    },
 
-  setSelectedCollectionId: (id) => set({ selectedCollectionId: id }),
-  setSelectedRequestId: (id) => set({ selectedRequestId: id }),
-  setActiveTab: (tab) => set({ activeTab: tab }),
-  setResponseTab: (tab) => set({ responseTab: tab }),
-  setShowHistory: (show) => set({ showHistory: show }),
-  setResponse: (response) => set({ response }),
-  setSending: (sending) => set({ sending }),
-}));
+    createEnvironment: async (collectionId, name) => {
+      const environment = await apiQueries.createEnvironment({
+        collection_id: collectionId,
+        name,
+      });
+      saved((s) => ({
+        environments: {
+          ...s.environments,
+          [collectionId]: upsert(s.environments[collectionId], environment),
+        },
+      }));
+      return environment.id;
+    },
+
+    renameEnvironment: async (environment, name) => {
+      await apiQueries.updateEnvironment(environment.id, { name });
+      saved((s) => ({ environments: patchRow(s.environments, environment, { name }) }));
+    },
+
+    deleteEnvironment: async (environment) => {
+      await apiQueries.deleteEnvironment(environment.id);
+      saved((s) => ({
+        environments: removeRow(s.environments, environment),
+        variablesVersion: s.variablesVersion + 1,
+      }));
+    },
+
+    setActiveEnvironment: async (collectionId, id) => {
+      const activate = (activeId: string | null) => (s: ApiState) => ({
+        environments: {
+          ...s.environments,
+          [collectionId]: (s.environments[collectionId] ?? []).map((e) => ({
+            ...e,
+            is_active: e.id === activeId ? 1 : 0,
+          })),
+        },
+      });
+      const previous =
+        get().environments[collectionId]?.find((e) => e.is_active === 1)?.id ?? null;
+      // Shown first: a request sent right away has to use it.
+      set(activate(id));
+      try {
+        await apiQueries.setActiveEnvironment(collectionId, id);
+      } catch (err) {
+        const active = get().environments[collectionId]?.find((e) => e.is_active === 1)?.id;
+        if ((active ?? null) === id) set(activate(previous));
+        throw err;
+      }
+      saved(() => ({}));
+    },
+
+    saveVariables: async (owner, changed, removedIds) => {
+      await apiQueries.saveVariables(owner, changed, removedIds);
+      saved((s) => ({ variablesVersion: s.variablesVersion + 1 }));
+    },
+
+    editRequest: (id, patch) => {
+      set((s) => ({ drafts: { ...s.drafts, [id]: { ...s.drafts[id], ...patch } } }));
+      scheduleAutosave(
+        requestSaveKey(id),
+        () => get().drafts[id] ?? {},
+        (draft) => saveDraft(id, draft),
+      );
+    },
+
+    setBodyType: (id, type) => {
+      const request = currentRequest(id);
+      if (!request) return;
+      const content = request.body_content ?? "";
+      const current = parseBodyType(request.body_type);
+      const fields = park(id);
+      // Without a type, only the content tells what it is.
+      if (current !== "none") fields[isFormBody(current) ? "form" : "text"] = content;
+      else if (content) fields[isFormContent(content) ? "form" : "text"] = content;
+      get().editRequest(id, {
+        body_type: type,
+        // With "none" the body stays saved, so choosing it loses nothing.
+        ...(type !== "none" && {
+          body_content: fields[isFormBody(type) ? "form" : "text"] || null,
+        }),
+      });
+    },
+
+    setAuthType: (id, type) => {
+      const request = currentRequest(id);
+      if (!request) return;
+      const { auth } = park(id);
+      const current = parseAuth(request);
+      if (current) auth[current.type] = current;
+      // With "none" the settings stay saved, so choosing it loses nothing.
+      const config = auth[type] ?? parseAuth({ ...request, auth_type: type });
+      get().editRequest(id, {
+        auth_type: type,
+        ...(config && { auth_config: JSON.stringify(config) }),
+      });
+    },
+
+    setOAuthToken: (id, token, expiresAt) => {
+      const request = currentRequest(id);
+      if (!request) return;
+      const values = { cached_token: token, token_expires_at: expiresAt };
+      const config = parseAuth(request);
+      if (config?.type === "oauth2") {
+        get().editRequest(id, { auth_config: JSON.stringify({ ...config, ...values }) });
+        return;
+      }
+      const { auth } = park(id);
+      if (auth.oauth2) auth.oauth2 = { ...auth.oauth2, ...values } as AuthConfig;
+    },
+
+    setSendOptions: (id, options) =>
+      set((s) => ({
+        sendOptions: { ...s.sendOptions, [id]: { ...sendOptionsOf(s, id), ...options } },
+      })),
+
+    selectRequest: (id) => {
+      const request = findRequest(get().requests, id);
+      set((s) => ({
+        selectedRequestId: id,
+        showHistory: false,
+        collapsed: request
+          ? without(s.collapsed, [request.collection_id, request.folder_id ?? ""])
+          : s.collapsed,
+      }));
+    },
+    reveal: (id) =>
+      set((s) => ({ revealId: id, collapsed: id ? without(s.collapsed, [id]) : s.collapsed })),
+    toggleCollapsed: (id) =>
+      set((s) => ({ collapsed: { ...s.collapsed, [id]: !s.collapsed[id] } })),
+    setActiveTab: (tab) => set({ activeTab: tab }),
+    setResponseTab: (tab) => set({ responseTab: tab }),
+    setShowHistory: (show) => set({ showHistory: show }),
+  };
+});

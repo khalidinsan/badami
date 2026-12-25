@@ -1,423 +1,138 @@
-import { useState, useCallback, useRef, useMemo, useEffect } from "react";
-import { Plus, Search, FolderOpen, X, Upload, FileJson, FolderSymlink } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { FolderOpen, Plus, Search, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { cn } from "@/lib/utils";
-
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { CollectionItem } from "./CollectionItem";
-import { CollectionVariablesEditor } from "./CollectionVariablesEditor";
+import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state";
 import { useApiStore } from "@/stores/apiStore";
 import { useProjectStore } from "@/stores/projectStore";
 import type { ApiCollectionRow, ApiFolderRow, ApiRequestRow } from "@/types/db";
-import * as apiQueries from "@/db/queries/api";
-import { importPostmanCollection, exportPostmanCollection } from "@/lib/postmanImporter";
-import { toast } from "sonner";
+import { AssignProjectDialog } from "./AssignProjectDialog";
+import { CollectionItem } from "./CollectionItem";
+import { CollectionVariablesEditor } from "./CollectionVariablesEditor";
+import { ImportCollectionDialog } from "./ImportCollectionDialog";
+import { NameDialog, type NameRequest } from "./NameDialog";
+import { useApiTreeActions } from "./useApiTreeActions";
 
-interface ApiSidebarProps {
-  collections: ApiCollectionRow[];
-  folders: Record<string, ApiFolderRow[]>;
-  requests: Record<string, ApiRequestRow[]>;
-  selectedRequestId: string | null;
-  onSelectRequest: (id: string) => void;
-  /** When set, new collections are auto-linked to this project */
-  projectId?: string | null;
+const NO_FOLDERS: ApiFolderRow[] = [];
+const NO_REQUESTS: ApiRequestRow[] = [];
+
+interface TreeEntry {
+  collection: ApiCollectionRow;
+  folders: ApiFolderRow[];
+  requests: ApiRequestRow[];
 }
 
-export function ApiSidebar({
-  collections,
-  folders,
-  requests,
-  selectedRequestId,
-  onSelectRequest,
-  projectId,
-}: ApiSidebarProps) {
+/** The parts of a collection that match, or null. A matching parent shows all of its contents. */
+function filterEntry(entry: TreeEntry, query: string): TreeEntry | null {
+  const matches = (text: string) => text.toLowerCase().includes(query);
+  if (matches(entry.collection.name)) return entry;
+  const matchingFolders = new Set(entry.folders.filter((f) => matches(f.name)).map((f) => f.id));
+  const requests = entry.requests.filter(
+    (r) => matches(r.name) || matches(r.url) || (r.folder_id && matchingFolders.has(r.folder_id)),
+  );
+  const shownFolders = new Set([...matchingFolders, ...requests.map((r) => r.folder_id)]);
+  const folders = entry.folders.filter((f) => shownFolders.has(f.id));
+  return requests.length > 0 || folders.length > 0 ? { ...entry, folders, requests } : null;
+}
+
+interface ApiSidebarProps {
+  /** Only show this project's collections, and link new ones to it */
+  projectId?: string;
+}
+
+export function ApiSidebar({ projectId }: ApiSidebarProps) {
+  const status = useApiStore((s) => s.status);
+  const error = useApiStore((s) => s.error);
+  const allCollections = useApiStore((s) => s.collections);
+  const folders = useApiStore((s) => s.folders);
+  const requests = useApiStore((s) => s.requests);
+  const load = useApiStore((s) => s.load);
+  const createCollection = useApiStore((s) => s.createCollection);
+
   const [search, setSearch] = useState("");
-  const store = useApiStore();
-  const { projects } = useProjectStore();
-
-  // Collection variables editor state
-  const [colVarsEditId, setColVarsEditId] = useState<string | null>(null);
-  const colVarsCollection = collections.find((c) => c.id === colVarsEditId);
-
-  // Assign-to-project dialog state
-  const [assignProjectId, setAssignProjectId] = useState<string | null>(null);
-  const assignProjectCollection = assignProjectId
-    ? collections.find((c) => c.id === assignProjectId) ?? null
-    : null;
-
-  // Generic name-input dialog state
-  const [dialog, setDialog] = useState<{
-    open: boolean;
-    title: string;
-    placeholder: string;
-    value: string;
-    onConfirm: (value: string) => void;
-  }>({
-    open: false,
-    title: "",
-    placeholder: "",
-    value: "",
-    onConfirm: () => {},
-  });
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  const openDialog = useCallback(
-    (opts: { title: string; placeholder?: string; defaultValue?: string; onConfirm: (v: string) => void }) => {
-      setDialog({
-        open: true,
-        title: opts.title,
-        placeholder: opts.placeholder ?? "Name",
-        value: opts.defaultValue ?? "",
-        onConfirm: opts.onConfirm,
-      });
-    },
-    [],
-  );
-
-  const closeDialog = () =>
-    setDialog((d) => ({ ...d, open: false }));
-
-  const confirmDialog = () => {
-    const val = dialog.value.trim();
-    if (val) {
-      dialog.onConfirm(val);
-    }
-    closeDialog();
-  };
-
-  const filteredCollections = search
-    ? collections.filter((c) =>
-        c.name.toLowerCase().includes(search.toLowerCase()),
-      )
-    : collections;
-
-  const handleNewCollection = useCallback(async () => {
-    openDialog({
-      title: "New Collection",
-      placeholder: "Collection name",
-      onConfirm: (name) => store.createCollection({ name, project_id: projectId ?? null }),
-    });
-  }, [openDialog, store, projectId]);
-
-  const handleRenameCollection = useCallback(
-    (id: string) => {
-      const col = collections.find((c) => c.id === id);
-      if (!col) return;
-      openDialog({
-        title: "Rename Collection",
-        placeholder: "Collection name",
-        defaultValue: col.name,
-        onConfirm: (name) => {
-          if (name !== col.name) store.updateCollection(id, { name });
-        },
-      });
-    },
-    [collections, openDialog, store],
-  );
-
-  const handleAddFolder = useCallback(
-    (collectionId: string) => {
-      openDialog({
-        title: "New Folder",
-        placeholder: "Folder name",
-        onConfirm: (name) =>
-          store.createFolder({ collection_id: collectionId, name }),
-      });
-    },
-    [openDialog, store],
-  );
-
-  const handleRenameFolder = useCallback(
-    (id: string) => {
-      const folder = Object.values(folders).flat().find((f) => f.id === id);
-      if (!folder) return;
-      openDialog({
-        title: "Rename Folder",
-        placeholder: "Folder name",
-        defaultValue: folder.name,
-        onConfirm: (name) => {
-          if (name !== folder.name) store.updateFolder(id, { name });
-        },
-      });
-    },
-    [folders, openDialog, store],
-  );
-
-  const handleAddRequest = useCallback(
-    async (collectionId: string, folderId?: string | null) => {
-      const request = await store.createRequest({
-        collection_id: collectionId,
-        folder_id: folderId,
-        name: "New Request",
-        method: "GET",
-      });
-      onSelectRequest(request.id);
-    },
-    [store, onSelectRequest],
-  );
-
-  const handleRenameRequest = useCallback(
-    (id: string) => {
-      const req = Object.values(requests).flat().find((r) => r.id === id);
-      if (!req) return;
-      openDialog({
-        title: "Rename Request",
-        placeholder: "Request name",
-        defaultValue: req.name,
-        onConfirm: (name) => {
-          if (name !== req.name) store.updateRequest(id, { name });
-        },
-      });
-    },
-    [requests, openDialog, store],
-  );
-
-  const handleDuplicateRequest = useCallback(
-    async (id: string) => {
-      const req = Object.values(requests)
-        .flat()
-        .find((r) => r.id === id);
-      if (!req) return;
-      try {
-        const newReq = await apiQueries.createRequest({
-          collection_id: req.collection_id,
-          folder_id: req.folder_id,
-          name: `${req.name} (Copy)`,
-          method: req.method,
-          url: req.url,
-          headers: req.headers,
-          params: req.params,
-          body_type: req.body_type,
-          body_content: req.body_content,
-          auth_type: req.auth_type,
-          auth_config: req.auth_config,
-        });
-        await store.loadRequests(req.collection_id);
-        onSelectRequest(newReq.id);
-        toast.success("Request duplicated");
-      } catch {
-        toast.error("Failed to duplicate request");
-      }
-    },
-    [requests, store, onSelectRequest],
-  );
-
   const [importOpen, setImportOpen] = useState(false);
-  const [importDragOver, setImportDragOver] = useState(false);
-  const [importing, setImporting] = useState(false);
-  const importFileRef = useRef<HTMLInputElement>(null);
-
-  const doImport = useCallback(
-    async (file: File) => {
-      if (!file.name.endsWith(".json")) {
-        toast.error("Only .json files are supported");
-        return;
-      }
-      setImporting(true);
-      try {
-        const text = await file.text();
-        const col = await importPostmanCollection(text, projectId ?? null);
-        // Reload appropriate collection list based on context
-        if (projectId) {
-          await store.loadCollectionsByProject(projectId);
-        } else {
-          await store.loadAllCollections();
-        }
-        await store.loadFolders(col.id);
-        await store.loadRequests(col.id);
-        toast.success(`Imported "${col.name}"`);
-        setImportOpen(false);
-      } catch (err) {
-        toast.error(
-          err instanceof Error ? err.message : "Failed to import collection",
-        );
-      } finally {
-        setImporting(false);
-      }
-    },
-    [store, projectId],
+  const [variablesOf, setVariablesOf] = useState<string | null>(null);
+  const [assigning, setAssigning] = useState<string | null>(null);
+  /** The latest question. It stays while its dialog closes. */
+  const [nameRequest, setNameRequest] = useState<{ key: number; request: NameRequest } | null>(
+    null,
   );
+  const [nameOpen, setNameOpen] = useState(false);
 
-  // Use Tauri's native drag-drop event (browser DragEvent doesn't fire for OS file drops)
+  // The item to bring into view can be hidden by the search.
+  const revealId = useApiStore((s) => s.revealId);
   useEffect(() => {
-    if (!importOpen) return;
-    let unlisten: (() => void) | undefined;
-    getCurrentWebview()
-      .onDragDropEvent(async (event) => {
-        const payload = event.payload;
-        if (payload.type === "over") {
-          setImportDragOver(true);
-        } else if (payload.type === "drop") {
-          setImportDragOver(false);
-          const filePath = payload.paths?.[0];
-          if (filePath) {
-            try {
-              const { readFile } = await import("@tauri-apps/plugin-fs");
-              const bytes = await readFile(filePath);
-              const name = filePath.split("/").pop() ?? filePath.split("\\").pop() ?? "collection.json";
-              const blob = new Blob([bytes], { type: "application/json" });
-              doImport(new File([blob], name));
-            } catch {
-              toast.error("Could not read dropped file");
-            }
-          }
-        } else {
-          setImportDragOver(false);
-        }
-      })
-      .then((fn) => { unlisten = fn; });
-    return () => unlisten?.();
-  }, [importOpen, doImport]);
+    if (revealId) setSearch("");
+  }, [revealId]);
 
-  const handleImportFileChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      const file = e.target.files?.[0];
-      if (file) doImport(file);
-      // reset so same file can be re-selected
-      e.target.value = "";
-    },
-    [doImport],
+  const askName = useCallback((request: NameRequest) => {
+    setNameRequest((previous) => ({ key: (previous?.key ?? 0) + 1, request }));
+    setNameOpen(true);
+  }, []);
+  const actions = useApiTreeActions({
+    askName,
+    editVariables: setVariablesOf,
+    assignToProject: setAssigning,
+  });
+
+  const handleNewCollection = () =>
+    askName({
+      title: "New Collection",
+      confirmLabel: "Create",
+      onSubmit: async (name) => {
+        const id = await createCollection({ name, project_id: projectId ?? null });
+        useApiStore.getState().reveal(id);
+      },
+    });
+
+  const query = search.trim().toLowerCase();
+  const collections = useMemo(
+    () =>
+      projectId ? allCollections.filter((c) => c.project_id === projectId) : allCollections,
+    [allCollections, projectId],
+  );
+  const entries = useMemo(() => {
+    const all = collections.map((collection) => ({
+      collection,
+      folders: folders[collection.id] ?? NO_FOLDERS,
+      requests: requests[collection.id] ?? NO_REQUESTS,
+    }));
+    return query ? all.flatMap((entry) => filterEntry(entry, query) ?? []) : all;
+  }, [collections, folders, requests, query]);
+
+  const renderEntry = (entry: TreeEntry) => (
+    <CollectionItem
+      key={entry.collection.id}
+      {...entry}
+      searching={query !== ""}
+      assignable={!projectId}
+      actions={actions}
+    />
   );
 
-  const handleExportPostman = useCallback(
-    async (colId: string) => {
-      const col = collections.find((c) => c.id === colId);
-      if (!col) return;
-      try {
-        const colFolders = folders[colId] || [];
-        const colRequests = requests[colId] || [];
-        const json = await exportPostmanCollection(col, colFolders, colRequests);
-        const blob = new Blob([json], { type: "application/json" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = `${col.name.replace(/[^a-zA-Z0-9-_]/g, "_")}.postman_collection.json`;
-        a.click();
-        URL.revokeObjectURL(url);
-        toast.success("Collection exported");
-      } catch {
-        toast.error("Failed to export collection");
-      }
-    },
-    [collections, folders, requests],
-  );
-
-  const handleMoveRequest = useCallback(
-    async (requestId: string, folderId: string | null) => {
-      const req = Object.values(requests).flat().find((r) => r.id === requestId);
-      if (!req) return;
-      try {
-        await apiQueries.moveRequestToFolder(requestId, folderId);
-        await store.loadRequests(req.collection_id);
-        toast.success("Request moved");
-      } catch {
-        toast.error("Failed to move request");
-      }
-    },
-    [requests, store],
-  );
-
-  const handleAssignProject = useCallback(
-    async (newProjectId: string | null) => {
-      if (!assignProjectId) return;
-      await store.assignCollectionToProject(assignProjectId, newProjectId);
-      setAssignProjectId(null);
-    },
-    [assignProjectId, store],
-  );
-
-  // Render helper for a single CollectionItem with all wired-up handlers
-  const renderCollectionItem = useCallback(
-    (col: ApiCollectionRow) => (
-      <CollectionItem
-        key={col.id}
-        collection={col}
-        folders={folders[col.id] || []}
-        requests={requests[col.id] || []}
-        selectedRequestId={selectedRequestId}
-        onSelectRequest={onSelectRequest}
-        onDeleteCollection={() => store.deleteCollection(col.id)}
-        onRenameCollection={() => handleRenameCollection(col.id)}
-        onDuplicateCollection={() => store.duplicateCollection(col.id)}
-        onAddFolder={() => handleAddFolder(col.id)}
-        onAddRequest={(folderId) => handleAddRequest(col.id, folderId)}
-        onDeleteFolder={(id) => store.deleteFolder(id)}
-        onRenameFolder={(id) => handleRenameFolder(id)}
-        onDeleteRequest={(id) => store.deleteRequest(id)}
-        onRenameRequest={(id) => handleRenameRequest(id)}
-        onDuplicateRequest={(id) => handleDuplicateRequest(id)}
-        onExportCollection={() => handleExportPostman(col.id)}
-        onEditCollectionVariables={() => setColVarsEditId(col.id)}
-        onAssignProject={!projectId ? () => setAssignProjectId(col.id) : undefined}
-        onMoveRequest={handleMoveRequest}
+  let tree: ReactNode;
+  if (status === "error") {
+    tree = (
+      <ErrorState
+        compact
+        title="Couldn't load collections"
+        error={error}
+        onRetry={() => void load()}
       />
-    ),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [folders, requests, selectedRequestId, onSelectRequest, store, handleRenameCollection, handleAddFolder, handleAddRequest, handleRenameFolder, handleDuplicateRequest, handleExportPostman, handleMoveRequest],
-  );
-
-  return (
-    <>
-    <div className="flex h-full flex-col">
-      {/* Search */}
-      <div className="relative px-3 py-2">
-        <Search className="absolute left-5 top-3.5 h-3 w-3 text-muted-foreground/50" />
-        <input
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search collections..."
-          className="w-full rounded-md bg-muted/40 py-1 pl-6 pr-6 text-xs outline-none placeholder:text-muted-foreground/40 focus:bg-muted/60"
-        />
-        {search && (
-          <button onClick={() => setSearch("")} className="absolute right-5 top-3.5">
-            <X className="h-3 w-3 text-muted-foreground/50" />
-          </button>
-        )}
-      </div>
-
-      {/* Section header */}
-      <div className="flex items-center justify-between px-3 pb-1">
-        <span className="text-xs font-medium text-muted-foreground">Collections</span>
-        <div className="flex items-center gap-0.5">
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-5 w-5"
-            title="Import Postman Collection"
-            onClick={() => setImportOpen(true)}
-          >
-            <Upload className="h-3 w-3" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-5 w-5"
-            onClick={handleNewCollection}
-        >
-          <Plus className="h-3.5 w-3.5" />
-        </Button>
-        </div>
-      </div>
-
-      {/* Tree */}
-      <div className="sidebar-scroll flex-1">
-        <div className="min-w-max space-y-0.5 px-2 pb-2">
-        {filteredCollections.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-8 text-center">
-            <FolderOpen className="mb-2 h-8 w-8 text-muted-foreground/30" />
-            <p className="text-xs text-muted-foreground">No collections yet</p>
+    );
+  } else if (status !== "ready") {
+    tree = <LoadingState compact label="Loading collections..." />;
+  } else if (collections.length === 0) {
+    tree = (
+      <EmptyState
+        compact
+        icon={FolderOpen}
+        title="No collections yet"
+        action={
+          <div className="flex flex-col items-center">
             <Button
               variant="ghost"
               size="sm"
-              className="mt-2 h-7 gap-1 text-xs text-[#007AFF]"
+              className="h-7 gap-1 text-xs text-[#007AFF]"
               onClick={handleNewCollection}
             >
               <Plus className="h-3 w-3" />
@@ -433,155 +148,113 @@ export function ApiSidebar({
               Import from Postman
             </Button>
           </div>
-        ) : projectId ? (
-          // Inside a project — flat list (already pre-filtered by project)
-          filteredCollections.map((col) => renderCollectionItem(col))
+        }
+      />
+    );
+  } else if (entries.length === 0) {
+    tree = (
+      <EmptyState
+        compact
+        title={`Nothing matches "${search.trim()}"`}
+        action={
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-7 text-xs"
+            onClick={() => setSearch("")}
+          >
+            Clear search
+          </Button>
+        }
+      />
+    );
+  } else {
+    tree = (
+      <div className="min-w-max space-y-0.5 px-2 pb-2">
+        {projectId ? (
+          entries.map(renderEntry)
         ) : (
-          // Main API page — group by project
-          <CollectionGroupedList
-            collections={filteredCollections}
-            projects={projects}
-            renderItem={renderCollectionItem}
-          />
+          <GroupedEntries entries={entries} renderEntry={renderEntry} />
         )}
-        </div>
       </div>
-    </div>
+    );
+  }
 
-    {/* Import modal */}
-    <Dialog open={importOpen} onOpenChange={(open) => !importing && setImportOpen(open)}>
-      <DialogContent className="sm:max-w-sm">
-        <DialogHeader>
-          <DialogTitle className="text-sm">Import Collection</DialogTitle>
-        </DialogHeader>
-
-        {/* Drop zone — no browser drag events; Tauri native handler above */}
-        <div
-          onClick={() => !importing && importFileRef.current?.click()}
-          className={
-            [
-              "flex cursor-pointer flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed px-6 py-10 transition-colors",
-              importDragOver
-                ? "border-[#007AFF] bg-[#007AFF]/10"
-                : "border-white/15 bg-white/3 hover:border-white/30 hover:bg-white/5",
-              importing ? "pointer-events-none opacity-60" : "",
-            ].join(" ")
-          }
-        >
-          {importing ? (
-            <div className="h-6 w-6 animate-spin rounded-full border-2 border-[#007AFF] border-t-transparent" />
-          ) : (
-            <FileJson
-              className={[
-                "h-10 w-10 transition-colors",
-                importDragOver ? "text-[#007AFF]" : "text-muted-foreground/40",
-              ].join(" ")}
-            />
-          )}
-          <div className="text-center">
-            <p className="text-sm font-medium">
-              {importing ? "Importing…" : importDragOver ? "Drop to import" : "Drop your collection here"}
-            </p>
-            {!importing && !importDragOver && (
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                or{" "}
-                <span className="text-[#007AFF] underline-offset-2 hover:underline">
-                  click to browse
-                </span>
-                {" — Postman v2.1 JSON"}
-              </p>
-            )}
-          </div>
-        </div>
-
-        {/* Hidden file input */}
+  return (
+    <div className="flex h-full flex-col">
+      <div className="relative px-3 py-2">
+        <Search className="absolute left-5 top-3.5 h-3 w-3 text-muted-foreground/50" />
         <input
-          ref={importFileRef}
-          type="file"
-          accept=".json,application/json"
-          className="hidden"
-          onChange={handleImportFileChange}
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search requests..."
+          aria-label="Search collections and requests"
+          className="w-full rounded-md bg-muted/40 py-1 pl-6 pr-6 text-xs outline-none placeholder:text-muted-foreground/40 focus:bg-muted/60"
         />
+        {search && (
+          <button
+            type="button"
+            onClick={() => setSearch("")}
+            aria-label="Clear search"
+            className="absolute right-5 top-3.5"
+          >
+            <X className="h-3 w-3 text-muted-foreground/50" />
+          </button>
+        )}
+      </div>
 
-        <DialogFooter>
+      <div className="flex items-center justify-between px-3 pb-1">
+        <span className="text-xs font-medium text-muted-foreground">Collections</span>
+        <div className="flex items-center gap-0.5">
           <Button
             variant="ghost"
-            size="sm"
-            disabled={importing}
-            onClick={() => setImportOpen(false)}
+            size="icon"
+            className="h-5 w-5"
+            title="Import Postman collection"
+            aria-label="Import Postman collection"
+            onClick={() => setImportOpen(true)}
           >
-            Cancel
+            <Upload className="h-3 w-3" />
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-5 w-5"
+            title="New collection"
+            aria-label="New collection"
+            onClick={handleNewCollection}
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </Button>
+        </div>
+      </div>
 
-    {/* Collection variables editor */}
-    {colVarsCollection && (
-      <CollectionVariablesEditor
-        open={!!colVarsEditId}
-        onClose={() => setColVarsEditId(null)}
-        collectionId={colVarsCollection.id}
-        collectionName={colVarsCollection.name}
+      <div className="sidebar-scroll min-h-0 flex-1">{tree}</div>
+
+      <ImportCollectionDialog
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        projectId={projectId}
       />
-    )}
-
-    {/* Assign to project dialog */}
-    {assignProjectCollection && (
-      <AssignProjectDialog
-        open={!!assignProjectId}
-        projects={projects}
-        currentProjectId={assignProjectCollection.project_id ?? null}
-        onAssign={handleAssignProject}
-        onClose={() => setAssignProjectId(null)}
-      />
-    )}
-
-    {/* Name input dialog */}
-    <Dialog
-      open={dialog.open}
-      onOpenChange={(open) => !open && closeDialog()}
-    >
-      <DialogContent
-        className="sm:max-w-xs"
-        onOpenAutoFocus={(e) => {
-          e.preventDefault();
-          setTimeout(() => inputRef.current?.select(), 50);
-        }}
-      >
-        <DialogHeader>
-          <DialogTitle className="text-sm">{dialog.title}</DialogTitle>
-        </DialogHeader>
-        <Input
-          ref={inputRef}
-          value={dialog.value}
-          onChange={(e) => setDialog((d) => ({ ...d, value: e.target.value }))}
-          placeholder={dialog.placeholder}
-          className="h-8 text-sm"
-          onKeyDown={(e) => {
-            if (e.key === "Enter") confirmDialog();
-            if (e.key === "Escape") closeDialog();
-          }}
+      <AssignProjectDialog collectionId={assigning} onClose={() => setAssigning(null)} />
+      {variablesOf && (
+        <CollectionVariablesEditor
+          open
+          onClose={() => setVariablesOf(null)}
+          collectionId={variablesOf}
         />
-        <DialogFooter>
-          <Button variant="ghost" size="sm" onClick={closeDialog}>
-            Cancel
-          </Button>
-          <Button size="sm" onClick={confirmDialog}>
-            Confirm
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-    </>
+      )}
+      {nameRequest && (
+        <NameDialog
+          key={nameRequest.key}
+          {...nameRequest.request}
+          open={nameOpen}
+          onClose={() => setNameOpen(false)}
+        />
+      )}
+    </div>
   );
 }
-
-// ---------------------------------------------------------------------------
-// Grouped list for the main API page (no projectId context)
-// ---------------------------------------------------------------------------
-
-import type { ProjectRow } from "@/types/db";
 
 function SectionLabel({ label }: { label: string }) {
   return (
@@ -594,119 +267,42 @@ function SectionLabel({ label }: { label: string }) {
   );
 }
 
-function CollectionGroupedList({
-  collections,
-  projects,
-  renderItem,
+/** Collections by project, then those of no project. */
+function GroupedEntries({
+  entries,
+  renderEntry,
 }: {
-  collections: ApiCollectionRow[];
-  projects: ProjectRow[];
-  renderItem: (col: ApiCollectionRow) => React.ReactNode;
+  entries: TreeEntry[];
+  renderEntry: (entry: TreeEntry) => ReactNode;
 }) {
-  const projectMap = useMemo(
-    () => new Map(projects.map((p) => [p.id, p])),
-    [projects],
-  );
-
-  // Separate project-linked vs global
-  const projectGroups = useMemo(() => {
-    const groups = new Map<string, ApiCollectionRow[]>();
-    for (const col of collections) {
-      if (col.project_id) {
-        const arr = groups.get(col.project_id) ?? [];
-        arr.push(col);
-        groups.set(col.project_id, arr);
-      }
-    }
-    return groups;
-  }, [collections]);
-
-  const globalCollections = useMemo(
-    () => collections.filter((c) => !c.project_id),
-    [collections],
-  );
+  const projects = useProjectStore((s) => s.projects);
+  const groups = new Map<string, TreeEntry[]>();
+  const global: TreeEntry[] = [];
+  for (const entry of entries) {
+    const projectId = entry.collection.project_id;
+    if (!projectId) global.push(entry);
+    else groups.set(projectId, [...(groups.get(projectId) ?? []), entry]);
+  }
 
   return (
     <>
-      {/* Project-linked sections */}
-      {[...projectGroups.entries()].map(([pid, cols]) => {
-        const project = projectMap.get(pid);
-        const label = project ? `${project.icon ?? ""} ${project.name}`.trim() : "Project";
+      {[...groups].map(([projectId, group]) => {
+        const project = projects.find((p) => p.id === projectId);
         return (
-          <div key={pid}>
-            <SectionLabel label={label} />
-            {cols.map((col) => renderItem(col))}
+          <div key={projectId}>
+            <SectionLabel
+              label={project ? `${project.icon ?? ""} ${project.name}`.trim() : "Project"}
+            />
+            {group.map(renderEntry)}
           </div>
         );
       })}
-
-      {/* Global section */}
-      {globalCollections.length > 0 && (
+      {global.length > 0 && (
         <div>
           <SectionLabel label="Global" />
-          {globalCollections.map((col) => renderItem(col))}
+          {global.map(renderEntry)}
         </div>
       )}
     </>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Assign-to-project dialog
-// ---------------------------------------------------------------------------
-
-function AssignProjectDialog({
-  open,
-  projects,
-  currentProjectId,
-  onAssign,
-  onClose,
-}: {
-  open: boolean;
-  projects: ProjectRow[];
-  currentProjectId: string | null;
-  onAssign: (projectId: string | null) => void;
-  onClose: () => void;
-}) {
-  return (
-    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-xs">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-sm">
-            <FolderSymlink className="h-4 w-4 text-[#007AFF]" />
-            Assign to Project
-          </DialogTitle>
-        </DialogHeader>
-        <div className="max-h-64 overflow-auto space-y-0.5">
-          <button
-            onClick={() => onAssign(null)}
-            className={cn(
-              "flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs transition-colors hover:bg-accent",
-              !currentProjectId ? "bg-[#007AFF]/10 text-[#007AFF]" : "text-muted-foreground",
-            )}
-          >
-            <span className="font-medium">No project (global)</span>
-          </button>
-          {projects.map((p) => (
-            <button
-              key={p.id}
-              onClick={() => onAssign(p.id)}
-              className={cn(
-                "flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs transition-colors hover:bg-accent",
-                currentProjectId === p.id ? "bg-[#007AFF]/10 text-[#007AFF]" : "text-muted-foreground",
-              )}
-            >
-              {p.icon && <span>{p.icon}</span>}
-              <span className="font-medium">{p.name}</span>
-            </button>
-          ))}
-          {projects.length === 0 && (
-            <p className="px-3 py-4 text-center text-xs text-muted-foreground">
-              No projects yet
-            </p>
-          )}
-        </div>
-      </DialogContent>
-    </Dialog>
   );
 }

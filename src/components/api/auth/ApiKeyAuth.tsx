@@ -1,8 +1,6 @@
-import { useState } from "react";
+import { useId } from "react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Button } from "@/components/ui/button";
-import { Link2, Lock } from "lucide-react";
 import {
   Select,
   SelectContent,
@@ -10,8 +8,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { CredentialPicker } from "../CredentialPicker";
 import type { ApiKeyAuthConfig } from "@/types/api";
+import { LinkableInput } from "./LinkableInput";
 
 interface ApiKeyAuthProps {
   config: ApiKeyAuthConfig;
@@ -19,17 +17,15 @@ interface ApiKeyAuthProps {
 }
 
 export function ApiKeyAuth({ config, onChange }: ApiKeyAuthProps) {
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const [linkedValue, setLinkedValue] = useState<{
-    name: string;
-    field: string;
-  } | null>(null);
-
+  const id = useId();
   return (
     <div className="space-y-3">
       <div className="space-y-1.5">
-        <Label className="text-xs">Key</Label>
+        <Label htmlFor={`${id}-key`} className="text-xs">
+          Key
+        </Label>
         <Input
+          id={`${id}-key`}
           value={config.key}
           onChange={(e) => onChange({ ...config, key: e.target.value })}
           placeholder="X-API-Key"
@@ -37,56 +33,22 @@ export function ApiKeyAuth({ config, onChange }: ApiKeyAuthProps) {
         />
       </div>
 
-      <div className="space-y-1.5">
-        <Label className="text-xs">Value</Label>
-        <div className="flex gap-2">
-          {linkedValue ? (
-            <div className="flex flex-1 items-center gap-2 rounded-md border border-border/50 bg-muted/30 px-3 py-1.5">
-              <Lock className="h-3.5 w-3.5 text-[#007AFF]" />
-              <span className="text-xs">
-                Linked: <strong>{linkedValue.name}</strong> → {linkedValue.field}
-              </span>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="ml-auto h-5 text-[10px] text-muted-foreground"
-                onClick={() => {
-                  setLinkedValue(null);
-                  onChange({ ...config, value: "" });
-                }}
-              >
-                Unlink
-              </Button>
-            </div>
-          ) : (
-            <Input
-              value={config.value}
-              onChange={(e) => onChange({ ...config, value: e.target.value })}
-              placeholder="API key value or {{VARIABLE}}"
-              className="h-8 flex-1 font-mono text-xs"
-            />
-          )}
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-8 gap-1.5 text-xs"
-            onClick={() => setPickerOpen(true)}
-          >
-            <Link2 className="h-3 w-3" />
-            Link
-          </Button>
-        </div>
-      </div>
+      <LinkableInput
+        label="Value"
+        value={config.value}
+        onChange={(value) => onChange({ ...config, value })}
+        placeholder="API key value or {{VARIABLE}}"
+      />
 
       <div className="space-y-1.5">
-        <Label className="text-xs">Add to</Label>
+        <Label htmlFor={`${id}-add-to`} className="text-xs">
+          Add to
+        </Label>
         <Select
           value={config.add_to}
-          onValueChange={(v) =>
-            onChange({ ...config, add_to: v as "header" | "query" })
-          }
+          onValueChange={(v) => onChange({ ...config, add_to: v as "header" | "query" })}
         >
-          <SelectTrigger className="h-8 w-36 text-xs">
+          <SelectTrigger id={`${id}-add-to`} className="h-8 w-36 text-xs">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -95,18 +57,6 @@ export function ApiKeyAuth({ config, onChange }: ApiKeyAuthProps) {
           </SelectContent>
         </Select>
       </div>
-
-      <CredentialPicker
-        open={pickerOpen}
-        onClose={() => setPickerOpen(false)}
-        onSelect={(credential, fieldKey, fieldLabel) => {
-          setLinkedValue({ name: credential.name, field: fieldLabel });
-          onChange({
-            ...config,
-            value: `{{CRED:${credential.id}:${fieldKey}}}`,
-          });
-        }}
-      />
     </div>
   );
 }

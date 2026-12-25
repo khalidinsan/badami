@@ -12,7 +12,6 @@ import { ChevronDown } from "lucide-react";
 const PRESET_HEADERS: { key: string; value: string }[] = [
   { key: "Content-Type", value: "application/json" },
   { key: "Content-Type", value: "application/x-www-form-urlencoded" },
-  { key: "Content-Type", value: "multipart/form-data" },
   { key: "Accept", value: "application/json" },
   { key: "Accept", value: "*/*" },
   { key: "Authorization", value: "Bearer " },

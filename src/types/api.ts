@@ -1,7 +1,7 @@
 // ─── REST API Tool Types (Phase 11) ──────────────────────────────────
 
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS";
-export type BodyType = "none" | "json" | "form_data" | "urlencoded" | "raw" | "binary";
+export type BodyType = "none" | "json" | "form_data" | "urlencoded" | "raw";
 export type AuthType = "none" | "bearer" | "basic" | "api_key" | "oauth2";
 
 export interface KeyValueEntry {
@@ -133,7 +133,6 @@ export interface SendRequestPayload {
     auth_type: string;
     config: Record<string, string> | null;
   };
-  environment_id: string | null;
   disable_ssl_verify: boolean;
   timeout_seconds: number;
 }
@@ -142,8 +141,12 @@ export interface SendRequestResponse {
   status: number;
   status_text: string;
   headers: { key: string; value: string }[];
+  /** Decoded text, at most 5 MB of it. Empty when `is_binary`. */
   body: string;
   body_size: number;
+  /** `body` is only the start of the response */
+  truncated: boolean;
+  is_binary: boolean;
   elapsed_ms: number;
   cookies: { name: string; value: string; domain: string }[];
 }
