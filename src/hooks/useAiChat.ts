@@ -2,31 +2,16 @@ import { useState, useCallback, useRef } from "react";
 import { AI_TOOLS, executeTool } from "@/lib/aiTools";
 import * as aiQueries from "@/db/queries/ai";
 import type { AiMessageRow } from "@/types/db";
-import { useSettingsStore } from "@/stores/settingsStore";
+import { streamChat, type AiMessage, type AiToolCall } from "@/lib/aiClient";
 
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant" | "system" | "tool";
   content: string;
-  toolCalls?: ToolCall[];
+  toolCalls?: AiToolCall[];
   toolCallId?: string;
   isStreaming?: boolean;
 }
-
-interface ToolCall {
-  id: string;
-  type: "function";
-  function: { name: string; arguments: string };
-}
-
-interface OpenRouterMessage {
-  role: string;
-  content: string | null;
-  tool_calls?: ToolCall[];
-  tool_call_id?: string;
-}
-
-const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 
 const DEFAULT_SYSTEM_PROMPT = `Kamu adalah Badami AI, asisten cerdas yang terintegrasi di dalam aplikasi Badami.
 
@@ -62,21 +47,13 @@ export function useAiChat(_conversationId: string | null) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loading, setLoading] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
-  const { getSetting } = useSettingsStore();
 
   const loadMessages = useCallback(async (convId: string) => {
     const rows = await aiQueries.getMessages(convId);
     setMessages(rows.map(rowToMessage));
   }, []);
 
-  const sendMessage = useCallback(async (content: string, convId: string, model?: string) => {
-    const apiKey = getSetting("openrouter_api_key", "");
-    if (!apiKey) {
-      throw new Error("OpenRouter API key not configured. Go to Settings to add it.");
-    }
-
-    const selectedModel = model || getSetting("ai_model", "openai/gpt-4o-mini");
-
+  const sendMessage = useCallback(async (content: string, convId: string, model: string) => {
     // 1. Show user message IMMEDIATELY (optimistic)
     const tempUserId = `user-${Date.now()}`;
     setMessages((prev) => [...prev, { id: tempUserId, role: "user", content }]);
@@ -94,7 +71,7 @@ export function useAiChat(_conversationId: string | null) {
       const systemPrompt = (conv?.system_prompt || DEFAULT_SYSTEM_PROMPT)
         + `\n\n## Konteks Waktu\nHari dan tanggal saat ini: ${new Date().toLocaleDateString("id-ID", { weekday: "long", year: "numeric", month: "long", day: "numeric" })}. Waktu: ${new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}.`;
       const history = await aiQueries.getMessages(convId);
-      let apiMessages: OpenRouterMessage[] = [
+      const apiMessages: AiMessage[] = [
         { role: "system", content: systemPrompt },
         ...history.map((m) => ({
           role: m.role,
@@ -116,14 +93,19 @@ export function useAiChat(_conversationId: string | null) {
         const streamId = `stream-${Date.now()}-${turn}`;
         setMessages((prev) => [...prev, { id: streamId, role: "assistant", content: "", isStreaming: true }]);
 
-        const response = await callOpenRouterStreaming(
-          apiKey, selectedModel, apiMessages, abortRef.current!.signal,
-          (chunk) => {
+        const response = await streamChat({
+          model,
+          messages: apiMessages,
+          tools: AI_TOOLS,
+          signal: abortRef.current!.signal,
+          temperature: 0.7,
+          maxTokens: 2048,
+          onText: (chunk) => {
             setMessages((prev) =>
               prev.map((m) => m.id === streamId ? { ...m, content: m.content + chunk } : m),
             );
           },
-        );
+        });
 
         // No tool calls — this is the final answer
         if (!response.tool_calls || response.tool_calls.length === 0) {
@@ -134,7 +116,7 @@ export function useAiChat(_conversationId: string | null) {
             conversation_id: convId,
             role: "assistant",
             content: response.content || "",
-            tokens_used: response.tokens,
+            tokens_used: response.usage?.total_tokens,
           });
           break;
         }
@@ -157,6 +139,7 @@ export function useAiChat(_conversationId: string | null) {
           content: response.content || "",
           tool_calls: JSON.stringify(response.tool_calls),
         });
+        apiMessages.push({ role: "assistant", ...response });
 
         // Execute all tool calls
         for (const toolCall of response.tool_calls) {
@@ -169,22 +152,11 @@ export function useAiChat(_conversationId: string | null) {
             content: result,
             tool_call_id: toolCall.id,
           });
+          apiMessages.push({ role: "tool", content: result, tool_call_id: toolCall.id });
         }
 
         // Remove the tool-call placeholder bubble (was just an indicator)
         setMessages((prev) => prev.filter((m) => m.id !== streamId));
-
-        // Rebuild API messages for next turn
-        const updatedHistory = await aiQueries.getMessages(convId);
-        apiMessages = [
-          { role: "system", content: systemPrompt },
-          ...updatedHistory.map((m) => ({
-            role: m.role,
-            content: m.content,
-            tool_calls: m.tool_calls ? JSON.parse(m.tool_calls) : undefined,
-            tool_call_id: m.tool_call_id ?? undefined,
-          })),
-        ];
       }
 
       if (turn >= MAX_TOOL_TURNS) {
@@ -200,7 +172,7 @@ export function useAiChat(_conversationId: string | null) {
       setLoading(false);
       abortRef.current = null;
     }
-  }, [getSetting]);
+  }, []);
 
   const stopGeneration = useCallback(() => {
     abortRef.current?.abort();
@@ -209,105 +181,6 @@ export function useAiChat(_conversationId: string | null) {
   }, []);
 
   return { messages, loading, sendMessage, loadMessages, stopGeneration, setMessages };
-}
-
-// ── OpenRouter streaming API call ───────────────────────────────────
-
-async function callOpenRouterStreaming(
-  apiKey: string,
-  model: string,
-  messages: OpenRouterMessage[],
-  signal: AbortSignal,
-  onChunk: (text: string) => void,
-): Promise<{ content: string | null; tool_calls?: ToolCall[]; tokens?: number }> {
-  const res = await fetch(OPENROUTER_URL, {
-    method: "POST",
-    signal,
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-      "HTTP-Referer": "https://badami.app",
-      "X-Title": "Badami",
-    },
-    body: JSON.stringify({
-      model,
-      messages: messages.map((m) => {
-        const msg: Record<string, unknown> = { role: m.role, content: m.content };
-        if (m.tool_calls) msg.tool_calls = m.tool_calls;
-        if (m.tool_call_id) msg.tool_call_id = m.tool_call_id;
-        return msg;
-      }),
-      tools: AI_TOOLS,
-      tool_choice: "auto",
-      stream: true,
-      temperature: 0.7,
-      max_tokens: 2048,
-    }),
-  });
-
-  if (!res.ok) {
-    const err = await res.text();
-    throw new Error(`OpenRouter error (${res.status}): ${err}`);
-  }
-
-  const reader = res.body?.getReader();
-  if (!reader) throw new Error("No response body");
-
-  const decoder = new TextDecoder();
-  let fullContent = "";
-  const toolCalls: ToolCall[] = [];
-  let tokens: number | undefined;
-  let buffer = "";
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split("\n");
-    buffer = lines.pop() || "";
-
-    for (const line of lines) {
-      if (!line.startsWith("data: ")) continue;
-      const data = line.slice(6).trim();
-      if (data === "[DONE]") continue;
-
-      try {
-        const parsed = JSON.parse(data);
-        const delta = parsed.choices?.[0]?.delta;
-        if (!delta) continue;
-
-        if (delta.content) {
-          fullContent += delta.content;
-          onChunk(delta.content);
-        }
-
-        if (delta.tool_calls) {
-          for (const tc of delta.tool_calls) {
-            const idx = tc.index ?? 0;
-            if (!toolCalls[idx]) {
-              toolCalls[idx] = { id: tc.id || "", type: "function", function: { name: "", arguments: "" } };
-            }
-            if (tc.id) toolCalls[idx].id = tc.id;
-            if (tc.function?.name) toolCalls[idx].function.name += tc.function.name;
-            if (tc.function?.arguments) toolCalls[idx].function.arguments += tc.function.arguments;
-          }
-        }
-
-        if (parsed.usage?.total_tokens) {
-          tokens = parsed.usage.total_tokens;
-        }
-      } catch {
-        // skip malformed
-      }
-    }
-  }
-
-  return {
-    content: fullContent || null,
-    tool_calls: toolCalls.length > 0 ? toolCalls : undefined,
-    tokens,
-  };
 }
 
 function rowToMessage(row: AiMessageRow): ChatMessage {

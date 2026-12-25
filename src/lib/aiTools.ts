@@ -6,7 +6,7 @@ import { db } from "@/db/client";
 import { v4 as uuidv4 } from "uuid";
 import { now } from "@/lib/dateUtils";
 
-// ── Tool Definitions (sent to OpenRouter) ───────────────────────────
+// ── Tool Definitions (sent to the model) ────────────────────────────
 
 export const AI_TOOLS = [
   {

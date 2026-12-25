@@ -24,7 +24,7 @@
   "Updates": "Pembaruan",
   "over GitHub Releases": "melalui GitHub Releases",
   "AI": "AI",
-  "OpenRouter API": "OpenRouter API",
+  "OpenAI, Anthropic, and OpenRouter APIs, or a compatible server": "API OpenAI, Anthropic, dan OpenRouter, atau server yang kompatibel",
   "How data flows": "Bagaimana data mengalir",
   "The frontend never opens the database file directly. It calls Tauri commands, which the Rust side serves from the open libsql connection:": "Frontend tidak pernah membuka berkas database secara langsung. Ia memanggil perintah Tauri, yang dilayani sisi Rust dari koneksi libsql yang terbuka:",
   "A store action calls": "Sebuah aksi store memanggil",

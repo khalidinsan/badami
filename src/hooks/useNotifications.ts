@@ -5,38 +5,24 @@ import { today } from '@/lib/dateUtils';
 import { sendNotification } from '@tauri-apps/plugin-notification';
 import { db } from '@/db/client';
 import { sql } from 'kysely';
-import * as settingsQueries from '@/db/queries/settings';
-
-const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
+import { streamChat } from '@/lib/aiClient';
+import { getAiConfig } from '@/lib/aiProviders';
+import { useSettingsStore } from '@/stores/settingsStore';
 
 async function generateNotifText(context: string, fallback: string): Promise<string> {
   try {
-    const settings = await settingsQueries.getSettings(["openrouter_api_key", "ai_model"]);
-    const apiKey = settings.openrouter_api_key;
-    if (!apiKey) return fallback;
-
-    const model = settings.ai_model || "deepseek/deepseek-v4-flash";
-    const res = await fetch(OPENROUTER_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model,
-        messages: [
-          { role: "system", content: "Kamu generate teks notifikasi singkat (1 kalimat, max 60 karakter) untuk productivity app. Gaya bahasa: santai, personal, memotivasi, bahasa Indonesia casual. Boleh pakai 1 emoji di akhir. Langsung jawab teks-nya aja tanpa penjelasan." },
-          { role: "user", content: context },
-        ],
-        max_tokens: 60,
-        temperature: 0.9,
-      }),
+    const { defaultModel } = getAiConfig(useSettingsStore.getState().getSetting);
+    if (!defaultModel) return fallback;
+    const reply = await streamChat({
+      model: defaultModel,
+      messages: [
+        { role: "system", content: "Kamu generate teks notifikasi singkat (1 kalimat, max 60 karakter) untuk productivity app. Gaya bahasa: santai, personal, memotivasi, bahasa Indonesia casual. Boleh pakai 1 emoji di akhir. Langsung jawab teks-nya aja tanpa penjelasan." },
+        { role: "user", content: context },
+      ],
+      maxTokens: 60,
+      temperature: 0.9,
     });
-
-    if (!res.ok) return fallback;
-    const data = await res.json();
-    const text = data.choices?.[0]?.message?.content?.trim();
-    return text || fallback;
+    return reply.content?.trim() || fallback;
   } catch {
     return fallback;
   }

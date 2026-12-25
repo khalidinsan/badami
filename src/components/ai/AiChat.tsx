@@ -18,6 +18,13 @@ import { cn } from "@/lib/utils";
 import { useAiChat, type ChatMessage } from "@/hooks/useAiChat";
 import * as aiQueries from "@/db/queries/ai";
 import type { AiConversationRow } from "@/types/db";
+import {
+  findProvider,
+  getAiConfig,
+  modelLabel,
+  modelProblem,
+  parseModelRef,
+} from "@/lib/aiProviders";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { toast } from "sonner";
 
@@ -30,17 +37,14 @@ export function AiChat() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
-  const selectedModel = getSetting("ai_model", "deepseek/deepseek-v4-flash");
-  const [activeModel, setActiveModel] = useState(selectedModel);
+  // Follows the default from Settings until a model is picked here
+  const [pickedModel, setPickedModel] = useState<string | null>(null);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
-  const apiKey = getSetting("openrouter_api_key", "");
-
-  const getActiveModels = () => {
-    const active = getSetting("ai_active_models", "");
-    const list = active ? active.split(",").map((s: string) => s.trim()).filter(Boolean) : [];
-    if (!list.includes(selectedModel)) list.unshift(selectedModel);
-    return list;
-  };
+  const aiConfig = getAiConfig(getSetting);
+  const { providers, activeModels, defaultModel } = aiConfig;
+  const activeModel =
+    pickedModel && activeModels.includes(pickedModel) ? pickedModel : defaultModel;
+  const problem = modelProblem(aiConfig, activeModel);
 
   const { messages, loading, sendMessage, loadMessages, stopGeneration, setMessages } = useAiChat(activeConvId);
 
@@ -78,7 +82,7 @@ export function AiChat() {
   }, [loading]);
 
   const handleNewConversation = async () => {
-    const conv = await aiQueries.createConversation({ model: activeModel });
+    const conv = await aiQueries.createConversation({ model: activeModel ?? undefined });
     setConversations((prev) => [conv, ...prev]);
     setActiveConvId(conv.id);
     setInput("");
@@ -96,8 +100,8 @@ export function AiChat() {
   const handleSend = async () => {
     if (!input.trim() || loading) return;
 
-    if (!apiKey) {
-      toast.error("OpenRouter API key not set. Go to Settings → AI to configure.");
+    if (!activeModel || problem) {
+      toast.error(`${problem}. Go to Settings → AI Assistant.`);
       return;
     }
 
@@ -122,7 +126,7 @@ export function AiChat() {
     try {
       await sendMessage(msg, convId, activeModel);
     } catch (err) {
-      toast.error(String(err));
+      toast.error(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -198,9 +202,9 @@ export function AiChat() {
           </Button>
           <Bot className="h-4 w-4 text-primary" />
           <span className="text-sm font-medium">Badami AI</span>
-          {!apiKey && (
+          {problem && (
             <span className="ml-2 rounded bg-destructive/10 px-2 py-0.5 text-[10px] text-destructive">
-              API key not set
+              {problem}
             </span>
           )}
           {loading && (
@@ -291,27 +295,41 @@ export function AiChat() {
             )}
           </div>
           {/* Model picker */}
-          <div className="relative mt-2">
-            <button
-              onClick={() => setModelPickerOpen(!modelPickerOpen)}
-              className="truncate text-[10px] text-muted-foreground/60 hover:text-muted-foreground transition-colors"
-            >
-              Model: <span className="font-medium text-muted-foreground">{activeModel.split("/").pop()}</span> ▾
-            </button>
-            {modelPickerOpen && (
-              <div className="absolute bottom-full left-0 mb-1 w-[200px] rounded-lg border border-border bg-popover shadow-lg z-50 py-1">
-                {getActiveModels().map((m) => (
-                  <button
-                    key={m}
-                    onClick={() => { setActiveModel(m); setModelPickerOpen(false); }}
-                    className={`w-full text-left px-3 py-1.5 text-xs truncate hover:bg-muted/40 ${m === activeModel ? "text-primary font-medium" : "text-foreground"}`}
-                  >
-                    {m.split("/").pop()}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+          {activeModel && (
+            <div className="relative mt-2">
+              <button
+                onClick={() => setModelPickerOpen(!modelPickerOpen)}
+                className="truncate text-[10px] text-muted-foreground/60 hover:text-muted-foreground transition-colors"
+              >
+                {findProvider(aiConfig, activeModel)?.name}: <span className="font-medium text-muted-foreground">{modelLabel(activeModel)}</span> ▾
+              </button>
+              {modelPickerOpen && (
+                <div className="absolute bottom-full left-0 mb-1 max-h-[320px] w-[240px] overflow-y-auto rounded-lg border border-border bg-popover backdrop-blur-xl shadow-lg z-50 py-1">
+                  {providers.map((provider) => {
+                    const models = activeModels.filter((m) => parseModelRef(m).providerId === provider.id);
+                    if (models.length === 0) return null;
+                    return (
+                      <div key={provider.id}>
+                        <p className="truncate px-3 pt-1.5 pb-0.5 text-[10px] font-medium text-muted-foreground">
+                          {provider.name}
+                        </p>
+                        {models.map((m) => (
+                          <button
+                            key={m}
+                            onClick={() => { setPickedModel(m); setModelPickerOpen(false); }}
+                            title={parseModelRef(m).model}
+                            className={`w-full text-left px-3 py-1.5 text-xs truncate hover:bg-muted/40 ${m === activeModel ? "text-primary font-medium" : "text-foreground"}`}
+                          >
+                            {modelLabel(m)}
+                          </button>
+                        ))}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>

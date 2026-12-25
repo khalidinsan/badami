@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>AI assistant · Badami</title>
-    <meta name="description" content="Chat with any OpenRouter model from inside Badami, with tool use and streaming." />
+    <meta name="description" content="Chat with OpenAI, Anthropic, OpenRouter, or your own server from inside Badami, with tool use and streaming." />
     <link rel="icon" href="../assets/icon.png" />
     <link rel="stylesheet" href="../assets/site.css" />
     
@@ -45,17 +45,17 @@
     <meta property="og:locale" content="en_US" />
     <meta property="og:locale:alternate" content="id_ID" />
     <meta property="og:title" content="AI assistant · Badami" />
-    <meta property="og:description" content="Chat with any OpenRouter model from inside Badami, with tool use and streaming." />
+    <meta property="og:description" content="Chat with OpenAI, Anthropic, OpenRouter, or your own server from inside Badami, with tool use and streaming." />
     <meta property="og:url" content="https://khalidinsan.github.io/badami/docs/ai.html" />
     <meta property="og:image" content="https://khalidinsan.github.io/badami/assets/logo.png" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="AI assistant · Badami" />
-    <meta name="twitter:description" content="Chat with any OpenRouter model from inside Badami, with tool use and streaming." />
+    <meta name="twitter:description" content="Chat with OpenAI, Anthropic, OpenRouter, or your own server from inside Badami, with tool use and streaming." />
     <meta name="twitter:image" content="https://khalidinsan.github.io/badami/assets/logo.png" />
     <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
     <script type="application/ld+json">
-      {"@context": "https://schema.org", "@type": "TechArticle", "name": "Badami", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux", "url": "https://khalidinsan.github.io/badami/docs/ai.html", "description": "Chat with any OpenRouter model from inside Badami, with tool use and streaming.", "license": "https://github.com/khalidinsan/badami/blob/main/LICENSE", "codeRepository": "https://github.com/khalidinsan/badami", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "headline": "AI assistant · Badami", "inLanguage": "en"}
+      {"@context": "https://schema.org", "@type": "TechArticle", "name": "Badami", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux", "url": "https://khalidinsan.github.io/badami/docs/ai.html", "description": "Chat with OpenAI, Anthropic, OpenRouter, or your own server from inside Badami, with tool use and streaming.", "license": "https://github.com/khalidinsan/badami/blob/main/LICENSE", "codeRepository": "https://github.com/khalidinsan/badami", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "headline": "AI assistant · Badami", "inLanguage": "en"}
     </script>
     <script>
       // Applies the stored theme before first paint, so there is no flash of the
@@ -124,29 +124,35 @@
         <div class="docs-body">
           <h1>AI assistant</h1>
           <p class="sub">
-            A chat panel that talks to any model OpenRouter offers, with streaming replies
-            and tool use, so it can reach the rest of the app rather than only answering
-            questions.
+            A chat panel that works with OpenAI, Anthropic, OpenRouter, or your own
+            server, with streaming replies and tool use, so it can reach the rest of the
+            app rather than only answering questions.
           </p>
 
           <h2 id="setting-it-up">Setting it up</h2>
           <ol class="steps">
             <li>
-              Create an API key at
-              <a href="https://openrouter.ai/">openrouter.ai</a>. OpenRouter is a gateway,
-              so one key reaches models from many providers.
+              Open <strong>Settings → AI Assistant</strong> and press
+              <strong>Add Provider</strong>. Choose OpenAI, Anthropic, OpenRouter, or
+              Custom.
             </li>
             <li>
-              Open <strong>Settings → AI Assistant</strong> and paste the key. There is a
-              test button that verifies it against the provider before you rely on it.
+              Paste your API key. For a custom provider, enter its base URL and choose
+              whether it is OpenAI or Anthropic compatible. The key is optional there.
+              <strong>Test Connection</strong> checks the details before you save.
             </li>
             <li>
-              Choose a default model. The list is fetched live from OpenRouter, and you can
-              keep a shortlist of the ones you actually use so the picker stays workable.
+              Tick the models you want under <strong>Models</strong>. It lists the models
+              of all your providers. If a server has no model list, type the model ID
+              instead.
+            </li>
+            <li>
+              Press <strong>Set default</strong> on the model new chats should start with.
             </li>
           </ol>
           <p>
-            The key is stored in your local database and is never synced, so it does not
+            You can add as many providers as you need, including several custom ones, and
+            edit or delete them later. Keys are stored in your local database and are never synced, so they do not
             travel to another machine through the sync feature.
           </p>
 
@@ -193,10 +199,10 @@
             <div>
               <strong>Cost and privacy are between you and the provider</strong>
               <p>
-                Requests go from your machine to OpenRouter and on to whichever provider
-                serves the model you picked. Badami does not proxy them. Usage is billed by
-                OpenRouter on your key, and the provider's data policy applies to whatever
-                you send, so treat the chat as leaving your machine.
+                Requests go from your machine straight to the provider of the model you
+                picked. Badami does not proxy them. Usage is billed on your key, and the
+                provider's data policy applies to whatever you send, so treat the chat
+                as leaving your machine.
               </p>
             </div>
           </div>
@@ -205,8 +211,9 @@
             <div>
               <strong>No offline mode</strong>
               <p>
-                Every reply needs a working connection to OpenRouter. Without one, the chat
-                cannot answer, and the rest of the app is unaffected.
+                Every reply needs a working connection to the provider. Without one, the
+                chat cannot answer, and the rest of the app is unaffected. A custom
+                provider can be a server on your own machine.
               </p>
             </div>
           </div>

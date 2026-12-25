@@ -6,6 +6,16 @@ import { useIdeStore } from '@/stores/ideStore'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { IDE_AGENT_TOOLS, executeIdeTool } from '@/lib/ideAgentTools'
+import { streamChat, type AiMessage, type AiToolCall } from '@/lib/aiClient'
+import {
+  fetchModels,
+  findProvider,
+  getAiConfig,
+  getCachedModel,
+  modelLabel,
+  modelProblem,
+  parseModelRef,
+} from '@/lib/aiProviders'
 
 function formatNum(n: number): string {
   if (n >= 1_000_000_000) return (n / 1_000_000_000).toFixed(1) + 'B';
@@ -38,7 +48,7 @@ interface Message {
   id: string
   role: 'user' | 'assistant' | 'tool'
   content: string
-  toolCalls?: ToolCall[]
+  toolCalls?: AiToolCall[]
   toolCallId?: string
   isStreaming?: boolean
   isToolCall?: boolean
@@ -49,21 +59,6 @@ interface Message {
   editProposal?: { filePath: string; newContent: string; description: string }
   commandOutput?: string
 }
-
-interface ToolCall {
-  id: string
-  type: 'function'
-  function: { name: string; arguments: string }
-}
-
-interface ApiMessage {
-  role: string
-  content: string | null
-  tool_calls?: ToolCall[]
-  tool_call_id?: string
-}
-
-const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions'
 
 export function IdeAiSidebar({
   serverId,
@@ -85,19 +80,14 @@ export function IdeAiSidebar({
   const [isLoading, setIsLoading] = useState(false)
   const [sessionTokens, setSessionTokens] = useState(0)
   const [sessionCost, setSessionCost] = useState(0)
-  const [selectedModel, setSelectedModel] = useState(getSetting('ai_model', 'deepseek/deepseek-v4-flash'))
+  // Follows the default from Settings until a model is picked here
+  const [pickedModel, setPickedModel] = useState<string | null>(null)
   const [modelPickerOpen, setModelPickerOpen] = useState(false)
-
-  const getFavoriteModels = () => {
-    const active = getSetting('ai_active_models', '')
-    const defaultModel = getSetting('ai_model', 'deepseek/deepseek-v4-flash')
-    const list = active ? active.split(',').map((s: string) => s.trim()).filter(Boolean) : []
-    if (!list.includes(defaultModel)) list.unshift(defaultModel)
-    return list
-  }
-  const pricingRef = useRef<{ prompt: number; completion: number }>({ prompt: 0, completion: 0 })
-  const modelCapRef = useRef<{ maxOutput: number; contextLength: number; supportsReasoning: boolean }>({ maxOutput: 16000, contextLength: 128000, supportsReasoning: false })
-  const modelsDataRef = useRef<any[]>([])
+  const aiConfig = getAiConfig(getSetting)
+  const { activeModels, defaultModel } = aiConfig
+  const selectedModel =
+    pickedModel && activeModels.includes(pickedModel) ? pickedModel : defaultModel
+  const problem = modelProblem(aiConfig, selectedModel)
   const [workspaceTree, setWorkspaceTree] = useState<string>('')
   const scrollRef = useRef<HTMLDivElement>(null)
   const abortRef = useRef<AbortController | null>(null)
@@ -115,31 +105,11 @@ export function IdeAiSidebar({
       .catch(() => {})
   }, [serverId, workingDir])
 
-  // Fetch model pricing
+  // Keep the model list around: it has the pricing and output limits
   useEffect(() => {
-    const model = getSetting('ai_model', 'deepseek/deepseek-v4-flash')
-    fetch('https://openrouter.ai/api/v1/models')
-      .then(r => r.json())
-      .then(data => {
-        modelsDataRef.current = data.data || []
-        const m = data.data?.find((d: any) => d.id === model)
-        if (m?.pricing) {
-          pricingRef.current = {
-            prompt: parseFloat(m.pricing.prompt) || 0,
-            completion: parseFloat(m.pricing.completion) || 0,
-          }
-        }
-        if (m) {
-          const maxOut = m.top_provider?.max_completion_tokens || 16000
-          modelCapRef.current = {
-            maxOutput: Math.min(maxOut, 16000), // Cap at 16K like VS Code
-            contextLength: m.top_provider?.context_length || m.context_length || 128000,
-            supportsReasoning: m.supported_parameters?.includes('reasoning') || false,
-          }
-        }
-      })
-      .catch(() => {})
-  }, [])
+    const provider = findProvider(aiConfig, selectedModel)
+    if (provider && !problem) fetchModels(provider).catch(() => {})
+  }, [selectedModel, problem]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -198,23 +168,10 @@ ${workspaceTree ? `Workspace structure:\n\`\`\`\n${workspaceTree}\n\`\`\`\nThis 
     const text = input.trim()
     if (!text || isLoading) return
 
-    const apiKey = getSetting('openrouter_api_key', '')
+    if (!selectedModel || problem) return
     const model = selectedModel
-    if (!apiKey) return
-
-    // Refresh model capabilities for selected model
-    const modelInfo = modelsDataRef.current.find((m: any) => m.id === model)
-    if (modelInfo) {
-      const maxOut = modelInfo.top_provider?.max_completion_tokens || 16000
-      modelCapRef.current = {
-        maxOutput: Math.min(maxOut, 16000),
-        contextLength: modelInfo.top_provider?.context_length || modelInfo.context_length || 128000,
-        supportsReasoning: modelInfo.supported_parameters?.includes('reasoning') || false,
-      }
-      if (modelInfo.pricing) {
-        pricingRef.current = { prompt: parseFloat(modelInfo.pricing.prompt) || 0, completion: parseFloat(modelInfo.pricing.completion) || 0 }
-      }
-    }
+    const modelInfo = getCachedModel(model)
+    const maxTokens = Math.min(modelInfo?.maxOutput ?? 16000, 16000) // Cap at 16K like VS Code
 
     const userMsg: Message = { id: `user-${Date.now()}`, role: 'user', content: text }
     setMessages((prev) => [...prev, userMsg])
@@ -248,7 +205,7 @@ ${workspaceTree ? `Workspace structure:\n\`\`\`\n${workspaceTree}\n\`\`\`\nThis 
         ]
       }
 
-      let apiMessages: ApiMessage[] = [
+      const apiMessages: AiMessage[] = [
         { role: 'system', content: systemPrompt },
         ...historyForApi,
         { role: 'user', content: text },
@@ -265,14 +222,23 @@ ${workspaceTree ? `Workspace structure:\n\`\`\`\n${workspaceTree}\n\`\`\`\nThis 
         const streamId = `stream-${Date.now()}-${turn}`
         setMessages((prev) => [...prev, { id: streamId, role: 'assistant', content: '', isStreaming: true }])
 
-        const response = await callOpenRouter(apiKey, model, apiMessages, abortRef.current!.signal, (chunk) => {
-          setMessages((prev) => prev.map((m) => (m.id === streamId ? { ...m, content: m.content + chunk } : m)))
-        }, false, modelCapRef.current.maxOutput)
+        const response = await streamChat({
+          model,
+          messages: apiMessages,
+          tools: IDE_AGENT_TOOLS,
+          signal: abortRef.current!.signal,
+          temperature: 0.3,
+          maxTokens,
+          onText: (chunk) => {
+            setMessages((prev) => prev.map((m) => (m.id === streamId ? { ...m, content: m.content + chunk } : m)))
+          },
+        })
 
         if (!response.tool_calls || response.tool_calls.length === 0) {
           const tokens = response.usage?.total_tokens
-          const cost = response.usage
-            ? (response.usage.prompt_tokens * pricingRef.current.prompt + response.usage.completion_tokens * pricingRef.current.completion)
+          const pricing = modelInfo?.pricing
+          const cost = response.usage && pricing
+            ? (response.usage.prompt_tokens * pricing.prompt + response.usage.completion_tokens * pricing.completion)
             : undefined
           setMessages((prev) => prev.map((m) => (m.id === streamId ? { ...m, isStreaming: false, tokens, cost, model } : m)))
           if (tokens) setSessionTokens((t) => t + tokens)
@@ -290,11 +256,7 @@ ${workspaceTree ? `Workspace structure:\n\`\`\`\n${workspaceTree}\n\`\`\`\nThis 
         const toolContent = response.content || ''
         setMessages((prev) => prev.map((m) => (m.id === streamId ? { ...m, content: toolContent, isStreaming: false, isToolCall: true, toolDetails } : m)))
 
-        apiMessages.push({
-          role: 'assistant',
-          content: response.content,
-          tool_calls: response.tool_calls,
-        })
+        apiMessages.push({ role: 'assistant', ...response })
 
         const MAX_CALLS_PER_TURN = 10
         const remaining = MAX_TOTAL_CALLS - totalToolCalls
@@ -366,9 +328,17 @@ ${workspaceTree ? `Workspace structure:\n\`\`\`\n${workspaceTree}\n\`\`\`\nThis 
         const finalId = `stream-final-${Date.now()}`
         setMessages((prev) => [...prev, { id: finalId, role: 'assistant', content: '', isStreaming: true }])
         try {
-          const finalResponse = await callOpenRouter(apiKey, model, apiMessages, abortRef.current!.signal, (chunk) => {
-            setMessages((prev) => prev.map((m) => (m.id === finalId ? { ...m, content: m.content + chunk } : m)))
-          }, false, modelCapRef.current.maxOutput)
+          const finalResponse = await streamChat({
+            model,
+            messages: apiMessages,
+            tools: IDE_AGENT_TOOLS,
+            signal: abortRef.current!.signal,
+            temperature: 0.3,
+            maxTokens,
+            onText: (chunk) => {
+              setMessages((prev) => prev.map((m) => (m.id === finalId ? { ...m, content: m.content + chunk } : m)))
+            },
+          })
           console.log('[IDE Agent] Final response:', { contentLength: finalResponse.content?.length, hasToolCalls: !!finalResponse.tool_calls })
           // If model calls create_file in final response, execute it
           if (finalResponse.tool_calls) {
@@ -531,7 +501,7 @@ ${workspaceTree ? `Workspace structure:\n\`\`\`\n${workspaceTree}\n\`\`\`\nThis 
                   )}
                   {msg.tokens && !msg.isToolCall && (
                     <div className="mt-1 flex items-center gap-2 text-[9px] text-[#555]">
-                      {msg.model && <span>{msg.model.split('/').pop()}</span>}
+                      {msg.model && <span>{modelLabel(msg.model)}</span>}
                       <span className="flex items-center gap-0.5"><Zap size={8} />{formatNum(msg.tokens)}</span>
                       {msg.cost != null && msg.cost > 0 && <span className="flex items-center gap-0.5"><Coins size={8} />{formatCost(msg.cost)}</span>}
                     </div>
@@ -584,23 +554,26 @@ ${workspaceTree ? `Workspace structure:\n\`\`\`\n${workspaceTree}\n\`\`\`\nThis 
               onClick={() => setModelPickerOpen(!modelPickerOpen)}
               className="flex items-center gap-0.5 hover:text-[#ccc] transition-colors"
             >
-              {selectedModel.split('/').pop()}
+              {selectedModel ? modelLabel(selectedModel) : 'No model'}
               <ChevronDown size={9} />
             </button>
             {modelPickerOpen && (
-              <div className="absolute bottom-full left-0 mb-1 w-[200px] rounded border border-[#454545] bg-[#252526] shadow-lg z-50 py-1">
-                {getFavoriteModels().map((m) => (
+              <div className="absolute bottom-full left-0 mb-1 max-h-[280px] w-[220px] overflow-y-auto rounded border border-[#454545] bg-[#252526] shadow-lg z-50 py-1">
+                {activeModels.map((m) => (
                   <button
                     key={m}
-                    onClick={() => { setSelectedModel(m); setModelPickerOpen(false); }}
-                    className={`w-full text-left px-2 py-1 text-[10px] truncate hover:bg-[#37373d] ${m === selectedModel ? 'text-[#4fc1ff]' : 'text-[#ccc]'}`}
+                    onClick={() => { setPickedModel(m); setModelPickerOpen(false); }}
+                    title={parseModelRef(m).model}
+                    className={`flex w-full items-center gap-2 text-left px-2 py-1 text-[10px] hover:bg-[#37373d] ${m === selectedModel ? 'text-[#4fc1ff]' : 'text-[#ccc]'}`}
                   >
-                    {m.split('/').pop()}
+                    <span className="min-w-0 flex-1 truncate">{modelLabel(m)}</span>
+                    <span className="shrink-0 text-[#888]">{findProvider(aiConfig, m)?.name}</span>
                   </button>
                 ))}
               </div>
             )}
           </div>
+          {problem && <span className="ml-2 text-[#f48771]">{problem}</span>}
           {sessionTokens > 0 && <span className="ml-2 inline-flex items-center gap-1 text-[#666]">· <Zap size={9} />{formatNum(sessionTokens)}{sessionCost > 0 && <> · <Coins size={9} />{formatCost(sessionCost)}</>}</span>}
         </div>
         {/* Attached files chips */}
@@ -704,111 +677,4 @@ function EditProposalCard({
       <p className="text-[10px] text-[#666] italic">Changes will be unsaved until you ⌘S</p>
     </div>
   )
-}
-
-// ── OpenRouter streaming call ──────────────────────────────────────────
-
-async function callOpenRouter(
-  apiKey: string,
-  model: string,
-  messages: ApiMessage[],
-  signal: AbortSignal,
-  onChunk: (text: string) => void,
-  noTools = false,
-  maxTokens = 16000,
-): Promise<{ content: string | null; tool_calls?: ToolCall[]; usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number } }> {
-  const body: Record<string, unknown> = {
-    model,
-    messages: messages.map((m) => {
-      const msg: Record<string, unknown> = { role: m.role, content: m.content }
-      if (m.tool_calls) msg.tool_calls = m.tool_calls
-      if (m.tool_call_id) msg.tool_call_id = m.tool_call_id
-      return msg
-    }),
-    stream: true,
-    temperature: 0.3,
-    max_tokens: maxTokens,
-  }
-  if (!noTools) {
-    body.tools = IDE_AGENT_TOOLS
-    body.tool_choice = 'auto'
-  }
-  const res = await fetch(OPENROUTER_URL, {
-    method: 'POST',
-    signal,
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`,
-      'HTTP-Referer': 'https://badami.app',
-      'X-Title': 'Badami IDE',
-    },
-    body: JSON.stringify(body),
-  })
-
-  if (!res.ok) {
-    const err = await res.text()
-    throw new Error(`OpenRouter error (${res.status}): ${err}`)
-  }
-
-  const reader = res.body?.getReader()
-  if (!reader) throw new Error('No response body')
-
-  const decoder = new TextDecoder()
-  let fullContent = ''
-  const toolCalls: ToolCall[] = []
-  let buffer = ''
-  let usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number } | undefined
-
-  while (true) {
-    const { done, value } = await reader.read()
-    if (done) break
-
-    buffer += decoder.decode(value, { stream: true })
-    const lines = buffer.split('\n')
-    buffer = lines.pop() || ''
-
-    for (const line of lines) {
-      if (!line.startsWith('data: ')) continue
-      const data = line.slice(6).trim()
-      if (data === '[DONE]') continue
-
-      try {
-        const parsed = JSON.parse(data)
-        const delta = parsed.choices?.[0]?.delta
-        if (!delta) continue
-
-        if (delta.content) {
-          fullContent += delta.content
-          onChunk(delta.content)
-        }
-
-        // DeepSeek reasoning_content — treat as regular content
-        if (delta.reasoning_content) {
-          // Skip reasoning tokens, don't show to user
-        }
-
-        if (delta.tool_calls) {
-          for (const tc of delta.tool_calls) {
-            const idx = tc.index ?? 0
-            if (!toolCalls[idx]) {
-              toolCalls[idx] = { id: tc.id || '', type: 'function', function: { name: '', arguments: '' } }
-            }
-            if (tc.id) toolCalls[idx].id = tc.id
-            if (tc.function?.name) toolCalls[idx].function.name += tc.function.name
-            if (tc.function?.arguments) toolCalls[idx].function.arguments += tc.function.arguments
-          }
-        }
-
-        if (parsed.usage) {
-          usage = parsed.usage
-        }
-      } catch {}
-    }
-  }
-
-  return {
-    content: fullContent || null,
-    tool_calls: toolCalls.length > 0 ? toolCalls : undefined,
-    usage,
-  }
 }

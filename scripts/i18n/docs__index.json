@@ -10,7 +10,7 @@
   "One master password over an encrypted vault, with a TOTP authenticator and a password generator.": "Satu master password untuk brankas terenkripsi, dengan autentikator TOTP dan pembuat password.",
   "Build and send requests, organize them into collections, and keep per environment variables.": "Susun dan kirim permintaan, atur ke dalam koleksi, dan simpan variabel untuk tiap environment.",
   "MySQL, PostgreSQL, and SQLite with a table browser, a schema editor, and query tabs.": "MySQL, PostgreSQL, dan SQLite dengan penjelajah tabel, editor skema, dan tab kueri.",
-  "Chat with any OpenRouter model, with streaming replies and tool use, from inside the same window.": "Mengobrol dengan model OpenRouter mana pun, dengan balasan streaming dan penggunaan tool, dari jendela yang sama.",
+  "Chat with OpenAI, Anthropic, OpenRouter, or your own server, with streaming replies and tool use, from inside the same window.": "Mengobrol dengan OpenAI, Anthropic, OpenRouter, atau server Anda sendiri, dengan balasan streaming dan penggunaan tool, dari jendela yang sama.",
   "A dashboard of the last 30 days, and a command palette that finds anything in the app.": "Dasbor 30 hari terakhir, dan command palette yang menemukan apa pun di dalam aplikasi.",
   "Optional replication to Turso, so the same work is on more than one computer.": "Replikasi opsional ke Turso, agar pekerjaan yang sama ada di lebih dari satu komputer.",
   "Serve": "Menyajikan",

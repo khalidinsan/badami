@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
+import type { AiTool } from '@/lib/aiClient';
 
-export const IDE_AGENT_TOOLS = [
+export const IDE_AGENT_TOOLS: AiTool[] = [
   {
     type: 'function',
     function: {

@@ -147,6 +147,9 @@ pub fn run() {
             commands::totp::totp_generate_code,
             commands::totp::totp_validate_secret,
             commands::password_gen::generate_password,
+            // AI providers
+            commands::ai::ai_request,
+            commands::ai::ai_cancel,
             // REST API Tool (Phase 11)
             commands::api::api_send_request,
             commands::api::api_fetch_oauth2_token,
@@ -251,6 +254,7 @@ pub fn run() {
             commands::local_dev::runtime_updater::ld_runtime_install,
             commands::local_dev::runtime_updater::ld_runtime_uninstall,
         ])
+        .manage(commands::ai::AiState::new())
         .manage(commands::ssh::SshState::new())
         .manage(commands::sftp::SftpState::new())
         .manage(commands::ftp::FtpState::new())

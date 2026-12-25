@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Asisten AI · Badami</title>
-    <meta name="description" content="Mengobrol dengan model OpenRouter apa pun dari dalam Badami, dengan penggunaan tool dan streaming." />
+    <meta name="description" content="Mengobrol dengan OpenAI, Anthropic, OpenRouter, atau server Anda sendiri dari dalam Badami, dengan penggunaan tool dan streaming." />
     <link rel="icon" href="../../assets/icon.png" />
     <link rel="stylesheet" href="../../assets/site.css" />
     
@@ -45,17 +45,17 @@
     <meta property="og:locale" content="id_ID" />
     <meta property="og:locale:alternate" content="en_US" />
     <meta property="og:title" content="Asisten AI · Badami" />
-    <meta property="og:description" content="Mengobrol dengan model OpenRouter apa pun dari dalam Badami, dengan penggunaan tool dan streaming." />
+    <meta property="og:description" content="Mengobrol dengan OpenAI, Anthropic, OpenRouter, atau server Anda sendiri dari dalam Badami, dengan penggunaan tool dan streaming." />
     <meta property="og:url" content="https://khalidinsan.github.io/badami/id/docs/ai.html" />
     <meta property="og:image" content="https://khalidinsan.github.io/badami/assets/logo.png" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Asisten AI · Badami" />
-    <meta name="twitter:description" content="Mengobrol dengan model OpenRouter apa pun dari dalam Badami, dengan penggunaan tool dan streaming." />
+    <meta name="twitter:description" content="Mengobrol dengan OpenAI, Anthropic, OpenRouter, atau server Anda sendiri dari dalam Badami, dengan penggunaan tool dan streaming." />
     <meta name="twitter:image" content="https://khalidinsan.github.io/badami/assets/logo.png" />
     <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
     <script type="application/ld+json">
-      {"@context": "https://schema.org", "@type": "TechArticle", "name": "Badami", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux", "url": "https://khalidinsan.github.io/badami/id/docs/ai.html", "description": "Mengobrol dengan model OpenRouter apa pun dari dalam Badami, dengan penggunaan tool dan streaming.", "license": "https://github.com/khalidinsan/badami/blob/main/LICENSE", "codeRepository": "https://github.com/khalidinsan/badami", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "headline": "Asisten AI · Badami", "inLanguage": "id"}
+      {"@context": "https://schema.org", "@type": "TechArticle", "name": "Badami", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux", "url": "https://khalidinsan.github.io/badami/id/docs/ai.html", "description": "Mengobrol dengan OpenAI, Anthropic, OpenRouter, atau server Anda sendiri dari dalam Badami, dengan penggunaan tool dan streaming.", "license": "https://github.com/khalidinsan/badami/blob/main/LICENSE", "codeRepository": "https://github.com/khalidinsan/badami", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "headline": "Asisten AI · Badami", "inLanguage": "id"}
     </script>
     <script>
       // Applies the stored theme before first paint, so there is no flash of the
@@ -124,24 +124,28 @@
         <div class="docs-body">
           <h1>Asisten AI</h1>
           <p class="sub">
-            Panel chat yang berbicara dengan model apa pun yang ditawarkan OpenRouter, dengan balasan streaming dan penggunaan tool, sehingga bisa menjangkau bagian lain aplikasi, bukan sekadar menjawab pertanyaan.
+            Panel chat yang bekerja dengan OpenAI, Anthropic, OpenRouter, atau server Anda sendiri, dengan balasan streaming dan penggunaan tool, sehingga bisa menjangkau bagian lain aplikasi, bukan sekadar menjawab pertanyaan.
           </p>
 
           <h2 id="setting-it-up">Menyiapkannya</h2>
           <ol class="steps">
             <li>
-              Buat kunci API di
-              <a href="https://openrouter.ai/">openrouter.ai</a>. OpenRouter adalah gateway, jadi satu kunci menjangkau model dari banyak penyedia.
+              Buka <strong>Pengaturan → Asisten AI</strong> lalu tekan
+              <strong>Add Provider</strong>. Pilih OpenAI, Anthropic, OpenRouter, atau Custom.
             </li>
             <li>
-              Buka <strong>Pengaturan → Asisten AI</strong> lalu tempel kuncinya. Ada tombol uji yang memverifikasinya ke penyedia sebelum Anda mengandalkannya.
+              Tempel kunci API Anda. Untuk penyedia custom, isi base URL-nya dan pilih apakah kompatibel dengan OpenAI atau Anthropic. Di sana kuncinya opsional.
+              <strong>Test Connection</strong> memeriksa datanya sebelum Anda menyimpan.
             </li>
             <li>
-              Pilih model default. Daftarnya diambil langsung dari OpenRouter, dan Anda dapat menyimpan daftar pendek model yang benar-benar dipakai agar pemilih model tetap nyaman.
+              Centang model yang Anda inginkan di bagian <strong>Models</strong>. Bagian itu menampilkan model dari semua penyedia Anda. Kalau server tidak punya daftar model, ketik saja ID modelnya.
+            </li>
+            <li>
+              Tekan <strong>Set default</strong> pada model yang dipakai saat memulai chat baru.
             </li>
           </ol>
           <p>
-            Kunci ini disimpan di database lokal Anda dan tidak pernah disinkronkan, sehingga tidak berpindah ke mesin lain melalui fitur sinkronisasi.
+            Anda bisa menambahkan penyedia sebanyak yang diperlukan, termasuk beberapa penyedia custom, lalu mengubah atau menghapusnya nanti. Kunci disimpan di database lokal Anda dan tidak pernah disinkronkan, sehingga tidak berpindah ke mesin lain melalui fitur sinkronisasi.
           </p>
 
           <h2 id="chatting">Mengobrol</h2>
@@ -185,7 +189,7 @@
             <div>
               <strong>Biaya dan privasi adalah urusan Anda dan penyedia</strong>
               <p>
-                Permintaan berjalan dari mesin Anda ke OpenRouter lalu ke penyedia mana pun yang melayani model yang Anda pilih. Badami tidak memproksinya. Penggunaan ditagih oleh OpenRouter melalui kunci Anda, dan kebijakan data penyedia berlaku untuk apa pun yang Anda kirim, jadi anggap chat ini keluar dari mesin Anda.
+                Permintaan berjalan dari mesin Anda langsung ke penyedia model yang Anda pilih. Badami tidak memproksinya. Penggunaan ditagih melalui kunci Anda, dan kebijakan data penyedia berlaku untuk apa pun yang Anda kirim, jadi anggap chat ini keluar dari mesin Anda.
               </p>
             </div>
           </div>
@@ -194,7 +198,7 @@
             <div>
               <strong>Tidak ada mode offline</strong>
               <p>
-                Setiap balasan memerlukan koneksi yang berfungsi ke OpenRouter. Tanpanya, chat tidak dapat menjawab, dan bagian lain aplikasi tidak terpengaruh.
+                Setiap balasan memerlukan koneksi yang berfungsi ke penyedia. Tanpanya, chat tidak dapat menjawab, dan bagian lain aplikasi tidak terpengaruh. Penyedia custom bisa berupa server di mesin Anda sendiri.
               </p>
             </div>
           </div>

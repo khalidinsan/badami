@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { Settings, Timer, Monitor, Rocket, Moon, Sun, KeyRound, Terminal, FolderOpen, Lock, ShieldCheck, RefreshCw, Bot, Download } from "lucide-react";
+import { Settings, Timer, Monitor, Rocket, Moon, Sun, KeyRound, Terminal, FolderOpen, Lock, ShieldCheck, RefreshCw, Bot, Boxes, Download } from "lucide-react";
 import { UpdateChecker } from "@/components/updater/UpdateChecker";
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
@@ -15,7 +15,8 @@ import { PemKeyManager } from "@/components/server/PemKeyManager";
 import { useMasterPassword } from "@/hooks/useMasterPassword";
 import { useVault } from "@/hooks/useVault";
 import { SyncSettingsPanel } from "@/components/sync/SyncSettingsPanel";
-import { useOpenRouterModels } from "@/hooks/useOpenRouterModels";
+import { AiModels } from "@/components/ai/AiModels";
+import { AiProviders } from "@/components/ai/AiProviders";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/settings/")({
@@ -176,7 +177,16 @@ export function SettingsPage() {
 
           {activeSection === "terminal" && <TerminalSection />}
           {activeSection === "filemanager" && <FileManagerSection />}
-          {activeSection === "ai" && <AiSection />}
+          {activeSection === "ai" && (
+            <div className="space-y-8">
+              <Section title="AI Providers" icon={Bot}>
+                <AiProviders />
+              </Section>
+              <Section title="Models" icon={Boxes}>
+                <AiModels />
+              </Section>
+            </div>
+          )}
           {activeSection === "sync" && (
             <Section title="Cross-Device Sync" icon={RefreshCw}>
               <SyncSettingsPanel />
@@ -281,152 +291,6 @@ function FileManagerSection() {
         <Input value={getSetting("file_manager_default_local_path", "~/Downloads")} onChange={(e) => setSetting("file_manager_default_local_path", e.target.value)} className="w-48" placeholder="~/Downloads" />
       </Row>
     </Section>
-  );
-}
-
-// ─── AI Section ─────────────────────────────────────────────────────
-
-function AiSection() {
-  const { getSetting, setSetting } = useSettingsStore();
-  return (
-    <Section title="AI Assistant" icon={Bot}>
-      <div>
-        <Label className="text-sm">OpenRouter API Key</Label>
-        <p className="text-xs text-muted-foreground">Get your key from <a href="https://openrouter.ai/keys" className="text-primary underline" target="_blank" rel="noreferrer">openrouter.ai/keys</a></p>
-      </div>
-      <div className="flex items-center gap-2">
-        <Input type="password" value={getSetting("openrouter_api_key", "")} onChange={(e) => setSetting("openrouter_api_key", e.target.value)} placeholder="sk-or-v1-..." className="flex-1 font-mono text-xs" />
-        <TestApiKeyButton />
-      </div>
-      <Separator />
-      <AiModelSelector />
-    </Section>
-  );
-}
-
-// ─── Test API Key Button ────────────────────────────────────────────
-
-function TestApiKeyButton() {
-  const { getSetting } = useSettingsStore();
-  const [testing, setTesting] = useState(false);
-  const [result, setResult] = useState<"idle" | "success" | "error">("idle");
-
-  const handleTest = async () => {
-    const apiKey = getSetting("openrouter_api_key", "");
-    if (!apiKey) { setResult("error"); return; }
-    setTesting(true); setResult("idle");
-    try {
-      const res = await fetch("https://openrouter.ai/api/v1/auth/key", { headers: { Authorization: `Bearer ${apiKey}` } });
-      setResult(res.ok ? "success" : "error");
-    } catch { setResult("error"); }
-    finally { setTesting(false); }
-  };
-
-  return (
-    <Button variant="outline" size="sm" className={`h-8 text-xs gap-1.5 ${result === "success" ? "border-green-500 text-green-500" : result === "error" ? "border-destructive text-destructive" : ""}`} onClick={handleTest} disabled={testing}>
-      {testing ? <RefreshCw className="h-3 w-3 animate-spin" /> : result === "success" ? "✓ Valid" : result === "error" ? "✗ Invalid" : "Test"}
-    </Button>
-  );
-}
-
-// ─── AI Model Selector ──────────────────────────────────────────────
-
-function formatPrice(price: string | undefined): string {
-  if (!price) return "—";
-  const num = parseFloat(price) * 1_000_000;
-  if (num === 0) return "Free";
-  if (num < 0.01) return "<$0.01";
-  return `$${num.toFixed(2)}`;
-}
-
-function AiModelSelector() {
-  const { getSetting, setSetting } = useSettingsStore();
-  const { models, loading, refresh } = useOpenRouterModels();
-  const [search, setSearch] = useState("");
-
-  const defaultModel = getSetting("ai_model", "deepseek/deepseek-v4-flash");
-  const activeRaw = getSetting("ai_active_models", "");
-  const activeIds = activeRaw ? activeRaw.split(",").map((s) => s.trim()).filter(Boolean) : [];
-
-  // Default is always active
-  const allActive = activeIds.includes(defaultModel) ? activeIds : [defaultModel, ...activeIds];
-
-  const toggleActive = (id: string) => {
-    // Can't deactivate the default
-    if (id === defaultModel) return;
-    const updated = activeIds.includes(id)
-      ? activeIds.filter((m) => m !== id)
-      : [...activeIds, id];
-    setSetting("ai_active_models", updated.join(","));
-  };
-
-  const setDefault = (id: string) => {
-    setSetting("ai_model", id);
-    // Also ensure it's in active list
-    if (!activeIds.includes(id)) {
-      setSetting("ai_active_models", [...activeIds, id].join(","));
-    }
-  };
-
-  const filtered = search
-    ? models.filter((m) => m.name.toLowerCase().includes(search.toLowerCase()) || m.id.toLowerCase().includes(search.toLowerCase()))
-    : models.slice(0, 50);
-
-  return (
-    <div className="space-y-3">
-      <div className="flex items-center justify-between">
-        <div>
-          <Label className="text-sm">Models</Label>
-          <p className="text-xs text-muted-foreground">Toggle active models for IDE agent. Set one as default.</p>
-        </div>
-        <Button variant="ghost" size="sm" className="h-6 text-xs gap-1" onClick={refresh} disabled={loading}>
-          <RefreshCw className={`h-3 w-3 ${loading ? "animate-spin" : ""}`} /> Refresh
-        </Button>
-      </div>
-
-      {/* Active models chips */}
-      {allActive.length > 0 && (
-        <div className="flex flex-wrap gap-1">
-          {allActive.map((id) => (
-            <span key={id} className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs ${id === defaultModel ? "bg-primary/15 text-primary font-medium" : "bg-muted text-muted-foreground"}`}>
-              {id.split("/").pop()}
-              {id === defaultModel && <span className="text-[9px] opacity-60">default</span>}
-              {id !== defaultModel && <button onClick={() => toggleActive(id)} className="hover:text-destructive ml-0.5">×</button>}
-            </span>
-          ))}
-        </div>
-      )}
-
-      {/* Search + model list */}
-      <Input placeholder="Search models..." value={search} onChange={(e) => setSearch(e.target.value)} className="h-8 text-xs" />
-      <div className="max-h-[260px] overflow-y-auto rounded-md border border-border/40">
-        {filtered.length === 0 && <p className="px-3 py-4 text-center text-xs text-muted-foreground">{loading ? "Loading..." : "No models found"}</p>}
-        {filtered.map((m) => {
-          const isActive = allActive.includes(m.id);
-          const isDefault = m.id === defaultModel;
-          return (
-            <div key={m.id} className={`flex items-center gap-2 px-3 py-1.5 text-xs border-b border-border/20 last:border-0 ${isDefault ? "bg-primary/5" : ""}`}>
-              <div className="min-w-0 flex-1">
-                <p className="truncate font-medium">{m.name}</p>
-                <p className="truncate text-[10px] text-muted-foreground/60">{formatPrice(m.pricing?.prompt)} / {formatPrice(m.pricing?.completion)}{m.context_length ? ` · ${Math.round(m.context_length / 1000)}k` : ""}</p>
-              </div>
-              <button
-                onClick={() => toggleActive(m.id)}
-                className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] ${isActive ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground hover:bg-muted/80"}`}
-              >
-                {isActive ? "Active" : "Add"}
-              </button>
-              <button
-                onClick={() => setDefault(m.id)}
-                className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] ${isDefault ? "bg-primary text-white" : "bg-muted text-muted-foreground hover:bg-muted/80"}`}
-              >
-                {isDefault ? "Default" : "Set Default"}
-              </button>
-            </div>
-          );
-        })}
-      </div>
-    </div>
   );
 }
 

@@ -69,12 +69,12 @@
   "Default local path": "Path lokal default",
   "Where downloaded files land and where the local pane starts.": "Tempat berkas yang diunduh disimpan dan tempat panel lokal dimulai.",
   "AI Assistant": "Asisten AI",
-  "OpenRouter API key": "Kunci API OpenRouter",
-  "Your key, stored locally. A test button verifies it against the provider.": "Kunci Anda, disimpan secara lokal. Tombol uji memverifikasinya ke penyedia.",
+  "AI Providers": "Penyedia AI",
+  "Add, edit, and delete the services the chat can use: OpenAI, Anthropic, OpenRouter, or custom servers with their own base URL and compatibility. Keys are stored locally.": "Tambah, ubah, dan hapus layanan yang bisa dipakai chat: OpenAI, Anthropic, OpenRouter, atau server custom dengan base URL dan kompatibilitasnya sendiri. Kunci disimpan secara lokal.",
   "Default model": "Model default",
   "Used for new conversations unless you switch model in the chat.": "Dipakai untuk percakapan baru kecuali Anda mengganti model di chat.",
   "Active models": "Model aktif",
-  "The subset of the model list you keep available, so the picker is not hundreds of entries long.": "Subset daftar model yang Anda biarkan tersedia, agar pemilih model tidak berisi ratusan entri.",
+  "The models you ticked, from any provider. Only these appear in the model picker.": "Model yang Anda centang, dari penyedia mana pun. Hanya ini yang muncul di pemilih model.",
   "Credential Vault": "Brankas Kredensial",
   "Auto-lock timeout": "Batas waktu kunci otomatis",
   "15 minutes": "15 menit",
@@ -99,5 +99,6 @@
   "Everything on this page is a row in the": "Semua yang ada di halaman ini adalah baris di tabel",
   "table inside your local database, except the values that belong to the operating system: login item registration, and server passwords and PEM passphrases, which live in the keychain. Settings that describe this machine, such as the Local Dev paths and ports, are excluded from cloud sync so a second computer does not inherit paths that do not exist on it.": "di dalam database lokal Anda, kecuali nilai yang menjadi milik sistem operasi: pendaftaran item login, serta kata sandi server dan passphrase PEM, yang berada di keychain. Pengaturan yang mendeskripsikan mesin ini, seperti path dan port Local Dev, dikecualikan dari sinkronisasi cloud agar komputer kedua tidak mewarisi path yang tidak ada di sana.",
   "Language": "Bahasa",
-  "Every setting in Badami, with its default value and what changing it does.": "Setiap setelan di Badami, beserta nilai bawaannya dan apa yang berubah jika diubah."
+  "Every setting in Badami, with its default value and what changing it does.": "Setiap setelan di Badami, beserta nilai bawaannya dan apa yang berubah jika diubah.",
+  "First active model": "Model aktif pertama"
 }

@@ -5,6 +5,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { routeTree } from "./routeTree.gen";
 import { invoke } from "@tauri-apps/api/core";
 import { initDatabase } from "@/db/client";
+import { migrateOpenRouterKey } from "@/lib/aiProviders";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useSyncStore } from "@/stores/syncStore";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
@@ -62,6 +63,7 @@ function AppWrapper() {
 
         const store = useSettingsStore.getState();
         await store.loadSettings();
+        await migrateOpenRouterKey();
 
         // Auto-repair: settings say sync is on but backend didn't init the replica
         // (happens when sync-config.json is deleted but settings weren't reset).
