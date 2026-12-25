@@ -1,7 +1,8 @@
 import { db } from "@/db/client";
 import { sql } from "kysely";
 import { v4 as uuidv4 } from "uuid";
-import { now } from "@/lib/dateUtils";
+import dayjs from "dayjs";
+import { now, today } from "@/lib/dateUtils";
 import type { PomodoroSessionRow } from "@/types/db";
 
 export async function createPomodoroSession(data: {
@@ -31,36 +32,33 @@ export async function createPomodoroSession(data: {
     .executeTakeFirst())!;
 }
 
-export async function completePomodoroSession(
+/** Finish a session. A session that already ended stays as it is. */
+export async function endPomodoroSession(
   id: string,
-): Promise<PomodoroSessionRow | undefined> {
+  endedAt: string,
+  completed: boolean,
+): Promise<void> {
   await db
     .updateTable("pomodoro_sessions")
-    .set({ ended_at: now(), completed: 1 })
+    .set({ ended_at: endedAt, completed: completed ? 1 : 0 })
     .where("id", "=", id)
+    .where("ended_at", "is", null)
     .execute();
-
-  return await db
-    .selectFrom("pomodoro_sessions")
-    .selectAll()
-    .where("id", "=", id)
-    .executeTakeFirst();
 }
 
-export async function cancelPomodoroSession(id: string): Promise<void> {
+export async function setPomodoroSessionTask(id: string, taskId: string): Promise<void> {
   await db
     .updateTable("pomodoro_sessions")
-    .set({ ended_at: now(), completed: 0 })
+    .set({ task_id: taskId })
     .where("id", "=", id)
     .execute();
 }
 
 export async function getTodaySessions(): Promise<PomodoroSessionRow[]> {
-  const todayStr = new Date().toISOString().split("T")[0];
   return await db
     .selectFrom("pomodoro_sessions")
     .selectAll()
-    .where("started_at", ">=", todayStr)
+    .where("started_at", ">=", dayjs().startOf("day").toISOString())
     .orderBy("started_at", "desc")
     .execute();
 }
@@ -81,7 +79,21 @@ export interface PomodoroStats {
   totalSessions: number;
   totalMinutes: number;
   averageDuration: number;
-  streak: number; // consecutive days with at least 1 session
+  /** Days in a row with a session, up to today, or up to yesterday while today has none yet */
+  streak: number;
+}
+
+/** `days` are the local dates with a session, newest first. */
+export function countStreak(days: string[], today: string): number {
+  let expected = dayjs(today);
+  if (days[0] !== today) expected = expected.subtract(1, "day");
+  let streak = 0;
+  for (const day of days) {
+    if (day !== expected.format("YYYY-MM-DD")) break;
+    streak++;
+    expected = expected.subtract(1, "day");
+  }
+  return streak;
 }
 
 export async function getOverallStats(): Promise<PomodoroStats> {
@@ -100,46 +112,31 @@ export async function getOverallStats(): Promise<PomodoroStats> {
 
   const row = result.rows[0] ?? { count: 0, total_min: 0, avg_min: 0 };
 
-  // Streak calculation
   const days = await sql<{ day: string }>`
-    SELECT DISTINCT DATE(started_at) as day
+    SELECT DISTINCT DATE(started_at, 'localtime') as day
     FROM pomodoro_sessions
     WHERE completed = 1
     ORDER BY day DESC
   `.execute(db);
 
-  let streak = 0;
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-
-  for (let i = 0; i < days.rows.length; i++) {
-    const expected = new Date(today);
-    expected.setDate(expected.getDate() - i);
-    const expectedStr = expected.toISOString().split("T")[0];
-    if (days.rows[i].day === expectedStr) {
-      streak++;
-    } else {
-      break;
-    }
-  }
-
   return {
     totalSessions: Number(row.count),
     totalMinutes: Number(row.total_min),
     averageDuration: Math.round(Number(row.avg_min)),
-    streak,
+    streak: countStreak(
+      days.rows.map((r) => r.day),
+      today(),
+    ),
   };
 }
 
 export async function getDailySessionCounts(days: number = 30): Promise<Array<{ date: string; count: number; minutes: number }>> {
-  const since = new Date();
-  since.setDate(since.getDate() - days);
-  const sinceStr = since.toISOString().split("T")[0];
+  const since = dayjs().subtract(days, "day").format("YYYY-MM-DD");
 
   const result = await sql<{ day: string; count: number; minutes: number }>`
-    SELECT DATE(started_at) as day, COUNT(*) as count, SUM(duration_min) as minutes
+    SELECT DATE(started_at, 'localtime') as day, COUNT(*) as count, SUM(duration_min) as minutes
     FROM pomodoro_sessions
-    WHERE completed = 1 AND DATE(started_at) >= ${sinceStr}
+    WHERE completed = 1 AND DATE(started_at, 'localtime') >= ${since}
     GROUP BY day
     ORDER BY day ASC
   `.execute(db);
@@ -148,14 +145,12 @@ export async function getDailySessionCounts(days: number = 30): Promise<Array<{ 
 }
 
 export async function getCompletedTasksCountByDay(days: number = 30): Promise<Array<{ date: string; count: number }>> {
-  const since = new Date();
-  since.setDate(since.getDate() - days);
-  const sinceStr = since.toISOString().split("T")[0];
+  const since = dayjs().subtract(days, "day").format("YYYY-MM-DD");
 
   const result = await sql<{ day: string; count: number }>`
-    SELECT DATE(completed_at) as day, COUNT(*) as count
+    SELECT DATE(completed_at, 'localtime') as day, COUNT(*) as count
     FROM tasks
-    WHERE status = 'done' AND DATE(completed_at) >= ${sinceStr}
+    WHERE status = 'done' AND DATE(completed_at, 'localtime') >= ${since}
     GROUP BY day
     ORDER BY day ASC
   `.execute(db);

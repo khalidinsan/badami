@@ -1,29 +1,31 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useRef, useCallback } from "react";
 import { FolderKanban, X } from "lucide-react";
 import { cn } from "@/lib/utils";
-import * as planningQueries from "@/db/queries/planning";
-import * as projectQueries from "@/db/queries/projects";
+import { usePlanningStore } from "@/stores/planningStore";
 import { today } from "@/lib/dateUtils";
-import { emit } from "@tauri-apps/api/event";
 import type { ProjectRow } from "@/types/db";
 
 interface QuickAddTaskProps {
-  onAdded: () => void;
+  projects: ProjectRow[];
+  /** Project to start with */
+  defaultProject?: ProjectRow | null;
+  onAdded: (projectId: string | null) => void;
   autoFocus?: boolean;
   onCancel?: () => void;
 }
 
-export function QuickAddTask({ onAdded, autoFocus, onCancel }: QuickAddTaskProps) {
+export function QuickAddTask({
+  projects,
+  defaultProject = null,
+  onAdded,
+  autoFocus,
+  onCancel,
+}: QuickAddTaskProps) {
   const [text, setText] = useState("");
-  const [projects, setProjects] = useState<ProjectRow[]>([]);
-  const [selectedProject, setSelectedProject] = useState<ProjectRow | null>(null);
+  const [selectedProject, setSelectedProject] = useState<ProjectRow | null>(defaultProject);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    projectQueries.getProjects("active").then(setProjects);
-  }, []);
 
   const filteredProjects = mentionQuery !== null
     ? projects.filter((p) =>
@@ -72,23 +74,11 @@ export function QuickAddTask({ onAdded, autoFocus, onCancel }: QuickAddTaskProps
     }
     if (adding) return;
     setAdding(true);
-    // Clear input immediately for snappy UX
-    setText("");
-    setSelectedProject(null);
-    setMentionQuery(null);
-    try {
-      await planningQueries.createScheduledNote(
-        today(),
-        trimmed,
-        selectedProject?.id ?? null,
-      );
-      emit("task-changed").catch(() => {});
-      onAdded();
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setAdding(false);
-    }
+    const projectId = selectedProject?.id ?? null;
+    const added = await usePlanningStore.getState().createNote(today(), trimmed, projectId);
+    setAdding(false);
+    // The text stays when it failed, so the user can try again.
+    if (added) onAdded(projectId);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -111,6 +101,7 @@ export function QuickAddTask({ onAdded, autoFocus, onCancel }: QuickAddTaskProps
     }
     if (e.key === "Enter") handleAdd();
     if (e.key === "Escape") {
+      e.stopPropagation();
       if (mentionQuery !== null) {
         setMentionQuery(null);
       } else {
@@ -129,6 +120,7 @@ export function QuickAddTask({ onAdded, autoFocus, onCancel }: QuickAddTaskProps
             <span className="max-w-[140px] truncate">{selectedProject.name}</span>
             <button
               onClick={clearProject}
+              aria-label="Remove project"
               className="ml-0.5 rounded-sm hover:bg-primary/20"
             >
               <X className="h-2.5 w-2.5" />
@@ -142,6 +134,7 @@ export function QuickAddTask({ onAdded, autoFocus, onCancel }: QuickAddTaskProps
         // eslint-disable-next-line jsx-a11y/no-autofocus
         autoFocus={autoFocus}
         value={text}
+        readOnly={adding}
         onChange={handleChange}
         onKeyDown={handleKeyDown}
         onBlur={() => {

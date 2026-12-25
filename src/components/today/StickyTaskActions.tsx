@@ -49,8 +49,17 @@ export function StickyTaskActions({
         setOpenPopover(null);
       }
     };
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      setOpenPopover(null);
+    };
     document.addEventListener("mousedown", handleClick);
-    return () => document.removeEventListener("mousedown", handleClick);
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("mousedown", handleClick);
+      document.removeEventListener("keydown", handleEscape);
+    };
   }, [openPopover]);
 
   const currentPriority = PRIORITY_OPTIONS.find((p) => p.value === task.priority) ?? PRIORITY_OPTIONS[4];
@@ -59,7 +68,10 @@ export function StickyTaskActions({
   return (
     <div
       ref={containerRef}
-      className="relative flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100"
+      className={cn(
+        "relative flex items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100",
+        openPopover && "opacity-100",
+      )}
     >
       {/* Priority */}
       <button
@@ -72,6 +84,7 @@ export function StickyTaskActions({
           currentPriority.color,
         )}
         title="Set priority"
+        aria-label={`Priority: ${currentPriority.label}`}
       >
         <PriorityIcon className="h-3 w-3" />
       </button>
@@ -84,6 +97,7 @@ export function StickyTaskActions({
         }}
         className="flex h-5 w-5 items-center justify-center rounded text-muted-foreground/60 transition-colors hover:bg-black/10 hover:text-muted-foreground dark:hover:bg-white/10"
         title="Assign project"
+        aria-label="Assign project"
       >
         <FolderKanban className="h-3 w-3" />
       </button>
@@ -102,6 +116,7 @@ export function StickyTaskActions({
               : "text-muted-foreground/60 hover:bg-black/10 hover:text-muted-foreground dark:hover:bg-white/10",
           )}
           title={focused ? "Unfocus" : "Focus"}
+          aria-label={focused ? "Stop focusing" : "Focus on this task"}
         >
           <Target className="h-3 w-3" />
         </button>
@@ -115,6 +130,7 @@ export function StickyTaskActions({
         }}
         className="flex h-5 w-5 items-center justify-center rounded text-muted-foreground/60 transition-colors hover:bg-red-500/10 hover:text-red-500 dark:hover:bg-red-500/20"
         title="Delete task"
+        aria-label="Delete task"
       >
         <Trash2 className="h-3 w-3" />
       </button>

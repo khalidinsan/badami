@@ -3,6 +3,8 @@ import { v4 as uuidv4 } from "uuid";
 import { now } from "@/lib/dateUtils";
 import type { TaskRow } from "@/types/db";
 
+const OPEN_STATUSES = ["todo", "in_progress"];
+
 export async function getTasksForDate(date: string): Promise<TaskRow[]> {
   return await db
     .selectFrom("tasks")
@@ -13,28 +15,37 @@ export async function getTasksForDate(date: string): Promise<TaskRow[]> {
     .execute();
 }
 
+/** Open tasks that were due before `date` */
+export async function getOverdueTasks(date: string): Promise<TaskRow[]> {
+  return await db
+    .selectFrom("tasks")
+    .selectAll()
+    .where("due_date", "<", date)
+    .where("status", "in", OPEN_STATUSES)
+    .orderBy("due_date", "asc")
+    .orderBy("sort_order", "asc")
+    .execute();
+}
+
 export async function getTasksForDateWithOverdue(date: string): Promise<{
   overdue: TaskRow[];
   today: TaskRow[];
 }> {
-  const overdue = await db
+  const [overdue, today] = await Promise.all([getOverdueTasks(date), getTasksForDate(date)]);
+  return { overdue, today };
+}
+
+/** Open root tasks without a due date */
+export async function getUnscheduledTasks(): Promise<TaskRow[]> {
+  return await db
     .selectFrom("tasks")
     .selectAll()
-    .where("due_date", "<", date)
-    .where("status", "in", ["todo", "in_progress"])
-    .orderBy("due_date", "asc")
+    .where("parent_id", "is", null)
+    .where("due_date", "is", null)
+    .where("status", "in", OPEN_STATUSES)
     .orderBy("sort_order", "asc")
+    .orderBy("created_at", "desc")
     .execute();
-
-  const todayTasks = await db
-    .selectFrom("tasks")
-    .selectAll()
-    .where("due_date", "=", date)
-    .orderBy("sort_order", "asc")
-    .orderBy("created_at", "asc")
-    .execute();
-
-  return { overdue, today: todayTasks };
 }
 
 export interface CalendarEventData {
@@ -65,28 +76,12 @@ export async function getTasksForCalendar(
   }));
 }
 
-export async function scheduleTask(
-  taskId: string,
-  date: string,
-): Promise<TaskRow | undefined> {
+/** Set the due date of one or more tasks. Null takes them off the plan. */
+export async function setDueDate(taskIds: string[], date: string | null): Promise<void> {
   await db
     .updateTable("tasks")
     .set({ due_date: date, updated_at: now() })
-    .where("id", "=", taskId)
-    .execute();
-
-  return await db
-    .selectFrom("tasks")
-    .selectAll()
-    .where("id", "=", taskId)
-    .executeTakeFirst();
-}
-
-export async function unscheduleTask(taskId: string): Promise<void> {
-  await db
-    .updateTable("tasks")
-    .set({ due_date: null, updated_at: now() })
-    .where("id", "=", taskId)
+    .where("id", "in", taskIds)
     .execute();
 }
 
@@ -94,8 +89,7 @@ export async function createScheduledNote(
   date: string,
   note: string,
   projectId?: string | null,
-): Promise<TaskRow> {
-  const id = uuidv4();
+): Promise<void> {
   const timestamp = now();
 
   const maxOrder = await db
@@ -109,7 +103,7 @@ export async function createScheduledNote(
   await db
     .insertInto("tasks")
     .values({
-      id,
+      id: uuidv4(),
       parent_id: null,
       project_id: projectId ?? null,
       title: note,
@@ -126,80 +120,41 @@ export async function createScheduledNote(
       completed_at: null,
     })
     .execute();
-
-  return (await db
-    .selectFrom("tasks")
-    .selectAll()
-    .where("id", "=", id)
-    .executeTakeFirst())!;
 }
 
-export async function toggleTaskStatus(
-  taskId: string,
-): Promise<TaskRow | undefined> {
-  const task = await db
-    .selectFrom("tasks")
-    .selectAll()
-    .where("id", "=", taskId)
-    .executeTakeFirst();
-  if (!task) return undefined;
+export type ScheduledTask = Pick<TaskRow, "id" | "due_date">;
 
-  // 3-state cycle: todo → in_progress → done → todo
-  const newStatus =
-    task.status === "todo"
-      ? "in_progress"
-      : task.status === "in_progress"
-        ? "done"
-        : "todo";
-  const timestamp = now();
-
-  await db
-    .updateTable("tasks")
-    .set({
-      status: newStatus,
-      completed_at: newStatus === "done" ? timestamp : null,
-      updated_at: timestamp,
-    })
-    .where("id", "=", taskId)
-    .execute();
-
-  return await db
-    .selectFrom("tasks")
-    .selectAll()
-    .where("id", "=", taskId)
-    .executeTakeFirst();
-}
-
-export async function importProjectTasks(
+/** Open root tasks of a project that are not on `date` yet */
+export async function getImportableTasks(
   projectId: string,
   date: string,
-): Promise<TaskRow[]> {
-  const tasks = await db
-    .selectFrom("tasks")
-    .selectAll()
-    .where("project_id", "=", projectId)
-    .where("status", "in", ["todo", "in_progress"])
-    .where("parent_id", "is", null)
-    .where((eb) =>
-      eb.or([eb("due_date", "is", null), eb("due_date", "!=", date)]),
-    )
-    .execute();
-
-  const timestamp = now();
-  for (const task of tasks) {
-    await db
-      .updateTable("tasks")
-      .set({ due_date: date, updated_at: timestamp })
-      .where("id", "=", task.id)
-      .execute();
-  }
-
+): Promise<ScheduledTask[]> {
   return await db
     .selectFrom("tasks")
-    .selectAll()
-    .where("due_date", "=", date)
+    .select(["id", "due_date"])
     .where("project_id", "=", projectId)
+    .where("status", "in", OPEN_STATUSES)
+    .where("parent_id", "is", null)
+    .where((eb) => eb.or([eb("due_date", "is", null), eb("due_date", "!=", date)]))
     .execute();
+}
+
+/** Undo an import. Tasks that were moved again since then stay where they are. */
+export async function restoreDueDates(tasks: ScheduledTask[], importedTo: string): Promise<void> {
+  const idsByDate = new Map<string | null, string[]>();
+  for (const task of tasks) {
+    const ids = idsByDate.get(task.due_date) ?? [];
+    ids.push(task.id);
+    idsByDate.set(task.due_date, ids);
+  }
+  for (const [date, ids] of idsByDate) {
+    await db
+      .updateTable("tasks")
+      .set({ due_date: date, updated_at: now() })
+      .where("id", "in", ids)
+      .where("due_date", "=", importedTo)
+      .execute();
+  }
 }
 
 export async function getTasksForRange(

@@ -12,7 +12,8 @@ interface CalendarViewProps {
   selectedDate: string | null;
   calendarEvents: CalendarEventData[];
   onDateClick: (date: string) => void;
-  onEventDrop?: (taskId: string, newDate: string) => void;
+  /** Resolves to false when the move failed. Events can't be dragged without it. */
+  onEventDrop?: (taskId: string, newDate: string) => Promise<boolean>;
   onRangeChange?: (start: string, end: string) => void;
 }
 
@@ -54,6 +55,7 @@ export function CalendarView({
       fcEvents.push({
         id: "__selected__",
         start: selectedDate,
+        editable: false,
         title: "",
         extendedProps: { isDone: false },
         backgroundColor: "rgba(0,122,255,0.12)",
@@ -67,13 +69,14 @@ export function CalendarView({
   }, [calendarEvents, selectedDate]);
 
   const handleDateClick = (arg: DateClickArg) => {
-    onDateClick(arg.dateStr);
+    // In the week view `dateStr` has a time too
+    onDateClick(dayjs(arg.date).format("YYYY-MM-DD"));
   };
 
-  const handleEventDrop = (info: EventDropArg) => {
-    if (!onEventDrop || !info.event.start || info.event.id === "__selected__") return;
+  const handleEventDrop = async (info: EventDropArg) => {
+    if (!onEventDrop || !info.event.start) return;
     const newDate = dayjs(info.event.start).format("YYYY-MM-DD");
-    onEventDrop(info.event.id, newDate);
+    if (!(await onEventDrop(info.event.id, newDate))) info.revert();
   };
 
   const handleDatesSet = (arg: DatesSetArg) => {
@@ -94,7 +97,7 @@ export function CalendarView({
         initialView="dayGridMonth"
         dateClick={handleDateClick}
         events={events}
-        editable={true}
+        editable={!!onEventDrop}
         eventDrop={handleEventDrop}
         datesSet={handleDatesSet}
         headerToolbar={{

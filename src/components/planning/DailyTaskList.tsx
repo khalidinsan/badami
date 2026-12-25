@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { TaskCheckbox } from "@/components/tasks/TaskCheckbox";
 import { Button } from "@/components/ui/button";
@@ -27,24 +27,26 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import { cn } from "@/lib/utils";
 import type { TaskRow } from "@/types/db";
+import type { TaskStatus } from "@/types/task";
 
 interface DailyTaskListProps {
   tasks: TaskRow[];
-  onToggle: (taskId: string) => void;
-  onDelete: (taskId: string) => void;
-  onDropTask?: (taskId: string) => void;
-  onReorder?: (tasks: TaskRow[]) => void;
+  onSetStatus: (taskId: string, status: TaskStatus) => void;
+  /** Take a task off this day */
+  onRemove: (taskId: string) => void;
+  onDropTask: (taskId: string) => void;
+  onReorder: (tasks: TaskRow[]) => void;
 }
 
 // ── Per-item sortable wrapper ──────────────────────────────────────────────
 function SortableDailyItem({
   task,
-  onToggle,
-  onDelete,
+  onSetStatus,
+  onRemove,
 }: {
   task: TaskRow;
-  onToggle: (id: string) => void;
-  onDelete: (id: string) => void;
+  onSetStatus: (id: string, status: TaskStatus) => void;
+  onRemove: (id: string) => void;
 }) {
   const {
     attributes,
@@ -86,6 +88,7 @@ function SortableDailyItem({
                 {...listeners}
                 className="shrink-0 cursor-grab text-muted-foreground/0 transition-colors group-hover:text-muted-foreground/40 active:cursor-grabbing"
                 tabIndex={-1}
+                aria-label="Drag to reorder"
               >
                 <GripVertical className="h-3.5 w-3.5" />
               </button>
@@ -95,8 +98,9 @@ function SortableDailyItem({
                 transition={{ duration: 0.2 }}
               >
                 <TaskCheckbox
-                  status={task.status as "todo" | "in_progress" | "done" | "cancelled"}
-                  onChange={() => onToggle(task.id)}
+                  status={task.status as TaskStatus}
+                  onChange={(status) => onSetStatus(task.id, status)}
+                  label={task.title}
                 />
               </motion.div>
 
@@ -119,20 +123,21 @@ function SortableDailyItem({
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-5 w-5 shrink-0 opacity-0 transition-opacity group-hover:opacity-100"
-                onClick={() => onDelete(task.id)}
+                className="h-5 w-5 shrink-0 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100"
+                aria-label="Remove from this day"
+                onClick={() => onRemove(task.id)}
               >
                 <X className="h-3 w-3 text-muted-foreground" />
               </Button>
             </div>
           </ContextMenuTrigger>
           <ContextMenuContent>
-            <ContextMenuItem onClick={() => onToggle(task.id)}>
-              {isDone ? <><RotateCcw /> Reopen</> : <><CheckSquare2 /> Mark Done</>}
+            <ContextMenuItem onClick={() => onSetStatus(task.id, isDone ? "todo" : "done")}>
+              {isDone ? <><RotateCcw /> Reopen</> : <><CheckSquare2 /> Mark done</>}
             </ContextMenuItem>
             <ContextMenuSeparator />
-            <ContextMenuItem variant="destructive" onClick={() => onDelete(task.id)}>
-              <X /> Remove from today
+            <ContextMenuItem variant="destructive" onClick={() => onRemove(task.id)}>
+              <X /> Remove from this day
             </ContextMenuItem>
           </ContextMenuContent>
         </ContextMenu>
@@ -144,36 +149,24 @@ function SortableDailyItem({
 // ── Main component ─────────────────────────────────────────────────────────
 export function DailyTaskList({
   tasks,
-  onToggle,
-  onDelete,
+  onSetStatus,
+  onRemove,
   onDropTask,
   onReorder,
 }: DailyTaskListProps) {
   const [isDragOver, setIsDragOver] = useState(false);
-  const [localTasks, setLocalTasks] = useState<TaskRow[]>(tasks);
-
-  // Keep local copy in sync when store changes
-  useEffect(() => {
-    setLocalTasks(tasks);
-  }, [tasks]);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
   );
 
-  const handleDragEnd = useCallback(
-    (event: DragEndEvent) => {
-      const { active, over } = event;
-      if (!over || active.id === over.id) return;
-      const oldIndex = localTasks.findIndex((t) => t.id === active.id);
-      const newIndex = localTasks.findIndex((t) => t.id === over.id);
-      if (oldIndex === -1 || newIndex === -1) return;
-      const reordered = arrayMove(localTasks, oldIndex, newIndex);
-      setLocalTasks(reordered);
-      onReorder?.(reordered);
-    },
-    [localTasks, onReorder],
-  );
+  const handleDragEnd = ({ active, over }: DragEndEvent) => {
+    if (!over || active.id === over.id) return;
+    const oldIndex = tasks.findIndex((t) => t.id === active.id);
+    const newIndex = tasks.findIndex((t) => t.id === over.id);
+    if (oldIndex === -1 || newIndex === -1) return;
+    onReorder(arrayMove(tasks, oldIndex, newIndex));
+  };
 
   // HTML5 drag handlers — used for TaskPool → list drops (within-app drag)
   const handleDragOver = (e: React.DragEvent) => {
@@ -186,10 +179,10 @@ export function DailyTaskList({
     e.preventDefault();
     setIsDragOver(false);
     const taskId = e.dataTransfer.getData("text/plain");
-    if (taskId && onDropTask) onDropTask(taskId);
+    if (taskId) onDropTask(taskId);
   };
 
-  if (localTasks.length === 0) {
+  if (tasks.length === 0) {
     return (
       <div
         onDragOver={handleDragOver}
@@ -210,7 +203,7 @@ export function DailyTaskList({
     );
   }
 
-  const done = localTasks.filter(
+  const done = tasks.filter(
     (t) => t.status === "done" || t.status === "cancelled",
   ).length;
 
@@ -226,13 +219,13 @@ export function DailyTaskList({
     >
       <div className="mb-2 flex items-center justify-between">
         <span className="text-xs font-medium text-muted-foreground">
-          {done}/{localTasks.length} completed
+          {done}/{tasks.length} completed
         </span>
-        {localTasks.length > 0 && (
+        {tasks.length > 0 && (
           <div className="h-1.5 w-24 overflow-hidden rounded-full bg-muted">
             <div
               className="h-full rounded-full bg-primary transition-all"
-              style={{ width: `${(done / localTasks.length) * 100}%` }}
+              style={{ width: `${(done / tasks.length) * 100}%` }}
             />
           </div>
         )}
@@ -244,16 +237,16 @@ export function DailyTaskList({
         onDragEnd={handleDragEnd}
       >
         <SortableContext
-          items={localTasks.map((t) => t.id)}
+          items={tasks.map((t) => t.id)}
           strategy={verticalListSortingStrategy}
         >
           <AnimatePresence initial={false}>
-            {localTasks.map((task) => (
+            {tasks.map((task) => (
               <SortableDailyItem
                 key={task.id}
                 task={task}
-                onToggle={onToggle}
-                onDelete={onDelete}
+                onSetStatus={onSetStatus}
+                onRemove={onRemove}
               />
             ))}
           </AnimatePresence>

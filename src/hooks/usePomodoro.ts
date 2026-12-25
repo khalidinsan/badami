@@ -1,59 +1,42 @@
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { usePomodoroStore } from "@/stores/pomodoroStore";
-import { sendNotification } from "@tauri-apps/plugin-notification";
+import { toastError } from "@/lib/errors";
+import { useToday } from "./useToday";
 
+/** Keeps the Pomodoro timer going. Mount it once, in the window that shows the timer. */
 export function usePomodoro() {
-  const store = usePomodoroStore();
-  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const running = usePomodoroStore((s) => s.endsAt !== null);
+  const today = useToday();
 
-  // Load settings on first mount
   useEffect(() => {
-    store.loadSettings();
-    store.loadTodaySessions();
+    const sync = () => {
+      const { status, tick, loadSettings } = usePomodoroStore.getState();
+      tick();
+      // The lengths can be changed in the main window.
+      if (status === "idle") loadSettings().catch(console.error);
+    };
+    usePomodoroStore
+      .getState()
+      .loadSettings()
+      .catch((err) => toastError("Couldn't load the Pomodoro settings", err));
+    window.addEventListener("focus", sync);
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      window.removeEventListener("focus", sync);
+      document.removeEventListener("visibilitychange", sync);
+    };
   }, []);
 
-  // Timer interval
+  // Also saves sessions that ended while the window was closed or the save failed.
   useEffect(() => {
-    if (store.status === "working" || store.status === "break") {
-      intervalRef.current = setInterval(() => {
-        store.tick();
-      }, 1000);
-    } else {
-      if (intervalRef.current) {
-        clearInterval(intervalRef.current);
-        intervalRef.current = null;
-      }
-    }
-    return () => {
-      if (intervalRef.current) {
-        clearInterval(intervalRef.current);
-        intervalRef.current = null;
-      }
-    };
-  }, [store.status]);
+    void usePomodoroStore.getState().saveEndedSessions();
+  }, [today]);
 
-  // Watch for timer reaching zero
   useEffect(() => {
-    if (store.secondsLeft <= 0) {
-      if (store.status === "working") {
-        try {
-          sendNotification({
-            title: "Pomodoro Done!",
-            body: "Great work! Time for a break.",
-          });
-        } catch {}
-        store.completeWork();
-      } else if (store.status === "break") {
-        try {
-          sendNotification({
-            title: "Break Over",
-            body: "Ready for another round?",
-          });
-        } catch {}
-        store.completeBreak();
-      }
-    }
-  }, [store.secondsLeft, store.status]);
-
-  return store;
+    if (!running) return;
+    const { tick } = usePomodoroStore.getState();
+    tick();
+    const interval = setInterval(tick, 1000);
+    return () => clearInterval(interval);
+  }, [running]);
 }

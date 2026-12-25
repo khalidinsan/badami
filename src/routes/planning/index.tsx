@@ -1,23 +1,18 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState, useCallback, useMemo, useEffect } from "react";
-import { Plus, CalendarDays, Download, X, List } from "lucide-react";
+import { useState, useCallback, useEffect } from "react";
+import { AlertCircle, Plus, CalendarDays, X, List } from "lucide-react";
 import { Separator } from "@/components/ui/separator";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-} from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ErrorState, LoadingState } from "@/components/ui/view-state";
 import { usePlanning } from "@/hooks/usePlanning";
 import { CalendarView } from "@/components/planning/CalendarView";
 import { AgendaView } from "@/components/planning/AgendaView";
 import { DailyTaskList } from "@/components/planning/DailyTaskList";
+import { ImportProjectMenu } from "@/components/planning/ImportProjectMenu";
 import { TaskPool } from "@/components/planning/TaskPool";
+import { TaskDetailDrawer } from "@/components/tasks/TaskDetailDrawer";
 import { today, formatDate } from "@/lib/dateUtils";
-import * as projectQueries from "@/db/queries/projects";
-import type { ProjectRow } from "@/types/db";
 
 export const Route = createFileRoute("/planning/")({ component: () => null });
 
@@ -26,72 +21,45 @@ type PlanningViewMode = "calendar" | "agenda";
 export function PlanningPage() {
   const {
     tasks,
+    pool,
     selectedDate,
-    loading,
     calendarEvents,
-    loadTasks,
-    loadCalendarEvents,
+    errors,
+    load,
+    selectDate,
+    setCalendarRange,
     scheduleTask,
-    rescheduleTask,
     createNote,
-    toggleTask,
-    unscheduleTask,
-    importProjectTasks,
+    setStatus,
     reorderTasks,
   } = usePlanning();
 
   const [panelOpen, setPanelOpen] = useState(false);
   const [noteText, setNoteText] = useState("");
-  const [projects, setProjects] = useState<ProjectRow[]>([]);
   const [planViewMode, setPlanViewMode] = useState<PlanningViewMode>("calendar");
+  const [openTaskId, setOpenTaskId] = useState<string | null>(null);
 
   useEffect(() => {
-    projectQueries.getProjects("active").then(setProjects);
-  }, []);
-
-  const handleRangeChange = useCallback(
-    (start: string, end: string) => {
-      loadCalendarEvents(start, end);
-    },
-    [loadCalendarEvents],
-  );
+    void load("pool");
+  }, [load]);
 
   const handleDateClick = useCallback(
     (date: string) => {
-      loadTasks(date);
+      void selectDate(date);
       setPanelOpen(true);
     },
-    [loadTasks],
+    [selectDate],
   );
-
-  const handleEventDrop = useCallback(
-    (taskId: string, newDate: string) => {
-      rescheduleTask(taskId, newDate);
-    },
-    [rescheduleTask],
-  );
-
-  const handleClosePanel = () => setPanelOpen(false);
 
   const handleAddNote = async () => {
-    if (!noteText.trim()) return;
-    await createNote(selectedDate, noteText.trim());
+    const note = noteText.trim();
+    if (!note) return;
+    // Cleared first, so a second Enter doesn't add it twice.
     setNoteText("");
+    if (!(await createNote(selectedDate, note))) setNoteText((text) => text || note);
   };
 
-  const handleAddTask = async (taskId: string) => {
-    await scheduleTask(taskId, selectedDate);
-  };
-
-  const handleImportProject = async (projectId: string) => {
-    if (projectId === "__none__") return;
-    await importProjectTasks(projectId, selectedDate);
-  };
-
-  const existingTaskIds = useMemo(
-    () => new Set(tasks.map((t) => t.id)),
-    [tasks],
-  );
+  const handleAddTask = (taskId: string) => void scheduleTask(taskId, selectedDate);
 
   const isToday = selectedDate === today();
 
@@ -114,26 +82,41 @@ export function PlanningPage() {
       </div>
 
       {/* Full-width Calendar or Agenda */}
-      <div className="h-full overflow-hidden px-5 pt-14">
+      <div className="relative h-full overflow-hidden px-5 pt-14">
+        {planViewMode === "calendar" && !!errors.calendarEvents && (
+          <div
+            role="alert"
+            className="absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-border bg-popover px-3 py-2 text-xs shadow-lg"
+          >
+            <AlertCircle className="h-3.5 w-3.5 text-destructive" />
+            Couldn't load the calendar's tasks
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-6 px-2 text-xs"
+              onClick={() => void load("calendarEvents")}
+            >
+              Retry
+            </Button>
+          </div>
+        )}
         {planViewMode === "calendar" ? (
           <CalendarView
             selectedDate={panelOpen ? selectedDate : null}
-            calendarEvents={calendarEvents}
+            calendarEvents={calendarEvents ?? []}
             onDateClick={handleDateClick}
-            onEventDrop={handleEventDrop}
-            onRangeChange={handleRangeChange}
+            onEventDrop={scheduleTask}
+            onRangeChange={setCalendarRange}
           />
         ) : (
-          <AgendaView
-            onSelectDate={handleDateClick}
-            onToggleTask={(taskId) => toggleTask(taskId)}
-          />
+          <AgendaView onSelectDate={handleDateClick} onSelectTask={setOpenTaskId} />
         )}
       </div>
 
       {/* Slide-in daily plan panel — fixed to viewport right edge */}
       <div
-        className={`fixed inset-y-0 right-0 z-20 flex w-80 flex-col border-l border-border/60 bg-background shadow-xl transition-transform duration-300 ease-in-out ${
+        inert={!panelOpen}
+        className={`fixed inset-y-0 right-0 z-20 flex w-80 flex-col border-l border-border/60 bg-background shadow-xl transition-transform duration-200 ease-in-out ${
           panelOpen ? "translate-x-0" : "translate-x-full"
         }`}
       >
@@ -153,27 +136,13 @@ export function PlanningPage() {
             </div>
           </div>
           <div className="flex items-center gap-1">
-            {/* Import from project */}
-            <Select onValueChange={handleImportProject}>
-              <SelectTrigger className="h-7 w-7 border-none p-0 shadow-none [&>svg]:hidden">
-                <Download className="h-3.5 w-3.5 text-muted-foreground" />
-              </SelectTrigger>
-              <SelectContent align="end">
-                <SelectItem value="__none__" disabled>
-                  Import from project
-                </SelectItem>
-                {projects.map((p) => (
-                  <SelectItem key={p.id} value={p.id}>
-                    {p.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <ImportProjectMenu date={selectedDate} />
             <Button
               variant="ghost"
               size="icon"
               className="h-7 w-7"
-              onClick={handleClosePanel}
+              aria-label="Close"
+              onClick={() => setPanelOpen(false)}
             >
               <X className="h-3.5 w-3.5" />
             </Button>
@@ -184,16 +153,23 @@ export function PlanningPage() {
 
         {/* Task list */}
         <div className="flex-1 overflow-auto px-4 py-3">
-          {loading ? (
-            <p className="text-sm text-muted-foreground">Loading...</p>
-          ) : (
+          {tasks ? (
             <DailyTaskList
               tasks={tasks}
-              onToggle={toggleTask}
-              onDelete={unscheduleTask}
+              onSetStatus={(id, status) => void setStatus(id, status)}
+              onRemove={(id) => void scheduleTask(id, null)}
               onDropTask={handleAddTask}
-              onReorder={reorderTasks}
+              onReorder={(reordered) => void reorderTasks(reordered)}
             />
+          ) : errors.tasks ? (
+            <ErrorState
+              compact
+              title="Couldn't load this day"
+              error={errors.tasks}
+              onRetry={() => void load("tasks")}
+            />
+          ) : (
+            <LoadingState compact />
           )}
         </div>
 
@@ -207,7 +183,7 @@ export function PlanningPage() {
               value={noteText}
               onChange={(e) => setNoteText(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter") handleAddNote();
+                if (e.key === "Enter") void handleAddNote();
               }}
               placeholder="Add a note..."
               className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground/40"
@@ -221,12 +197,17 @@ export function PlanningPage() {
             Unscheduled
           </h3>
           <TaskPool
-            selectedDate={selectedDate}
-            existingTaskIds={existingTaskIds}
+            tasks={pool}
+            error={errors.pool}
+            onRetry={() => void load("pool")}
             onAddTask={handleAddTask}
           />
         </div>
       </div>
+
+      {openTaskId && (
+        <TaskDetailDrawer taskId={openTaskId} onClose={() => setOpenTaskId(null)} />
+      )}
     </div>
   );
 }

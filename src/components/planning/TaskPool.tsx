@@ -1,37 +1,22 @@
-import { useEffect, useState } from "react";
-import { TaskCheckbox } from "@/components/tasks/TaskCheckbox";
-import { ScrollArea } from "@/components/ui/scroll-area";
+import { ErrorState, LoadingState } from "@/components/ui/view-state";
 import { cn } from "@/lib/utils";
-import * as taskQueries from "@/db/queries/tasks";
 import type { TaskRow } from "@/types/db";
 
 interface TaskPoolProps {
-  selectedDate: string;
-  existingTaskIds: Set<string>;
+  tasks: TaskRow[] | null;
+  error: unknown;
+  onRetry: () => void;
   onAddTask: (taskId: string) => void;
 }
 
-export function TaskPool({
-  selectedDate,
-  existingTaskIds,
-  onAddTask,
-}: TaskPoolProps) {
-  const [tasks, setTasks] = useState<TaskRow[]>([]);
-
-  useEffect(() => {
-    const load = async () => {
-      const all = await taskQueries.getRootTasks({});
-      setTasks(
-        all.filter(
-          (t) =>
-            (t.status === "todo" || t.status === "in_progress") &&
-            !t.due_date &&
-            !existingTaskIds.has(t.id),
-        ),
-      );
-    };
-    load();
-  }, [selectedDate, existingTaskIds]);
+export function TaskPool({ tasks, error, onRetry, onAddTask }: TaskPoolProps) {
+  if (!tasks) {
+    return error ? (
+      <ErrorState compact title="Couldn't load unscheduled tasks" error={error} onRetry={onRetry} />
+    ) : (
+      <LoadingState compact />
+    );
+  }
 
   if (tasks.length === 0) {
     return (
@@ -42,32 +27,33 @@ export function TaskPool({
   }
 
   return (
-    <ScrollArea className="max-h-64">
-      <div className="space-y-0.5">
-        {tasks.map((task) => (
-          <div
-            key={task.id}
-            role="button"
-            tabIndex={0}
-            draggable
-            onDragStart={(e) => {
-              e.dataTransfer.setData("text/plain", task.id);
-              e.dataTransfer.effectAllowed = "copy";
-            }}
-            onClick={() => onAddTask(task.id)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") onAddTask(task.id);
-            }}
-            className={cn(
-              "flex w-full cursor-grab items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors",
-              "hover:bg-accent/50",
-            )}
-          >
-            <TaskCheckbox status="todo" onChange={() => onAddTask(task.id)} className="pointer-events-none" />
-            <span className="truncate text-sm">{task.title}</span>
-          </div>
-        ))}
-      </div>
-    </ScrollArea>
+    <div className="max-h-64 space-y-0.5 overflow-y-auto">
+      {tasks.map((task) => (
+        <div
+          key={task.id}
+          role="button"
+          tabIndex={0}
+          title="Add to this day"
+          draggable
+          onDragStart={(e) => {
+            e.dataTransfer.setData("text/plain", task.id);
+            e.dataTransfer.effectAllowed = "copy";
+          }}
+          onClick={() => onAddTask(task.id)}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter" && e.key !== " ") return;
+            e.preventDefault();
+            onAddTask(task.id);
+          }}
+          className={cn(
+            "flex w-full cursor-grab items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors",
+            "hover:bg-accent/50",
+          )}
+        >
+          <span className="h-4 w-4 shrink-0 rounded-full border-[1.5px] border-muted-foreground/30" />
+          <span className="truncate text-sm">{task.title || "Untitled"}</span>
+        </div>
+      ))}
+    </div>
   );
 }

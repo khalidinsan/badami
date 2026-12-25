@@ -1,7 +1,7 @@
 import { usePomodoroStore } from "@/stores/pomodoroStore";
 import { Play, Pause, RotateCcw, SkipForward } from "lucide-react";
 
-function formatTime(seconds: number): string {
+export function formatTime(seconds: number): string {
   const m = Math.floor(seconds / 60);
   const s = seconds % 60;
   return `${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
@@ -20,6 +20,7 @@ export function PomodoroTimer({
 }: PomodoroTimerProps) {
   const {
     status,
+    pausedFrom,
     secondsLeft,
     totalSeconds,
     start,
@@ -34,7 +35,9 @@ export function PomodoroTimer({
     totalSeconds > 0 ? ((totalSeconds - secondsLeft) / totalSeconds) * 100 : 0;
 
   const completedToday = todaySessions.filter((s) => s.completed).length;
-  const isBreak = status === "break";
+  const isBreak = (pausedFrom ?? status) === "break";
+  const playLabel =
+    status === "idle" ? "Start focus session" : status === "paused" ? "Resume" : "Pause";
 
   const handlePlayPause = async () => {
     if (status === "idle") {
@@ -51,6 +54,7 @@ export function PomodoroTimer({
       <div className="flex items-center gap-2">
         <button
           onClick={handlePlayPause}
+          aria-label={playLabel}
           className="flex h-7 w-7 items-center justify-center rounded-full bg-primary/10 text-primary transition-colors hover:bg-primary/20"
         >
           {status === "working" || status === "break" ? (
@@ -100,10 +104,10 @@ export function PomodoroTimer({
           <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
             {status === "idle"
               ? "Ready"
-              : isBreak
-                ? "Break"
-                : status === "paused"
-                  ? "Paused"
+              : status === "paused"
+                ? "Paused"
+                : isBreak
+                  ? "Break"
                   : "Focus"}
           </span>
         </div>
@@ -114,6 +118,8 @@ export function PomodoroTimer({
         <button
           onMouseDown={(e) => e.stopPropagation()}
           onClick={() => reset()}
+          aria-label="Stop the timer"
+          title="Stop without counting this session"
           disabled={status === "idle"}
           className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground disabled:opacity-50 disabled:pointer-events-none"
         >
@@ -122,6 +128,7 @@ export function PomodoroTimer({
         <button
           onMouseDown={(e) => e.stopPropagation()}
           onClick={handlePlayPause}
+          aria-label={playLabel}
           className="flex h-10 w-10 items-center justify-center rounded-full bg-primary text-primary-foreground transition-colors hover:bg-primary/90"
         >
           {status === "working" || status === "break" ? (
@@ -133,6 +140,8 @@ export function PomodoroTimer({
         <button
           onMouseDown={(e) => e.stopPropagation()}
           onClick={() => skip()}
+          aria-label={isBreak ? "End the break" : "Skip to the break"}
+          title={isBreak ? "End the break" : "Skip to the break without counting this session"}
           disabled={status === "idle"}
           className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground disabled:opacity-50 disabled:pointer-events-none"
         >
