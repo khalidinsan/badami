@@ -5,6 +5,7 @@ import { v4 as uuidv4 } from "uuid";
 import type { FileEntry } from "@/types/server";
 import type { ServerCredentialRow } from "@/types/db";
 import * as serverQueries from "@/db/queries/servers";
+import { resolveServerAuth } from "@/lib/serverAuth";
 import { useSettingsStore } from "@/stores/settingsStore";
 import {
   isPermissionGranted,
@@ -70,52 +71,25 @@ export function useFileManager({ server }: UseFileManagerOptions) {
     updateStatus("connecting");
 
     try {
-      let password: string | undefined;
-      let pemContent: string | undefined;
-      let passphrase: string | undefined;
-
       if (isSSH) {
         // SFTP uses the same auth as SSH
-        if (server.auth_type === "password") {
-          password = await invoke<string>("get_server_password", { serverId: server.id });
-        } else if (server.auth_type === "pem_file" && server.pem_file_path) {
-          const { readTextFile } = await import("@tauri-apps/plugin-fs");
-          pemContent = await readTextFile(server.pem_file_path);
-        } else if (server.auth_type === "pem_saved" && server.pem_key_id) {
-          const pemKey = await serverQueries.getPemKeyById(server.pem_key_id);
-          if (pemKey) {
-            pemContent = await invoke<string>("decrypt_pem_key", {
-              encryptedData: pemKey.encrypted_data,
-              iv: pemKey.iv,
-            });
-          }
-        } else if (server.auth_type === "pem_passphrase" && server.pem_file_path) {
-          const { readTextFile } = await import("@tauri-apps/plugin-fs");
-          pemContent = await readTextFile(server.pem_file_path);
-          try {
-            passphrase = await invoke<string>("get_server_passphrase", { serverId: server.id });
-          } catch { /* might not be saved */ }
-        }
-
+        const auth = await resolveServerAuth(server);
         await invoke("sftp_connect", {
           sessionId,
           host: server.host,
           port: server.port,
           username: server.username,
-          authType: server.auth_type,
-          password: password ?? null,
-          pemContent: pemContent ?? null,
-          passphrase: passphrase ?? null,
+          ...auth,
           keepaliveSecs,
         });
       } else if (isFTP) {
-        password = await invoke<string>("get_server_password", { serverId: server.id }).catch(() => "");
+        const password = await invoke<string>("get_server_password", { serverId: server.id }).catch(() => "");
         await invoke("ftp_connect", {
           sessionId,
           host: server.host,
           port: server.port,
           username: server.username,
-          password: password ?? null,
+          password,
           useTls: server.protocol === "ftps",
         });
       }

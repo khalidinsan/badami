@@ -10,6 +10,8 @@ import { IdeStatusBar } from "./IdeStatusBar";
 import { IdeAiSidebar } from "./IdeAiSidebar";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { ideFileCache } from "@/lib/ideFileCache";
+import { resolveServerAuth } from "@/lib/serverAuth";
+import type { ServerCredentialRow } from "@/types/db";
 import { IdeQuickOpen } from "./IdeQuickOpen";
 
 const extToLang: Record<string, string> = {
@@ -25,7 +27,7 @@ function detectLanguage(path: string): string {
 }
 
 interface Props {
-  server: { id: string; host: string; port?: number | null; username?: string | null; auth_type?: string | null; pem_key_id?: string | null; [key: string]: any };
+  server: ServerCredentialRow;
 }
 
 export function RemoteIDE({ server }: Props) {
@@ -70,30 +72,14 @@ export function RemoteIDE({ server }: Props) {
   const reconnect = useCallback(async () => {
     setReconnecting(true);
     try {
-      let password: string | null = null;
-      let pemContent: string | null = null;
-      let passphrase: string | null = null;
-
-      if (server.auth_type === "password") {
-        password = await invoke<string>("get_server_password", { serverId: server.id }).catch(() => "");
-      } else if (server.auth_type === "pem_saved" && server.pem_key_id) {
-        const pemKey = await invoke<{ content: string; iv: string }>("get_pem_key_content", { keyId: server.pem_key_id });
-        pemContent = await invoke<string>("decrypt_pem_content", { encrypted: pemKey.content, iv: pemKey.iv });
-      } else if (server.auth_type === "pem_passphrase") {
-        const { readTextFile } = await import("@tauri-apps/plugin-fs");
-        pemContent = await readTextFile((server as any).pem_file_path ?? "");
-        passphrase = await invoke<string>("get_server_passphrase", { serverId: server.id }).catch(() => null);
-      }
+      const auth = await resolveServerAuth(server);
 
       await invoke("sftp_connect", {
         sessionId,
         host: server.host,
         port: server.port ?? 22,
         username: server.username ?? "root",
-        authType: server.auth_type ?? "password",
-        password,
-        pemContent,
-        passphrase,
+        ...auth,
         keepaliveSecs,
       });
 
@@ -108,30 +94,14 @@ export function RemoteIDE({ server }: Props) {
     let cancelled = false;
     (async () => {
       try {
-        let password: string | null = null;
-        let pemContent: string | null = null;
-        let passphrase: string | null = null;
-
-        if (server.auth_type === "password") {
-          password = await invoke<string>("get_server_password", { serverId: server.id }).catch(() => "");
-        } else if (server.auth_type === "pem_saved" && server.pem_key_id) {
-          const pemKey = await invoke<{ content: string; iv: string }>("get_pem_key_content", { keyId: server.pem_key_id });
-          pemContent = await invoke<string>("decrypt_pem_content", { encrypted: pemKey.content, iv: pemKey.iv });
-        } else if (server.auth_type === "pem_passphrase") {
-          const { readTextFile } = await import("@tauri-apps/plugin-fs");
-          pemContent = await readTextFile((server as any).pem_file_path ?? "");
-          passphrase = await invoke<string>("get_server_passphrase", { serverId: server.id }).catch(() => null);
-        }
+        const auth = await resolveServerAuth(server);
 
         await invoke("sftp_connect", {
           sessionId,
           host: server.host,
           port: server.port ?? 22,
           username: server.username ?? "root",
-          authType: server.auth_type ?? "password",
-          password,
-          pemContent,
-          passphrase,
+          ...auth,
           keepaliveSecs,
         });
 
@@ -141,10 +111,7 @@ export function RemoteIDE({ server }: Props) {
           host: server.host,
           port: server.port ?? 22,
           username: server.username ?? "root",
-          authType: server.auth_type ?? "password",
-          password,
-          pemContent,
-          passphrase,
+          ...auth,
           cols: 80,
           rows: 24,
           keepaliveSecs,
@@ -152,7 +119,7 @@ export function RemoteIDE({ server }: Props) {
 
         if (!cancelled) { setConnected(true); connectedRef.current = true; }
       } catch (e: any) {
-        if (!cancelled) setConnectError(String(e));
+        if (!cancelled) setConnectError(e instanceof Error ? e.message : String(e));
       }
     })();
     return () => { cancelled = true; };
