@@ -1,11 +1,9 @@
-use notify::{
-    event::{CreateKind, ModifyKind},
-    Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher,
-};
+use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, State};
 
 #[derive(Debug, Clone, Serialize)]
@@ -14,16 +12,14 @@ pub struct FileChangedPayload {
     pub path: String,
 }
 
-type WatcherMap = Arc<Mutex<HashMap<String, RecommendedWatcher>>>;
-
 pub struct FileWatchState {
-    watchers: WatcherMap,
+    watchers: Mutex<HashMap<String, RecommendedWatcher>>,
 }
 
 impl FileWatchState {
     pub fn new() -> Self {
         Self {
-            watchers: Arc::new(Mutex::new(HashMap::new())),
+            watchers: Mutex::new(HashMap::new()),
         }
     }
 }
@@ -34,12 +30,16 @@ impl Default for FileWatchState {
     }
 }
 
-/// Start watching a local file for changes.
-/// Emits the event `file-watch-changed` with `{ watch_id, path }` payload
-/// whenever the file is modified or recreated (atomic save).
+/// `None` while the file can't be read, as in the middle of an atomic save.
+fn content_hash(path: &Path) -> Option<[u8; 32]> {
+    std::fs::read(path).ok().map(|data| Sha256::digest(data).into())
+}
+
+/// Start watching a local file. Emits `file-watch-changed` with
+/// `{ watch_id, path }` whenever its content differs from the last time.
 ///
-/// A 3-second grace period is applied after registration to suppress spurious
-/// events caused by the initial download write and the editor opening the file.
+/// Watches the folder, because many editors save by replacing the file, and a
+/// watch on the file itself ends with the old file.
 #[tauri::command]
 pub fn watch_file(
     app: AppHandle,
@@ -47,52 +47,45 @@ pub fn watch_file(
     path: String,
     state: State<FileWatchState>,
 ) -> Result<(), String> {
-    let watch_id_event = watch_id.clone();
-    let path_event = path.clone();
-    // Capture registration time inside the closure so initial events are ignored
-    let registered_at = std::time::Instant::now();
+    let file = PathBuf::from(&path);
+    let folder = file
+        .parent()
+        .ok_or("The file has no folder to watch.")?
+        .to_path_buf();
+    // Known before the editor opens the file, so that no save is missed.
+    let mut last = content_hash(&file);
 
+    let event_id = watch_id.clone();
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<Event>| {
-        if let Ok(event) = res {
-            // Suppress all events for the first 3s after registration.
-            // This prevents false uploads triggered by the download write and
-            // the editor opening/reading the file.
-            if registered_at.elapsed() < std::time::Duration::from_secs(3) {
-                return;
-            }
-            let relevant = matches!(
-                event.kind,
-                EventKind::Modify(ModifyKind::Data(_))
-                    | EventKind::Modify(ModifyKind::Any)
-                    | EventKind::Create(CreateKind::File)
-                    | EventKind::Create(CreateKind::Any)
-            );
-            if relevant {
-                let _ = app.emit(
-                    "file-watch-changed",
-                    FileChangedPayload {
-                        watch_id: watch_id_event.clone(),
-                        path: path_event.clone(),
-                    },
-                );
-            }
+        let Ok(event) = res else { return };
+        if matches!(event.kind, EventKind::Access(_)) {
+            return;
         }
+        let hash = content_hash(&file);
+        if hash.is_none() || hash == last {
+            return;
+        }
+        last = hash;
+        let _ = app.emit(
+            "file-watch-changed",
+            FileChangedPayload {
+                watch_id: event_id.clone(),
+                path: path.clone(),
+            },
+        );
     })
     .map_err(|e| format!("Failed to create watcher: {e}"))?;
 
     watcher
-        .watch(Path::new(&path), RecursiveMode::NonRecursive)
+        .watch(&folder, RecursiveMode::NonRecursive)
         .map_err(|e| format!("Failed to watch path: {e}"))?;
 
-    let mut map = state.watchers.lock().unwrap();
-    map.insert(watch_id, watcher);
-
+    state.watchers.lock().unwrap().insert(watch_id, watcher);
     Ok(())
 }
 
 /// Stop watching a file by its watch_id.
 #[tauri::command]
 pub fn unwatch_file(watch_id: String, state: State<FileWatchState>) {
-    let mut map = state.watchers.lock().unwrap();
-    map.remove(&watch_id);
+    state.watchers.lock().unwrap().remove(&watch_id);
 }

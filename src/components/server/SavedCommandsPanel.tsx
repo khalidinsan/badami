@@ -22,6 +22,7 @@ import {
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { ErrorState } from "@/components/ui/view-state";
 import { cn } from "@/lib/utils";
 import * as savedCommandQueries from "@/db/queries/savedCommands";
 import type { SavedCommandRow } from "@/types/db";
@@ -42,6 +43,7 @@ export function SavedCommandsPanel({
 }: SavedCommandsPanelProps) {
   const [commands, setCommands] = useState<SavedCommandRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<unknown>(null);
   const [search, setSearch] = useState("");
   const [runImmediately, setRunImmediately] = useState(true);
   const [formOpen, setFormOpen] = useState(false);
@@ -54,13 +56,12 @@ export function SavedCommandsPanel({
   const [formIsGlobal, setFormIsGlobal] = useState(false);
 
   const loadCommands = useCallback(async () => {
-    setLoading(true);
+    setError(null);
     try {
       const cmds = await savedCommandQueries.getSavedCommands(serverId, projectId);
       setCommands(cmds);
     } catch (err) {
-      console.error(err);
-      toast.error("Failed to load saved commands");
+      setError(err);
     } finally {
       setLoading(false);
     }
@@ -217,7 +218,9 @@ export function SavedCommandsPanel({
       {/* Commands list */}
       <ScrollArea className="flex-1">
         <div className="space-y-0.5 p-1.5">
-          {loading ? (
+          {error ? (
+            <ErrorState compact title="Couldn't load saved commands" error={error} onRetry={loadCommands} />
+          ) : loading ? (
             <p className="py-8 text-center text-[11px] text-muted-foreground">
               Loading...
             </p>

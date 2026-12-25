@@ -7,9 +7,12 @@ import {
   Trash2,
   History,
   AlertCircle,
+  Ban,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { ErrorState } from "@/components/ui/view-state";
+import { toastError } from "@/lib/errors";
 import * as serverQueries from "@/db/queries/servers";
 import type { TransferHistoryRow } from "@/types/db";
 import dayjs from "dayjs";
@@ -27,12 +30,16 @@ export function TransferHistory({ serverId, open, onClose }: TransferHistoryProp
   const [entries, setEntries] = useState<TransferHistoryRow[]>([]);
   const [loading, setLoading] = useState(false);
 
+  const [error, setError] = useState<unknown>(null);
+
   const load = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
-      const rows = await serverQueries.getTransferHistory(serverId, 100);
-      setEntries(rows);
-    } catch { /* ignore */ }
+      setEntries(await serverQueries.getTransferHistory(serverId, 100));
+    } catch (err) {
+      setError(err);
+    }
     setLoading(false);
   }, [serverId]);
 
@@ -41,8 +48,12 @@ export function TransferHistory({ serverId, open, onClose }: TransferHistoryProp
   }, [open, load]);
 
   const handleClear = useCallback(async () => {
-    await serverQueries.clearTransferHistory(serverId);
-    setEntries([]);
+    try {
+      await serverQueries.clearTransferHistory(serverId);
+      setEntries([]);
+    } catch (err) {
+      toastError("Couldn't clear the transfer history", err);
+    }
   }, [serverId]);
 
   if (!open) return null;
@@ -71,6 +82,7 @@ export function TransferHistory({ serverId, open, onClose }: TransferHistoryProp
             size="icon"
             className="h-5 w-5"
             onClick={onClose}
+            aria-label="Close transfer history"
           >
             <X className="h-3 w-3" />
           </Button>
@@ -78,7 +90,9 @@ export function TransferHistory({ serverId, open, onClose }: TransferHistoryProp
       </div>
 
       <ScrollArea className="max-h-[200px]">
-        {loading ? (
+        {error ? (
+          <ErrorState compact title="Couldn't load the transfer history" error={error} onRetry={load} />
+        ) : loading ? (
           <div className="px-3 py-4 text-center text-xs text-muted-foreground">
             Loading...
           </div>
@@ -98,11 +112,16 @@ export function TransferHistory({ serverId, open, onClose }: TransferHistoryProp
                 ) : (
                   <Upload className="h-3 w-3 shrink-0 text-green-400" />
                 )}
-                <span className="min-w-0 flex-1 truncate" title={entry.remote_path}>
+                <span
+                  className="min-w-0 flex-1 truncate"
+                  title={[entry.remote_path, entry.error_message].filter(Boolean).join("\n")}
+                >
                   {entry.remote_path.split("/").pop() || entry.remote_path}
                 </span>
                 {entry.status === "completed" ? (
                   <Check className="h-3 w-3 shrink-0 text-green-500" />
+                ) : entry.status === "cancelled" ? (
+                  <Ban className="h-3 w-3 shrink-0 text-muted-foreground" aria-label="Canceled" />
                 ) : (
                   <AlertCircle className="h-3 w-3 shrink-0 text-destructive" />
                 )}

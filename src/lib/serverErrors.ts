@@ -1,13 +1,21 @@
+import { errorText } from "@/lib/errors";
+
+/** Error text for the user, without the prefixes that only the code needs. */
+export function serverErrorText(error: unknown): string {
+  return errorText(error).replace(/^(FILE_CHANGED|FILE_EXISTS|SESSION_LOST|CANCELED):\s*/, "");
+}
+
 /**
  * Maps raw Rust/SSH/FTP error messages to user-friendly descriptions.
  */
 export function classifyConnectionError(error: unknown): { title: string; detail: string } {
-  const msg = String(error).toLowerCase();
+  const text = serverErrorText(error);
+  const msg = text.toLowerCase();
 
   if (msg.includes("host key verification failed")) {
     return {
       title: "Host Key Not Trusted",
-      detail: String(error),
+      detail: text,
     };
   }
 
@@ -87,7 +95,7 @@ export function classifyConnectionError(error: unknown): { title: string; detail
   }
 
   // Disconnected
-  if (msg.includes("disconnect") || msg.includes("broken pipe") || msg.includes("connection reset")) {
+  if (msg.includes("connection to the server was lost") || msg.includes("disconnect") || msg.includes("broken pipe") || msg.includes("connection reset")) {
     return {
       title: "Disconnected",
       detail: "The connection was lost. The server may have dropped the connection.",
@@ -104,7 +112,7 @@ export function classifyConnectionError(error: unknown): { title: string; detail
 
   // Generic fallback
   return {
-    title: "Error",
-    detail: String(error),
+    title: "Something went wrong",
+    detail: text,
   };
 }

@@ -1,117 +1,110 @@
 import { create } from "zustand";
+import { invoke } from "@tauri-apps/api/core";
 import { toast } from "sonner";
 import type { ServerCredentialRow, PemKeyRow } from "@/types/db";
 import * as serverQueries from "@/db/queries/servers";
 import { now as nowISO } from "@/lib/dateUtils";
+import { emitDataChanged, onDataChanged } from "@/lib/dataEvents";
+import { toastError } from "@/lib/errors";
 
 interface ServerState {
+  /** Every server. Project views filter by `project_id`. */
   servers: ServerCredentialRow[];
+  serversLoaded: boolean;
+  /** Why the last load failed, or null */
+  serversError: unknown;
   pemKeys: PemKeyRow[];
-  loading: boolean;
+  pemKeysLoaded: boolean;
+  /** Why the last load failed, or null */
+  pemKeysError: unknown;
 
-  loadAllServers: () => Promise<void>;
-  loadServers: (projectId: string) => Promise<void>;
+  /** Load all servers. Never rejects: see `serversError`. */
+  loadServers: () => Promise<void>;
+  /** Rejects on failure. The caller reports it. */
   createServer: (data: Parameters<typeof serverQueries.createServer>[0]) => Promise<ServerCredentialRow>;
+  /** Rejects on failure. The caller reports it. */
   updateServer: (id: string, data: Parameters<typeof serverQueries.updateServer>[1]) => Promise<void>;
   deleteServer: (id: string) => Promise<void>;
   /** Update last_connected_at optimistically (no full reload). */
   touchServerConnected: (id: string) => Promise<void>;
 
+  /** Never rejects: see `pemKeysError`. */
   loadPemKeys: () => Promise<void>;
   deletePemKey: (id: string) => Promise<void>;
 }
 
+let latestServerLoad = 0;
+let latestPemKeyLoad = 0;
+
 export const useServerStore = create<ServerState>((set, get) => ({
   servers: [],
+  serversLoaded: false,
+  serversError: null,
   pemKeys: [],
-  loading: false,
+  pemKeysLoaded: false,
+  pemKeysError: null,
 
-  loadAllServers: async () => {
-    set({ loading: true });
+  loadServers: async () => {
+    const load = ++latestServerLoad;
+    set({ serversError: null });
     try {
       const servers = await serverQueries.getAllServers();
-      set({ servers, loading: false });
+      if (load === latestServerLoad) set({ servers, serversLoaded: true });
     } catch (err) {
-      console.error(err);
-      toast.error("Failed to load servers");
-      set({ loading: false });
-    }
-  },
-
-  loadServers: async (projectId: string) => {
-    set({ loading: true });
-    try {
-      const servers = await serverQueries.getServersByProject(projectId);
-      set({ servers, loading: false });
-    } catch (err) {
-      console.error(err);
-      toast.error("Failed to load servers");
-      set({ loading: false });
+      console.error("Failed to load servers", err);
+      if (load !== latestServerLoad) return;
+      set({ serversError: err });
+      if (get().serversLoaded) {
+        toastError("Couldn't refresh the servers", err, () => void get().loadServers());
+      }
     }
   },
 
   createServer: async (data) => {
-    try {
-      const server = await serverQueries.createServer(data);
-      set((state) => ({ servers: [...state.servers, server] }));
-      toast.success("Server added");
-      return server;
-    } catch (err) {
-      console.error(err);
-      toast.error("Failed to add server");
-      throw err;
-    }
+    const server = await serverQueries.createServer(data);
+    latestServerLoad++;
+    set((state) => ({ servers: [server, ...state.servers] }));
+    emitDataChanged("servers", server.id);
+    return server;
   },
 
   updateServer: async (id, data) => {
-    const prev = get().servers.find((s) => s.id === id);
-    // Optimistic
-    if (prev) {
-      set((state) => ({
-        servers: state.servers.map((s) =>
-          s.id === id ? { ...s, ...data, updated_at: nowISO() } as ServerCredentialRow : s,
-        ),
-      }));
-    }
-    try {
-      const updated = await serverQueries.updateServer(id, data);
-      if (updated) {
-        set((state) => ({
-          servers: state.servers.map((s) => (s.id === id ? updated : s)),
-        }));
-      }
-    } catch (err) {
-      if (prev) {
-        set((state) => ({
-          servers: state.servers.map((s) => (s.id === id ? prev : s)),
-        }));
-      }
-      console.error(err);
-      toast.error("Failed to update server");
-    }
+    const updated = await serverQueries.updateServer(id, data);
+    if (!updated) throw new Error("This server no longer exists.");
+    latestServerLoad++;
+    set((state) => ({ servers: state.servers.map((s) => (s.id === id ? updated : s)) }));
+    emitDataChanged("servers", id);
   },
 
   deleteServer: async (id) => {
     const prevServers = get().servers;
     // Optimistic
+    latestServerLoad++;
     set((state) => ({
       servers: state.servers.filter((s) => s.id !== id),
     }));
     try {
       await serverQueries.deleteServer(id);
-      toast.success("Server deleted");
     } catch (err) {
       set({ servers: prevServers });
-      console.error(err);
-      toast.error("Failed to delete server");
+      toastError("Couldn't delete the server", err);
+      return;
     }
+    toast.success("Server deleted");
+    emitDataChanged("servers", id);
+    // Last, so a failed delete keeps the secrets. They may not exist.
+    await Promise.allSettled([
+      invoke("delete_server_password", { serverId: id }),
+      invoke("delete_server_passphrase", { serverId: id }),
+    ]);
   },
 
   touchServerConnected: async (id) => {
     // Optimistic update — no full reload to avoid duplicates
+    const timestamp = nowISO();
     set((state) => ({
       servers: state.servers.map((s) =>
-        s.id === id ? { ...s, last_connected_at: nowISO(), updated_at: nowISO() } as ServerCredentialRow : s,
+        s.id === id ? { ...s, last_connected_at: timestamp, updated_at: timestamp } : s,
       ),
     }));
     try {
@@ -122,28 +115,38 @@ export const useServerStore = create<ServerState>((set, get) => ({
   },
 
   loadPemKeys: async () => {
+    const load = ++latestPemKeyLoad;
+    set({ pemKeysError: null });
     try {
       const pemKeys = await serverQueries.getPemKeys();
-      set({ pemKeys });
+      if (load === latestPemKeyLoad) set({ pemKeys, pemKeysLoaded: true });
     } catch (err) {
-      console.error(err);
-      toast.error("Failed to load PEM keys");
+      console.error("Failed to load PEM keys", err);
+      if (load === latestPemKeyLoad) set({ pemKeysError: err });
     }
   },
 
   deletePemKey: async (id) => {
     const prevKeys = get().pemKeys;
     // Optimistic
+    latestPemKeyLoad++;
     set((state) => ({
       pemKeys: state.pemKeys.filter((k) => k.id !== id),
     }));
     try {
       await serverQueries.deletePemKey(id);
       toast.success("PEM key deleted");
+      emitDataChanged("servers");
     } catch (err) {
       set({ pemKeys: prevKeys });
-      console.error(err);
-      toast.error("Failed to delete PEM key");
+      toastError("Couldn't delete the PEM key", err);
     }
   },
 }));
+
+// Deleting a project changes its servers too
+onDataChanged(["servers", "projects"], () => {
+  const { serversLoaded, loadServers, pemKeysLoaded, loadPemKeys } = useServerStore.getState();
+  if (serversLoaded) void loadServers();
+  if (pemKeysLoaded) void loadPemKeys();
+});

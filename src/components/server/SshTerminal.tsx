@@ -24,11 +24,9 @@ import {
   useSshSession,
   type SshConnectionStatus,
 } from "@/hooks/useSshSession";
-import { invoke } from "@tauri-apps/api/core";
 import type { ServerCredentialRow } from "@/types/db";
-import * as serverQueries from "@/db/queries/servers";
-import * as credentialQueries from "@/db/queries/credentials";
-import { toByteArray } from "@/hooks/useCredentials";
+import { shellQuote } from "@/lib/remoteFiles";
+import { resolveServerAuth } from "@/lib/serverAuth";
 import { classifyConnectionError } from "@/lib/serverErrors";
 import { useServerStore } from "@/stores/serverStore";
 import { SavedCommandsPanel } from "./SavedCommandsPanel";
@@ -52,11 +50,6 @@ export function SshTerminal({ server, onStatusChange, onOpenFileManager, initial
   const [commandsPanelOpen, setCommandsPanelOpen] = useState(false);
   const { touchServerConnected } = useServerStore();
 
-  // Tracks which server.id we have already initiated a connection for.
-  // React StrictMode in dev fires effects twice for the same props; the ref
-  // persists through that cycle so we connect only once per server.
-  const connectedForRef = useRef<string>("");
-
   const { getSetting } = useSettingsStore();
   const fontSize = Number(getSetting("ssh_terminal_font_size", "13"));
   const fontFamily = getSetting("ssh_terminal_font_family", "JetBrains Mono");
@@ -73,12 +66,7 @@ export function SshTerminal({ server, onStatusChange, onOpenFileManager, initial
     connect,
     write,
     resize,
-    disconnect,
   } = useSshSession({
-    host: server.host,
-    port: server.port,
-    username: server.username,
-    authType: server.auth_type,
     onOutput: handleOutput,
     onStatusChange,
     autoReconnect: getSetting("ssh_auto_reconnect", "true") === "true",
@@ -164,98 +152,38 @@ export function SshTerminal({ server, onStatusChange, onOpenFileManager, initial
     };
   }, [fontSize, fontFamily, themeName]);
 
-  // Reusable connect logic — extracted so reconnect button can call it.
   const doConnect = useCallback(async () => {
+    const print = (text: string) => xtermRef.current?.write(text);
     try {
-      let password: string | undefined;
-      let pemContent: string | undefined;
-      let passphrase: string | undefined;
-
-      if (server.auth_type === "password") {
-        try {
-          password = await invoke<string>("get_server_password", {
-            serverId: server.id,
-          });
-        } catch {
-          xtermRef.current?.write(
-            "\r\n\x1b[31mNo password found in keychain. Please edit the server and save a password.\x1b[0m\r\n",
-          );
-          return;
-        }
-      } else if (server.auth_type === "pem_file" && server.pem_file_path) {
-        const { readTextFile } = await import("@tauri-apps/plugin-fs");
-        pemContent = await readTextFile(server.pem_file_path);
-      } else if (server.auth_type === "pem_saved" && server.pem_key_id) {
-        const pemKey = await serverQueries.getPemKeyById(server.pem_key_id);
-        if (pemKey) {
-          pemContent = await invoke<string>("decrypt_pem_key", {
-            encryptedData: pemKey.encrypted_data,
-            iv: pemKey.iv,
-          });
-        }
-      } else if (server.auth_type === "pem_passphrase" && server.pem_file_path) {
-        const { readTextFile } = await import("@tauri-apps/plugin-fs");
-        pemContent = await readTextFile(server.pem_file_path);
-        try {
-          passphrase = await invoke<string>("get_server_passphrase", {
-            serverId: server.id,
-          });
-        } catch {
-          // passphrase might not be saved
-        }
-      } else if (server.auth_type === "credential" && server.credential_id) {
-        const fields = await credentialQueries.getFieldsByCredential(server.credential_id);
-        const passwordField = fields.find((f) => f.field_key === "password");
-        if (passwordField?.encrypted_value && passwordField?.iv) {
-          password = await invoke<string>("credential_decrypt_field", {
-            encryptedValue: toByteArray(passwordField.encrypted_value),
-            iv: toByteArray(passwordField.iv),
-          });
-        } else {
-          xtermRef.current?.write(
-            "\r\n\x1b[31mNo password field found in the linked credential.\x1b[0m\r\n",
-          );
-          return;
-        }
-      }
-
-      xtermRef.current?.write(
-        `\x1b[33mConnecting to ${server.host}:${server.port}...\x1b[0m\r\n`,
-      );
-      await connect(password, pemContent, passphrase);
+      print(`\x1b[33mConnecting to ${server.host}:${server.port}...\x1b[0m\r\n`);
+      await connect(async () => ({
+        host: server.host,
+        port: server.port,
+        username: server.username,
+        ...(await resolveServerAuth(server)),
+      }));
 
       // Auto-cd if initialCdPath was requested
       if (initialCdPath) {
-        setTimeout(() => {
-          write(`cd ${initialCdPath}\n`);
-        }, 300);
+        setTimeout(() => write(`cd ${shellQuote(initialCdPath)}\n`), 300);
       }
 
       // Update last_connected_at (optimistic, no full reload)
       touchServerConnected(server.id);
     } catch (err) {
       const { title, detail } = classifyConnectionError(err);
-      xtermRef.current?.write(
-        `\r\n\x1b[31m${title}: ${detail}\x1b[0m\r\n`,
-      );
+      print(`\r\n\x1b[31m${title}: ${detail}\x1b[0m\r\n`);
     }
   }, [server, connect, write, initialCdPath, touchServerConnected]);
 
-  // Auto-connect on mount
+  // Connect once. In a timeout, so that StrictMode's extra mount in
+  // development doesn't open a second connection.
+  const connectRef = useRef(doConnect);
+  connectRef.current = doConnect;
   useEffect(() => {
-    // Skip if we already initiated a connection for this server.
-    // This prevents the double-connect that React StrictMode causes in dev.
-    if (connectedForRef.current === server.id) return;
-    connectedForRef.current = server.id;
-
-    // Clear terminal output when switching to a different server.
-    xtermRef.current?.clear();
-    doConnect();
-
-    return () => {
-      disconnect();
-    };
-  }, [server.id]);
+    const timer = setTimeout(() => void connectRef.current(), 0);
+    return () => clearTimeout(timer);
+  }, []);
 
   // Elapsed time ticker
   useEffect(() => {
@@ -329,7 +257,8 @@ export function SshTerminal({ server, onStatusChange, onOpenFileManager, initial
               size="icon"
               className="h-6 w-6"
               onClick={onOpenFileManager}
-              title="Open File Manager"
+              aria-label="Open file manager"
+              title="Open file manager"
             >
               <FolderOpen className="h-3 w-3" />
             </Button>
@@ -339,7 +268,8 @@ export function SshTerminal({ server, onStatusChange, onOpenFileManager, initial
             size="icon"
             className="h-6 w-6"
             onClick={() => setCommandsPanelOpen(!commandsPanelOpen)}
-            title="Saved Commands"
+            aria-label="Saved commands"
+            title="Saved commands"
           >
             <BookMarked className="h-3 w-3" />
           </Button>
@@ -348,6 +278,8 @@ export function SshTerminal({ server, onStatusChange, onOpenFileManager, initial
             size="icon"
             className="h-6 w-6"
             onClick={() => setSearchOpen(!searchOpen)}
+            aria-label="Search the terminal"
+            title="Search the terminal"
           >
             <Search className="h-3 w-3" />
           </Button>
@@ -356,10 +288,7 @@ export function SshTerminal({ server, onStatusChange, onOpenFileManager, initial
               variant="ghost"
               size="sm"
               className="h-6 gap-1 px-2 text-[11px]"
-              onClick={() => {
-                connectedForRef.current = "";
-                doConnect();
-              }}
+              onClick={() => void doConnect()}
             >
               Reconnect
             </Button>
@@ -395,6 +324,7 @@ export function SshTerminal({ server, onStatusChange, onOpenFileManager, initial
               setSearchOpen(false);
               setSearchQuery("");
             }}
+            aria-label="Close search"
           >
             <X className="h-3 w-3" />
           </Button>

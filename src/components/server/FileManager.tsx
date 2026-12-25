@@ -10,7 +10,6 @@ import {
   Wifi,
   Home,
   ChevronRight,
-  X,
   EyeOff,
   Eye,
   FolderOpen,
@@ -24,7 +23,6 @@ import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   AlertDialog,
-  AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
@@ -36,26 +34,61 @@ import { FileEntryRow } from "./FileEntryRow";
 import { TransferQueue } from "./TransferQueue";
 import { TransferHistory } from "./TransferHistory";
 import { FileSearchPanel } from "./FileSearchPanel";
-import { FileEditorModal, type EditorTab } from "./FileEditorModal";
-import { useFileManager } from "@/hooks/useFileManager";
+import { FileEditorModal } from "./FileEditorModal";
+import {
+  isTransferActive,
+  useFileManager,
+  type LocalFile,
+} from "@/hooks/useFileManager";
+import { isDirty, useFileEditor } from "@/hooks/useFileEditor";
+import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state";
+import { useTabActive, useTabKeydown } from "@/components/layout/TabActive";
+import { confirmAction } from "@/lib/confirm";
+import { toastError } from "@/lib/errors";
+import { detectClientPlatform } from "@/lib/platform";
+import { useUnsavedWork } from "@/lib/quit";
+import { isFileConflict } from "@/lib/remoteFiles";
 import { openInCodeEditor } from "@/lib/osOpen";
 import type { ServerCredentialRow } from "@/types/db";
 import type { FileEntry } from "@/types/server";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { useSettingsStore } from "@/stores/settingsStore";
-import { classifyConnectionError } from "@/lib/serverErrors";
+import { useServerSessionStore } from "@/stores/serverSessionStore";
+import { classifyConnectionError, serverErrorText } from "@/lib/serverErrors";
+import { v4 as uuidv4 } from "uuid";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
 interface FileManagerProps {
   server: ServerCredentialRow;
-  onClose?: () => void;
+  sessionTabId: string;
   onOpenTerminal?: (path: string) => void;
 }
 
-export function FileManager({ server, onClose, onOpenTerminal }: FileManagerProps) {
+/** A remote file open in the user's code editor. Saving it there uploads it. */
+interface WatchedFile {
+  watchId: string;
+  remotePath: string;
+  local: LocalFile;
+  /** Version on the server that the local copy is based on. Unknown on FTP. */
+  mtime?: number;
+  uploading: boolean;
+  /** Saved again during the upload */
+  changedAgain: boolean;
+}
+
+interface PendingUpload {
+  folder: string;
+  files: LocalFile[];
+  /** Names that are taken on the server */
+  existing: Set<string>;
+}
+
+const showError = (title: string, err: unknown) => toastError(title, serverErrorText(err));
+
+export function FileManager({ server, sessionTabId, onOpenTerminal }: FileManagerProps) {
   const { getSetting } = useSettingsStore();
   const showHidden = getSetting("file_manager_show_hidden", "false") === "true";
   const [showHiddenLocal, setShowHiddenLocal] = useState(showHidden);
@@ -65,366 +98,395 @@ export function FileManager({ server, onClose, onOpenTerminal }: FileManagerProp
   const [renameTarget, setRenameTarget] = useState<FileEntry | null>(null);
   const [renameName, setRenameName] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<FileEntry | null>(null);
+  /** A create, rename or delete is running */
+  const [busy, setBusy] = useState(false);
+  const [dialogError, setDialogError] = useState<string | null>(null);
   const [previewContent, setPreviewContent] = useState<string | null>(null);
   const [previewName, setPreviewName] = useState("");
   const [isDragging, setIsDragging] = useState(false);
-  const [pendingDropPaths, setPendingDropPaths] = useState<string[]>([]);
+  const [pendingUpload, setPendingUpload] = useState<PendingUpload | null>(null);
+  const [uploadOpen, setUploadOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [editorTabs, setEditorTabs] = useState<EditorTab[]>([]);
-  const [activeEditorTabId, setActiveEditorTabId] = useState<string | null>(null);
-  const [editorOpen, setEditorOpen] = useState(false);
   const dropZoneRef = useRef<HTMLDivElement>(null);
-  const connectedRef = useRef(false);
-  // Tracks files opened in editor: watchId -> { remotePath, localPath }
-  const watchedFilesRef = useRef<Map<string, { remotePath: string; localPath: string }>>(
-    new Map(),
-  );
-  // Pending debounce timers per watchId
-  const uploadTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const { isActive } = useTabActive();
 
   const fm = useFileManager({ server });
-  // Always-current fm reference — used in event callbacks to avoid stale closures
+  const editor = useFileEditor(fm);
+  // Always current, for callbacks that outlive a render
   const fmRef = useRef(fm);
   fmRef.current = fm;
+  const { connect } = fm;
+  const connected = fm.status === "connected";
 
-  // Auto-connect
+  // In a timeout, so that StrictMode's extra mount in development doesn't
+  // open a second connection.
   useEffect(() => {
-    if (connectedRef.current) return;
-    connectedRef.current = true;
-    fm.connect().catch((err) => {
-      const { title, detail } = classifyConnectionError(err);
-      toast.error(`${title}: ${detail}`);
-    });
-  }, []);
+    const timer = setTimeout(() => void connect(), 0);
+    return () => clearTimeout(timer);
+  }, [connect]);
 
-  // Global listener for file-watch-changed events (debounced auto-upload).
-  // Runs only once ([] deps). Uses fmRef so it always calls the current fm.upload
-  // without being torn down on every render (which would kill the Rust watcher).
+  const setSessionStatus = useServerSessionStore((s) => s.setStatus);
+  useEffect(() => setSessionStatus(sessionTabId, fm.status), [setSessionStatus, sessionTabId, fm.status]);
+
+  // ── Files open in the user's code editor ───────────────────────────
+
+  /** By remote path */
+  const watchedRef = useRef(new Map<string, WatchedFile>());
+  const openingRef = useRef(new Set<string>());
+  const uploadTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  /** Saves waiting to be uploaded, for the question before closing */
+  const [waitingUploads, setWaitingUploads] = useState(0);
+
+  const uploadWatched = useCallback(async (file: WatchedFile, overwrite = false) => {
+    if (file.uploading) {
+      file.changedAgain = true;
+      return;
+    }
+    file.uploading = true;
+    const { name } = file.local;
+    let conflict = false;
+    try {
+      do {
+        file.changedAgain = false;
+        const done = await fmRef.current.upload(
+          file.local,
+          file.remotePath,
+          overwrite ? undefined : file.mtime,
+        );
+        if (!done) return;
+        overwrite = false;
+        file.mtime = done.version?.mtime;
+        toast.success(`Uploaded ${name} to ${server.name}`);
+      } while (file.changedAgain);
+    } catch (err) {
+      conflict = isFileConflict(err);
+      if (!conflict) {
+        toastError(`Couldn't upload ${name} to ${server.name}`, serverErrorText(err), () =>
+          void uploadWatched(file),
+        );
+      }
+    } finally {
+      file.uploading = false;
+    }
+    if (!conflict) return;
+    const replace = await confirmAction({
+      title: `${name} changed on ${server.name}`,
+      description:
+        "Someone or something else changed this file since you opened it in your code editor. Overwrite it with your version?",
+      confirmLabel: "Overwrite",
+      cancelLabel: "Don't upload",
+      destructive: true,
+    });
+    if (replace) void uploadWatched(file, true);
+  }, [server.name]);
+
   useEffect(() => {
-    let unlistenFn: (() => void) | null = null;
-
-    listen<{ watch_id: string; path: string }>("file-watch-changed", ({ payload }) => {
-      const entry = watchedFilesRef.current.get(payload.watch_id);
-      if (!entry) return;
-
-      // Debounce: wait 1.5s of inactivity before uploading
-      const existing = uploadTimersRef.current.get(payload.watch_id);
-      if (existing) clearTimeout(existing);
-
-      const timer = setTimeout(async () => {
-        uploadTimersRef.current.delete(payload.watch_id);
-        try {
-          // Use fmRef.current so we always get the latest upload function with
-          // the correct currentPath — prevents stale closure navigating to "/"
-          await fmRef.current.upload(entry.localPath, entry.remotePath);
-          toast.success(`Auto-uploaded "${entry.localPath.split("/").pop()}" to server`);
-        } catch (err) {
-          toast.error(`Auto-upload failed: ${err}`);
-        }
-      }, 1500);
-
-      uploadTimersRef.current.set(payload.watch_id, timer);
-    }).then((unlisten) => {
-      unlistenFn = unlisten;
+    const watched = watchedRef.current;
+    const timers = uploadTimersRef.current;
+    const listening = listen<{ watch_id: string }>("file-watch-changed", ({ payload }) => {
+      const file = [...watched.values()].find((f) => f.watchId === payload.watch_id);
+      if (!file) return;
+      // Editors can write a file in several steps
+      clearTimeout(timers.get(file.watchId));
+      timers.set(
+        file.watchId,
+        setTimeout(() => {
+          timers.delete(file.watchId);
+          setWaitingUploads(timers.size);
+          void uploadWatched(file);
+        }, 800),
+      );
+      setWaitingUploads(timers.size);
     });
-
     return () => {
-      // Stop listening and clean up all Rust-side watchers on component unmount
-      unlistenFn?.();
-      for (const timer of uploadTimersRef.current.values()) clearTimeout(timer);
-      for (const watchId of watchedFilesRef.current.keys()) {
+      listening.then((unlisten) => unlisten()).catch(() => {});
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+      if (watched.size === 0) return;
+      for (const { watchId } of watched.values()) {
         invoke("unwatch_file", { watchId }).catch(() => {});
       }
-    };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Tauri native drag-drop listener — use position to detect if drop is over the file zone
-  useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    getCurrentWebview()
-      .onDragDropEvent((event) => {
-        const zone = dropZoneRef.current;
-        if (!zone) return;
-        const payload = event.payload;
-        if (payload.type === "over") {
-          const rect = zone.getBoundingClientRect();
-          const { x, y } = payload.position;
-          setIsDragging(
-            x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom,
-          );
-        } else if (payload.type === "drop") {
-          setIsDragging(false);
-          const rect = zone.getBoundingClientRect();
-          const { x, y } = payload.position;
-          if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) {
-            setPendingDropPaths(payload.paths);
-          }
-        } else {
-          setIsDragging(false);
-        }
-      })
-      .then((fn) => {
-        unlisten = fn;
+      const names = [...watched.values()].map((f) => f.local.name).join(", ");
+      watched.clear();
+      toast.info(`Changes to ${names} are no longer uploaded`, {
+        description: `The Files session on ${server.name} was closed.`,
       });
-    return () => unlisten?.();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the session ends
   }, []);
 
-  // Open file in code editor (download to Rust-managed temp dir, then open & watch)
-  const handleOpenInEditor = useCallback(
-    async (entry: FileEntry) => {
-      try {
-        // Rust creates $TEMP/badami-fm/ and returns the full local path
-        const localPath = await invoke<string>("ensure_temp_dir", { filename: entry.name });
-        await fm.download(entry.path, localPath);
-        await openInCodeEditor(localPath);
-
-        // Start watching for changes → auto-upload on save
-        const watchId = `${entry.name}-${Date.now()}`;
-        await invoke("watch_file", { watchId, path: localPath });
-        watchedFilesRef.current.set(watchId, { remotePath: entry.path, localPath });
-        toast.info(`Watching "${entry.name}" — changes will be auto-uploaded`);
-      } catch (err) {
-        toast.error(`Open in editor failed: ${err}`);
-      }
-    },
-    [fm],
-  );
-
-  // Open file in built-in Monaco editor (read via SFTP)
-  const handleEditFile = useCallback(
-    async (entry: FileEntry) => {
-      if (entry.size > 5 * 1024 * 1024) {
-        toast.error("File too large for built-in editor (max 5MB)");
+  const handleOpenInEditor = async (entry: FileEntry) => {
+    if (openingRef.current.has(entry.path)) return;
+    openingRef.current.add(entry.path);
+    try {
+      const open = watchedRef.current.get(entry.path);
+      if (open) {
+        await openInCodeEditor(open.local.path);
         return;
       }
-      try {
-        const content = await fm.readFile(entry.path);
-        const tabId = entry.path;
-        // Check if tab already open
-        setEditorTabs((prev) => {
-          const existing = prev.find((t) => t.id === tabId);
-          if (existing) return prev;
-          return [
-            ...prev,
-            {
-              id: tabId,
-              path: entry.path,
-              content,
-              originalContent: content,
-              readOnly: false,
-              hasChanges: false,
-            },
-          ];
-        });
-        setActiveEditorTabId(tabId);
-        setEditorOpen(true);
-      } catch (err) {
-        toast.error(`Failed to open file: ${err}`);
-      }
-    },
-    [fm],
-  );
+      const path = await invoke<string>("ensure_temp_dir", { filename: entry.name });
+      const done = await fm.download(entry.path, path);
+      if (!done) return;
+      const watchId = uuidv4();
+      // Before the editor opens the file, so that no save is missed
+      await invoke("watch_file", { watchId, path });
+      watchedRef.current.set(entry.path, {
+        watchId,
+        remotePath: entry.path,
+        local: { path, name: entry.name },
+        mtime: done.version?.mtime,
+        uploading: false,
+        changedAgain: false,
+      });
+      await openInCodeEditor(path);
+      toast.info(`Opened ${entry.name} in your code editor`, {
+        description: `Each time you save it, it is uploaded to ${server.name}.`,
+      });
+    } catch (err) {
+      showError(`Couldn't open ${entry.name} in a code editor`, err);
+    } finally {
+      openingRef.current.delete(entry.path);
+    }
+  };
 
-  // Save edited file back to server via SFTP
-  const handleSaveEditedFile = useCallback(
-    async (tabId: string, content: string) => {
-      const tab = editorTabs.find((t) => t.id === tabId);
-      if (!tab) return;
-      await fm.writeFile(tab.path, content);
-      setEditorTabs((prev) =>
-        prev.map((t) =>
-          t.id === tabId ? { ...t, hasChanges: false, originalContent: content, content } : t,
-        ),
-      );
-      toast.success(`Saved ${tab.path.split("/").pop()}`);
-    },
-    [fm, editorTabs],
-  );
+  // ── Closing the session ────────────────────────────────────────────
 
-  const handleEditorContentChange = useCallback((tabId: string, content: string) => {
-    setEditorTabs((prev) =>
-      prev.map((t) =>
-        t.id === tabId
-          ? { ...t, content, hasChanges: content !== t.originalContent }
-          : t,
-      ),
-    );
-  }, []);
-
-  const handleEditorTabClose = useCallback((tabId: string) => {
-    setEditorTabs((prev) => {
-      const next = prev.filter((t) => t.id !== tabId);
-      if (next.length === 0) {
-        setEditorOpen(false);
-        setActiveEditorTabId(null);
-      } else if (activeEditorTabId === tabId) {
-        setActiveEditorTabId(next[next.length - 1].id);
-      }
-      return next;
-    });
-  }, [activeEditorTabId]);
-
-  const handleEditorClose = useCallback(() => {
-    setEditorOpen(false);
-  }, []);
-
-  // Keyboard shortcut: Cmd/Ctrl+F for search
+  const setCloseGuard = useServerSessionStore((s) => s.setCloseGuard);
+  const hasTransfers = fm.transfers.some(isTransferActive) || waitingUploads > 0;
+  useUnsavedWork(hasTransfers ? `the file transfers on ${server.name}` : null);
+  const dirtyPaths = editor.tabs.filter(isDirty).map((t) => t.path);
+  const closeEditors = editor.close;
+  const dirtyKey = dirtyPaths.join("\n");
   useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      const isMod = e.metaKey || e.ctrlKey;
-      if (isMod && e.key === "f" && fm.status === "connected" && server.protocol === "ssh") {
-        e.preventDefault();
-        setSearchOpen((o) => !o);
+    if (!hasTransfers && !dirtyKey) return;
+    setCloseGuard(sessionTabId, async () => {
+      if (dirtyKey) {
+        useServerSessionStore.getState().setActiveTab(sessionTabId);
+        if (!(await closeEditors(dirtyKey.split("\n")))) return false;
       }
-    };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, [fm.status, server.protocol]);
+      return (
+        !hasTransfers ||
+        confirmAction({
+          title: "Stop the running transfers?",
+          description: `Files are still being transferred to or from ${server.name}. Closing the session stops them.`,
+          confirmLabel: "Stop and close",
+          cancelLabel: "Keep open",
+          destructive: true,
+        })
+      );
+    });
+    return () => setCloseGuard(sessionTabId, null);
+  }, [setCloseGuard, sessionTabId, hasTransfers, dirtyKey, closeEditors, server.name]);
 
-  // Handle opening file from search results
-  const handleSearchOpenFile = useCallback(
-    (entry: FileEntry) => {
-      if (entry.kind !== "directory") {
-        handleEditFile(entry);
-      }
-    },
-    [handleEditFile],
-  );
+  // ── Uploads ────────────────────────────────────────────────────────
 
-  // Confirm and execute drop upload
-  const handleConfirmDrop = useCallback(async () => {
-    const paths = pendingDropPaths;
-    setPendingDropPaths([]);
-    for (const localPath of paths) {
-      const fileName = localPath.split("/").pop() || "file";
-      const remotePath = fm.currentPath.endsWith("/")
-        ? `${fm.currentPath}${fileName}`
-        : `${fm.currentPath}/${fileName}`;
-      try {
-        await fm.upload(localPath, remotePath);
-      } catch (err) {
-        toast.error(`Upload failed: ${err}`);
+  /** Check the files, then upload them or ask first. */
+  const prepareUpload = async (paths: string[], alwaysAsk: boolean) => {
+    const folder = fm.currentPath;
+    try {
+      const items = await invoke<(LocalFile & { is_dir: boolean })[]>("inspect_local_paths", { paths });
+      const files = items.filter((f) => !f.is_dir);
+      const folders = items.filter((f) => f.is_dir);
+      if (folders.length > 0) {
+        toast.error("Folders can't be uploaded", {
+          description: `Skipped ${folders.map((f) => f.name).join(", ")}. Open the folder and choose the files in it.`,
+        });
       }
+      if (files.length === 0) return;
+      const taken = await fm.listNames(folder);
+      const existing = new Set(files.map((f) => f.name).filter((name) => taken.has(name)));
+      if (alwaysAsk || existing.size > 0) {
+        setPendingUpload({ folder, files, existing });
+        setUploadOpen(true);
+      } else {
+        void fm.uploadMany(files, folder);
+      }
+    } catch (err) {
+      showError(`Couldn't check the files in ${folder}`, err);
     }
-    if (paths.length > 0) {
-      toast.success(`Uploaded ${paths.length} file(s)`);
-    }
-  }, [fm, pendingDropPaths]);
+  };
 
-  // Filter hidden files
-  const visibleEntries = showHiddenLocal
-    ? fm.entries
-    : fm.entries.filter((e) => !e.is_hidden);
+  const confirmUpload = (files: LocalFile[]) => {
+    if (!pendingUpload || !uploadOpen) return;
+    setUploadOpen(false);
+    void fm.uploadMany(files, pendingUpload.folder);
+  };
 
-  // Navigation
-  const handleNavigate = useCallback(
-    (entry: FileEntry) => {
-      if (entry.kind === "directory" || entry.kind === "symlink") {
-        fm.navigateTo(entry.path).catch((err) => toast.error(`${err}`));
-      }
-    },
-    [fm],
-  );
-
-  // Upload via Tauri dialog
-  const handleUpload = useCallback(async () => {
+  const handleUpload = async () => {
     try {
       const { open } = await import("@tauri-apps/plugin-dialog");
       const selected = await open({ multiple: true });
-      if (!selected) return;
-      const files = Array.isArray(selected) ? selected : [selected];
-      for (const filePath of files) {
-        const localPath = typeof filePath === "string" ? filePath : String(filePath);
-        const fileName = localPath.split("/").pop() || "file";
-        const remotePath = fm.currentPath.endsWith("/")
-          ? `${fm.currentPath}${fileName}`
-          : `${fm.currentPath}/${fileName}`;
-        await fm.upload(localPath, remotePath);
-      }
-      toast.success(`Uploaded ${files.length} file(s)`);
+      if (selected) await prepareUpload(Array.isArray(selected) ? selected : [selected], false);
     } catch (err) {
-      toast.error(`Upload failed: ${err}`);
+      showError("Couldn't choose files", err);
     }
-  }, [fm]);
+  };
 
-  // Download via Tauri dialog
-  const handleDownload = useCallback(
-    async (entry: FileEntry) => {
-      try {
-        const { save } = await import("@tauri-apps/plugin-dialog");
-        const localPath = await save({
-          defaultPath: entry.name,
-        });
-        if (!localPath) return;
-        await fm.download(entry.path, localPath);
-        toast.success(`Downloaded ${entry.name}`);
-      } catch (err) {
-        toast.error(`Download failed: ${err}`);
-      }
-    },
-    [fm],
-  );
+  const handleDrop = (paths: string[]) => {
+    if (uploadOpen || paths.length === 0) return;
+    if (!connected) {
+      toast.error(`Not connected to ${server.name}`, {
+        description: "Reconnect, then drop the files again.",
+      });
+      return;
+    }
+    void prepareUpload(paths, true);
+  };
+  const handleDropRef = useRef(handleDrop);
+  handleDropRef.current = handleDrop;
 
-  // Preview (SFTP only, text files < 1MB)
-  const handlePreview = useCallback(
-    async (entry: FileEntry) => {
-      if (entry.size > 1024 * 1024) {
-        toast.error("File too large to preview (max 1MB)");
+  // Every session gets these events; only the visible one may react.
+  useEffect(() => {
+    if (!isActive) return;
+    const listening = getCurrentWebview().onDragDropEvent(({ payload }) => {
+      const rect = dropZoneRef.current?.getBoundingClientRect();
+      if (!rect || payload.type === "leave") {
+        setIsDragging(false);
         return;
       }
-      try {
-        const content = await fm.readFile(entry.path);
-        setPreviewContent(content);
-        setPreviewName(entry.name);
-      } catch (err) {
-        toast.error(`Preview failed: ${err}`);
-      }
-    },
-    [fm],
-  );
+      // Tauri calls it physical, but only Windows reports physical pixels.
+      const scale = detectClientPlatform() === "windows" ? window.devicePixelRatio : 1;
+      const x = payload.position.x / scale;
+      const y = payload.position.y / scale;
+      const inside = x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+      setIsDragging(inside && payload.type !== "drop");
+      if (inside && payload.type === "drop") handleDropRef.current(payload.paths);
+    });
+    return () => {
+      setIsDragging(false);
+      listening.then((unlisten) => unlisten()).catch(() => {});
+    };
+  }, [isActive]);
 
-  // Mkdir
-  const handleMkdir = useCallback(async () => {
-    if (!mkdirName.trim()) return;
+  // ── Opening files ──────────────────────────────────────────────────
+
+  const handleEditFile = async (entry: FileEntry) => {
     try {
-      await fm.mkdir(mkdirName.trim());
-      toast.success(`Created folder: ${mkdirName.trim()}`);
+      await editor.open(entry.path);
     } catch (err) {
-      toast.error(`${err}`);
+      showError(`Couldn't open ${entry.name}`, err);
     }
+  };
+
+  useTabKeydown((e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === "f" && !e.defaultPrevented && connected && server.protocol === "ssh") {
+      e.preventDefault();
+      setSearchOpen((o) => !o);
+    }
+  });
+
+  // Filter hidden files
+  const entries = fm.entries ?? [];
+  const visibleEntries = showHiddenLocal ? entries : entries.filter((e) => !e.is_hidden);
+
+  // Navigation
+  const navigate = (path: string) => {
+    fm.navigateTo(path).catch((err) => showError(`Couldn't open ${path}`, err));
+  };
+  const handleNavigate = (entry: FileEntry) => {
+    if (entry.kind === "directory" || entry.kind === "symlink") navigate(entry.path);
+  };
+
+  // Download via Tauri dialog
+  const handleDownload = async (entry: FileEntry) => {
+    try {
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const localPath = await save({ defaultPath: entry.name });
+      if (!localPath) return;
+      if (await fm.download(entry.path, localPath)) toast.success(`Downloaded ${entry.name}`);
+    } catch (err) {
+      showError(`Couldn't download ${entry.name}`, err);
+    }
+  };
+
+  // Preview (SFTP only, text files < 1MB)
+  const handlePreview = async (entry: FileEntry) => {
+    if (entry.size > 1024 * 1024) {
+      toast.error(`${entry.name} is too large to preview`, {
+        description: "The limit is 1 MB. Download the file instead.",
+      });
+      return;
+    }
+    try {
+      const { content } = await fm.readFile(entry.path);
+      setPreviewContent(content);
+      setPreviewName(entry.name);
+    } catch (err) {
+      showError(`Couldn't preview ${entry.name}`, err);
+    }
+  };
+
+  /** Run a dialog's action. The dialog stays open, with the reason, when it fails. */
+  const runDialogAction = async (action: () => Promise<void>, done: string, close: () => void) => {
+    if (busy) return;
+    setBusy(true);
+    setDialogError(null);
+    try {
+      await action();
+      toast.success(done);
+      close();
+    } catch (err) {
+      setDialogError(serverErrorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const checkName = (name: string) => {
+    if (name.includes("/")) throw new Error("A name can't contain a slash.");
+  };
+
+  const openMkdir = () => {
     setMkdirName("");
-    setMkdirOpen(false);
-  }, [fm, mkdirName]);
+    setDialogError(null);
+    setMkdirOpen(true);
+  };
+  const openRename = (entry: FileEntry) => {
+    setRenameName(entry.name);
+    setDialogError(null);
+    setRenameTarget(entry);
+  };
+  const openDelete = (entry: FileEntry) => {
+    setDialogError(null);
+    setDeleteTarget(entry);
+  };
 
-  // Rename
-  const handleRename = useCallback(async () => {
-    if (!renameTarget || !renameName.trim()) return;
-    try {
-      await fm.rename(renameTarget.path, renameName.trim());
-      toast.success("Renamed successfully");
-    } catch (err) {
-      toast.error(`${err}`);
-    }
-    setRenameTarget(null);
-    setRenameName("");
-  }, [fm, renameTarget, renameName]);
+  const handleMkdir = () => {
+    const name = mkdirName.trim();
+    if (!name) return;
+    void runDialogAction(
+      async () => {
+        checkName(name);
+        await fm.mkdir(name);
+      },
+      `Created ${name}`,
+      () => setMkdirOpen(false),
+    );
+  };
 
-  // Delete
-  const handleDelete = useCallback(async () => {
+  const handleRename = () => {
+    const name = renameName.trim();
+    if (!renameTarget || !name) return;
+    void runDialogAction(
+      async () => {
+        checkName(name);
+        await fm.rename(renameTarget.path, name);
+      },
+      `Renamed to ${name}`,
+      () => setRenameTarget(null),
+    );
+  };
+
+  const handleDelete = () => {
     if (!deleteTarget) return;
-    try {
-      if (deleteTarget.kind === "directory") {
-        await fm.deleteDir(deleteTarget.path);
-      } else {
-        await fm.deleteFile(deleteTarget.path);
-      }
-      toast.success(`Deleted ${deleteTarget.name}`);
-    } catch (err) {
-      toast.error(`${err}`);
-    }
-    setDeleteTarget(null);
-  }, [fm, deleteTarget]);
+    const { path, name, kind } = deleteTarget;
+    void runDialogAction(
+      () => (kind === "directory" ? fm.deleteDir(path) : fm.deleteFile(path)),
+      `Deleted ${name}`,
+      () => setDeleteTarget(null),
+    );
+  };
 
   // Breadcrumb parts
   const pathParts = fm.currentPath.split("/").filter(Boolean);
@@ -439,13 +501,11 @@ export function FileManager({ server, onClose, onOpenTerminal }: FileManagerProp
     }
   }, [fm.currentPath, editingPath]);
 
-  const handlePathSubmit = useCallback(() => {
+  const handlePathSubmit = () => {
     const target = pathInput.trim() || "/";
     setEditingPath(false);
-    if (target !== fm.currentPath) {
-      fm.navigateTo(target).catch((e) => toast.error(`${e}`));
-    }
-  }, [pathInput, fm]);
+    if (target !== fm.currentPath) navigate(target);
+  };
 
   const handlePathKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Enter") {
@@ -463,6 +523,9 @@ export function FileManager({ server, onClose, onOpenTerminal }: FileManagerProp
     setTimeout(() => pathInputRef.current?.select(), 0);
   };
 
+  const uploadFiles = pendingUpload?.files ?? [];
+  const conflicts = pendingUpload?.existing.size ?? 0;
+  const connectionProblem = classifyConnectionError(fm.connectionError ?? "Not connected.");
   const StatusIcon = fm.status === "connected" ? Wifi : fm.status === "connecting" ? Loader2 : WifiOff;
 
   return (
@@ -487,16 +550,6 @@ export function FileManager({ server, onClose, onOpenTerminal }: FileManagerProp
             {server.name} — {server.protocol.toUpperCase()}
           </span>
         </div>
-        {onClose && (
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-6 w-6"
-            onClick={onClose}
-          >
-            <X className="h-3.5 w-3.5" />
-          </Button>
-        )}
       </div>
 
       {/* Toolbar */}
@@ -505,7 +558,9 @@ export function FileManager({ server, onClose, onOpenTerminal }: FileManagerProp
           variant="ghost"
           size="icon"
           className="h-7 w-7"
-          onClick={() => fm.navigateUp().catch((e) => toast.error(`${e}`))}
+          onClick={() => fm.navigateUp().catch((e) => showError("Couldn't open the parent folder", e))}
+          aria-label="Parent folder"
+          title="Parent folder"
           disabled={fm.currentPath === "/" || fm.status !== "connected"}
         >
           <ArrowUp className="h-3.5 w-3.5" />
@@ -514,7 +569,9 @@ export function FileManager({ server, onClose, onOpenTerminal }: FileManagerProp
           variant="ghost"
           size="icon"
           className="h-7 w-7"
-          onClick={() => fm.navigateTo("/").catch((e) => toast.error(`${e}`))}
+          onClick={() => navigate("/")}
+          aria-label="Top folder"
+          title="Top folder"
           disabled={fm.status !== "connected"}
         >
           <Home className="h-3.5 w-3.5" />
@@ -523,7 +580,9 @@ export function FileManager({ server, onClose, onOpenTerminal }: FileManagerProp
           variant="ghost"
           size="icon"
           className="h-7 w-7"
-          onClick={() => fm.refresh().catch((e) => toast.error(`${e}`))}
+          onClick={() => fm.refresh().catch((e) => showError("Couldn't refresh the file list", e))}
+          aria-label="Refresh"
+          title="Refresh"
           disabled={fm.status !== "connected"}
         >
           <RefreshCw className={cn("h-3.5 w-3.5", fm.loading && "animate-spin")} />
@@ -551,7 +610,7 @@ export function FileManager({ server, onClose, onOpenTerminal }: FileManagerProp
               className="shrink-0 text-[12px] text-muted-foreground hover:text-foreground"
               onClick={(e) => {
                 e.stopPropagation();
-                fm.navigateTo("/").catch((err) => toast.error(`${err}`));
+                navigate("/");
               }}
             >
               /
@@ -565,7 +624,7 @@ export function FileManager({ server, onClose, onOpenTerminal }: FileManagerProp
                     className="truncate text-[12px] text-muted-foreground hover:text-foreground"
                     onClick={(e) => {
                       e.stopPropagation();
-                      fm.navigateTo(fullPath).catch((err) => toast.error(`${err}`));
+                      navigate(fullPath);
                     }}
                   >
                     {part}
@@ -584,7 +643,8 @@ export function FileManager({ server, onClose, onOpenTerminal }: FileManagerProp
             className="h-7 w-7"
             onClick={() => onOpenTerminal(fm.currentPath)}
             disabled={fm.status !== "connected"}
-            title="Open in Terminal"
+            aria-label="Open in Terminal"
+          title="Open in Terminal"
           >
             <Terminal className="h-3.5 w-3.5" />
           </Button>
@@ -596,7 +656,8 @@ export function FileManager({ server, onClose, onOpenTerminal }: FileManagerProp
             className={cn("h-7 w-7", searchOpen && "text-primary")}
             onClick={() => setSearchOpen(!searchOpen)}
             disabled={fm.status !== "connected"}
-            title="Search files (⌘F)"
+            aria-label="Search files (⌘F)"
+          title="Search files (⌘F)"
           >
             <Search className="h-3.5 w-3.5" />
           </Button>
@@ -606,6 +667,7 @@ export function FileManager({ server, onClose, onOpenTerminal }: FileManagerProp
           size="icon"
           className="h-7 w-7"
           onClick={() => setHistoryOpen(!historyOpen)}
+          aria-label="Transfer history"
           title="Transfer history"
         >
           <History className="h-3.5 w-3.5" />
@@ -615,6 +677,7 @@ export function FileManager({ server, onClose, onOpenTerminal }: FileManagerProp
           size="icon"
           className="h-7 w-7"
           onClick={() => setShowHiddenLocal(!showHiddenLocal)}
+          aria-label={showHiddenLocal ? "Hide hidden files" : "Show hidden files"}
           title={showHiddenLocal ? "Hide hidden files" : "Show hidden files"}
         >
           {showHiddenLocal ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
@@ -623,8 +686,9 @@ export function FileManager({ server, onClose, onOpenTerminal }: FileManagerProp
           variant="ghost"
           size="icon"
           className="h-7 w-7"
-          onClick={() => setMkdirOpen(true)}
+          onClick={openMkdir}
           disabled={fm.status !== "connected"}
+          aria-label="New folder"
           title="New folder"
         >
           <FolderPlus className="h-3.5 w-3.5" />
@@ -635,11 +699,36 @@ export function FileManager({ server, onClose, onOpenTerminal }: FileManagerProp
           className="h-7 w-7"
           onClick={handleUpload}
           disabled={fm.status !== "connected"}
+          aria-label="Upload file"
           title="Upload file"
         >
           <Upload className="h-3.5 w-3.5" />
         </Button>
       </div>
+
+      {/* Lost connection: the files stay visible */}
+      {fm.entries && !connected && (
+        <div
+          role="status"
+          className="flex items-center gap-2 border-b border-border/40 bg-yellow-500/10 px-3 py-1.5 text-xs"
+        >
+          <WifiOff className="h-3.5 w-3.5 shrink-0 text-yellow-500" />
+          <span className="min-w-0 flex-1 text-muted-foreground">
+            {fm.status === "connecting"
+              ? `Reconnecting to ${server.name}...`
+              : `${connectionProblem.title}. ${connectionProblem.detail}`}
+          </span>
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-6 text-xs"
+            onClick={() => void connect()}
+            disabled={fm.status === "connecting"}
+          >
+            Reconnect
+          </Button>
+        </div>
+      )}
 
       {/* File list — drop zone */}
       <div
@@ -653,76 +742,37 @@ export function FileManager({ server, onClose, onOpenTerminal }: FileManagerProp
           <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-primary/5 pointer-events-none">
             <FileUp className="mb-2 h-8 w-8 text-primary/60" />
             <p className="text-sm font-medium text-primary/80">
-              Drop files to upload to {fm.currentPath}
+              Drop files to upload to {fm.currentPath} on {server.name}
             </p>
           </div>
         )}
         <ScrollArea className="h-full">
-        {fm.status !== "connected" ? (
-          <div className="flex flex-col items-center justify-center py-16 animate-in fade-in duration-300">
-            {fm.status === "connecting" ? (
-              <>
-                <Loader2 className="mb-3 h-8 w-8 animate-spin text-primary/40" />
-                <p className="text-sm font-medium text-muted-foreground">Connecting to {server.name}...</p>
-                <p className="mt-1 text-xs text-muted-foreground/60">
-                  {server.host}:{server.port} via {server.protocol.toUpperCase()}
-                </p>
-              </>
-            ) : fm.status === "disconnected" ? (
-              <>
-                <WifiOff className="mb-3 h-8 w-8 text-muted-foreground/30" />
-                <p className="text-sm font-medium text-muted-foreground">Disconnected</p>
-                <p className="mt-1 text-xs text-muted-foreground/60">
-                  Connection to {server.host} was lost
-                </p>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="mt-3"
-                  onClick={() => {
-                    connectedRef.current = false;
-                    fm.connect().catch((e) => {
-                      const { title, detail } = classifyConnectionError(e);
-                      toast.error(`${title}: ${detail}`);
-                    });
-                  }}
-                >
-                  Reconnect
-                </Button>
-              </>
-            ) : (
-              <>
-                <FolderOpen className="mb-3 h-8 w-8 text-muted-foreground/30" />
-                <p className="text-sm text-muted-foreground">Not connected</p>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="mt-3"
-                  onClick={() => fm.connect().catch((e) => {
-                    const { title, detail } = classifyConnectionError(e);
-                    toast.error(`${title}: ${detail}`);
-                  })}
-                >
-                  Connect
-                </Button>
-              </>
-            )}
-          </div>
-        ) : fm.loading ? (
-          <div className="flex flex-col items-center justify-center py-16 animate-in fade-in duration-200">
-            <Loader2 className="h-6 w-6 animate-spin text-primary/40" />
-            <p className="mt-2 text-xs text-muted-foreground/60">Loading directory...</p>
-          </div>
+        {!fm.entries ? (
+          fm.status === "disconnected" ? (
+            <ErrorState
+              title={connectionProblem.title}
+              error={connectionProblem.detail}
+              onRetry={() => void connect()}
+            />
+          ) : fm.listError ? (
+            <ErrorState
+              title={`Couldn't open ${fm.currentPath}`}
+              error={serverErrorText(fm.listError)}
+              onRetry={() => void fm.openCurrentFolder()}
+            />
+          ) : (
+            <LoadingState label={connected ? "Loading files..." : `Connecting to ${server.name}...`} />
+          )
         ) : visibleEntries.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-16 animate-in fade-in duration-200">
-            <FolderOpen className="mb-3 h-8 w-8 text-muted-foreground/30" />
-            <p className="text-sm font-medium text-muted-foreground">Empty directory</p>
-            <p className="mt-1 text-xs text-muted-foreground/60">
-              {!showHiddenLocal && fm.entries.length > 0
-                ? `${fm.entries.length} hidden file(s) — toggle visibility to show`
-                : "No files or folders here"}
-            </p>
-          </div>
+          <EmptyState
+            icon={FolderOpen}
+            title="Empty folder"
+            description={
+              entries.length > 0
+                ? `${entries.length} hidden ${entries.length === 1 ? "item" : "items"}. Use the eye button to show ${entries.length === 1 ? "it" : "them"}.`
+                : "Drop files here to upload them."
+            }
+          />
         ) : (
           <div className="p-1.5">
             {visibleEntries.map((entry) => (
@@ -732,11 +782,8 @@ export function FileManager({ server, onClose, onOpenTerminal }: FileManagerProp
                 selected={selectedEntry?.path === entry.path}
                 onNavigate={handleNavigate}
                 onSelect={setSelectedEntry}
-                onRename={(e) => {
-                  setRenameTarget(e);
-                  setRenameName(e.name);
-                }}
-                onDelete={setDeleteTarget}
+                onRename={openRename}
+                onDelete={openDelete}
                 onDownload={handleDownload}
                 onPreview={server.protocol === "ssh" ? handlePreview : undefined}
                 onOpenInEditor={handleOpenInEditor}
@@ -753,9 +800,9 @@ export function FileManager({ server, onClose, onOpenTerminal }: FileManagerProp
             <FileSearchPanel
               sessionId={fm.sessionId}
               currentPath={fm.currentPath}
-              onOpenFile={handleSearchOpenFile}
+              onOpenFile={handleEditFile}
               onNavigate={(path) => {
-                fm.navigateTo(path).catch((e) => toast.error(`${e}`));
+                navigate(path);
                 setSearchOpen(false);
               }}
               onClose={() => setSearchOpen(false)}
@@ -768,7 +815,9 @@ export function FileManager({ server, onClose, onOpenTerminal }: FileManagerProp
       {fm.transfers.length > 0 && (
         <TransferQueue
           transfers={fm.transfers}
-          onClear={fm.clearCompletedTransfers}
+          onClear={fm.clearFinishedTransfers}
+          onCancel={fm.cancelTransfer}
+          onRetry={(item) => void fm.retryTransfer(item)}
         />
       )}
 
@@ -780,7 +829,7 @@ export function FileManager({ server, onClose, onOpenTerminal }: FileManagerProp
       />
 
       {/* Mkdir dialog */}
-      <AlertDialog open={mkdirOpen} onOpenChange={setMkdirOpen}>
+      <AlertDialog open={mkdirOpen} onOpenChange={(o) => !busy && setMkdirOpen(o)}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>New Folder</AlertDialogTitle>
@@ -795,15 +844,22 @@ export function FileManager({ server, onClose, onOpenTerminal }: FileManagerProp
             onKeyDown={(e) => e.key === "Enter" && handleMkdir()}
             placeholder="Folder name"
           />
+          {dialogError && (
+            <p role="alert" className="text-xs text-destructive">
+              {dialogError}
+            </p>
+          )}
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={handleMkdir}>Create</AlertDialogAction>
+            <Button onClick={handleMkdir} disabled={busy || !mkdirName.trim()}>
+              {busy ? "Creating..." : "Create"}
+            </Button>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
 
       {/* Rename dialog */}
-      <AlertDialog open={!!renameTarget} onOpenChange={(o) => !o && setRenameTarget(null)}>
+      <AlertDialog open={!!renameTarget} onOpenChange={(o) => !o && !busy && setRenameTarget(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Rename</AlertDialogTitle>
@@ -818,31 +874,40 @@ export function FileManager({ server, onClose, onOpenTerminal }: FileManagerProp
             onKeyDown={(e) => e.key === "Enter" && handleRename()}
             placeholder="New name"
           />
+          {dialogError && (
+            <p role="alert" className="text-xs text-destructive">
+              {dialogError}
+            </p>
+          )}
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={handleRename}>Rename</AlertDialogAction>
+            <Button onClick={handleRename} disabled={busy || !renameName.trim()}>
+              {busy ? "Renaming..." : "Rename"}
+            </Button>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
 
       {/* Delete dialog */}
-      <AlertDialog open={!!deleteTarget} onOpenChange={(o) => !o && setDeleteTarget(null)}>
+      <AlertDialog open={!!deleteTarget} onOpenChange={(o) => !o && !busy && setDeleteTarget(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete {deleteTarget?.kind === "directory" ? "Folder" : "File"}</AlertDialogTitle>
+            <AlertDialogTitle>Delete {deleteTarget?.kind === "directory" ? "folder" : "file"}</AlertDialogTitle>
             <AlertDialogDescription>
-              Are you sure you want to delete &quot;{deleteTarget?.name}&quot;?
-              This action cannot be undone.
+              Delete <span className="font-mono text-foreground">{deleteTarget?.path}</span> from{" "}
+              {server.name}? This can&apos;t be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {dialogError && (
+            <p role="alert" className="text-xs text-destructive">
+              {dialogError}
+            </p>
+          )}
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-              onClick={handleDelete}
-            >
-              Delete
-            </AlertDialogAction>
+            <Button variant="destructive" onClick={handleDelete} disabled={busy}>
+              {busy ? "Deleting..." : "Delete"}
+            </Button>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -864,44 +929,57 @@ export function FileManager({ server, onClose, onOpenTerminal }: FileManagerProp
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* Drop upload confirmation */}
-      <AlertDialog open={pendingDropPaths.length > 0} onOpenChange={(o) => { if (!o) setPendingDropPaths([]); }}>
+      {/* Upload confirmation */}
+      <AlertDialog open={uploadOpen} onOpenChange={setUploadOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              Upload {pendingDropPaths.length} file{pendingDropPaths.length > 1 ? "s" : ""}
+              {conflicts > 0
+                ? conflicts === 1
+                  ? "1 file already exists"
+                  : `${conflicts} files already exist`
+                : `Upload ${uploadFiles.length} file${uploadFiles.length === 1 ? "" : "s"}?`}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              Upload to <span className="font-mono text-foreground">{fm.currentPath}</span>?
+              {conflicts > 0 ? "Replacing overwrites the version on the server. " : ""}
+              Uploading to <span className="font-mono text-foreground">{pendingUpload?.folder}</span> on{" "}
+              <span className="font-medium text-foreground">{server.name}</span>.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <div className="max-h-40 overflow-auto rounded-lg bg-muted/50 p-3">
-            {pendingDropPaths.map((p) => (
-              <div key={p} className="flex items-center gap-2 py-0.5 text-xs text-muted-foreground">
+            {uploadFiles.map((f) => (
+              <div key={f.path} className="flex items-center gap-2 py-0.5 text-xs text-muted-foreground">
                 <FileUp className="h-3 w-3 shrink-0" />
-                <span className="truncate">{p.split("/").pop()}</span>
+                <span className="min-w-0 flex-1 truncate" title={f.path}>{f.name}</span>
+                {pendingUpload?.existing.has(f.name) && (
+                  <span className="shrink-0 text-yellow-500">Already exists</span>
+                )}
               </div>
             ))}
           </div>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={handleConfirmDrop}>Upload</AlertDialogAction>
+            {conflicts > 0 && conflicts < uploadFiles.length && (
+              <Button
+                variant="outline"
+                onClick={() =>
+                  confirmUpload(uploadFiles.filter((f) => !pendingUpload?.existing.has(f.name)))
+                }
+              >
+                Skip existing
+              </Button>
+            )}
+            <Button
+              variant={conflicts > 0 ? "destructive" : "default"}
+              onClick={() => confirmUpload(uploadFiles)}
+            >
+              {conflicts > 0 ? "Replace" : "Upload"}
+            </Button>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* Modal-based multi-tab code editor */}
-      {editorOpen && editorTabs.length > 0 && (
-        <FileEditorModal
-          tabs={editorTabs}
-          activeTabId={activeEditorTabId}
-          onTabChange={setActiveEditorTabId}
-          onTabClose={handleEditorTabClose}
-          onSave={handleSaveEditedFile}
-          onClose={handleEditorClose}
-          onContentChange={handleEditorContentChange}
-        />
-      )}
+      {editor.tabs.length > 0 && <FileEditorModal editor={editor} serverName={server.name} />}
     </div>
   );
 }

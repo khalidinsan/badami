@@ -13,6 +13,8 @@ import { motion } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { ErrorState } from "@/components/ui/view-state";
+import { serverErrorText } from "@/lib/serverErrors";
 import { cn } from "@/lib/utils";
 import type { FileEntry } from "@/types/server";
 
@@ -36,6 +38,8 @@ export function FileSearchPanel({
   const [searching, setSearching] = useState(false);
   const [results, setResults] = useState<FileEntry[]>([]);
   const [searched, setSearched] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const latestSearch = useRef(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -44,8 +48,10 @@ export function FileSearchPanel({
 
   const handleSearch = useCallback(async () => {
     if (!query.trim()) return;
+    const search = ++latestSearch.current;
     setSearching(true);
     setSearched(true);
+    setError(null);
     try {
       const result = await invoke<FileEntry[]>("sftp_search_files", {
         sessionId,
@@ -54,11 +60,13 @@ export function FileSearchPanel({
         recursive,
         maxResults: 200,
       });
-      setResults(result);
+      if (search === latestSearch.current) setResults(result);
     } catch (err) {
+      if (search !== latestSearch.current) return;
       setResults([]);
+      setError(serverErrorText(err));
     } finally {
-      setSearching(false);
+      if (search === latestSearch.current) setSearching(false);
     }
   }, [sessionId, currentPath, query, recursive]);
 
@@ -109,6 +117,7 @@ export function FileSearchPanel({
             size="icon"
             className="ml-auto h-6 w-6"
             onClick={onClose}
+            aria-label="Close search"
           >
             <X className="h-3 w-3" />
           </Button>
@@ -166,6 +175,8 @@ export function FileSearchPanel({
               <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
               <p className="mt-2 text-xs text-muted-foreground">Searching...</p>
             </div>
+          ) : error ? (
+            <ErrorState compact title="The search failed" error={error} onRetry={handleSearch} />
           ) : results.length === 0 && searched ? (
             <div className="flex flex-col items-center justify-center py-12">
               <Search className="mb-2 h-5 w-5 text-muted-foreground/30" />

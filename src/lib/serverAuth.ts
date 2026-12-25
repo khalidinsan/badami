@@ -3,6 +3,7 @@ import { readTextFile } from "@tauri-apps/plugin-fs";
 import * as serverQueries from "@/db/queries/servers";
 import { toByteArray } from "@/hooks/useCredentials";
 import { resolveCredentialField } from "@/lib/credentialSecret";
+import { errorText } from "@/lib/errors";
 import type { ServerCredentialRow } from "@/types/db";
 
 /** Authentication arguments shared by the SSH and SFTP connect commands. */
@@ -13,8 +14,19 @@ export interface ServerAuth {
   passphrase: string | null;
 }
 
-/** Load the secrets needed to log in to a saved SSH server. */
-export async function resolveServerAuth(server: ServerCredentialRow): Promise<ServerAuth> {
+type AuthSource = Pick<
+  ServerCredentialRow,
+  "id" | "name" | "auth_type" | "credential_id" | "pem_key_id" | "pem_file_path"
+>;
+
+/**
+ * Load the secrets needed to log in to an SSH server. `typed` holds secrets
+ * from the server form, which win over saved ones.
+ */
+export async function resolveServerAuth(
+  server: AuthSource,
+  typed: { password?: string; passphrase?: string } = {},
+): Promise<ServerAuth> {
   const auth: ServerAuth = {
     // The backend only knows passwords and keys; a linked credential is a password.
     authType: server.auth_type === "credential" ? "password" : server.auth_type,
@@ -25,11 +37,11 @@ export async function resolveServerAuth(server: ServerCredentialRow): Promise<Se
 
   switch (server.auth_type) {
     case "password":
-      auth.password = await invoke<string>("get_server_password", {
-        serverId: server.id,
-      }).catch(() => {
-        throw new Error(`No saved password for ${server.name}. Edit the server and save one.`);
-      });
+      auth.password =
+        typed.password ||
+        (await invoke<string>("get_server_password", { serverId: server.id }).catch(() => {
+          throw new Error(`No saved password for ${server.name}. Enter one in the server's settings.`);
+        }));
       break;
     case "credential":
       if (!server.credential_id) throw new Error(`${server.name} has no linked credential.`);
@@ -48,13 +60,20 @@ export async function resolveServerAuth(server: ServerCredentialRow): Promise<Se
     }
     default:
       if (!server.pem_file_path) throw new Error(`${server.name} has no PEM key file.`);
-      auth.pemContent = await readTextFile(server.pem_file_path);
+      auth.pemContent = await readTextFile(server.pem_file_path).catch((err) => {
+        throw new Error(`Couldn't read the key file ${server.pem_file_path}: ${errorText(err)}`);
+      });
       if (server.auth_type === "pem_passphrase") {
         // Optional: the passphrase may not have been saved.
-        auth.passphrase = await invoke<string>("get_server_passphrase", {
-          serverId: server.id,
-        }).catch(() => null);
+        auth.passphrase =
+          typed.passphrase ||
+          (await invoke<string>("get_server_passphrase", { serverId: server.id }).catch(() => null));
       }
   }
   return auth;
+}
+
+/** The password of an FTP server. Empty when none is saved, as for anonymous access. */
+export function resolveFtpPassword(serverId: string): Promise<string> {
+  return invoke<string>("get_server_password", { serverId }).catch(() => "");
 }

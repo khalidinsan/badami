@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   ArrowLeft,
   X,
@@ -21,26 +21,80 @@ import { FileManager } from "./FileManager";
 import { RemoteIDE } from "./ide";
 import type { ServerCredentialRow } from "@/types/db";
 import type { SshConnectionStatus } from "@/hooks/useSshSession";
-import { useServerSessionStore, type SessionType } from "@/stores/serverSessionStore";
+import { TabActiveProvider, useTabActive } from "@/components/layout/TabActive";
+import { useServerSessionStore, type SessionTab, type SessionType } from "@/stores/serverSessionStore";
 import { useServerStore } from "@/stores/serverStore";
+
+function StatusDot({ status }: { status: SshConnectionStatus }) {
+  if (status === "connecting" || status === "reconnecting")
+    return <Loader2 className="h-2.5 w-2.5 animate-spin text-yellow-500" aria-label="Connecting" />;
+  const connected = status === "connected";
+  return (
+    <span
+      role="img"
+      aria-label={connected ? "Connected" : "Not connected"}
+      className={cn(
+        "h-1.5 w-1.5 rounded-full",
+        connected ? "bg-green-500" : "bg-muted-foreground/30",
+      )}
+    />
+  );
+}
+
+const SESSION_NAMES: Record<SessionType, string> = {
+  terminal: "terminal",
+  files: "files",
+  ide: "editor",
+};
+
+/** One session. Hidden ones stay mounted, so they must know they are hidden. */
+function SessionPane({ tab }: { tab: SessionTab }) {
+  const { addTab, setStatus } = useServerSessionStore.getState();
+  // The latest row, so that reconnecting uses edited settings
+  const row = useServerStore((s) => s.servers.find((r) => r.id === tab.server.id));
+  const server = row ?? tab.server;
+  const { tabId, isActive: pageActive } = useTabActive();
+  const selected = useServerSessionStore((s) => s.activeTabId === tab.id);
+  const isActive = pageActive && selected;
+  const active = useMemo(() => ({ tabId, isActive }), [tabId, isActive]);
+
+  return (
+    <div
+      className={cn(
+        "absolute inset-0",
+        selected ? "visible z-10" : "invisible pointer-events-none z-0",
+      )}
+    >
+      <TabActiveProvider value={active}>
+        {tab.type === "terminal" ? (
+          <SshTerminal
+            server={server}
+            onStatusChange={(s) => setStatus(tab.id, s)}
+            onOpenFileManager={() => addTab(server, "files")}
+            initialCdPath={tab.initialCdPath}
+          />
+        ) : tab.type === "ide" ? (
+          <RemoteIDE server={server} sessionTabId={tab.id} />
+        ) : (
+          <FileManager
+            server={server}
+            sessionTabId={tab.id}
+            onOpenTerminal={(path) => addTab(server, "terminal", path)}
+          />
+        )}
+      </TabActiveProvider>
+    </div>
+  );
+}
 
 export function ServerSessionTabs() {
   const servers = useServerStore((s) => s.servers);
-  const { tabs, activeTabId, addTab, closeTab, setActiveTab, setStatus, setVisible } =
-    useServerSessionStore();
+  const { tabs, activeTabId, addTab, closeTab, setActiveTab, setVisible } = useServerSessionStore();
   const [addPopoverOpen, setAddPopoverOpen] = useState(false);
 
   const addFromPopover = (server: ServerCredentialRow, type: SessionType) => {
     addTab(server, type);
     setAddPopoverOpen(false);
-  };
-
-  const StatusDot = ({ status }: { status: SshConnectionStatus }) => {
-    if (status === "connected")
-      return <span className="h-1.5 w-1.5 rounded-full bg-green-500" />;
-    if (status === "connecting" || status === "reconnecting")
-      return <Loader2 className="h-2.5 w-2.5 animate-spin text-yellow-500" />;
-    return <span className="h-1.5 w-1.5 rounded-full bg-muted-foreground/30" />;
   };
 
   return (
@@ -60,35 +114,38 @@ export function ServerSessionTabs() {
         {/* Tabs */}
         <div className="flex flex-1 items-center overflow-x-auto">
           {tabs.map((tab) => (
-            <button
+            <div
               key={tab.id}
-              onClick={() => setActiveTab(tab.id)}
               className={cn(
-                "group flex items-center gap-1.5 border-r border-border/30 px-3 py-1.5 text-xs transition-colors",
+                "group flex shrink-0 items-center border-r border-border/30 pr-2 text-xs transition-colors",
                 activeTabId === tab.id
                   ? "bg-background text-foreground"
                   : "text-muted-foreground hover:bg-background/50 hover:text-foreground",
               )}
             >
-              <StatusDot status={tab.status} />
-              {tab.type === "terminal" ? (
-                <Terminal className="h-3 w-3 shrink-0" />
-              ) : tab.type === "ide" ? (
-                <Code2 className="h-3 w-3 shrink-0" />
-              ) : (
-                <FolderOpen className="h-3 w-3 shrink-0" />
-              )}
-              <span className="max-w-[120px] truncate">{tab.server.name}</span>
               <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  closeTab(tab.id);
-                }}
-                className="ml-1 rounded p-0.5 opacity-0 transition-opacity hover:bg-muted group-hover:opacity-100"
+                onClick={() => setActiveTab(tab.id)}
+                aria-pressed={activeTabId === tab.id}
+                className="flex items-center gap-1.5 py-1.5 pl-3 pr-1"
+              >
+                <StatusDot status={tab.status} />
+                {tab.type === "terminal" ? (
+                  <Terminal className="h-3 w-3 shrink-0" />
+                ) : tab.type === "ide" ? (
+                  <Code2 className="h-3 w-3 shrink-0" />
+                ) : (
+                  <FolderOpen className="h-3 w-3 shrink-0" />
+                )}
+                <span className="max-w-[120px] truncate">{tab.server.name}</span>
+              </button>
+              <button
+                onClick={() => void closeTab(tab.id)}
+                aria-label={`Close the ${SESSION_NAMES[tab.type]} session on ${tab.server.name}`}
+                className="rounded p-0.5 opacity-0 transition-opacity hover:bg-muted focus-visible:opacity-100 group-hover:opacity-100"
               >
                 <X className="h-2.5 w-2.5" />
               </button>
-            </button>
+            </div>
           ))}
         </div>
 
@@ -96,7 +153,7 @@ export function ServerSessionTabs() {
         <div className="flex items-center px-2">
           <Popover open={addPopoverOpen} onOpenChange={setAddPopoverOpen}>
             <PopoverTrigger asChild>
-              <Button variant="ghost" size="icon" className="h-6 w-6">
+              <Button variant="ghost" size="icon" className="h-6 w-6" aria-label="Open a session">
                 <Plus className="h-3 w-3" />
               </Button>
             </PopoverTrigger>
@@ -145,15 +202,17 @@ export function ServerSessionTabs() {
                           <FolderOpen className="h-3 w-3" />
                           Files
                         </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-6 gap-1 px-1.5 text-[10px]"
-                          onClick={() => addFromPopover(s, "ide")}
-                        >
-                          <Code2 className="h-3 w-3" />
-                          IDE
-                        </Button>
+                        {s.protocol === "ssh" && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-6 gap-1 px-1.5 text-[10px]"
+                            onClick={() => addFromPopover(s, "ide")}
+                          >
+                            <Code2 className="h-3 w-3" />
+                            IDE
+                          </Button>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -167,29 +226,7 @@ export function ServerSessionTabs() {
       {/* Content panels */}
       <div className="relative flex-1 overflow-hidden">
         {tabs.map((tab) => (
-          <div
-            key={tab.id}
-            className={cn(
-              "absolute inset-0",
-              activeTabId === tab.id ? "visible z-10" : "invisible pointer-events-none z-0",
-            )}
-          >
-            {tab.type === "terminal" ? (
-              <SshTerminal
-                server={tab.server}
-                onStatusChange={(s) => setStatus(tab.id, s)}
-                onOpenFileManager={() => addTab(tab.server, "files")}
-                initialCdPath={tab.initialCdPath}
-              />
-            ) : tab.type === "ide" ? (
-              <RemoteIDE server={tab.server} />
-            ) : (
-              <FileManager
-                server={tab.server}
-                onOpenTerminal={(path) => addTab(tab.server, "terminal", path)}
-              />
-            )}
-          </div>
+          <SessionPane key={tab.id} tab={tab} />
         ))}
       </div>
     </div>

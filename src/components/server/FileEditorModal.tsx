@@ -1,6 +1,7 @@
-import { useState, useRef, useCallback, useEffect } from "react";
-import Editor, { type OnMount } from "@monaco-editor/react";
+import { useState, useRef, useEffect } from "react";
+import type { OnMount } from "@monaco-editor/react";
 import type { editor as monacoEditor } from "monaco-editor";
+import Editor from "@/lib/monaco";
 import {
   Save,
   X,
@@ -15,128 +16,64 @@ import {
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { detectLanguage } from "@/lib/editorLanguage";
-import { useSettingsStore } from "@/stores/settingsStore";
-
-export interface EditorTab {
-  id: string;
-  path: string;
-  content: string;
-  originalContent: string;
-  readOnly: boolean;
-  hasChanges: boolean;
-}
+import { useResolvedTheme } from "@/lib/theme";
+import { useCloseInnerTab } from "@/components/layout/TabActive";
+import { isDirty, type FileEditor } from "@/hooks/useFileEditor";
 
 interface FileEditorModalProps {
-  tabs: EditorTab[];
-  activeTabId: string | null;
-  onTabChange: (tabId: string) => void;
-  onTabClose: (tabId: string) => void;
-  onSave: (tabId: string, content: string) => Promise<void>;
-  onClose: () => void;
-  onContentChange: (tabId: string, content: string) => void;
+  editor: FileEditor;
+  /** Shown beside the title, because several servers can be open */
+  serverName: string;
 }
 
 type ModalState = "normal" | "minimized" | "fullscreen";
 
-export function FileEditorModal({
-  tabs,
-  activeTabId,
-  onTabChange,
-  onTabClose,
-  onSave,
-  onClose,
-  onContentChange,
-}: FileEditorModalProps) {
-  const { getSetting } = useSettingsStore();
-  const isDarkTheme = getSetting("app_theme", "dark") === "dark";
+export function FileEditorModal({ editor, serverName }: FileEditorModalProps) {
+  const { tabs, activePath } = editor;
+  const isDarkTheme = useResolvedTheme() === "dark";
 
-  const editorRef = useRef<monacoEditor.IStandaloneCodeEditor | null>(null);
-  const [saving, setSaving] = useState(false);
+  const monacoRef = useRef<monacoEditor.IStandaloneCodeEditor | null>(null);
   const [wordWrap, setWordWrap] = useState<"on" | "off">("off");
   const [fontSize, setFontSize] = useState(13);
   const [modalState, setModalState] = useState<ModalState>("normal");
 
-  const activeTab = tabs.find((t) => t.id === activeTabId);
-  const filename = activeTab?.path.split("/").pop() ?? "file";
-  const language = activeTab ? detectLanguage(filename) : "plaintext";
+  const activeTab = tabs.find((t) => t.path === activePath);
+  const language = activeTab ? detectLanguage(activeTab.name) : "plaintext";
 
-  const handleSave = useCallback(async () => {
-    if (!activeTab || activeTab.readOnly || saving) return;
-    const model = editorRef.current?.getModel();
-    if (!model) return;
-    const currentContent = model.getValue();
-    setSaving(true);
-    try {
-      await onSave(activeTab.id, currentContent);
-    } finally {
-      setSaving(false);
-    }
-  }, [activeTab, saving, onSave]);
+  // Monaco leaves out a byte order mark, which the file has to keep.
+  const bom = activeTab?.content.startsWith("\uFEFF") ? "\uFEFF" : "";
 
-  const handleSaveRef = useRef(handleSave);
-  handleSaveRef.current = handleSave;
-
-  const handleEditorMount: OnMount = useCallback((editor) => {
-    editorRef.current = editor;
-    editor.addCommand(
-      // Ctrl/Cmd + S
-      2048 | 49,
-      () => handleSaveRef.current(),
-    );
-  }, []);
-
-  const handleChange = useCallback(
-    (value: string | undefined) => {
-      if (!activeTab) return;
-      onContentChange(activeTab.id, value ?? "");
-    },
-    [activeTab, onContentChange],
-  );
-
-  // Update editor content when switching tabs
-  useEffect(() => {
-    if (activeTab && editorRef.current) {
-      const model = editorRef.current.getModel();
-      if (model && model.getValue() !== activeTab.content) {
-        model.setValue(activeTab.content);
-      }
-    }
-  }, [activeTabId]);
+  const handleEditorMount: OnMount = (instance, monaco) => {
+    monacoRef.current = instance;
+    // Not `addCommand`, whose shortcut would work across all open editors.
+    instance.addAction({
+      id: "badami-save",
+      label: "Save",
+      keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS],
+      // The editor is created anew for each file, so this path stays right.
+      run: () => void (activePath && editor.save(activePath)),
+    });
+  };
 
   useEffect(() => {
-    editorRef.current?.updateOptions({ wordWrap });
+    monacoRef.current?.updateOptions({ wordWrap });
   }, [wordWrap]);
 
   useEffect(() => {
-    editorRef.current?.updateOptions({ fontSize });
+    monacoRef.current?.updateOptions({ fontSize });
   }, [fontSize]);
 
-  // Handle close with unsaved changes check
-  const handleClose = useCallback(() => {
-    const unsaved = tabs.filter((t) => t.hasChanges);
-    if (unsaved.length > 0) {
-      const ok = window.confirm(
-        `You have unsaved changes in ${unsaved.length} file(s). Close anyway?`,
-      );
-      if (!ok) return;
-    }
-    onClose();
-  }, [tabs, onClose]);
+  const closeAll = () => {
+    // Show the files the question is about
+    if (modalState === "minimized" && tabs.some(isDirty)) setModalState("normal");
+    void editor.close(tabs.map((t) => t.path));
+  };
 
-  const handleTabClose = useCallback(
-    (tabId: string, e: React.MouseEvent) => {
-      e.stopPropagation();
-      const tab = tabs.find((t) => t.id === tabId);
-      if (tab?.hasChanges) {
-        const ok = window.confirm(
-          `"${tab.path.split("/").pop()}" has unsaved changes. Close anyway?`,
-        );
-        if (!ok) return;
-      }
-      onTabClose(tabId);
-    },
-    [tabs, onTabClose],
-  );
+  useCloseInnerTab(() => {
+    if (modalState === "minimized" || !activePath) return false;
+    void editor.close([activePath]);
+    return true;
+  });
 
   if (modalState === "minimized") {
     return (
@@ -149,6 +86,7 @@ export function FileEditorModal({
           size="icon"
           className="h-6 w-6"
           onClick={() => setModalState("normal")}
+          aria-label="Restore editor"
           title="Restore"
         >
           <Maximize2 className="h-3 w-3" />
@@ -157,7 +95,8 @@ export function FileEditorModal({
           variant="ghost"
           size="icon"
           className="h-6 w-6"
-          onClick={handleClose}
+          onClick={closeAll}
+            aria-label="Close editor"
         >
           <X className="h-3 w-3" />
         </Button>
@@ -177,12 +116,9 @@ export function FileEditorModal({
       {/* Title bar */}
       <div className="flex h-9 items-center justify-between border-b border-border/40 bg-card/80 px-3">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="text-xs font-medium text-muted-foreground">Editor</span>
-          {activeTab?.readOnly && (
-            <span className="rounded bg-muted/60 px-1.5 py-0.5 text-[10px] text-muted-foreground">
-              Read-only
-            </span>
-          )}
+          <span className="truncate text-xs font-medium text-muted-foreground">
+            Editor — {serverName}
+          </span>
         </div>
         <div className="flex items-center gap-0.5">
           <Button
@@ -190,6 +126,7 @@ export function FileEditorModal({
             size="icon"
             className="h-6 w-6"
             onClick={() => setModalState("minimized")}
+            aria-label="Minimize editor"
             title="Minimize"
           >
             <Minus className="h-3 w-3" />
@@ -199,7 +136,8 @@ export function FileEditorModal({
             size="icon"
             className="h-6 w-6"
             onClick={() => setModalState(modalState === "fullscreen" ? "normal" : "fullscreen")}
-            title={modalState === "fullscreen" ? "Restore" : "Fullscreen"}
+            aria-label={modalState === "fullscreen" ? "Leave full screen" : "Full screen"}
+            title={modalState === "fullscreen" ? "Leave full screen" : "Full screen"}
           >
             {modalState === "fullscreen" ? (
               <Minimize2 className="h-3 w-3" />
@@ -211,7 +149,8 @@ export function FileEditorModal({
             variant="ghost"
             size="icon"
             className="h-6 w-6"
-            onClick={handleClose}
+            onClick={closeAll}
+            aria-label="Close editor"
           >
             <X className="h-3.5 w-3.5" />
           </Button>
@@ -221,26 +160,34 @@ export function FileEditorModal({
       {/* Tab bar */}
       <div className="flex h-8 items-center gap-0 overflow-x-auto border-b border-border/40 bg-card/50 px-1">
         {tabs.map((tab) => {
-          const tabName = tab.path.split("/").pop() ?? "file";
-          const isActive = tab.id === activeTabId;
+          const isActive = tab.path === activePath;
           return (
             <div
-              key={tab.id}
+              key={tab.path}
               className={cn(
                 "group relative flex h-8 shrink-0 cursor-pointer items-center gap-1.5 border-r border-border/20 px-3 text-xs transition-colors",
                 isActive
                   ? "bg-background text-foreground after:absolute after:bottom-0 after:left-0 after:right-0 after:h-[2px] after:bg-[#007AFF]"
                   : "text-muted-foreground hover:bg-white/5 hover:text-foreground/70",
               )}
-              onClick={() => onTabChange(tab.id)}
+              onClick={() => editor.activate(tab.path)}
+              title={tab.path}
             >
               <span className="max-w-[140px] truncate">
-                {tabName}
-                {tab.hasChanges && <span className="ml-1 text-yellow-500">●</span>}
+                {tab.name}
+                {isDirty(tab) && (
+                  <span className="ml-1 text-yellow-500" aria-label="Unsaved changes">
+                    ●
+                  </span>
+                )}
               </span>
               <button
-                className="ml-0.5 shrink-0 rounded p-0.5 opacity-0 hover:bg-white/10 group-hover:opacity-60"
-                onClick={(e) => handleTabClose(tab.id, e)}
+                className="ml-0.5 shrink-0 rounded p-0.5 opacity-0 hover:bg-white/10 focus-visible:opacity-100 group-hover:opacity-60"
+                aria-label={`Close ${tab.name}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void editor.close([tab.path]);
+                }}
               >
                 <X className="h-2.5 w-2.5" />
               </button>
@@ -264,6 +211,7 @@ export function FileEditorModal({
               size="icon"
               className="h-5 w-5"
               onClick={() => setFontSize((s) => Math.max(10, s - 1))}
+              aria-label="Smaller text"
             >
               <ZoomOut className="h-3 w-3" />
             </Button>
@@ -273,6 +221,7 @@ export function FileEditorModal({
               size="icon"
               className="h-5 w-5"
               onClick={() => setFontSize((s) => Math.min(24, s + 1))}
+              aria-label="Larger text"
             >
               <ZoomIn className="h-3 w-3" />
             </Button>
@@ -281,22 +230,26 @@ export function FileEditorModal({
               size="icon"
               className={cn("h-5 w-5", wordWrap === "on" && "text-primary")}
               onClick={() => setWordWrap((w) => (w === "on" ? "off" : "on"))}
+              aria-label="Toggle word wrap"
+              aria-pressed={wordWrap === "on"}
               title="Toggle word wrap"
             >
               <WrapText className="h-3 w-3" />
             </Button>
-            {!activeTab.readOnly && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-6 gap-1 px-2 text-xs"
-                onClick={handleSave}
-                disabled={saving || !activeTab.hasChanges}
-              >
-                {saving ? <Loader2 className="h-3 w-3 animate-spin" /> : <Save className="h-3 w-3" />}
-                Save
-              </Button>
-            )}
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-6 gap-1 px-2 text-xs"
+              onClick={() => void editor.save(activeTab.path)}
+              disabled={activeTab.saving || !isDirty(activeTab)}
+            >
+              {activeTab.saving ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <Save className="h-3 w-3" />
+              )}
+              {activeTab.saving ? "Saving..." : isDirty(activeTab) ? "Save" : "Saved"}
+            </Button>
           </div>
         </div>
       )}
@@ -305,11 +258,11 @@ export function FileEditorModal({
       <div className="flex-1 overflow-hidden">
         {activeTab ? (
           <Editor
-            key={activeTab.id}
-            defaultValue={activeTab.content}
+            key={activeTab.path}
+            value={activeTab.content.slice(bom.length)}
             language={language}
             theme={isDarkTheme ? "vs-dark" : "light"}
-            onChange={handleChange}
+            onChange={(value) => editor.change(activeTab.path, bom + (value ?? ""))}
             onMount={handleEditorMount}
             loading={
               <div className="flex h-full items-center justify-center">
@@ -317,7 +270,6 @@ export function FileEditorModal({
               </div>
             }
             options={{
-              readOnly: activeTab.readOnly,
               fontSize,
               fontFamily: '"JetBrains Mono", "Fira Code", "Menlo", "Courier New", monospace',
               minimap: { enabled: false },

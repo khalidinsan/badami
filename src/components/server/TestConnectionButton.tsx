@@ -1,65 +1,30 @@
 import { useState } from "react";
-import {
-  Loader2,
-  CheckCircle2,
-  XCircle,
-  Wifi,
-} from "lucide-react";
+import { Loader2, CheckCircle2, XCircle, Wifi } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { invoke } from "@tauri-apps/api/core";
+import { classifyConnectionError } from "@/lib/serverErrors";
 import { cn } from "@/lib/utils";
 
 interface TestConnectionButtonProps {
-  host: string;
-  port: number;
-  username: string;
-  authType: string;
-  password?: string;
-  pemContent?: string;
-  passphrase?: string;
+  /** Try to log in. Rejects when that fails. */
+  onTest: () => Promise<void>;
   disabled?: boolean;
 }
 
-export function TestConnectionButton({
-  host,
-  port,
-  username,
-  authType,
-  password,
-  pemContent,
-  passphrase,
-  disabled,
-}: TestConnectionButtonProps) {
+/** Keeps the result until it is remounted. Change its `key` when the settings change. */
+export function TestConnectionButton({ onTest, disabled }: TestConnectionButtonProps) {
   const [status, setStatus] = useState<"idle" | "testing" | "success" | "error">("idle");
-  const [message, setMessage] = useState("");
+  const [error, setError] = useState<ReturnType<typeof classifyConnectionError> | null>(null);
 
   const handleTest = async () => {
-    if (!host || !username) return;
     setStatus("testing");
-    setMessage("");
-
+    setError(null);
     try {
-      const result = await invoke<string>("test_server_connection", {
-        host,
-        port,
-        username,
-        authType,
-        password: password || null,
-        pemContent: pemContent || null,
-        passphrase: passphrase || null,
-      });
+      await onTest();
       setStatus("success");
-      setMessage(result);
     } catch (err) {
+      setError(classifyConnectionError(err));
       setStatus("error");
-      setMessage(String(err));
     }
-
-    // Reset after a few seconds
-    setTimeout(() => {
-      setStatus("idle");
-      setMessage("");
-    }, 5000);
   };
 
   return (
@@ -74,28 +39,22 @@ export function TestConnectionButton({
           status === "error" && "border-red-500/50 text-red-600",
         )}
         onClick={handleTest}
-        disabled={disabled || status === "testing" || !host || !username}
+        disabled={disabled || status === "testing"}
       >
         {status === "testing" && <Loader2 className="h-3 w-3 animate-spin" />}
         {status === "success" && <CheckCircle2 className="h-3 w-3" />}
         {status === "error" && <XCircle className="h-3 w-3" />}
         {status === "idle" && <Wifi className="h-3 w-3" />}
-        {status === "testing"
-          ? "Testing..."
-          : status === "success"
-            ? "Connected"
-            : status === "error"
-              ? "Failed"
-              : "Test Connection"}
+        {status === "testing" ? "Testing..." : status === "idle" ? "Test connection" : "Test again"}
       </Button>
-      {message && (
-        <p
-          className={cn(
-            "text-[11px]",
-            status === "success" ? "text-green-600" : "text-red-500",
-          )}
-        >
-          {message}
+      {status === "success" && (
+        <p role="status" className="text-[11px] text-green-600">
+          Connected and logged in.
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="break-words text-[11px] text-red-500">
+          {error.title}. {error.detail}
         </p>
       )}
     </div>

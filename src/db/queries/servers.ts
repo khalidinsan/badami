@@ -14,18 +14,6 @@ export async function getAllServers(): Promise<ServerCredentialRow[]> {
     .execute();
 }
 
-export async function getServersByProject(
-  projectId: string,
-): Promise<ServerCredentialRow[]> {
-  return await db
-    .selectFrom("server_credentials")
-    .selectAll()
-    .where("project_id", "=", projectId)
-    .orderBy("sort_order", "asc")
-    .orderBy("created_at", "desc")
-    .execute();
-}
-
 export async function getServerById(
   id: string,
 ): Promise<ServerCredentialRow | undefined> {

@@ -1,17 +1,16 @@
+use super::ssh_auth::{self, SshLogin, SESSION_LOST};
+use serde::Serialize;
 use ssh2::{Channel, ErrorCode, Session};
 use std::collections::HashMap;
 use std::io::{ErrorKind, Read, Write};
-use std::net::TcpStream;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Arc, Mutex,
+    Arc, Mutex, MutexGuard,
 };
 use std::thread;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
-// All blocking SSH operations time out after this many seconds.
-const SSH_TIMEOUT_SECS: u32 = 30;
 // Default SSH keepalive interval (seconds of inactivity).
 const SSH_KEEPALIVE_SECS: u32 = 15;
 // How often the read loop polls when idle. 1ms keeps typing echo snappy
@@ -23,23 +22,32 @@ const READ_BUF_SIZE: usize = 32 * 1024;
 const WRITE_RETRY_TIMEOUT: Duration = Duration::from_secs(5);
 // How long reads may keep failing before the connection counts as lost.
 const READ_ERROR_GRACE: Duration = Duration::from_secs(2);
+// How much of each output stream of a command is kept.
+const EXEC_OUTPUT_LIMIT: usize = 1024 * 1024;
+// How long a command may stay silent, and run at all, before we stop waiting.
+const EXEC_SILENCE_LIMIT: Duration = Duration::from_secs(5 * 60);
+const EXEC_TOTAL_LIMIT: Duration = Duration::from_secs(30 * 60);
+pub(super) const EXEC_POLL: Duration = Duration::from_millis(5);
 
 /// A live SSH shell session with a PTY channel.
 struct LiveSshSession {
     session: Session,
     channel: Channel,
-    _tcp: TcpStream,
-    /// Set to true to signal the read thread to stop.
-    cancel: Arc<AtomicBool>,
-    /// Configured keepalive interval (seconds).
-    keepalive_secs: u32,
 }
 
-// SAFETY: ssh2::Session and Channel are internally reference-counted.
-// We guard all access behind a Mutex, so no concurrent use occurs.
-unsafe impl Send for LiveSshSession {}
+struct SshSession {
+    /// Tells the read thread and running commands to stop.
+    cancel: AtomicBool,
+    live: Mutex<LiveSshSession>,
+}
 
-type SessionMap = Arc<Mutex<HashMap<String, Arc<Mutex<LiveSshSession>>>>>;
+impl SshSession {
+    fn lock(&self) -> MutexGuard<'_, LiveSshSession> {
+        self.live.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+type SessionMap = Arc<Mutex<HashMap<String, Arc<SshSession>>>>;
 
 pub struct SshState {
     sessions: SessionMap,
@@ -78,6 +86,24 @@ fn io_would_block(err: &std::io::Error) -> bool {
         || err.to_string().contains("would block")
 }
 
+fn get_session(app: &AppHandle, session_id: &str) -> Result<Arc<SshSession>, String> {
+    app.state::<SshState>()
+        .sessions
+        .lock()
+        .unwrap()
+        .get(session_id)
+        .cloned()
+        .ok_or_else(|| format!("{SESSION_LOST} The SSH session is not connected."))
+}
+
+/// Forget a session, unless a newer one has taken over its ID.
+fn forget(sessions: &SessionMap, session_id: &str, session: &Arc<SshSession>) {
+    let mut sessions = sessions.lock().unwrap();
+    if sessions.get(session_id).is_some_and(|s| Arc::ptr_eq(s, session)) {
+        sessions.remove(session_id);
+    }
+}
+
 /// Connect to an SSH server, open a PTY, and start streaming output back
 /// to the frontend via Tauri events.
 #[tauri::command]
@@ -101,75 +127,27 @@ pub async fn ssh_connect(
         _ => SSH_KEEPALIVE_SECS,
     };
 
-    // Cancel + evict any existing session with the same ID so the old read
-    // thread stops before we start a new one.
-    {
-        let state = app.state::<SshState>();
-        let mut sessions = state.sessions.lock().unwrap();
-        if let Some(old) = sessions.remove(&session_id) {
-            if let Ok(old) = old.lock() {
-                old.cancel.store(true, Ordering::SeqCst);
-            }
-        }
+    // Stop any existing session with the same ID before starting a new one.
+    let state = app.state::<SshState>();
+    let previous = state.sessions.lock().unwrap().remove(&session_id);
+    if let Some(previous) = previous {
+        previous.cancel.store(true, Ordering::SeqCst);
     }
 
-    let sid = session_id.clone();
-    let app_handle = app.clone();
+    let login = SshLogin {
+        host,
+        port,
+        username,
+        auth_type,
+        password,
+        pem_content,
+        passphrase,
+    };
     let verify_app = app.clone();
-
     let live = tokio::task::spawn_blocking(move || -> Result<LiveSshSession, String> {
-        let addr = format!("{}:{}", host, port);
-        let tcp = TcpStream::connect(&addr)
-            .map_err(|e| format!("Connection failed: {}", e))?;
-
-        // Disable Nagle so interactive keystrokes are not delayed.
-        tcp.set_nodelay(true).ok();
-
-        // Keep a clone for the session (ssh2 needs the stream to stay alive)
-        let tcp_clone = tcp
-            .try_clone()
-            .map_err(|e| format!("TCP clone failed: {}", e))?;
-
-        let mut session =
-            Session::new().map_err(|e| format!("SSH session error: {}", e))?;
-        // Timeout only matters for the rare ops we still run blocking
-        // (handshake/auth above, exec_command). The interactive path stays
-        // non-blocking forever after connect — flipping modes races the
-        // reader and was a source of spurious "Connection lost".
-        session.set_timeout(SSH_TIMEOUT_SECS * 1_000);
-        session.set_tcp_stream(tcp);
-        session
-            .handshake()
-            .map_err(|e| format!("SSH handshake failed: {}", e))?;
-        crate::commands::ssh_host_key::verify(&verify_app, &session, &host, port)?;
-
-        // Authenticate
-        match auth_type.as_str() {
-            "password" => {
-                let pw = password.ok_or("Password required")?;
-                session
-                    .userauth_password(&username, &pw)
-                    .map_err(|e| format!("Auth failed: {}", e))?;
-            }
-            "pem_file" | "pem_saved" => {
-                let pem = pem_content.ok_or("PEM key content required")?;
-                crate::commands::ssh_auth::userauth_pubkey_pem(&session, &username, &pem, None)?;
-            }
-            "pem_passphrase" => {
-                let pem = pem_content.ok_or("PEM key content required")?;
-                crate::commands::ssh_auth::userauth_pubkey_pem(
-                    &session,
-                    &username,
-                    &pem,
-                    passphrase.as_deref(),
-                )?;
-            }
-            _ => return Err(format!("Unknown auth type: {}", auth_type)),
-        }
-
-        if !session.authenticated() {
-            return Err("Authentication failed".to_string());
-        }
+        let session = ssh_auth::open_session(&login, |session| {
+            crate::commands::ssh_host_key::verify(&verify_app, session, &login.host, login.port)
+        })?;
 
         // want_reply=false: we only need to keep NAT/firewall mappings warm.
         // want_reply=true in non-blocking mode returns EAGAIN mid-flight and
@@ -189,36 +167,35 @@ pub async fn ssh_connect(
             .shell()
             .map_err(|e| format!("Shell request failed: {}", e))?;
 
-        // Interactive path is non-blocking for the lifetime of the session.
+        // The interactive path stays non-blocking for the lifetime of the
+        // session. Flipping modes races the reader and was a source of
+        // spurious "Connection lost".
         session.set_blocking(false);
 
-        Ok(LiveSshSession {
-            session,
-            channel,
-            _tcp: tcp_clone,
-            cancel: Arc::new(AtomicBool::new(false)),
-            keepalive_secs: keepalive_interval,
-        })
+        Ok(LiveSshSession { session, channel })
     })
     .await
     .map_err(|e| format!("Task error: {}", e))??;
 
-    let cancel = Arc::clone(&live.cancel);
-    let keepalive_secs = live.keepalive_secs;
-    let live = Arc::new(Mutex::new(live));
-
-    // Store session
-    let state = app_handle.state::<SshState>();
-    {
-        let mut sessions = state.sessions.lock().unwrap();
-        sessions.insert(sid.clone(), Arc::clone(&live));
+    let sid = session_id;
+    let session = Arc::new(SshSession {
+        cancel: AtomicBool::new(false),
+        live: Mutex::new(live),
+    });
+    let previous = state
+        .sessions
+        .lock()
+        .unwrap()
+        .insert(sid.clone(), Arc::clone(&session));
+    if let Some(previous) = previous {
+        previous.cancel.store(true, Ordering::SeqCst);
     }
 
     // Spawn a background thread to read output from the channel and emit events
     let read_sid = sid.clone();
-    let read_live = Arc::clone(&live);
     let read_sessions = Arc::clone(&state.sessions);
-    let read_cancel = Arc::clone(&cancel);
+    let app_handle = app.clone();
+    let keepalive_secs = keepalive_interval;
     thread::spawn(move || {
         let event_name = format!("ssh-output-{}", read_sid);
         let mut buf = vec![0u8; READ_BUF_SIZE];
@@ -236,15 +213,12 @@ pub async fn ssh_connect(
         }
 
         loop {
-            if read_cancel.load(Ordering::SeqCst) {
+            if session.cancel.load(Ordering::SeqCst) {
                 break;
             }
 
             let tick = {
-                let mut live = match read_live.lock() {
-                    Ok(g) => g,
-                    Err(_) => break,
-                };
+                let mut live = session.lock();
 
                 // Keepalive on a timer — NEVER every poll tick. In non-blocking
                 // mode keepalive_send returns EAGAIN when a packet is in flight;
@@ -331,13 +305,10 @@ pub async fn ssh_connect(
 
             match tick {
                 Tick::Eof => {
-                    let _ = app_handle.emit(&event_name, "\r\n[Connection closed]\r\n");
-                    let _ = app_handle.emit(
-                        &format!("ssh-status-{}", read_sid),
-                        "disconnected",
-                    );
-                    let mut sessions = read_sessions.lock().unwrap();
-                    sessions.remove(&read_sid);
+                    forget(&read_sessions, &read_sid, &session);
+                    let _ = app_handle.emit(&event_name, "\r\n[Session ended]\r\n");
+                    // Not "disconnected": the shell ended, so don't reconnect.
+                    let _ = app_handle.emit(&format!("ssh-status-{}", read_sid), "closed");
                     break;
                 }
                 Tick::Chunk(data) => {
@@ -348,6 +319,7 @@ pub async fn ssh_connect(
                     thread::sleep(Duration::from_millis(READ_POLL_MS));
                 }
                 Tick::Dead(reason) => {
+                    forget(&read_sessions, &read_sid, &session);
                     let _ = app_handle.emit(
                         &event_name,
                         &format!("\r\n[{}]\r\n", reason),
@@ -356,8 +328,6 @@ pub async fn ssh_connect(
                         &format!("ssh-status-{}", read_sid),
                         "disconnected",
                     );
-                    let mut sessions = read_sessions.lock().unwrap();
-                    sessions.remove(&read_sid);
                     break;
                 }
             }
@@ -375,167 +345,238 @@ pub async fn ssh_connect(
 /// Stays in non-blocking mode for the whole call. Flipping to blocking on
 /// every keystroke raced the reader and added multi-ms latency per char.
 #[tauri::command]
-pub fn ssh_write(
-    app: AppHandle,
-    session_id: String,
-    data: String,
-) -> Result<(), String> {
-    let state = app.state::<SshState>();
-    let live_arc = {
-        let sessions = state.sessions.lock().unwrap();
-        sessions
-            .get(&session_id)
-            .ok_or("Session not found")?
-            .clone()
-    };
+pub async fn ssh_write(app: AppHandle, session_id: String, data: String) -> Result<(), String> {
+    let session = get_session(&app, &session_id)?;
+    tokio::task::spawn_blocking(move || {
+        let bytes = data.as_bytes();
+        let deadline = Instant::now() + WRITE_RETRY_TIMEOUT;
+        let mut offset = 0usize;
 
-    let bytes = data.into_bytes();
-    if bytes.is_empty() {
-        return Ok(());
-    }
-
-    let deadline = Instant::now() + WRITE_RETRY_TIMEOUT;
-    let mut offset = 0usize;
-
-    while offset < bytes.len() {
-        // Scope the lock so we can drop it on WouldBlock and let the reader run
-        // (which frees SSH window space the write may be waiting on).
-        let write_result = {
-            let mut live = live_arc
-                .lock()
-                .map_err(|_| "Session lock poisoned".to_string())?;
-            live.session.set_blocking(false);
-            live.channel.write(&bytes[offset..])
-        };
-
-        match write_result {
-            Ok(0) => return Err("Write returned 0 bytes".into()),
-            Ok(n) => offset += n,
-            Err(ref e) if io_would_block(e) => {
-                if Instant::now() >= deadline {
-                    return Err("Write timed out".into());
+        while offset < bytes.len() {
+            // Lock per attempt, so the reader can run in between: it frees the
+            // SSH window space the write may be waiting on.
+            let written = session.lock().channel.write(&bytes[offset..]);
+            match written {
+                Ok(0) => return Err("Write returned 0 bytes".into()),
+                Ok(n) => offset += n,
+                Err(ref e) if io_would_block(e) => {
+                    if Instant::now() >= deadline {
+                        return Err("Write timed out".into());
+                    }
+                    thread::sleep(Duration::from_micros(200));
                 }
-                thread::sleep(Duration::from_micros(200));
+                Err(e) => return Err(format!("Write failed: {}", e)),
             }
-            Err(e) => return Err(format!("Write failed: {}", e)),
         }
-    }
 
-    // Do NOT flush on every keystroke — libssh2 already pushes data on write
-    // for interactive channels, and flush is a full round-trip that made
-    // typing feel lagged.
-    Ok(())
+        // Do NOT flush on every keystroke — libssh2 already pushes data on write
+        // for interactive channels, and flush is a full round-trip that made
+        // typing feel lagged.
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Task error: {e}"))?
 }
 
 /// Resize the PTY window.
 #[tauri::command]
-pub fn ssh_resize(
+pub async fn ssh_resize(
     app: AppHandle,
     session_id: String,
     cols: u32,
     rows: u32,
 ) -> Result<(), String> {
-    let state = app.state::<SshState>();
-    let live = {
-        let sessions = state.sessions.lock().unwrap();
-        sessions
-            .get(&session_id)
-            .ok_or("Session not found")?
-            .clone()
-    };
-    let mut live = live.lock().map_err(|_| "Session lock poisoned".to_string())?;
-
-    // Non-blocking resize with a short retry — avoids the blocking-mode flip.
-    live.session.set_blocking(false);
-    let deadline = Instant::now() + Duration::from_secs(2);
-    loop {
-        match live.channel.request_pty_size(cols, rows, None, None) {
-            Ok(()) => return Ok(()),
-            Err(ref e) if is_again(e) => {
-                if Instant::now() >= deadline {
-                    return Err("Resize timed out".into());
+    let session = get_session(&app, &session_id)?;
+    tokio::task::spawn_blocking(move || {
+        // Non-blocking resize with a short retry — avoids the blocking-mode flip.
+        let mut live = session.lock();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            match live.channel.request_pty_size(cols, rows, None, None) {
+                Ok(()) => return Ok(()),
+                Err(ref e) if is_again(e) => {
+                    if Instant::now() >= deadline {
+                        return Err("Resize timed out".into());
+                    }
+                    thread::sleep(Duration::from_millis(5));
                 }
-                thread::sleep(Duration::from_millis(5));
+                Err(e) => return Err(format!("Resize failed: {}", e)),
             }
-            Err(e) => return Err(format!("Resize failed: {}", e)),
         }
-    }
+    })
+    .await
+    .map_err(|e| format!("Task error: {e}"))?
 }
 
 /// Disconnect an SSH session.
 #[tauri::command]
-pub fn ssh_disconnect(
-    app: AppHandle,
-    session_id: String,
-) -> Result<(), String> {
-    let state = app.state::<SshState>();
-    let mut sessions = state.sessions.lock().unwrap();
-    if let Some(live) = sessions.remove(&session_id) {
-        if let Ok(mut live) = live.lock() {
-            // Signal read thread to stop
-            live.cancel.store(true, Ordering::SeqCst);
-            // Best-effort close; ignore errors on a half-dead socket.
-            live.session.set_blocking(false);
+pub async fn ssh_disconnect(app: AppHandle, session_id: String) -> Result<(), String> {
+    let removed = app
+        .state::<SshState>()
+        .sessions
+        .lock()
+        .unwrap()
+        .remove(&session_id);
+    if let Some(session) = removed {
+        session.cancel.store(true, Ordering::SeqCst);
+        // Say goodbye without making the caller wait for a slow connection.
+        tokio::task::spawn_blocking(move || {
+            let mut live = session.lock();
             let _ = live.channel.send_eof();
             let _ = live.channel.close();
-        }
+        });
     }
-    drop(sessions);
     let _ = app.emit(&format!("ssh-status-{}", session_id), "disconnected");
     Ok(())
 }
 
-/// Execute a single command on an existing SSH session and return stdout.
-/// This uses a new exec channel (separate from the PTY shell channel).
+#[derive(Debug, Default, Serialize)]
+pub struct CommandResult {
+    pub stdout: String,
+    pub stderr: String,
+    pub exit_code: i32,
+    /// Output was longer than `EXEC_OUTPUT_LIMIT`; the rest was dropped.
+    pub truncated: bool,
+}
+
+pub(super) enum ExecPoll {
+    Data,
+    Idle,
+    Ended,
+}
+
+/// A command running on its own channel, separate from the PTY shell.
+pub(super) struct Exec {
+    channel: Channel,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+    truncated: bool,
+}
+
+impl Exec {
+    /// The session must be in blocking mode.
+    pub fn start(session: &Session, command: &str) -> Result<Self, ssh2::Error> {
+        let mut channel = session.channel_session()?;
+        channel.exec(command)?;
+        // No input follows. A command that reads it ends instead of hanging.
+        channel.send_eof()?;
+        Ok(Self {
+            channel,
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            truncated: false,
+        })
+    }
+
+    /// Take what has arrived. The session must be in non-blocking mode.
+    ///
+    /// Both streams share one flow-control window, so reading one to its end
+    /// before the other deadlocks once the other fills the window.
+    pub fn poll(&mut self) -> std::io::Result<ExecPoll> {
+        let mut out = self.channel.stream(0);
+        let mut err = self.channel.stderr();
+        let got_out = Self::take(&mut out, &mut self.stdout, &mut self.truncated)?;
+        let got_err = Self::take(&mut err, &mut self.stderr, &mut self.truncated)?;
+        if got_out || got_err {
+            return Ok(ExecPoll::Data);
+        }
+        if !self.channel.eof() {
+            return Ok(ExecPoll::Idle);
+        }
+        // The exit status arrives between the end of the output and the close.
+        match self.channel.wait_close() {
+            Err(ref e) if is_again(e) => Ok(ExecPoll::Idle),
+            _ => Ok(ExecPoll::Ended),
+        }
+    }
+
+    fn take(from: &mut impl Read, into: &mut Vec<u8>, truncated: &mut bool) -> std::io::Result<bool> {
+        let mut buf = [0u8; 16 * 1024];
+        match from.read(&mut buf) {
+            Ok(0) => Ok(false),
+            Ok(n) => {
+                let keep = n.min(EXEC_OUTPUT_LIMIT - into.len());
+                into.extend_from_slice(&buf[..keep]);
+                *truncated |= keep < n;
+                Ok(true)
+            }
+            Err(ref e) if io_would_block(e) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn result(&mut self) -> CommandResult {
+        let mut stderr = String::from_utf8_lossy(&self.stderr).into_owned();
+        let mut exit_code = self.channel.exit_status().unwrap_or(-1);
+        // A killed command has no exit status, which reads as success.
+        if let Some(signal) = self.channel.exit_signal().ok().and_then(|s| s.exit_signal) {
+            exit_code = -1;
+            stderr.push_str(&format!("Killed by signal {signal}\n"));
+        }
+        CommandResult {
+            stdout: String::from_utf8_lossy(&self.stdout).into_owned(),
+            stderr,
+            exit_code,
+            truncated: self.truncated,
+        }
+    }
+}
+
+/// Run a command on an existing SSH session and wait for it to end.
 #[tauri::command]
 pub async fn ssh_exec_command(
     app: AppHandle,
     session_id: String,
     command: String,
-) -> Result<String, String> {
-    let state = app.state::<SshState>();
-    let live = {
-        let sessions = state.sessions.lock().unwrap();
-        sessions
-            .get(&session_id)
-            .ok_or("Session not found — connect via terminal first")?
-            .clone()
-    };
+) -> Result<CommandResult, String> {
+    let session = get_session(&app, &session_id)?;
+    tokio::task::spawn_blocking(move || {
+        let mut exec = {
+            let live = session.lock();
+            // Starting needs blocking semantics; isolate it and always restore.
+            live.session.set_blocking(true);
+            let started = Exec::start(&live.session, &command);
+            let lost = started.is_err() && ssh_auth::connection_lost(&live.session);
+            live.session.set_blocking(false);
+            started.map_err(|e| {
+                let prefix = if lost { SESSION_LOST } else { "" };
+                format!("{prefix} The server didn't run the command: {}", e.message())
+                    .trim_start()
+                    .to_string()
+            })?
+        };
 
-    let result = tokio::task::spawn_blocking(move || -> Result<String, String> {
-        let mut live = live.lock().map_err(|_| "Session lock poisoned".to_string())?;
-        // Exec needs blocking semantics; isolate it and always restore.
-        live.session.set_blocking(true);
-        let exec_result = (|| {
-            let mut channel = live
-                .session
-                .channel_session()
-                .map_err(|e| format!("Channel error: {e}"))?;
-            channel
-                .exec(&command)
-                .map_err(|e| format!("Exec error: {e}"))?;
-
-            let mut output = String::new();
-            channel
-                .read_to_string(&mut output)
-                .map_err(|e| format!("Read error: {e}"))?;
-
-            let mut stderr_out = String::new();
-            channel.stderr().read_to_string(&mut stderr_out).ok();
-
-            channel.wait_close().ok();
-
-            if !stderr_out.is_empty() && output.is_empty() {
-                Ok(stderr_out)
-            } else {
-                Ok(output)
+        let started = Instant::now();
+        let mut last_data = started;
+        let result = loop {
+            if session.cancel.load(Ordering::SeqCst) {
+                break Err(format!("{SESSION_LOST} The SSH session was closed."));
             }
-        })();
-        live.session.set_blocking(false);
-        exec_result
+            // Lock per poll, so the terminal keeps working meanwhile.
+            let polled = {
+                let _live = session.lock();
+                exec.poll()
+            };
+            match polled {
+                Ok(ExecPoll::Data) => last_data = Instant::now(),
+                Ok(ExecPoll::Idle) => thread::sleep(EXEC_POLL),
+                Ok(ExecPoll::Ended) => break Ok(()),
+                Err(e) => break Err(format!("{SESSION_LOST} The connection was lost: {e}")),
+            }
+            if last_data.elapsed() > EXEC_SILENCE_LIMIT {
+                break Err("Stopped waiting for the command after 5 minutes without output. It may still be running on the server.".into());
+            }
+            if started.elapsed() > EXEC_TOTAL_LIMIT {
+                break Err("Stopped waiting for the command after 30 minutes. It may still be running on the server.".into());
+            }
+        };
+
+        // Freeing a channel touches the session, so it needs the lock too.
+        let _live = session.lock();
+        let result = result.map(|()| exec.result());
+        drop(exec);
+        result
     })
     .await
-    .map_err(|e| format!("Task error: {e}"))??;
-
-    Ok(result)
+    .map_err(|e| format!("Task error: {e}"))?
 }

@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import {
   Plus,
   Search,
@@ -31,7 +31,12 @@ import { ServerForm } from "@/components/server/ServerForm";
 import { OpenSessionsButton, ServerSessionOutlet } from "@/components/server/ServerSessionHost";
 import { useServerSessionStore } from "@/stores/serverSessionStore";
 import { useServerStore } from "@/stores/serverStore";
-import { invoke } from "@tauri-apps/api/core";
+import { ErrorState, LoadingState } from "@/components/ui/view-state";
+import { useTabKeydown } from "@/components/layout/TabActive";
+import { useDataChanged } from "@/lib/dataEvents";
+import { toastError } from "@/lib/errors";
+import { useOpenIntent } from "@/lib/openIntent";
+import { getServerById } from "@/db/queries/servers";
 import * as projectQueries from "@/db/queries/projects";
 import type { ServerCredentialRow, ProjectRow } from "@/types/db";
 import type { ServerEnvironment } from "@/types/server";
@@ -46,11 +51,12 @@ type SortKey = "name" | "last_connected" | "created" | "updated";
 type GroupKey = "none" | "project" | "protocol";
 
 export function ServersPage() {
-  const { servers, loading, loadAllServers, deleteServer } = useServerStore();
+  const { servers, serversLoaded, serversError, loadServers, deleteServer } = useServerStore();
   const [projects, setProjects] = useState<ProjectRow[]>([]);
   const [formOpen, setFormOpen] = useState(false);
   const [editingServer, setEditingServer] = useState<ServerCredentialRow | null>(null);
-  const { visible: sessionsVisible, openSession } = useServerSessionStore();
+  const { visible: sessionsVisible, openSession, setVisible } = useServerSessionStore();
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
 
   // Filters
   const [search, setSearch] = useState("");
@@ -61,25 +67,58 @@ export function ServersPage() {
   const [groupKey, setGroupKey] = useState<GroupKey>("project");
   const searchRef = useRef<HTMLInputElement>(null);
 
+  // Without the names, projects show as "Unknown Project"
+  const loadProjects = () =>
+    projectQueries
+      .getProjects()
+      .then(setProjects)
+      .catch((err) => toastError("Couldn't load the project names", err));
+
   useEffect(() => {
-    if (servers.length === 0 && !loading) loadAllServers();
-    if (projects.length === 0) projectQueries.getProjects().then(setProjects).catch(() => {});
-  }, []);
+    void loadServers();
+    void loadProjects();
+  }, [loadServers]);
+  useDataChanged(["projects"], () => void loadProjects());
 
   // Focus search on printable key
+  useTabKeydown((e) => {
+    const target = e.target as HTMLElement | null;
+    if (
+      formOpen ||
+      target?.isContentEditable ||
+      target?.closest?.("input, textarea, [role=dialog], [role=alertdialog], [role=menu], [role=listbox]")
+    ) {
+      return;
+    }
+    if (e.metaKey || e.ctrlKey || e.altKey || e.key.length !== 1) return;
+    searchRef.current?.focus();
+  });
+
   useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
-      const isEditable =
-        tag === "INPUT" || tag === "TEXTAREA" || (e.target as HTMLElement)?.isContentEditable;
-      if (isEditable) return;
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key.length !== 1) return;
-      searchRef.current?.focus();
-    };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, []);
+    if (!highlightedId) return;
+    const timer = setTimeout(() => setHighlightedId(null), 3000);
+    return () => clearTimeout(timer);
+  }, [highlightedId]);
+
+  useOpenIntent("servers", async (intent) => {
+    setVisible(false);
+    if (intent.type === "create") {
+      setEditingServer(null);
+      setFormOpen(true);
+      return;
+    }
+    try {
+      if (!(await getServerById(intent.id))) {
+        toast.error("This server no longer exists.");
+        return;
+      }
+      setSearch("");
+      clearFilters();
+      setHighlightedId(intent.id);
+    } catch (err) {
+      toastError("Couldn't open the server", err);
+    }
+  });
 
   const projectMap = useMemo(() => {
     const map = new Map<string, ProjectRow>();
@@ -186,12 +225,6 @@ export function ServersPage() {
     setFormOpen(true);
   };
 
-  const handleDelete = async (id: string) => {
-    try { await invoke("delete_server_password", { serverId: id }); } catch { /* ignore */ }
-    try { await invoke("delete_server_passphrase", { serverId: id }); } catch { /* ignore */ }
-    await deleteServer(id);
-  };
-
   const handleOpenTerminal = (server: ServerCredentialRow) => {
     if (server.protocol !== "ssh") {
       toast.error("Terminal is only available for SSH servers");
@@ -212,13 +245,10 @@ export function ServersPage() {
     openSession(server, "ide");
   };
 
-  const handleFormClose = useCallback((open: boolean) => {
+  const handleFormClose = (open: boolean) => {
     setFormOpen(open);
-    if (!open) {
-      setEditingServer(null);
-      loadAllServers();
-    }
-  }, [loadAllServers]);
+    if (!open) setEditingServer(null);
+  };
 
   const clearFilters = () => {
     setFilterEnvironment("all");
@@ -236,7 +266,9 @@ export function ServersPage() {
         <div>
           <h1 className="text-lg font-semibold">Servers</h1>
           <p className="text-xs text-muted-foreground">
-            {servers.length} server{servers.length !== 1 ? "s" : ""} total
+            {serversLoaded
+              ? `${servers.length} server${servers.length !== 1 ? "s" : ""} total`
+              : "Connect via SSH, SFTP, or FTP"}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -270,6 +302,7 @@ export function ServersPage() {
           {search && (
             <button
               onClick={() => setSearch("")}
+              aria-label="Clear search"
               className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
             >
               <X className="h-3.5 w-3.5" />
@@ -377,10 +410,16 @@ export function ServersPage() {
 
       {/* Content */}
       <div className="flex-1 overflow-auto">
-        {loading ? (
-          <div className="flex items-center justify-center py-16 text-sm text-muted-foreground">
-            Loading servers...
-          </div>
+        {!serversLoaded ? (
+          serversError ? (
+            <ErrorState
+              title="Couldn't load the servers"
+              error={serversError}
+              onRetry={() => void loadServers()}
+            />
+          ) : (
+            <LoadingState label="Loading servers..." />
+          )
         ) : sorted.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-16">
             <Server className="mb-3 h-10 w-10 text-muted-foreground/30" />
@@ -441,7 +480,8 @@ export function ServersPage() {
                       server={server}
                       projectName={server.project_id ? projectMap.get(server.project_id)?.name : null}
                       onEdit={handleEdit}
-                      onDelete={handleDelete}
+                      highlighted={server.id === highlightedId}
+                      onDelete={deleteServer}
                       onOpenTerminal={handleOpenTerminal}
                       onOpenFileManager={handleOpenFileManager}
                       onOpenIDE={handleOpenIDE}

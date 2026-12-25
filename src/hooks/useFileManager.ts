@@ -1,11 +1,16 @@
 import { useState, useCallback, useRef, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { toast } from "sonner";
 import { v4 as uuidv4 } from "uuid";
 import type { FileEntry } from "@/types/server";
 import type { ServerCredentialRow } from "@/types/db";
 import * as serverQueries from "@/db/queries/servers";
-import { resolveServerAuth } from "@/lib/serverAuth";
+import { toastError } from "@/lib/errors";
+import { isSessionLost, readRemoteFile, sftpStatusEvent, writeRemoteFile } from "@/lib/remoteFiles";
+import { resolveFtpPassword, resolveServerAuth } from "@/lib/serverAuth";
+import { serverErrorText } from "@/lib/serverErrors";
+import { useServerStore } from "@/stores/serverStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import {
   isPermissionGranted,
@@ -15,377 +20,454 @@ import {
 
 export type FileManagerStatus = "idle" | "connecting" | "connected" | "disconnected";
 
-interface TransferItem {
+export interface TransferItem {
   id: string;
   direction: "upload" | "download";
   localPath: string;
   remotePath: string;
   fileName: string;
   progress: number;
-  status: "pending" | "transferring" | "completed" | "failed";
+  status: "pending" | "transferring" | "completed" | "failed" | "cancelled";
   error?: string;
+  /** Fail when the remote file is no longer this version */
+  expectedMtime?: number;
 }
 
-interface UseFileManagerOptions {
-  server: ServerCredentialRow;
+export interface LocalFile {
+  path: string;
+  name: string;
 }
 
-async function notifyTransfer(direction: "upload" | "download", fileName: string) {
+/** What SFTP reports about a transferred file. FTP reports nothing. */
+type FileVersion = { mtime: number; size: number } | null;
+
+const isCanceled = (err: unknown) => String(err).startsWith("CANCELED:");
+
+export const isTransferActive = (t: TransferItem) =>
+  t.status === "pending" || t.status === "transferring";
+
+export function joinRemotePath(folder: string, name: string): string {
+  return folder.endsWith("/") ? `${folder}${name}` : `${folder}/${name}`;
+}
+
+function parentPath(path: string): string {
+  return path.replace(/\/[^/]+\/?$/, "") || "/";
+}
+
+/** Tell the user who is in another app that a transfer has finished. */
+async function notifyFinished(title: string, body: string) {
+  if (document.hasFocus()) return;
   try {
-    let granted = await isPermissionGranted();
-    if (!granted) {
-      const perm = await requestPermission();
-      granted = perm === "granted";
-    }
-    if (granted) {
-      sendNotification({
-        title: direction === "upload" ? "Upload Complete" : "Download Complete",
-        body: fileName,
-      });
-    }
+    const granted =
+      (await isPermissionGranted()) || (await requestPermission()) === "granted";
+    if (granted) sendNotification({ title, body });
   } catch { /* notification not critical */ }
 }
 
-export function useFileManager({ server }: UseFileManagerOptions) {
-  const [status, setStatus] = useState<FileManagerStatus>("idle");
+export function useFileManager({ server }: { server: ServerCredentialRow }) {
   const [sessionId] = useState(() => uuidv4());
+  const [status, setStatus] = useState<FileManagerStatus>("idle");
+  /** Why the last connection failed or ended */
+  const [connectionError, setConnectionError] = useState<unknown>(null);
   const [currentPath, setCurrentPath] = useState(server.initial_directory || "/");
-  const [entries, setEntries] = useState<FileEntry[]>([]);
+  /** Null until a folder has been listed */
+  const [entries, setEntries] = useState<FileEntry[] | null>(null);
+  const [listError, setListError] = useState<unknown>(null);
   const [loading, setLoading] = useState(false);
   const [transfers, setTransfers] = useState<TransferItem[]>([]);
-  const statusRef = useRef<FileManagerStatus>("idle");
-  const { getSetting } = useSettingsStore();
-  const keepaliveSecs = Number(getSetting("ssh_keepalive_interval", "30")) || 30;
 
   const isSSH = server.protocol === "ssh";
-  const isFTP = server.protocol === "ftp" || server.protocol === "ftps";
+  const protocol = isSSH ? "sftp" : "ftp";
 
-  const updateStatus = useCallback((s: FileManagerStatus) => {
-    statusRef.current = s;
-    setStatus(s);
+  const statusRef = useRef<FileManagerStatus>("idle");
+  const currentPathRef = useRef(currentPath);
+  const entriesRef = useRef(entries);
+  const mountedRef = useRef(true);
+  const latestListing = useRef(0);
+  const cancelledRef = useRef(new Set<string>());
+  // The row can be edited while the session is open; use it when connecting.
+  const serverRef = useRef(server);
+  serverRef.current = server;
+
+  const updateStatus = useCallback((next: FileManagerStatus) => {
+    statusRef.current = next;
+    setStatus(next);
   }, []);
 
-  // Connect
+  /** Watch a remote call for a lost connection. */
+  const guard = useCallback(
+    async <T>(call: Promise<T>): Promise<T> => {
+      try {
+        return await call;
+      } catch (err) {
+        if (isSessionLost(err) && statusRef.current === "connected") {
+          setConnectionError(err);
+          updateStatus("disconnected");
+        }
+        throw err;
+      }
+    },
+    [updateStatus],
+  );
+
+  /** Run the SFTP or FTP version of a command. */
+  const run = useCallback(
+    <T = void>(command: string, args: Record<string, unknown>) =>
+      guard(invoke<T>(`${protocol}_${command}`, { sessionId, ...args })),
+    [guard, protocol, sessionId],
+  );
+
+  const disconnectSession = useCallback(
+    () => void invoke(`${protocol}_disconnect`, { sessionId }).catch(() => {}),
+    [protocol, sessionId],
+  );
+
+  /** Show a folder. Rejects when it can't be opened, and stays where it was. */
+  const listDir = useCallback(
+    async (path: string) => {
+      const listing = ++latestListing.current;
+      setLoading(true);
+      try {
+        const result = await run<FileEntry[]>("list_dir", { path });
+        if (listing !== latestListing.current) return;
+        entriesRef.current = result;
+        currentPathRef.current = path;
+        setEntries(result);
+        setCurrentPath(path);
+        setListError(null);
+      } catch (err) {
+        // The user has moved on to another folder
+        if (listing !== latestListing.current) return;
+        throw err;
+      } finally {
+        if (listing === latestListing.current) setLoading(false);
+      }
+    },
+    [run],
+  );
+
+  const refresh = useCallback(() => listDir(currentPathRef.current), [listDir]);
+
+  /** Refresh after a change, if the user is still in that folder. */
+  const refreshFolder = useCallback(
+    async (folder: string) => {
+      if (currentPathRef.current !== folder || statusRef.current !== "connected") return;
+      await refresh().catch((err) => {
+        if (!isSessionLost(err)) toastError("Couldn't refresh the file list", serverErrorText(err));
+      });
+    },
+    [refresh],
+  );
+
+  /** Open the folder the session was in, or "/" when that one is not there. */
+  const openCurrentFolder = useCallback(async () => {
+    const path = currentPathRef.current;
+    try {
+      try {
+        await listDir(path);
+      } catch (err) {
+        if (path === "/" || isSessionLost(err)) throw err;
+        await listDir("/");
+        toast.info(`Couldn't open ${path}, so this is the top folder instead.`, {
+          description: serverErrorText(err),
+        });
+      }
+    } catch (err) {
+      setListError(err);
+    }
+  }, [listDir]);
+
+  /** Never rejects: see `status` and `connectionError`. */
   const connect = useCallback(async () => {
     if (statusRef.current === "connecting" || statusRef.current === "connected") return;
     updateStatus("connecting");
-
+    setConnectionError(null);
+    const target = serverRef.current;
+    const login = { sessionId, host: target.host, port: target.port, username: target.username };
     try {
       if (isSSH) {
-        // SFTP uses the same auth as SSH
-        const auth = await resolveServerAuth(server);
-        await invoke("sftp_connect", {
-          sessionId,
-          host: server.host,
-          port: server.port,
-          username: server.username,
-          ...auth,
-          keepaliveSecs,
-        });
-      } else if (isFTP) {
-        const password = await invoke<string>("get_server_password", { serverId: server.id }).catch(() => "");
-        await invoke("ftp_connect", {
-          sessionId,
-          host: server.host,
-          port: server.port,
-          username: server.username,
-          password,
-          useTls: server.protocol === "ftps",
-        });
+        const auth = await resolveServerAuth(target);
+        const keepaliveSecs =
+          Number(useSettingsStore.getState().getSetting("ssh_keepalive_interval", "30")) || 30;
+        await invoke("sftp_connect", { ...login, ...auth, keepaliveSecs });
+      } else {
+        const password = await resolveFtpPassword(target.id);
+        await invoke("ftp_connect", { ...login, password, useTls: target.protocol === "ftps" });
       }
-
-      updateStatus("connected");
-      serverQueries.touchServerConnected(server.id);
-
-      // Load initial directory
-      await listDir(server.initial_directory || "/");
     } catch (err) {
+      setConnectionError(err);
       updateStatus("disconnected");
-      throw err;
+      return;
     }
-  }, [sessionId, server, isSSH, isFTP, updateStatus, keepaliveSecs]);
+    // Closed while connecting: nobody else would end this session.
+    if (!mountedRef.current) return disconnectSession();
 
-  // Disconnect
-  const disconnect = useCallback(async () => {
-    try {
-      if (isSSH) {
-        await invoke("sftp_disconnect", { sessionId });
-      } else if (isFTP) {
-        await invoke("ftp_disconnect", { sessionId });
-      }
-    } catch { /* ignore */ }
-    updateStatus("disconnected");
-  }, [sessionId, isSSH, isFTP, updateStatus]);
+    updateStatus("connected");
+    void useServerStore.getState().touchServerConnected(target.id);
+    await openCurrentFolder();
+  }, [sessionId, isSSH, updateStatus, disconnectSession, openCurrentFolder]);
 
-  // List directory
-  const listDir = useCallback(async (path: string) => {
-    setLoading(true);
-    try {
-      let result: FileEntry[];
-      if (isSSH) {
-        result = await invoke<FileEntry[]>("sftp_list_dir", { sessionId, path });
-      } else {
-        result = await invoke<FileEntry[]>("ftp_list_dir", { sessionId, path });
-      }
-      setEntries(result);
-      setCurrentPath(path);
-    } catch (err) {
-      throw err;
-    } finally {
-      setLoading(false);
-    }
-  }, [sessionId, isSSH]);
-
-  // Navigate into a directory
-  const navigateTo = useCallback(async (path: string) => {
-    await listDir(path);
-  }, [listDir]);
-
-  // Go up one directory
-  const navigateUp = useCallback(async () => {
-    if (currentPath === "/") return;
-    const parent = currentPath.replace(/\/[^/]+\/?$/, "") || "/";
-    await listDir(parent);
-  }, [currentPath, listDir]);
-
-  // Create directory
-  const mkdir = useCallback(async (name: string) => {
-    const newPath = currentPath.endsWith("/")
-      ? `${currentPath}${name}`
-      : `${currentPath}/${name}`;
-    if (isSSH) {
-      await invoke("sftp_mkdir", { sessionId, path: newPath });
-    } else {
-      await invoke("ftp_mkdir", { sessionId, path: newPath });
-    }
-    await listDir(currentPath);
-  }, [sessionId, currentPath, isSSH, listDir]);
-
-  // Rename
-  const rename = useCallback(async (oldPath: string, newName: string) => {
-    const parent = oldPath.replace(/\/[^/]+\/?$/, "") || "/";
-    const newPath = parent.endsWith("/")
-      ? `${parent}${newName}`
-      : `${parent}/${newName}`;
-    if (isSSH) {
-      await invoke("sftp_rename", { sessionId, oldPath, newPath });
-    } else {
-      await invoke("ftp_rename", { sessionId, oldPath, newPath });
-    }
-    await listDir(currentPath);
-  }, [sessionId, currentPath, isSSH, listDir]);
-
-  // Delete file
-  const deleteFile = useCallback(async (path: string) => {
-    if (isSSH) {
-      await invoke("sftp_delete_file", { sessionId, path });
-    } else {
-      await invoke("ftp_delete_file", { sessionId, path });
-    }
-    await listDir(currentPath);
-  }, [sessionId, currentPath, isSSH, listDir]);
-
-  // Delete directory
-  const deleteDir = useCallback(async (path: string) => {
-    if (isSSH) {
-      await invoke("sftp_rmdir", { sessionId, path });
-    } else {
-      await invoke("ftp_rmdir", { sessionId, path });
-    }
-    await listDir(currentPath);
-  }, [sessionId, currentPath, isSSH, listDir]);
-
-  // Read text file (SFTP only)
-  const readFile = useCallback(async (path: string): Promise<string> => {
-    if (!isSSH) throw new Error("Read file only supported via SFTP");
-    return await invoke<string>("sftp_read_file", { sessionId, path });
-  }, [sessionId, isSSH]);
-
-  // Write text file (SFTP only)
-  const writeFile = useCallback(async (path: string, content: string) => {
-    if (!isSSH) throw new Error("Write file only supported via SFTP");
-    await invoke("sftp_write_file", { sessionId, path, content });
-  }, [sessionId, isSSH]);
-
-  // Download file
-  const download = useCallback(async (remotePath: string, localPath: string) => {
-    const transferId = uuidv4();
-    const fileName = remotePath.split("/").pop() || "file";
-
-    const item: TransferItem = {
-      id: transferId,
-      direction: "download",
-      localPath,
-      remotePath,
-      fileName,
-      progress: 0,
-      status: "transferring",
-    };
-    setTransfers((prev) => [...prev, item]);
-
-    const unlisten = await listen<{ progress: number }>(
-      `transfer-progress-${transferId}`,
-      (event) => {
-        setTransfers((prev) =>
-          prev.map((t) =>
-            t.id === transferId
-              ? { ...t, progress: event.payload.progress }
-              : t,
-          ),
-        );
+  useEffect(() => {
+    mountedRef.current = true;
+    const listening = listen<{ connected: boolean; error: string | null }>(
+      sftpStatusEvent(sessionId),
+      ({ payload }) => {
+        if (payload.connected || statusRef.current !== "connected") return;
+        setConnectionError(payload.error);
+        updateStatus("disconnected");
       },
     );
-
-    try {
-      if (isSSH) {
-        await invoke("sftp_download", { sessionId, remotePath, localPath, transferId });
-      } else {
-        await invoke("ftp_download", { sessionId, remotePath, localPath, transferId });
-      }
-      setTransfers((prev) =>
-        prev.map((t) =>
-          t.id === transferId ? { ...t, status: "completed", progress: 100 } : t,
-        ),
-      );
-      serverQueries.createTransferEntry({
-        server_id: server.id,
-        direction: "download",
-        local_path: localPath,
-        remote_path: remotePath,
-        file_size: null,
-        status: "completed",
-      }).catch(() => {});
-      notifyTransfer("download", fileName);
-    } catch (err) {
-      setTransfers((prev) =>
-        prev.map((t) =>
-          t.id === transferId
-            ? { ...t, status: "failed", error: String(err) }
-            : t,
-        ),
-      );
-      serverQueries.createTransferEntry({
-        server_id: server.id,
-        direction: "download",
-        local_path: localPath,
-        remote_path: remotePath,
-        file_size: null,
-        status: "failed",
-        error_message: String(err),
-      }).catch(() => {});
-      throw err;
-    } finally {
-      unlisten();
-    }
-  }, [sessionId, isSSH, server.id]);
-
-  // Upload file
-  const upload = useCallback(async (localPath: string, remotePath: string) => {
-    const transferId = uuidv4();
-    const fileName = localPath.split("/").pop() || "file";
-
-    const item: TransferItem = {
-      id: transferId,
-      direction: "upload",
-      localPath,
-      remotePath,
-      fileName,
-      progress: 0,
-      status: "transferring",
+    return () => {
+      mountedRef.current = false;
+      listening.then((unlisten) => unlisten()).catch(() => {});
+      disconnectSession();
     };
-    setTransfers((prev) => [...prev, item]);
+  }, [sessionId, updateStatus, disconnectSession]);
 
-    const unlisten = await listen<{ progress: number }>(
-      `transfer-progress-${transferId}`,
-      (event) => {
-        setTransfers((prev) =>
-          prev.map((t) =>
-            t.id === transferId
-              ? { ...t, progress: event.payload.progress }
-              : t,
-          ),
-        );
-      },
-    );
+  const navigateUp = useCallback(() => listDir(parentPath(currentPathRef.current)), [listDir]);
 
-    try {
-      if (isSSH) {
-        await invoke("sftp_upload", { sessionId, localPath, remotePath, transferId });
-      } else {
-        await invoke("ftp_upload", { sessionId, localPath, remotePath, transferId });
+  const mkdir = useCallback(
+    async (name: string) => {
+      const folder = currentPathRef.current;
+      await run("mkdir", { path: joinRemotePath(folder, name) });
+      await refreshFolder(folder);
+    },
+    [run, refreshFolder],
+  );
+
+  const rename = useCallback(
+    async (oldPath: string, newName: string) => {
+      const folder = parentPath(oldPath);
+      const newPath = joinRemotePath(folder, newName);
+      if (newPath === oldPath) return;
+      // Many FTP servers replace an existing file without a word
+      if (folder === currentPathRef.current && entriesRef.current?.some((e) => e.name === newName)) {
+        throw new Error(`${newName} already exists.`);
       }
-      setTransfers((prev) =>
-        prev.map((t) =>
-          t.id === transferId ? { ...t, status: "completed", progress: 100 } : t,
-        ),
-      );
-      serverQueries.createTransferEntry({
-        server_id: server.id,
-        direction: "upload",
-        local_path: localPath,
-        remote_path: remotePath,
-        file_size: null,
-        status: "completed",
-      }).catch(() => {});
-      notifyTransfer("upload", fileName);
-      // Refresh current dir in case uploaded file is here
-      await listDir(currentPath);
-    } catch (err) {
-      setTransfers((prev) =>
-        prev.map((t) =>
-          t.id === transferId
-            ? { ...t, status: "failed", error: String(err) }
-            : t,
-        ),
-      );
-      serverQueries.createTransferEntry({
-        server_id: server.id,
-        direction: "upload",
-        local_path: localPath,
-        remote_path: remotePath,
-        file_size: null,
-        status: "failed",
-        error_message: String(err),
-      }).catch(() => {});
-      throw err;
-    } finally {
-      unlisten();
-    }
-  }, [sessionId, isSSH, currentPath, listDir, server.id]);
+      await run("rename", { oldPath, newPath });
+      await refreshFolder(folder);
+    },
+    [run, refreshFolder],
+  );
 
-  // Refresh
-  const refresh = useCallback(async () => {
-    await listDir(currentPath);
-  }, [currentPath, listDir]);
+  const deleteFile = useCallback(
+    async (path: string) => {
+      await run("delete_file", { path });
+      await refreshFolder(parentPath(path));
+    },
+    [run, refreshFolder],
+  );
 
-  // Clear completed transfers
-  const clearCompletedTransfers = useCallback(() => {
-    setTransfers((prev) => prev.filter((t) => t.status === "transferring" || t.status === "pending"));
+  const deleteDir = useCallback(
+    async (path: string) => {
+      await run("rmdir", { path });
+      await refreshFolder(parentPath(path));
+    },
+    [run, refreshFolder],
+  );
+
+  /** SFTP only */
+  const readFile = useCallback(
+    (path: string) => guard(readRemoteFile(sessionId, path)),
+    [guard, sessionId],
+  );
+
+  /** SFTP only */
+  const writeFile = useCallback(
+    (path: string, content: string, expectedMtime?: number) =>
+      guard(writeRemoteFile(sessionId, path, content, expectedMtime)),
+    [guard, sessionId],
+  );
+
+  /** Names in a remote folder, fresh from the server. */
+  const listNames = useCallback(
+    async (folder: string) =>
+      new Set((await run<FileEntry[]>("list_dir", { path: folder })).map((e) => e.name)),
+    [run],
+  );
+
+  // ── Transfers ──────────────────────────────────────────────────────
+
+  const updateTransfer = useCallback((id: string, change: Partial<TransferItem>) => {
+    setTransfers((prev) => prev.map((t) => (t.id === id ? { ...t, ...change } : t)));
   }, []);
 
-  // Auto-disconnect on unmount
-  useEffect(() => {
-    return () => {
-      if (statusRef.current === "connected") {
-        if (isSSH) {
-          invoke("sftp_disconnect", { sessionId }).catch(() => {});
-        } else if (isFTP) {
-          invoke("ftp_disconnect", { sessionId }).catch(() => {});
+  /** Run a queued transfer. Rejects when it fails or is cancelled. */
+  const runTransfer = useCallback(
+    async (item: TransferItem): Promise<FileVersion> => {
+      if (cancelledRef.current.delete(item.id)) throw "CANCELED: The transfer was canceled.";
+      updateTransfer(item.id, { status: "transferring", progress: 0, error: undefined });
+      const record = (status: "completed" | "failed" | "cancelled", error?: string) => {
+        updateTransfer(item.id, { status, error });
+        serverQueries
+          .createTransferEntry({
+            server_id: serverRef.current.id,
+            direction: item.direction,
+            local_path: item.localPath,
+            remote_path: item.remotePath,
+            file_size: null,
+            status,
+            error_message: error,
+          })
+          .catch((err) => console.error("Failed to record a transfer", err));
+      };
+
+      const unlisten = await listen<{ progress: number }>(
+        `transfer-progress-${item.id}`,
+        ({ payload }) => updateTransfer(item.id, { progress: payload.progress }),
+      );
+      try {
+        const version = await run<FileVersion>(item.direction, {
+          remotePath: item.remotePath,
+          localPath: item.localPath,
+          transferId: item.id,
+          ...(isSSH && item.direction === "upload" && { expectedMtime: item.expectedMtime ?? null }),
+        });
+        record("completed");
+        return version;
+      } catch (err) {
+        if (isCanceled(err)) record("cancelled");
+        else record("failed", serverErrorText(err));
+        throw err;
+      } finally {
+        unlisten();
+      }
+    },
+    [isSSH, run, updateTransfer],
+  );
+
+  const enqueue = useCallback((items: Omit<TransferItem, "id" | "progress" | "status">[]) => {
+    const queued = items.map(
+      (item): TransferItem => ({ ...item, id: uuidv4(), progress: 0, status: "pending" }),
+    );
+    setTransfers((prev) => [...prev, ...queued]);
+    return queued;
+  }, []);
+
+  /** Rejects on failure. Resolves to false when the user cancelled it. */
+  const download = useCallback(
+    async (remotePath: string, localPath: string): Promise<{ version: FileVersion } | false> => {
+      const fileName = remotePath.split("/").pop() || "file";
+      const [item] = enqueue([{ direction: "download", localPath, remotePath, fileName }]);
+      try {
+        const version = await runTransfer(item);
+        void notifyFinished("Download complete", fileName);
+        return { version };
+      } catch (err) {
+        if (isCanceled(err)) return false;
+        throw err;
+      }
+    },
+    [enqueue, runTransfer],
+  );
+
+  /**
+   * Upload one file over a known version, such as one opened in an editor.
+   * Rejects on failure. Resolves to false when the user cancelled it.
+   */
+  const upload = useCallback(
+    async (
+      file: LocalFile,
+      remotePath: string,
+      expectedMtime?: number,
+    ): Promise<{ version: FileVersion } | false> => {
+      const [item] = enqueue([
+        { direction: "upload", localPath: file.path, remotePath, fileName: file.name, expectedMtime },
+      ]);
+      try {
+        const version = await runTransfer(item);
+        void refreshFolder(parentPath(remotePath));
+        return { version };
+      } catch (err) {
+        if (isCanceled(err)) return false;
+        throw err;
+      }
+    },
+    [enqueue, runTransfer, refreshFolder],
+  );
+
+  /** Upload files one after another and report the result. Never rejects. */
+  const uploadMany = useCallback(
+    async (files: LocalFile[], folder: string) => {
+      const items = enqueue(
+        files.map((file) => ({
+          direction: "upload",
+          localPath: file.path,
+          remotePath: joinRemotePath(folder, file.name),
+          fileName: file.name,
+        })),
+      );
+      let uploaded = 0;
+      const failed: string[] = [];
+      for (const item of items) {
+        try {
+          await runTransfer(item);
+          uploaded++;
+        } catch (err) {
+          if (!isCanceled(err)) failed.push(item.fileName);
         }
       }
-    };
-  }, [sessionId, isSSH, isFTP]);
+      if (!mountedRef.current) return;
+
+      const countFiles = (n: number) => (n === 1 ? "1 file" : `${n} files`);
+      if (failed.length > 0) {
+        toast.error(`${countFiles(failed.length)} couldn't be uploaded`, {
+          description:
+            (uploaded > 0 ? `${countFiles(uploaded)} uploaded. ` : "") +
+            "See the transfer list for the reason and to retry.",
+        });
+      } else if (uploaded > 0) {
+        const summary = items.length === 1 ? `Uploaded ${items[0].fileName}` : `Uploaded ${countFiles(uploaded)}`;
+        toast.success(summary);
+        void notifyFinished("Upload complete", summary);
+      }
+      if (uploaded > 0) await refreshFolder(folder);
+    },
+    [enqueue, runTransfer, refreshFolder],
+  );
+
+  const retryTransfer = useCallback(
+    async (item: TransferItem) => {
+      try {
+        await runTransfer(item);
+        if (item.direction === "upload") await refreshFolder(parentPath(item.remotePath));
+      } catch {
+        // The transfer list shows it
+      }
+    },
+    [runTransfer, refreshFolder],
+  );
+
+  const cancelTransfer = useCallback(
+    (item: TransferItem) => {
+      if (item.status === "pending") {
+        cancelledRef.current.add(item.id);
+        updateTransfer(item.id, { status: "cancelled" });
+      } else {
+        invoke("cancel_transfer", { transferId: item.id }).catch((err) =>
+          toastError("Couldn't cancel the transfer", err),
+        );
+      }
+    },
+    [updateTransfer],
+  );
+
+  const clearFinishedTransfers = useCallback(() => {
+    setTransfers((prev) => prev.filter(isTransferActive));
+  }, []);
 
   return {
     status,
+    connectionError,
     sessionId,
     currentPath,
     entries,
+    listError,
     loading,
     transfers,
     connect,
-    disconnect,
-    navigateTo,
+    openCurrentFolder,
+    navigateTo: listDir,
     navigateUp,
     mkdir,
     rename,
@@ -393,11 +475,15 @@ export function useFileManager({ server }: UseFileManagerOptions) {
     deleteDir,
     readFile,
     writeFile,
+    listNames,
     download,
     upload,
+    uploadMany,
+    retryTransfer,
+    cancelTransfer,
     refresh,
-    clearCompletedTransfers,
+    clearFinishedTransfers,
   };
 }
 
-export type { TransferItem };
+export type FileManagerSession = ReturnType<typeof useFileManager>;

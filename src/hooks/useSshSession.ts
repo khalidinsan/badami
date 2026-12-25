@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { listen } from "@tauri-apps/api/event";
 import { v4 as uuidv4 } from "uuid";
+import type { ServerAuth } from "@/lib/serverAuth";
+import { serverErrorText } from "@/lib/serverErrors";
 
 export type SshConnectionStatus =
   | "idle"
@@ -12,17 +14,14 @@ export type SshConnectionStatus =
 
 const BACKOFF_DELAYS = [2000, 5000, 10000, 30000, 30000]; // ms
 
-interface CachedCredentials {
-  password: string | null;
-  pemContent: string | null;
-  passphrase: string | null;
-}
-
-interface UseSshSessionOptions {
+/** Where and how to log in */
+export interface SshTarget extends ServerAuth {
   host: string;
   port: number;
   username: string;
-  authType: string;
+}
+
+interface UseSshSessionOptions {
   onOutput: (data: string) => void;
   onStatusChange?: (status: SshConnectionStatus) => void;
   /** Enable auto-reconnect on unexpected disconnect. Default: true */
@@ -33,21 +32,7 @@ interface UseSshSessionOptions {
   keepaliveSecs?: number;
 }
 
-function errorMessage(err: unknown): string {
-  if (err instanceof Error) return err.message;
-  if (typeof err === "string") return err;
-  try {
-    return JSON.stringify(err);
-  } catch {
-    return String(err ?? "unknown error");
-  }
-}
-
 export function useSshSession({
-  host,
-  port,
-  username,
-  authType,
   onOutput,
   onStatusChange,
   autoReconnect = true,
@@ -64,33 +49,17 @@ export function useSshSession({
   const onStatusChangeRef = useRef(onStatusChange);
   onStatusChangeRef.current = onStatusChange;
 
-  // Cached secrets for auto-reconnect (cleared on manual disconnect / cleanup).
-  const credentialsRef = useRef<CachedCredentials | null>(null);
+  // Kept for auto-reconnect (cleared when the session ends).
+  const targetRef = useRef<SshTarget | null>(null);
+  const mountedRef = useRef(true);
   // Last known PTY size — updated on every resize().
   const terminalSizeRef = useRef({ cols: 80, rows: 24 });
 
-  // Connection params as refs so the listener effect does not tear down the
-  // session when settings (e.g. keepaliveSecs) change mid-session.
-  const connectParamsRef = useRef({
-    host,
-    port,
-    username,
-    authType,
-    autoReconnect,
-    maxReconnectAttempts,
-    keepaliveSecs,
-  });
-  connectParamsRef.current = {
-    host,
-    port,
-    username,
-    authType,
-    autoReconnect,
-    maxReconnectAttempts,
-    keepaliveSecs,
-  };
+  // Settings as refs so the listener effect does not tear down the session
+  // when they change mid-session.
+  const optionsRef = useRef({ autoReconnect, maxReconnectAttempts, keepaliveSecs });
+  optionsRef.current = { autoReconnect, maxReconnectAttempts, keepaliveSecs };
 
-  const manualDisconnectRef = useRef(false);
   const reconnectAttemptRef = useRef(0);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -107,43 +76,35 @@ export function useSshSession({
     }
   }, []);
 
-  const clearCredentials = useCallback(() => {
-    credentialsRef.current = null;
-  }, []);
+  const openSession = useCallback(
+    async (target: SshTarget) => {
+      await invoke("ssh_connect", {
+        sessionId,
+        ...target,
+        ...terminalSizeRef.current,
+        keepaliveSecs: optionsRef.current.keepaliveSecs,
+      });
+      // Closed while connecting: nobody else would end this session.
+      if (!mountedRef.current) invoke("ssh_disconnect", { sessionId }).catch(() => {});
+    },
+    [sessionId],
+  );
 
-  // Listeners once per sessionId. Params/creds read from refs so settings
+  // Listeners once per sessionId. The rest is read from refs so settings
   // changes do not re-run this effect and kill the live session.
   useEffect(() => {
+    mountedRef.current = true;
     let active = true;
     /** Attempts ran out; try again when the network or the user comes back. */
     let gaveUp = false;
-    let unlistenOutput: UnlistenFn | undefined;
-    let unlistenStatus: UnlistenFn | undefined;
 
     const scheduleReconnect = () => {
-      if (!active || manualDisconnectRef.current) return;
+      const target = targetRef.current;
+      if (!active || !target) return;
 
-      const {
-        autoReconnect: shouldReconnect,
-        maxReconnectAttempts: maxAttempts,
-        host: h,
-        port: p,
-        username: u,
-        authType: a,
-        keepaliveSecs: ka,
-      } = connectParamsRef.current;
-
+      const { autoReconnect: shouldReconnect, maxReconnectAttempts: maxAttempts } = optionsRef.current;
       if (!shouldReconnect || reconnectAttemptRef.current >= maxAttempts) {
         gaveUp = shouldReconnect;
-        updateStatus("disconnected");
-        return;
-      }
-
-      if (!credentialsRef.current) {
-        onOutputRef.current(
-          "\r\n\x1b[31mAuto-reconnect failed: credentials not available. Click Reconnect to try again.\x1b[0m\r\n",
-        );
-        reconnectAttemptRef.current = maxAttempts;
         updateStatus("disconnected");
         return;
       }
@@ -159,46 +120,17 @@ export function useSshSession({
       updateStatus("reconnecting");
 
       reconnectTimerRef.current = setTimeout(async () => {
-        if (!active || manualDisconnectRef.current) return;
-
-        const creds = credentialsRef.current;
-        if (!creds) {
-          onOutputRef.current(
-            "\r\n\x1b[31mAuto-reconnect failed: credentials not available. Click Reconnect to try again.\x1b[0m\r\n",
-          );
-          reconnectAttemptRef.current = connectParamsRef.current.maxReconnectAttempts;
-          updateStatus("disconnected");
-          return;
-        }
-
-        const { cols, rows } = terminalSizeRef.current;
-        // Backend only knows password/pem_*; "credential" is a UI auth source
-        // that already resolved to a password in memory.
-        const effectiveAuth = a === "credential" ? "password" : a;
         try {
-          await invoke("ssh_connect", {
-            sessionId,
-            host: h,
-            port: p,
-            username: u,
-            authType: effectiveAuth,
-            password: creds.password,
-            pemContent: creds.pemContent,
-            passphrase: creds.passphrase,
-            cols,
-            rows,
-            keepaliveSecs: ka,
-          });
+          await openSession(target);
           // Success → backend emits "connected" (counter resets there).
         } catch (err) {
           // ssh_connect failed before a session existed, so no backend
           // "disconnected" event will fire. Re-schedule the next attempt.
-          if (!active || manualDisconnectRef.current) return;
-          onOutputRef.current(
-            `\r\n\x1b[31mReconnect failed: ${errorMessage(err)}\x1b[0m\r\n`,
-          );
+          if (!active) return;
+          const reason = serverErrorText(err);
+          onOutputRef.current(`\r\n\x1b[31mReconnect failed: ${reason}\x1b[0m\r\n`);
           // The user declined the server's key; retrying would only ask again.
-          if (errorMessage(err).includes("Host key verification failed")) {
+          if (reason.includes("Host key verification failed")) {
             updateStatus("disconnected");
             return;
           }
@@ -216,129 +148,85 @@ export function useSshSession({
     window.addEventListener("online", resume);
     window.addEventListener("focus", resume);
 
-    (async () => {
-      unlistenOutput = await listen<string>(`ssh-output-${sessionId}`, (event) => {
+    const listening = [
+      listen<string>(`ssh-output-${sessionId}`, (event) => {
         if (active) onOutputRef.current(event.payload);
-      });
-      unlistenStatus = await listen<string>(`ssh-status-${sessionId}`, (event) => {
+      }),
+      listen<"connected" | "disconnected" | "closed">(`ssh-status-${sessionId}`, (event) => {
         if (!active) return;
         if (event.payload === "connected") {
           updateStatus("connected");
           setConnectedAt(Date.now());
           reconnectAttemptRef.current = 0;
-        } else if (event.payload === "disconnected") {
-          // Ignore spurious "disconnected" from our own cleanup while idle.
-          if (statusRef.current === "idle") return;
-
-          const wasConnected = statusRef.current === "connected";
+        } else if (statusRef.current === "connected") {
           updateStatus("disconnected");
           setConnectedAt(null);
-
-          if (
-            wasConnected &&
-            connectParamsRef.current.autoReconnect &&
-            !manualDisconnectRef.current
-          ) {
-            scheduleReconnect();
-          }
+          // "closed": the shell ended, as after typing `exit`. Stay disconnected.
+          if (event.payload === "closed") targetRef.current = null;
+          else scheduleReconnect();
         }
-      });
-    })();
+      }),
+    ];
 
     return () => {
       active = false;
+      mountedRef.current = false;
       window.removeEventListener("online", resume);
       window.removeEventListener("focus", resume);
       cancelReconnect();
-      clearCredentials();
-      unlistenOutput?.();
-      unlistenStatus?.();
+      targetRef.current = null;
+      for (const listener of listening) listener.then((unlisten) => unlisten()).catch(() => {});
       invoke("ssh_disconnect", { sessionId }).catch(() => {});
     };
-  }, [sessionId, updateStatus, cancelReconnect, clearCredentials]);
+  }, [sessionId, updateStatus, cancelReconnect, openSession]);
 
+  /** Connect to the target that `getTarget` resolves to. Rejects on failure. */
   const connect = useCallback(
-    async (password?: string, pemContent?: string, passphrase?: string) => {
-      // Guard: prevent double-connect (e.g. React StrictMode double-effect)
+    async (getTarget: () => Promise<SshTarget>) => {
       if (statusRef.current === "connecting" || statusRef.current === "connected") return;
-      manualDisconnectRef.current = false;
       cancelReconnect();
       reconnectAttemptRef.current = 0;
-
-      // Cache credentials for auto-reconnect.
-      credentialsRef.current = {
-        password: password ?? null,
-        pemContent: pemContent ?? null,
-        passphrase: passphrase ?? null,
-      };
-
       updateStatus("connecting");
-      const { cols, rows } = terminalSizeRef.current;
-      const params = connectParamsRef.current;
-      const effectiveAuth =
-        params.authType === "credential" ? "password" : params.authType;
       try {
-        await invoke("ssh_connect", {
-          sessionId,
-          host: params.host,
-          port: params.port,
-          username: params.username,
-          authType: effectiveAuth,
-          password: password ?? null,
-          pemContent: pemContent ?? null,
-          passphrase: passphrase ?? null,
-          cols,
-          rows,
-          keepaliveSecs: params.keepaliveSecs,
-        });
+        const target = await getTarget();
+        if (!mountedRef.current) return;
+        targetRef.current = target;
+        await openSession(target);
       } catch (err) {
+        targetRef.current = null;
         updateStatus("disconnected");
         throw err;
       }
     },
-    [sessionId, updateStatus, cancelReconnect],
+    [updateStatus, cancelReconnect, openSession],
   );
 
   // Coalesce rapid keystrokes into one IPC call. Per-char invoke() was a
-  // major source of typing lag (Tauri bridge + Rust lock per key).
+  // major source of typing lag (Tauri bridge + Rust lock per key). One call
+  // at a time, because parallel ones could arrive out of order.
   const writeQueueRef = useRef("");
-  const writeFlushScheduledRef = useRef(false);
-
-  const flushWriteQueue = useCallback(async () => {
-    writeFlushScheduledRef.current = false;
-    if (statusRef.current !== "connected") {
-      writeQueueRef.current = "";
-      return;
-    }
-    const payload = writeQueueRef.current;
-    writeQueueRef.current = "";
-    if (!payload) return;
-    try {
-      await invoke("ssh_write", { sessionId, data: payload });
-    } catch {
-      // Drop on failure; status listener handles disconnect.
-    }
-    // If more typed while we were in flight, schedule another flush.
-    if (writeQueueRef.current && !writeFlushScheduledRef.current) {
-      writeFlushScheduledRef.current = true;
-      queueMicrotask(() => {
-        void flushWriteQueue();
-      });
-    }
-  }, [sessionId]);
+  const writingRef = useRef(false);
 
   const write = useCallback(
-    (data: string) => {
+    async (data: string) => {
       if (statusRef.current !== "connected") return;
       writeQueueRef.current += data;
-      if (!writeFlushScheduledRef.current) {
-        writeFlushScheduledRef.current = true;
-        queueMicrotask(() => {
-          void flushWriteQueue();
-        });
+      if (writingRef.current) return;
+      writingRef.current = true;
+      await Promise.resolve();
+      while (writeQueueRef.current && statusRef.current === "connected") {
+        const payload = writeQueueRef.current;
+        writeQueueRef.current = "";
+        try {
+          await invoke("ssh_write", { sessionId, data: payload });
+        } catch {
+          // Drop on failure; status listener handles disconnect.
+        }
       }
+      writeQueueRef.current = "";
+      writingRef.current = false;
     },
-    [flushWriteQueue],
+    [sessionId],
   );
 
   const resize = useCallback(
@@ -354,19 +242,6 @@ export function useSshSession({
     [sessionId],
   );
 
-  const disconnect = useCallback(async () => {
-    manualDisconnectRef.current = true;
-    cancelReconnect();
-    clearCredentials();
-    try {
-      await invoke("ssh_disconnect", { sessionId });
-    } catch {
-      // ignore
-    }
-    updateStatus("disconnected");
-    setConnectedAt(null);
-  }, [sessionId, updateStatus, cancelReconnect, clearCredentials]);
-
   return {
     sessionId,
     status,
@@ -374,6 +249,5 @@ export function useSshSession({
     connect,
     write,
     resize,
-    disconnect,
   };
 }

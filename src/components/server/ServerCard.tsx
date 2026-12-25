@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Terminal,
   FolderOpen,
@@ -34,6 +34,7 @@ import {
   ENVIRONMENT_LABELS,
   type ServerEnvironment,
 } from "@/types/server";
+import { cn } from "@/lib/utils";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
 
@@ -42,6 +43,8 @@ dayjs.extend(relativeTime);
 interface ServerCardProps {
   server: ServerCredentialRow;
   projectName?: string | null;
+  /** Scroll to this card and mark it for a moment */
+  highlighted?: boolean;
   onEdit: (server: ServerCredentialRow) => void;
   onDelete: (id: string) => void;
   onOpenTerminal?: (server: ServerCredentialRow) => void;
@@ -52,6 +55,7 @@ interface ServerCardProps {
 export function ServerCard({
   server,
   projectName,
+  highlighted = false,
   onEdit,
   onDelete,
   onOpenTerminal,
@@ -65,12 +69,21 @@ export function ServerCard({
     s.tabs.some((t) => t.server.id === server.id && t.status === "connected"),
   );
 
+  const cardRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (highlighted) cardRef.current?.scrollIntoView({ block: "center" });
+  }, [highlighted]);
+
   return (
     <>
       <ContextMenu>
         <ContextMenuTrigger asChild>
           <div
-            className="group relative flex flex-col rounded-xl border border-border/60 bg-card p-4 transition-all hover:border-border hover:shadow-sm cursor-default"
+            ref={cardRef}
+            className={cn(
+              "group relative flex flex-col rounded-xl border border-border/60 bg-card p-4 transition-all hover:border-border hover:shadow-sm cursor-default",
+              highlighted && "ring-2 ring-primary",
+            )}
           >
             {/* Header */}
             <div className="mb-3 flex items-center gap-2.5">
@@ -188,14 +201,14 @@ export function ServerCard({
           <AlertDialogHeader>
             <AlertDialogTitle>Delete Server</AlertDialogTitle>
             <AlertDialogDescription>
-              Delete &quot;{server.name}&quot;? This will remove the credential
-              and all associated bookmarks. This action cannot be undone.
+              Delete &quot;{server.name}&quot; with its saved password, bookmarks and transfer
+              history? This can&apos;t be undone. Nothing on the server itself is changed.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              variant="destructive"
               onClick={() => {
                 onDelete(server.id);
                 setDeleteOpen(false);

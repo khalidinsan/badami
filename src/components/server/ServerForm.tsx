@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
   Dialog,
   DialogContent,
@@ -19,7 +19,7 @@ import {
 import { TestConnectionButton } from "./TestConnectionButton";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import { readTextFile } from "@tauri-apps/plugin-fs";
+import { toast } from "sonner";
 import type { ServerCredentialRow } from "@/types/db";
 import type {
   ServerProtocol,
@@ -34,6 +34,9 @@ import { useServerStore } from "@/stores/serverStore";
 import * as projectQueries from "@/db/queries/projects";
 import * as credentialQueries from "@/db/queries/credentials";
 import type { ProjectRow, CredentialRow } from "@/types/db";
+import { confirmAction } from "@/lib/confirm";
+import { errorText, toastError } from "@/lib/errors";
+import { resolveFtpPassword, resolveServerAuth } from "@/lib/serverAuth";
 
 const COLORS = [
   "#ef4444", "#f97316", "#f59e0b", "#22c55e",
@@ -47,181 +50,256 @@ interface ServerFormProps {
   server?: ServerCredentialRow | null;
 }
 
+interface FormValues {
+  name: string;
+  environment: ServerEnvironment;
+  color: string;
+  protocol: ServerProtocol;
+  host: string;
+  port: number;
+  username: string;
+  authType: AuthType;
+  password: string;
+  pemKeyId: string | null;
+  pemFilePath: string;
+  passphrase: string;
+  initialDirectory: string;
+  projectId: string | null;
+  credentialId: string | null;
+}
+
+function initialValues(server: ServerCredentialRow | null, projectId: string | null): FormValues {
+  return {
+    name: server?.name ?? "",
+    environment: (server?.environment as ServerEnvironment) ?? "development",
+    color: server ? (server.color ?? "#6b7280") : "#3b82f6",
+    protocol: (server?.protocol as ServerProtocol) ?? "ssh",
+    host: server?.host ?? "",
+    port: server?.port ?? DEFAULT_PORTS.ssh,
+    username: server?.username ?? "",
+    authType: (server?.auth_type as AuthType) ?? "password",
+    password: "",
+    pemKeyId: server?.pem_key_id ?? null,
+    pemFilePath: server?.pem_file_path ?? "",
+    passphrase: "",
+    initialDirectory: server?.initial_directory ?? "/",
+    projectId: server ? server.project_id : projectId,
+    credentialId: server?.credential_id ?? null,
+  };
+}
+
+/** What is missing to connect, or null. */
+function findProblem(form: FormValues): string | null {
+  if (!form.host.trim()) return "Enter a host.";
+  if (!Number.isInteger(form.port) || form.port < 1 || form.port > 65535) {
+    return "Enter a port from 1 to 65535.";
+  }
+  if (!form.username.trim()) return "Enter a username.";
+  switch (form.authType) {
+    case "pem_file":
+    case "pem_passphrase":
+      return form.pemFilePath ? null : "Choose a PEM key file.";
+    case "pem_saved":
+      return form.pemKeyId ? null : "Choose a saved PEM key.";
+    case "credential":
+      return form.credentialId ? null : "Choose a credential.";
+    default:
+      return null;
+  }
+}
+
+/** The form as columns of the server row. Passwords go to the keychain. */
+function toRow(form: FormValues) {
+  const { authType } = form;
+  return {
+    project_id: form.projectId,
+    name: form.name.trim(),
+    environment: form.environment,
+    color: form.color,
+    protocol: form.protocol,
+    host: form.host.trim(),
+    port: form.port,
+    username: form.username.trim(),
+    auth_type: authType,
+    pem_key_id: authType === "pem_saved" ? form.pemKeyId : null,
+    pem_file_path: authType === "pem_file" || authType === "pem_passphrase" ? form.pemFilePath : null,
+    credential_id: authType === "credential" ? form.credentialId : null,
+    initial_directory: form.initialDirectory.trim() || "/",
+  };
+}
+
 export function ServerForm({
   open: isOpen,
   onOpenChange,
-  projectId,
-  server,
+  projectId = null,
+  server = null,
 }: ServerFormProps) {
-  const { createServer, updateServer, pemKeys, loadPemKeys } = useServerStore();
+  const { createServer, updateServer, pemKeys, pemKeysError, loadPemKeys } = useServerStore();
 
-  const [name, setName] = useState("");
-  const [environment, setEnvironment] = useState<ServerEnvironment>("development");
-  const [color, setColor] = useState("#3b82f6");
-  const [protocol, setProtocol] = useState<ServerProtocol>("ssh");
-  const [host, setHost] = useState("");
-  const [port, setPort] = useState(22);
-  const [username, setUsername] = useState("");
-  const [authType, setAuthType] = useState<AuthType>("password");
-  const [password, setPassword] = useState("");
-  const [pemKeyId, setPemKeyId] = useState<string | null>(null);
-  const [pemFilePath, setPemFilePath] = useState("");
-  const [passphrase, setPassphrase] = useState("");
-  const [initialDirectory, setInitialDirectory] = useState("/");
+  const [form, setForm] = useState(() => initialValues(server, projectId));
+  /** Counts edits, to drop the result of a connection test */
+  const [revision, setRevision] = useState(0);
+  const pristineRef = useRef(form);
+  /** Added by this form, but its password could not be stored. Saving again updates it. */
+  const [added, setAdded] = useState<ServerCredentialRow | null>(null);
   const [saving, setSaving] = useState(false);
-  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(projectId ?? null);
+  const [error, setError] = useState<string | null>(null);
   const [projects, setProjects] = useState<ProjectRow[]>([]);
-  const [credentialId, setCredentialId] = useState<string | null>(null);
   const [credentials, setCredentials] = useState<CredentialRow[]>([]);
+  const [credentialsError, setCredentialsError] = useState<unknown>(null);
+  const existing = server ?? added;
 
-  // For test connection with PEM content
-  const [pemContentForTest, setPemContentForTest] = useState("");
+  const change = (values: Partial<FormValues>) => {
+    setForm((prev) => ({ ...prev, ...values }));
+    setRevision((r) => r + 1);
+  };
 
   useEffect(() => {
-    if (isOpen) {
-      loadPemKeys();
-      // Load projects for the project picker (only in global context)
-      if (!projectId) {
-        projectQueries.getProjects().then(setProjects).catch(() => {});
-      }
-      if (server) {
-        setName(server.name);
-        setEnvironment(server.environment as ServerEnvironment);
-        setColor(server.color ?? "#6b7280");
-        setProtocol(server.protocol as ServerProtocol);
-        setHost(server.host);
-        setPort(server.port);
-        setUsername(server.username);
-        setAuthType(server.auth_type as AuthType);
-        setPemKeyId(server.pem_key_id ?? null);
-        setPemFilePath(server.pem_file_path ?? "");
-        setInitialDirectory(server.initial_directory ?? "/");
-        setSelectedProjectId(server.project_id ?? null);
-        setCredentialId(server.credential_id ?? null);
-        setPassword("");
-        setPassphrase("");
-        setPemContentForTest("");
-      } else {
-        setName("");
-        setEnvironment("development");
-        setColor("#3b82f6");
-        setProtocol("ssh");
-        setHost("");
-        setPort(22);
-        setUsername("");
-        setAuthType("password");
-        setPassword("");
-        setPemKeyId(null);
-        setPemFilePath("");
-        setPassphrase("");
-        setInitialDirectory("/");
-        setSelectedProjectId(projectId ?? null);
-        setCredentialId(null);
-        setPemContentForTest("");
-      }
+    if (!isOpen) return;
+    const values = initialValues(server, projectId);
+    pristineRef.current = values;
+    setForm(values);
+    setRevision((r) => r + 1);
+    setAdded(null);
+    setError(null);
+    loadPemKeys();
+    // Projects for the project picker (only in global context)
+    if (!projectId) {
+      projectQueries
+        .getProjects()
+        .then(setProjects)
+        .catch((err) => toastError("Couldn't load the projects", err));
     }
-  }, [isOpen, server]);
+  }, [isOpen, server, projectId, loadPemKeys]);
 
   // Load credentials when auth type = credential
   useEffect(() => {
-    if (isOpen && authType === "credential") {
-      credentialQueries.getAllCredentials().then((all) => {
-        setCredentials(all.filter((c) => c.type === "server_access"));
-      }).catch(() => {});
-    }
-  }, [isOpen, authType]);
+    if (!isOpen || form.authType !== "credential") return;
+    let current = true;
+    setCredentialsError(null);
+    credentialQueries
+      .getAllCredentials()
+      .then((all) => {
+        if (current) setCredentials(all.filter((c) => c.type === "server_access"));
+      })
+      .catch((err) => {
+        if (current) setCredentialsError(err);
+      });
+    return () => {
+      current = false;
+    };
+  }, [isOpen, form.authType]);
 
-  const handleProtocolChange = (p: ServerProtocol) => {
-    setProtocol(p);
-    setPort(DEFAULT_PORTS[p]);
-    if (p !== "ssh") {
-      setAuthType("password");
-    }
+  const handleProtocolChange = (protocol: ServerProtocol) => {
+    change({
+      protocol,
+      // Keep a port the user chose
+      ...(form.port === DEFAULT_PORTS[form.protocol] && { port: DEFAULT_PORTS[protocol] }),
+      ...(protocol !== "ssh" && { authType: "password" as const }),
+    });
   };
 
   const handleBrowsePem = async () => {
-    const selected = await open({
-      title: "Select PEM Key File",
-      filters: [{ name: "Key Files", extensions: ["pem", "key", "ppk"] }],
-    });
-    if (selected) {
-      setPemFilePath(selected as string);
-      try {
-        const content = await readTextFile(selected as string);
-        setPemContentForTest(content);
-      } catch {
-        // ignore
-      }
+    try {
+      const selected = await open({
+        title: "Select PEM Key File",
+        filters: [{ name: "Key Files", extensions: ["pem", "key", "ppk"] }],
+      });
+      if (selected) change({ pemFilePath: selected });
+    } catch (err) {
+      toastError("Couldn't choose a key file", err);
     }
+  };
+
+  const handleTest = async () => {
+    const row = { id: existing?.id ?? "", ...toRow(form) };
+    const target = { host: row.host, port: row.port, username: row.username };
+    if (form.protocol === "ssh") {
+      const auth = await resolveServerAuth({ ...row, name: row.name || row.host }, form);
+      await invoke("test_server_connection", { ...target, ...auth });
+    } else {
+      const password = form.password || (existing ? await resolveFtpPassword(existing.id) : "");
+      await invoke("test_ftp_connection", {
+        ...target,
+        password,
+        useTls: form.protocol === "ftps",
+      });
+    }
+  };
+
+  const problem = findProblem(form);
+  // A new server has no saved password to test with. FTP can be anonymous.
+  const needsPassword =
+    !existing && form.protocol === "ssh" && form.authType === "password" && !form.password;
+
+  const handleClose = async (nextOpen: boolean) => {
+    if (nextOpen || saving) return;
+    const dirty = JSON.stringify(form) !== JSON.stringify(pristineRef.current);
+    if (
+      dirty &&
+      !(await confirmAction({
+        title: added ? "Close without storing the password?" : "Discard your changes?",
+        description: added
+          ? "The server was added, but you need to enter its password again before you can connect."
+          : "What you entered in this form will be lost.",
+        confirmLabel: added ? "Close" : "Discard",
+        cancelLabel: "Keep editing",
+        destructive: true,
+      }))
+    ) {
+      return;
+    }
+    onOpenChange(false);
   };
 
   const handleSubmit = async () => {
-    if (!name.trim() || !host.trim() || !username.trim() || saving) return;
+    if (saving) return;
+    if (problem) {
+      setError(problem);
+      return;
+    }
     setSaving(true);
-    // Close dialog immediately for snappy UX
-    onOpenChange(false);
+    setError(null);
+    let saved = existing;
     try {
-      if (server) {
-        // Update
-        await updateServer(server.id, {
-          name: name.trim(),
-          environment,
-          color,
-          protocol,
-          host: host.trim(),
-          port,
-          username: username.trim(),
-          auth_type: authType,
-          pem_key_id: authType === "pem_saved" ? pemKeyId : null,
-          pem_file_path: authType === "pem_file" || authType === "pem_passphrase" ? pemFilePath : null,
-          credential_id: authType === "credential" ? credentialId : null,
-          initial_directory: initialDirectory.trim() || "/",
-        });
-        // Update password/passphrase in keychain if provided
-        if (password) {
-          await invoke("save_server_password", { serverId: server.id, password });
-        }
-        if (passphrase && (authType === "pem_passphrase")) {
-          await invoke("save_server_passphrase", { serverId: server.id, passphrase });
-        }
+      if (saved) {
+        await updateServer(saved.id, toRow(form));
       } else {
-        // Create
-        const resolvedProjectId = projectId ?? selectedProjectId ?? null;
-        const created = await createServer({
-          project_id: resolvedProjectId,
-          name: name.trim(),
-          environment,
-          color,
-          protocol,
-          host: host.trim(),
-          port,
-          username: username.trim(),
-          auth_type: authType,
-          pem_key_id: authType === "pem_saved" ? pemKeyId : null,
-          pem_file_path: authType === "pem_file" || authType === "pem_passphrase" ? pemFilePath : null,
-          credential_id: authType === "credential" ? credentialId : null,
-          initial_directory: initialDirectory.trim() || "/",
-        });
-        // Save password to keychain
-        if (password && authType === "password") {
-          await invoke("save_server_password", { serverId: created.id, password });
-        }
-        if (passphrase && authType === "pem_passphrase") {
-          await invoke("save_server_passphrase", { serverId: created.id, passphrase });
-        }
+        saved = await createServer(toRow(form));
+        setAdded(saved);
       }
     } catch (err) {
-      console.error(err);
-    } finally {
+      setError(`The server wasn't saved: ${errorText(err)}`);
       setSaving(false);
+      return;
     }
+
+    let secret = "password";
+    try {
+      if (form.password && form.authType === "password") {
+        await invoke("save_server_password", { serverId: saved.id, password: form.password });
+      }
+      if (form.passphrase && form.authType === "pem_passphrase") {
+        secret = "passphrase";
+        await invoke("save_server_passphrase", { serverId: saved.id, passphrase: form.passphrase });
+      }
+    } catch (err) {
+      setError(
+        `The server was saved, but its ${secret} wasn't stored: ${errorText(err)} Save again to retry.`,
+      );
+      setSaving(false);
+      return;
+    }
+    setSaving(false);
+    toast.success(server ? "Server updated" : "Server added");
+    onOpenChange(false);
   };
 
   return (
-    <Dialog open={isOpen} onOpenChange={onOpenChange}>
+    <Dialog open={isOpen} onOpenChange={handleClose}>
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>{server ? "Edit Server" : "Add Server"}</DialogTitle>
+          <DialogTitle>{existing ? "Edit Server" : "Add Server"}</DialogTitle>
         </DialogHeader>
 
         <div className="space-y-4 py-2">
@@ -229,8 +307,8 @@ export function ServerForm({
           <div className="space-y-1.5">
             <Label className="text-xs">Name</Label>
             <Input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
+              value={form.name}
+              onChange={(e) => change({ name: e.target.value })}
               placeholder="e.g. Production, Staging"
             />
           </div>
@@ -240,8 +318,8 @@ export function ServerForm({
             <div className="space-y-1.5">
               <Label className="text-xs">Project (optional)</Label>
               <Select
-                value={selectedProjectId ?? "__none__"}
-                onValueChange={(v) => setSelectedProjectId(v === "__none__" ? null : v)}
+                value={form.projectId ?? "__none__"}
+                onValueChange={(v) => change({ projectId: v === "__none__" ? null : v })}
               >
                 <SelectTrigger className="h-9">
                   <SelectValue placeholder="No project (global)" />
@@ -262,7 +340,7 @@ export function ServerForm({
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <Label className="text-xs">Environment</Label>
-              <Select value={environment} onValueChange={(v) => setEnvironment(v as ServerEnvironment)}>
+              <Select value={form.environment} onValueChange={(v) => change({ environment: v as ServerEnvironment })}>
                 <SelectTrigger className="h-9">
                   <SelectValue />
                 </SelectTrigger>
@@ -287,10 +365,12 @@ export function ServerForm({
                     className="h-6 w-6 rounded-full border-2 transition-all"
                     style={{
                       backgroundColor: c,
-                      borderColor: color === c ? "white" : "transparent",
-                      boxShadow: color === c ? `0 0 0 2px ${c}` : "none",
+                      borderColor: form.color === c ? "white" : "transparent",
+                      boxShadow: form.color === c ? `0 0 0 2px ${c}` : "none",
                     }}
-                    onClick={() => setColor(c)}
+                    aria-label={`Color ${c}`}
+                    aria-pressed={form.color === c}
+                    onClick={() => change({ color: c })}
                   />
                 ))}
               </div>
@@ -301,7 +381,7 @@ export function ServerForm({
           <div className="grid grid-cols-[120px_1fr_80px] gap-3">
             <div className="space-y-1.5">
               <Label className="text-xs">Protocol</Label>
-              <Select value={protocol} onValueChange={(v) => handleProtocolChange(v as ServerProtocol)}>
+              <Select value={form.protocol} onValueChange={(v) => handleProtocolChange(v as ServerProtocol)}>
                 <SelectTrigger className="h-9">
                   <SelectValue />
                 </SelectTrigger>
@@ -315,8 +395,8 @@ export function ServerForm({
             <div className="space-y-1.5">
               <Label className="text-xs">Host</Label>
               <Input
-                value={host}
-                onChange={(e) => setHost(e.target.value)}
+                value={form.host}
+                onChange={(e) => change({ host: e.target.value })}
                 placeholder="192.168.1.1 or domain.com"
               />
             </div>
@@ -324,8 +404,8 @@ export function ServerForm({
               <Label className="text-xs">Port</Label>
               <Input
                 type="number"
-                value={port}
-                onChange={(e) => setPort(Number(e.target.value))}
+                value={form.port || ""}
+                onChange={(e) => change({ port: Number(e.target.value) })}
                 min={1}
                 max={65535}
               />
@@ -336,8 +416,8 @@ export function ServerForm({
           <div className="space-y-1.5">
             <Label className="text-xs">Username</Label>
             <Input
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
+              value={form.username}
+              onChange={(e) => change({ username: e.target.value })}
               placeholder="root"
             />
           </div>
@@ -345,13 +425,13 @@ export function ServerForm({
           {/* Auth Type */}
           <div className="space-y-1.5">
             <Label className="text-xs">Authentication</Label>
-            <Select value={authType} onValueChange={(v) => setAuthType(v as AuthType)}>
+            <Select value={form.authType} onValueChange={(v) => change({ authType: v as AuthType })}>
               <SelectTrigger className="h-9">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="password">Password</SelectItem>
-                {protocol === "ssh" && (
+                {form.protocol === "ssh" && (
                   <>
                     <SelectItem value="pem_file">PEM Key File</SelectItem>
                     <SelectItem value="pem_saved">Saved PEM Key</SelectItem>
@@ -364,25 +444,25 @@ export function ServerForm({
           </div>
 
           {/* Auth fields */}
-          {authType === "password" && (
+          {form.authType === "password" && (
             <div className="space-y-1.5">
               <Label className="text-xs">Password</Label>
               <Input
                 type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder={server ? "Leave empty to keep existing" : "Enter password"}
+                value={form.password}
+                onChange={(e) => change({ password: e.target.value })}
+                placeholder={existing ? "Leave empty to keep the saved one" : "Enter password"}
               />
             </div>
           )}
 
-          {(authType === "pem_file" || authType === "pem_passphrase") && (
+          {(form.authType === "pem_file" || form.authType === "pem_passphrase") && (
             <div className="space-y-1.5">
               <Label className="text-xs">PEM Key File</Label>
               <div className="flex gap-2">
                 <Input
-                  value={pemFilePath}
-                  onChange={(e) => setPemFilePath(e.target.value)}
+                  value={form.pemFilePath}
+                  onChange={(e) => change({ pemFilePath: e.target.value })}
                   placeholder="/path/to/key.pem"
                   className="flex-1"
                   readOnly
@@ -394,12 +474,12 @@ export function ServerForm({
             </div>
           )}
 
-          {authType === "pem_saved" && (
+          {form.authType === "pem_saved" && (
             <div className="space-y-1.5">
               <Label className="text-xs">Saved PEM Key</Label>
               <Select
-                value={pemKeyId ?? ""}
-                onValueChange={(v) => setPemKeyId(v || null)}
+                value={form.pemKeyId ?? ""}
+                onValueChange={(v) => change({ pemKeyId: v || null })}
               >
                 <SelectTrigger className="h-9">
                   <SelectValue placeholder="Select a saved key..." />
@@ -412,7 +492,9 @@ export function ServerForm({
                   ))}
                   {pemKeys.length === 0 && (
                     <div className="px-2 py-1.5 text-xs text-muted-foreground">
-                      No saved keys. Import one from Settings.
+                      {pemKeysError
+                        ? `Couldn't load the saved keys: ${errorText(pemKeysError)}`
+                        : "No saved keys. Import one from Settings."}
                     </div>
                   )}
                 </SelectContent>
@@ -420,24 +502,24 @@ export function ServerForm({
             </div>
           )}
 
-          {authType === "pem_passphrase" && (
+          {form.authType === "pem_passphrase" && (
             <div className="space-y-1.5">
               <Label className="text-xs">Passphrase</Label>
               <Input
                 type="password"
-                value={passphrase}
-                onChange={(e) => setPassphrase(e.target.value)}
-                placeholder="Enter passphrase for the PEM key"
+                value={form.passphrase}
+                onChange={(e) => change({ passphrase: e.target.value })}
+                placeholder={existing ? "Leave empty to keep the saved one" : "Enter passphrase for the PEM key"}
               />
             </div>
           )}
 
-          {authType === "credential" && (
+          {form.authType === "credential" && (
             <div className="space-y-1.5">
               <Label className="text-xs">Credential (Server Access)</Label>
               <Select
-                value={credentialId ?? "__none__"}
-                onValueChange={(v) => setCredentialId(v === "__none__" ? null : v)}
+                value={form.credentialId ?? "__none__"}
+                onValueChange={(v) => change({ credentialId: v === "__none__" ? null : v })}
               >
                 <SelectTrigger className="h-9">
                   <SelectValue placeholder="Select credential..." />
@@ -451,7 +533,9 @@ export function ServerForm({
                   ))}
                   {credentials.length === 0 && (
                     <div className="px-2 py-1.5 text-xs text-muted-foreground">
-                      No server_access credentials found. Create one in Credential Manager first.
+                      {credentialsError
+                        ? `Couldn't load the credentials: ${errorText(credentialsError)}`
+                        : "No server access credentials yet. Create one in Credentials first."}
                     </div>
                   )}
                 </SelectContent>
@@ -463,33 +547,35 @@ export function ServerForm({
           <div className="space-y-1.5">
             <Label className="text-xs">Initial Directory</Label>
             <Input
-              value={initialDirectory}
-              onChange={(e) => setInitialDirectory(e.target.value)}
+              value={form.initialDirectory}
+              onChange={(e) => change({ initialDirectory: e.target.value })}
               placeholder="/var/www/html"
             />
           </div>
 
           {/* Test Connection */}
           <TestConnectionButton
-            host={host}
-            port={port}
-            username={username}
-            authType={authType}
-            password={authType === "password" ? password : undefined}
-            pemContent={pemContentForTest || undefined}
-            passphrase={authType === "pem_passphrase" ? passphrase : undefined}
+            key={revision}
+            onTest={handleTest}
+            disabled={saving || problem !== null || needsPassword}
           />
+
+          {error && (
+            <p role="alert" className="break-words text-xs text-destructive">
+              {error}
+            </p>
+          )}
         </div>
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
+          <Button variant="outline" onClick={() => void handleClose(false)} disabled={saving}>
             Cancel
           </Button>
           <Button
             onClick={handleSubmit}
-            disabled={saving || !name.trim() || !host.trim() || !username.trim()}
+            disabled={saving || !form.name.trim() || !form.host.trim() || !form.username.trim()}
           >
-            {saving ? "Saving..." : server ? "Save Changes" : "Add Server"}
+            {saving ? "Saving..." : existing ? "Save Changes" : "Add Server"}
           </Button>
         </DialogFooter>
       </DialogContent>

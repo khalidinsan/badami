@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Plus, Server } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ServerCard } from "./ServerCard";
@@ -6,7 +6,7 @@ import { ServerForm } from "./ServerForm";
 import { OpenSessionsButton, ServerSessionOutlet } from "./ServerSessionHost";
 import { useServerSessionStore } from "@/stores/serverSessionStore";
 import { useServerStore } from "@/stores/serverStore";
-import { invoke } from "@tauri-apps/api/core";
+import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state";
 import type { ServerCredentialRow } from "@/types/db";
 import { toast } from "sonner";
 
@@ -15,36 +15,31 @@ interface ServerListProps {
 }
 
 export function ServerList({ projectId }: ServerListProps) {
-  const { servers, loading, loadServers, loadAllServers, deleteServer } = useServerStore();
+  const { servers: allServers, serversLoaded, serversError, loadServers, deleteServer } =
+    useServerStore();
   const [formOpen, setFormOpen] = useState(false);
   const [editingServer, setEditingServer] = useState<ServerCredentialRow | null>(null);
   const { visible: sessionsVisible, openSession } = useServerSessionStore();
 
-  const reload = () => {
-    if (projectId) {
-      loadServers(projectId);
-    } else {
-      loadAllServers();
-    }
-  };
+  const servers = useMemo(
+    () =>
+      projectId
+        ? allServers
+            .filter((s) => s.project_id === projectId)
+            .sort(
+              (a, b) => a.sort_order - b.sort_order || b.created_at.localeCompare(a.created_at),
+            )
+        : allServers,
+    [allServers, projectId],
+  );
 
   useEffect(() => {
-    reload();
-  }, [projectId]);
+    void loadServers();
+  }, [loadServers]);
 
   const handleEdit = (server: ServerCredentialRow) => {
     setEditingServer(server);
     setFormOpen(true);
-  };
-
-  const handleDelete = async (id: string) => {
-    try {
-      await invoke("delete_server_password", { serverId: id });
-    } catch { /* ignore */ }
-    try {
-      await invoke("delete_server_passphrase", { serverId: id });
-    } catch { /* ignore */ }
-    await deleteServer(id);
   };
 
   const handleOpenTerminal = (server: ServerCredentialRow) => {
@@ -67,18 +62,21 @@ export function ServerList({ projectId }: ServerListProps) {
     setFormOpen(open);
     if (!open) {
       setEditingServer(null);
-      reload();
     }
   };
 
   // Full-content session view
   if (sessionsVisible) return <ServerSessionOutlet />;
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center py-12 text-sm text-muted-foreground">
-        Loading servers...
-      </div>
+  if (!serversLoaded) {
+    return serversError ? (
+      <ErrorState
+        title="Couldn't load the servers"
+        error={serversError}
+        onRetry={() => void loadServers()}
+      />
+    ) : (
+      <LoadingState label="Loading servers..." />
     );
   }
 
@@ -109,27 +107,26 @@ export function ServerList({ projectId }: ServerListProps) {
 
           {/* List */}
           {servers.length === 0 ? (
-            <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border/60 py-12">
-              <Server className="mb-3 h-8 w-8 text-muted-foreground/40" />
-              <p className="mb-1 text-sm font-medium text-muted-foreground">
-                No servers yet
-              </p>
-              <p className="mb-4 text-xs text-muted-foreground/70">
-                Add a server to connect via SSH, SFTP, or FTP
-              </p>
-              <Button
-                size="sm"
-                variant="outline"
-                className="gap-1.5"
-                onClick={() => {
-                  setEditingServer(null);
-                  setFormOpen(true);
-                }}
-              >
-                <Plus className="h-3.5 w-3.5" />
-                Add Server
-              </Button>
-            </div>
+            <EmptyState
+              className="rounded-xl border border-dashed border-border/60"
+              icon={Server}
+              title="No servers yet"
+              description="Add a server to connect via SSH, SFTP, or FTP."
+              action={
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="gap-1.5"
+                  onClick={() => {
+                    setEditingServer(null);
+                    setFormOpen(true);
+                  }}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Add Server
+                </Button>
+              }
+            />
           ) : (
             <div className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))]">
               {servers.map((server) => (
@@ -137,7 +134,7 @@ export function ServerList({ projectId }: ServerListProps) {
                   key={server.id}
                   server={server}
                   onEdit={handleEdit}
-                  onDelete={handleDelete}
+                  onDelete={deleteServer}
                   onOpenTerminal={handleOpenTerminal}
                   onOpenFileManager={handleOpenFileManager}
                   onOpenIDE={handleOpenIDE}
