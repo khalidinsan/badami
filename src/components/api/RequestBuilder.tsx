@@ -14,6 +14,7 @@ import { useApiStore } from "@/stores/apiStore";
 import * as apiQueries from "@/db/queries/api";
 import { useApiRequest } from "@/hooks/useApiRequest";
 import { useEnvironment } from "@/hooks/useEnvironment";
+import { loadApiVariables, resolveApiString } from "@/lib/apiVariables";
 import { generateCurl } from "@/lib/curlExporter";
 import { cn } from "@/lib/utils";
 import type { HttpMethod, BodyType, AuthType, AuthConfig, KeyValueEntry } from "@/types/api";
@@ -122,6 +123,17 @@ export function RequestBuilder({ request }: RequestBuilderProps) {
       setVarValues(values);
     });
   }, [activeEnvironment?.id, request.collection_id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const resolveValues = useCallback(
+    async (values: string[]) => {
+      const variables = await loadApiVariables(
+        request.collection_id,
+        activeEnvironment?.id ?? null,
+      );
+      return Promise.all(values.map((v) => resolveApiString(v, variables)));
+    },
+    [request.collection_id, activeEnvironment?.id],
+  );
 
   // Auto-save debounced
   const saveTimeout = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -362,6 +374,7 @@ export function RequestBuilder({ request }: RequestBuilderProps) {
             authConfig={authConfig}
             onTypeChange={setAuthType}
             onConfigChange={setAuthConfig}
+            resolveValues={resolveValues}
           />
         )}
       </div>

@@ -10,11 +10,12 @@ import type { OAuth2AuthConfig } from "@/types/api";
 interface OAuth2AuthProps {
   config: OAuth2AuthConfig;
   onChange: (config: OAuth2AuthConfig) => void;
+  resolveValues: (values: string[]) => Promise<string[]>;
 }
 
 type LinkableField = "client_id" | "client_secret";
 
-export function OAuth2Auth({ config, onChange }: OAuth2AuthProps) {
+export function OAuth2Auth({ config, onChange, resolveValues }: OAuth2AuthProps) {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerField, setPickerField] = useState<LinkableField>("client_id");
   const [linkedFields, setLinkedFields] = useState<
@@ -35,11 +36,17 @@ export function OAuth2Auth({ config, onChange }: OAuth2AuthProps) {
     setTokenStatus("idle");
     setTokenError("");
     try {
+      const [tokenUrl, clientId, clientSecret, scope] = await resolveValues([
+        config.token_url,
+        config.client_id,
+        config.client_secret,
+        config.scope,
+      ]);
       const result = await invoke<Record<string, unknown>>("api_fetch_oauth2_token", {
-        tokenUrl: config.token_url,
-        clientId: config.client_id,
-        clientSecret: config.client_secret,
-        scope: config.scope,
+        tokenUrl,
+        clientId,
+        clientSecret,
+        scope,
       });
 
       const accessToken = (result.access_token as string) ?? "";
@@ -58,7 +65,7 @@ export function OAuth2Auth({ config, onChange }: OAuth2AuthProps) {
     } finally {
       setFetching(false);
     }
-  }, [config, onChange]);
+  }, [config, onChange, resolveValues]);
 
   const isTokenValid =
     config.cached_token &&

@@ -16,6 +16,8 @@ interface AuthTabProps {
   authConfig: AuthConfig | null;
   onTypeChange: (type: AuthType) => void;
   onConfigChange: (config: AuthConfig | null) => void;
+  /** Fill in variables and linked credentials. */
+  resolveValues: (values: string[]) => Promise<string[]>;
 }
 
 export function AuthTab({
@@ -23,6 +25,7 @@ export function AuthTab({
   authConfig,
   onTypeChange,
   onConfigChange,
+  resolveValues,
 }: AuthTabProps) {
   return (
     <div className="p-3">
@@ -89,7 +92,11 @@ export function AuthTab({
       )}
 
       {authType === "oauth2" && authConfig?.type === "oauth2" && (
-        <OAuth2Auth config={authConfig} onChange={onConfigChange} />
+        <OAuth2Auth
+          config={authConfig}
+          onChange={onConfigChange}
+          resolveValues={resolveValues}
+        />
       )}
     </div>
   );
