@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   Inbox,
   Star,
@@ -14,7 +14,6 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useTaskStore } from "@/stores/taskStore";
-import * as projectQueries from "@/db/queries/projects";
 import type { ProjectRow, LabelRow } from "@/types/db";
 import type { SmartListType } from "@/types/task";
 
@@ -35,6 +34,7 @@ const SMART_LISTS: SmartListDef[] = [
 
 interface TaskSidebarProps {
   labels: LabelRow[];
+  projects: ProjectRow[];
   activeFilter: {
     smart_list?: SmartListType;
     project_id?: string;
@@ -49,6 +49,7 @@ interface TaskSidebarProps {
 
 export function TaskSidebar({
   labels,
+  projects,
   activeFilter,
   onSelectSmartList,
   onSelectProject,
@@ -56,15 +57,9 @@ export function TaskSidebar({
   isDraggingTask = false,
   dragHoverProjectId,
 }: TaskSidebarProps) {
-  const { smartListCounts, loadSmartListCounts } = useTaskStore();
-  const [projects, setProjects] = useState<ProjectRow[]>([]);
+  const smartListCounts = useTaskStore((s) => s.smartListCounts);
   const [projectsOpen, setProjectsOpen] = useState(true);
   const [labelsOpen, setLabelsOpen] = useState(true);
-
-  useEffect(() => {
-    loadSmartListCounts();
-    projectQueries.getProjects("active").then(setProjects);
-  }, []);
 
   const isAllActive = !activeFilter.smart_list && !activeFilter.project_id && !activeFilter.label_id;
 

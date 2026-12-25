@@ -14,6 +14,7 @@ import { TaskCheckbox } from "@/components/tasks/TaskCheckbox";
 import { cn } from "@/lib/utils";
 import { formatDate, isPast, isToday } from "@/lib/dateUtils";
 import type { TaskRow, LabelRow } from "@/types/db";
+import type { TaskStatus } from "@/types/task";
 
 interface TaskItemProps {
   task: TaskRow;
@@ -27,6 +28,10 @@ interface TaskItemProps {
   onToggle: (id: string) => void;
   onToggleStar?: (id: string) => void;
   onClick: (id: string) => void;
+  /** Cmd-, Ctrl- or Shift-click */
+  onToggleSelect?: (id: string) => void;
+  /** Picked for bulk actions */
+  picked?: boolean;
   onExpand?: (id: string) => void;
 }
 
@@ -53,6 +58,8 @@ export function TaskItem({
   onToggle,
   onToggleStar,
   onClick,
+  onToggleSelect,
+  picked = false,
   onExpand,
 }: TaskItemProps) {
   const isDone = task.status === "done" || task.status === "cancelled";
@@ -66,7 +73,8 @@ export function TaskItem({
       className={cn(
         "flex items-center gap-2 rounded-lg px-2 py-1.5 transition-colors",
         noHover ? "group-hover:bg-muted/60" : "group hover:bg-muted/60",
-        selected ? "bg-muted" : "",
+        selected && "bg-muted",
+        picked && "bg-primary/10 ring-1 ring-primary/30",
         depth > 0 && "ml-6",
       )}
     >
@@ -78,6 +86,8 @@ export function TaskItem({
             ? "text-muted-foreground hover:bg-muted"
             : "invisible",
         )}
+        aria-label={expanded ? "Hide subtasks" : "Show subtasks"}
+        aria-expanded={expanded}
         onClick={(e) => {
           e.stopPropagation();
           onExpand?.(task.id);
@@ -93,15 +103,20 @@ export function TaskItem({
 
       {/* Checkbox — 3-state: todo → in_progress → done */}
       <TaskCheckbox
-        status={task.status as "todo" | "in_progress" | "done" | "cancelled"}
+        status={task.status as TaskStatus}
+        label={task.title}
         onChange={() => onToggle(task.id)}
         className={isDone ? "opacity-50" : undefined}
       />
 
       {/* Content — clickable area */}
       <button
-        className="flex min-w-0 flex-1 items-center gap-2 text-left"
-        onClick={() => onClick(task.id)}
+        data-task-id={task.id}
+        className="flex min-w-0 flex-1 items-center gap-2 rounded text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+        onClick={(e) => {
+          if (onToggleSelect && (e.metaKey || e.ctrlKey || e.shiftKey)) onToggleSelect(task.id);
+          else onClick(task.id);
+        }}
       >
         <span
           className={cn(
@@ -135,7 +150,6 @@ export function TaskItem({
       </button>
 
       {/* Right side info */}
-      {/* Right side info */}
       <div className="flex shrink-0 items-center gap-2">
         {/* Star toggle */}
         {onToggleStar && (
@@ -148,9 +162,10 @@ export function TaskItem({
               "flex h-5 w-5 items-center justify-center rounded transition-colors",
               task.is_starred
                 ? "text-amber-400"
-                : "text-muted-foreground/0 group-hover:text-muted-foreground/40",
+                : "text-muted-foreground/0 focus-visible:text-muted-foreground/40 group-hover:text-muted-foreground/40",
             )}
             title={task.is_starred ? "Unstar" : "Star"}
+            aria-label={task.is_starred ? "Unstar" : "Star"}
           >
             <Star className={cn("h-3.5 w-3.5", task.is_starred && "fill-current")} />
           </button>
@@ -185,14 +200,14 @@ export function TaskItem({
           >
             <Calendar className="h-3 w-3" />
             {formatDate(task.due_date)}
-            {(task as any).due_time && (
-              <span className="ml-0.5">{(task as any).due_time}</span>
+            {task.due_time && (
+              <span className="ml-0.5">{task.due_time}</span>
             )}
           </span>
         )}
 
         {/* Recurring indicator */}
-        {(task as any).recurrence_rule && (
+        {task.recurrence_rule && (
           <Repeat className="h-3 w-3 text-muted-foreground" />
         )}
       </div>

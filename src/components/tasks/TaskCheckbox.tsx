@@ -1,9 +1,9 @@
 import { motion, AnimatePresence } from "framer-motion";
 import { cn } from "@/lib/utils";
+import type { TaskStatus } from "@/types/task";
 
-type TaskStatus = "todo" | "in_progress" | "done" | "cancelled";
-
-function nextStatus(current: TaskStatus): TaskStatus {
+/** The status that a click on the checkbox moves to */
+export function nextStatus(current: TaskStatus): TaskStatus {
   if (current === "todo") return "in_progress";
   if (current === "in_progress") return "done";
   return "todo"; // done & cancelled → todo
@@ -13,14 +13,20 @@ interface TaskCheckboxProps {
   status: TaskStatus;
   onChange: (newStatus: TaskStatus) => void;
   className?: string;
+  /** Name for screen readers, usually the task title */
+  label?: string;
 }
 
-export function TaskCheckbox({ status, onChange, className }: TaskCheckboxProps) {
+export function TaskCheckbox({ status, onChange, className, label = "Task status" }: TaskCheckboxProps) {
   const isDone = status === "done" || status === "cancelled";
   const isInProgress = status === "in_progress";
 
   return (
     <button
+      type="button"
+      role="checkbox"
+      aria-checked={isInProgress ? "mixed" : isDone}
+      aria-label={label}
       onClick={(e) => {
         e.stopPropagation();
         onChange(nextStatus(status));

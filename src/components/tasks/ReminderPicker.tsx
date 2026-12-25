@@ -1,4 +1,5 @@
 import { useState } from "react";
+import dayjs from "dayjs";
 import { Bell, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,8 +9,9 @@ import type { ReminderRow } from "@/types/db";
 
 interface ReminderPickerProps {
   reminders: ReminderRow[];
-  onAdd: (remindAt: string) => void;
-  onDelete: (id: string) => void;
+  /** Both resolve to false when nothing was saved */
+  onAdd: (remindAt: string) => Promise<boolean>;
+  onDelete: (id: string) => Promise<boolean>;
 }
 
 export function ReminderPicker({ reminders, onAdd, onDelete }: ReminderPickerProps) {
@@ -17,14 +19,28 @@ export function ReminderPicker({ reminders, onAdd, onDelete }: ReminderPickerPro
   const [dateVal, setDateVal] = useState("");
   const [timeVal, setTimeVal] = useState("");
 
-  const handleAdd = () => {
-    if (!dateVal) return;
-    const time = timeVal || "09:00";
-    const remindAt = `${dateVal}T${time}:00.000Z`;
-    onAdd(remindAt);
+  const [busy, setBusy] = useState(false);
+
+  const remindAt = dateVal ? dayjs(`${dateVal}T${timeVal || "09:00"}`) : null;
+  const isPast = remindAt !== null && !remindAt.isAfter(dayjs());
+
+  const reset = () => {
     setDateVal("");
     setTimeVal("");
     setAdding(false);
+  };
+
+  const run = async (action: () => Promise<boolean>) => {
+    if (busy) return false;
+    setBusy(true);
+    const ok = await action();
+    setBusy(false);
+    return ok;
+  };
+
+  const handleAdd = async () => {
+    if (!remindAt || isPast) return;
+    if (await run(() => onAdd(remindAt.toISOString()))) reset();
   };
 
   return (
@@ -40,6 +56,7 @@ export function ReminderPicker({ reminders, onAdd, onDelete }: ReminderPickerPro
           variant="ghost"
           size="icon"
           className="h-5 w-5"
+          aria-label="Add reminder"
           onClick={() => setAdding(true)}
         >
           <Plus className="h-3 w-3" />
@@ -58,7 +75,10 @@ export function ReminderPicker({ reminders, onAdd, onDelete }: ReminderPickerPro
                 {r.is_sent ? " (sent)" : ""}
               </span>
               <button
-                onClick={() => onDelete(r.id)}
+                type="button"
+                aria-label="Delete reminder"
+                disabled={busy}
+                onClick={() => run(() => onDelete(r.id))}
                 className="text-muted-foreground/50 hover:text-destructive"
               >
                 <X className="h-3 w-3" />
@@ -69,7 +89,7 @@ export function ReminderPicker({ reminders, onAdd, onDelete }: ReminderPickerPro
       )}
 
       {adding && (
-        <div className="mt-1.5 flex items-center gap-2">
+        <div className="mt-1.5 flex flex-wrap items-center gap-2">
           <DatePicker
             value={dateVal || null}
             onChange={(date) => setDateVal(date ?? "")}
@@ -78,21 +98,31 @@ export function ReminderPicker({ reminders, onAdd, onDelete }: ReminderPickerPro
           />
           <Input
             type="time"
-            value={timeVal}
+            aria-label="Reminder time"
+            value={timeVal || "09:00"}
             onChange={(e) => setTimeVal(e.target.value)}
             className="h-7 w-24 text-xs"
           />
-          <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={handleAdd}>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-7 px-2 text-xs"
+            disabled={!remindAt || isPast || busy}
+            onClick={handleAdd}
+          >
             Add
           </Button>
           <Button
             size="sm"
             variant="ghost"
             className="h-7 px-2 text-xs"
-            onClick={() => { setAdding(false); setDateVal(""); setTimeVal(""); }}
+            onClick={reset}
           >
             Cancel
           </Button>
+          {isPast && (
+            <p className="w-full text-[11px] text-destructive">Choose a time in the future.</p>
+          )}
         </div>
       )}
 

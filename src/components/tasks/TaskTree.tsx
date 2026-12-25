@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from "react";
-import { Plus, CheckSquare2, RotateCcw, Trash2, Star, FolderKanban } from "lucide-react";
+import { Plus, CheckSquare2, ListChecks, RotateCcw, Trash2, Star, FolderKanban } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { TaskItem } from "./TaskItem";
@@ -32,14 +32,21 @@ import {
 } from "@/components/ui/context-menu";
 import { useTaskStore } from "@/stores/taskStore";
 import * as taskQueries from "@/db/queries/tasks";
+import { useDataChanged } from "@/lib/dataEvents";
+import { toastError } from "@/lib/errors";
+import { nextStatus } from "./TaskCheckbox";
 import type { TaskRow, ProjectRow } from "@/types/db";
+import type { TaskStatus } from "@/types/task";
 
 interface TaskTreeProps {
   tasks: TaskRow[];
   selectedTaskId: string | null;
   onSelectTask: (id: string) => void;
-  onToggleTask: (id: string) => void;
-  onDeleteTask?: (id: string) => void;
+  /** Asks for confirmation itself */
+  onDeleteTask?: (task: TaskRow) => void;
+  /** Tasks picked for bulk actions. Applies to the top level only. */
+  pickedIds?: Set<string>;
+  onTogglePick?: (id: string) => void;
   projects?: ProjectRow[];
   onMoveToProject?: (taskId: string, projectId: string | null) => void;
   onDragTaskStart?: (taskId: string) => void;
@@ -51,116 +58,102 @@ export function TaskTree({
   tasks,
   selectedTaskId,
   onSelectTask,
-  onToggleTask,
   onDeleteTask,
+  pickedIds,
+  onTogglePick,
   projects,
   onMoveToProject,
   onDragTaskStart,
   onDragTaskEnd,
   onDragHoverChange,
 }: TaskTreeProps) {
-  const { taskLabels, loadTaskLabelsBatch, loadSubtaskProgress, subtaskProgress, toggleStar, createTask } = useTaskStore();
+  const taskLabels = useTaskStore((s) => s.taskLabels);
+  const subtaskProgress = useTaskStore((s) => s.subtaskProgress);
+  const sortBy = useTaskStore((s) => s.sortBy);
+  const { loadTaskMeta, setStatus, toggleStar, createTask, reorderTasks } = useTaskStore.getState();
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const [childrenMap, setChildrenMap] = useState<Map<string, TaskRow[]>>(
     new Map(),
   );
   const [addingSubtaskFor, setAddingSubtaskFor] = useState<string | null>(null);
   const [newSubtaskTitle, setNewSubtaskTitle] = useState("");
-  const [parentIdsSet, setParentIdsSet] = useState<Set<string>>(new Set());
+  const [savingSubtask, setSavingSubtask] = useState(false);
   const [activeDragTask, setActiveDragTask] = useState<TaskRow | null>(null);
 
-  // Local copy of tasks so subtask checkboxes update immediately within this instance
+  // Local copy, so a change shows at once for tasks that are not in the store
   const [localTasks, setLocalTasks] = useState<TaskRow[]>(tasks);
   useEffect(() => {
     setLocalTasks(tasks);
   }, [tasks]);
 
-  // Know upfront which tasks have children (so chevron is visible before expand)
-  useEffect(() => {
-    if (tasks.length === 0) return;
-    taskQueries.getParentIdsAmong(tasks.map((t) => t.id)).then((ids) => {
-      setParentIdsSet(new Set(ids));
-      // Load subtask progress for parents
-      if (ids.length > 0) {
-        loadSubtaskProgress(ids);
-      }
-    });
-  }, [tasks]);
+  // Labels, and progress, which also tells which tasks can be expanded
+  useEffect(() => loadTaskMeta(tasks.map((t) => t.id)), [tasks, loadTaskMeta]);
 
-  // Batch load labels for all tasks
-  useEffect(() => {
-    const missingIds = tasks.filter((t) => !taskLabels.has(t.id)).map((t) => t.id);
-    if (missingIds.length > 0) {
-      loadTaskLabelsBatch(missingIds);
+  const childrenLoadId = useRef(0);
+  const loadChildren = useCallback(async (parentIds: string[]) => {
+    if (parentIds.length === 0) return;
+    const id = ++childrenLoadId.current;
+    try {
+      const loaded = await Promise.all(
+        parentIds.map(async (parentId) => [parentId, await taskQueries.getSubtasks(parentId)] as const),
+      );
+      // A newer load covers every expanded task, so this one can be dropped.
+      if (id === childrenLoadId.current) setChildrenMap(new Map(loaded));
+    } catch (err) {
+      if (id === childrenLoadId.current) {
+        toastError("Couldn't load subtasks", err, () => void loadChildren(parentIds));
+      }
     }
-  }, [tasks, taskLabels, loadTaskLabelsBatch]);
+  }, []);
 
-  // Wraps onToggleTask to keep local state + children in sync after cascade
-  const handleToggle = useCallback(
-    async (id: string) => {
-      // Optimistic: update local task state immediately
-      const task = localTasks.find((t) => t.id === id);
-      if (task) {
-        const newStatus =
-          task.status === "todo" ? "in_progress" : task.status === "in_progress" ? "done" : "todo";
-        setLocalTasks((prev) => prev.map((t) => (t.id === id ? { ...t, status: newStatus } : t)));
-      }
+  // Runs when a task is expanded or collapsed
+  useEffect(() => void loadChildren([...expandedIds]), [expandedIds, loadChildren]);
+  useDataChanged(["tasks"], () => void loadChildren([...expandedIds]));
 
-      // Fire store toggle (also optimistic)
-      await onToggleTask(id);
-
-      // If this task has loaded children, re-fetch them to show cascade
-      if (expandedIds.has(id)) {
-        taskQueries.getSubtasks(id).then((freshChildren) => {
-          setChildrenMap((prev) => new Map(prev).set(id, freshChildren));
-        });
-      }
-    },
-    [onToggleTask, expandedIds, localTasks],
-  );
-
-  const toggleExpand = useCallback(
-    async (taskId: string) => {
-      setExpandedIds((prev) => {
-        const next = new Set(prev);
-        if (next.has(taskId)) {
-          next.delete(taskId);
-        } else {
-          next.add(taskId);
-          // Load children if not already loaded
-          if (!childrenMap.has(taskId)) {
-            taskQueries.getSubtasks(taskId).then((children) => {
-              setChildrenMap((prev) => new Map(prev).set(taskId, children));
-            });
-          }
-        }
-        return next;
-      });
-    },
-    [childrenMap],
-  );
-
-  const handleAddSubtask = async (parentId: string, depth: number) => {
-    if (!newSubtaskTitle.trim()) return;
-    const task = await createTask({
-      title: newSubtaskTitle.trim(),
-      parent_id: parentId,
-      depth: depth + 1,
-    });
-    setChildrenMap((prev) => {
-      const next = new Map(prev);
-      const existing = next.get(parentId) ?? [];
-      next.set(parentId, [...existing, task]);
-      return next;
-    });
-    setExpandedIds((prev) => new Set(prev).add(parentId));
-    setNewSubtaskTitle("");
-    setAddingSubtaskFor(null);
-    // Mark parent as having children
-    setParentIdsSet((prev) => new Set(prev).add(parentId));
+  const changeStatus = async (id: string, status: TaskStatus) => {
+    const before = localTasks.find((t) => t.id === id);
+    if (!before) return;
+    const show = (task: TaskRow) =>
+      setLocalTasks((prev) => prev.map((t) => (t.id === id ? task : t)));
+    show({ ...before, status });
+    if (!(await setStatus(id, status))) show(before);
   };
 
-  const { sortBy, reorderTasks: reorderTasksAction } = useTaskStore();
+  const handleToggle = (id: string) => {
+    const task = localTasks.find((t) => t.id === id);
+    if (task) void changeStatus(id, nextStatus(task.status as TaskStatus));
+  };
+
+  const setExpanded = (id: string, expanded: boolean) =>
+    setExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (expanded) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+
+  const toggleExpand = (id: string) => setExpanded(id, !expandedIds.has(id));
+
+  const handleAddSubtask = async (parent: TaskRow) => {
+    const title = newSubtaskTitle.trim();
+    if (!title || savingSubtask) return;
+    setSavingSubtask(true);
+    try {
+      await createTask({
+        title,
+        parent_id: parent.id,
+        project_id: parent.project_id,
+        depth: parent.depth + 1,
+      });
+      setNewSubtaskTitle("");
+      setAddingSubtaskFor(null);
+      setExpanded(parent.id, true);
+    } catch {
+      // The store told the user. The title stays, so they can try again.
+    } finally {
+      setSavingSubtask(false);
+    }
+  };
 
   // Track pointer position so we can detect sidebar drops via elementFromPoint
   const lastPointerRef = useRef({ x: 0, y: 0 });
@@ -246,9 +239,9 @@ export function TaskTree({
       setLocalTasks(reordered);
 
       const updates = reordered.map((t, i) => ({ id: t.id, sort_order: i }));
-      await reorderTasksAction(updates);
+      if (!(await reorderTasks(updates))) setLocalTasks(localTasks);
     },
-    [localTasks, reorderTasksAction, onMoveToProject, onDragTaskEnd, onDragHoverChange],
+    [localTasks, reorderTasks, onMoveToProject, onDragTaskEnd, onDragHoverChange],
   );
 
   const isManualSort = sortBy === "manual";
@@ -271,8 +264,7 @@ export function TaskTree({
           {localTasks.map((task) => {
             const isExpanded = expandedIds.has(task.id);
             const children = childrenMap.get(task.id);
-            const hasLoadedChildren = !!children && children.length > 0;
-            const hasChildren = parentIdsSet.has(task.id) || hasLoadedChildren;
+            const hasChildren = subtaskProgress.has(task.id);
 
             return (
               <div key={task.id}>
@@ -290,13 +282,15 @@ export function TaskTree({
                           onToggle={handleToggle}
                           onToggleStar={toggleStar}
                           onClick={onSelectTask}
+                          onToggleSelect={onTogglePick}
+                          picked={pickedIds?.has(task.id)}
                           onExpand={toggleExpand}
                         >
                           {task.depth < 2 && (
                             <Button
                               variant="ghost"
                               size="icon"
-                              className="h-5 w-5 shrink-0 opacity-0 transition-opacity group-hover:opacity-100"
+                              className="h-5 w-5 shrink-0 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100"
                               onClick={() => {
                                 setAddingSubtaskFor(
                                   addingSubtaskFor === task.id ? null : task.id,
@@ -304,6 +298,7 @@ export function TaskTree({
                                 setNewSubtaskTitle("");
                               }}
                               title="Add subtask"
+                              aria-label="Add subtask"
                             >
                               <Plus className="h-3 w-3" />
                             </Button>
@@ -325,6 +320,8 @@ export function TaskTree({
                             onToggle={handleToggle}
                             onToggleStar={toggleStar}
                             onClick={onSelectTask}
+                            onToggleSelect={onTogglePick}
+                            picked={pickedIds?.has(task.id)}
                             onExpand={toggleExpand}
                           />
                         </div>
@@ -332,7 +329,7 @@ export function TaskTree({
                           <Button
                             variant="ghost"
                             size="icon"
-                            className="h-5 w-5 shrink-0 opacity-0 transition-opacity group-hover:opacity-100"
+                            className="h-5 w-5 shrink-0 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100"
                             onClick={() => {
                               setAddingSubtaskFor(
                                 addingSubtaskFor === task.id ? null : task.id,
@@ -340,6 +337,7 @@ export function TaskTree({
                               setNewSubtaskTitle("");
                             }}
                             title="Add subtask"
+                              aria-label="Add subtask"
                           >
                             <Plus className="h-3 w-3" />
                           </Button>
@@ -348,17 +346,30 @@ export function TaskTree({
                     )}
                   </ContextMenuTrigger>
                   <ContextMenuContent>
-                    <ContextMenuItem onClick={() => handleToggle(task.id)}>
+                    <ContextMenuItem
+                      onClick={() =>
+                        changeStatus(
+                          task.id,
+                          task.status === "done" || task.status === "cancelled" ? "todo" : "done",
+                        )
+                      }
+                    >
                       {task.status === "done" || task.status === "cancelled" ? (
                         <><RotateCcw /> Reopen</>
                       ) : (
-                        <><CheckSquare2 /> Mark Done</>
+                        <><CheckSquare2 /> Mark done</>
                       )}
                     </ContextMenuItem>
                     <ContextMenuItem onClick={() => toggleStar(task.id)}>
                       <Star className="h-4 w-4" />
                       {task.is_starred ? "Unstar" : "Star"}
                     </ContextMenuItem>
+                    {onTogglePick && (
+                      <ContextMenuItem onClick={() => onTogglePick(task.id)}>
+                        <ListChecks className="h-4 w-4" />
+                        {pickedIds?.has(task.id) ? "Deselect" : "Select"}
+                      </ContextMenuItem>
+                    )}
                     {onMoveToProject && projects && projects.length > 0 && (
                       <ContextMenuSub>
                         <ContextMenuSubTrigger>
@@ -387,7 +398,7 @@ export function TaskTree({
                     {onDeleteTask && (
                       <>
                         <ContextMenuSeparator />
-                        <ContextMenuItem variant="destructive" onClick={() => onDeleteTask(task.id)}>
+                        <ContextMenuItem variant="destructive" onClick={() => onDeleteTask(task)}>
                           <Trash2 /> Delete
                         </ContextMenuItem>
                       </>
@@ -403,8 +414,11 @@ export function TaskTree({
                       value={newSubtaskTitle}
                       onChange={(e) => setNewSubtaskTitle(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter") handleAddSubtask(task.id, task.depth);
-                        if (e.key === "Escape") setAddingSubtaskFor(null);
+                        if (e.key === "Enter") handleAddSubtask(task);
+                        if (e.key === "Escape") {
+                          e.preventDefault();
+                          setAddingSubtaskFor(null);
+                        }
                       }}
                       placeholder="Subtask title..."
                       className="h-7 text-xs"
@@ -413,7 +427,8 @@ export function TaskTree({
                       size="sm"
                       variant="ghost"
                       className="h-7 px-2 text-xs"
-                      onClick={() => handleAddSubtask(task.id, task.depth)}
+                      disabled={!newSubtaskTitle.trim() || savingSubtask}
+                      onClick={() => handleAddSubtask(task)}
                     >
                       Add
                     </Button>
@@ -426,7 +441,6 @@ export function TaskTree({
                     tasks={children}
                     selectedTaskId={selectedTaskId}
                     onSelectTask={onSelectTask}
-                    onToggleTask={handleToggle}
                     onDeleteTask={onDeleteTask}
                     projects={projects}
                     onMoveToProject={onMoveToProject}

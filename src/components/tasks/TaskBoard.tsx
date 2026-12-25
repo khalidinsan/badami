@@ -50,13 +50,10 @@ export function TaskBoard({
   const [ghostPos, setGhostPos] = useState<{ x: number; y: number } | null>(null);
   const [ghostTitle, setGhostTitle] = useState("");
   const [hoverCol, setHoverCol] = useState<TaskStatus | null>(null);
-  const { taskLabels, loadTaskLabelsBatch } = useTaskStore();
+  const taskLabels = useTaskStore((s) => s.taskLabels);
+  const loadTaskMeta = useTaskStore((s) => s.loadTaskMeta);
 
-  // Batch load labels
-  useEffect(() => {
-    const missingIds = tasks.filter((t) => !taskLabels.has(t.id)).map((t) => t.id);
-    if (missingIds.length > 0) loadTaskLabelsBatch(missingIds);
-  }, [tasks, taskLabels, loadTaskLabelsBatch]);
+  useEffect(() => loadTaskMeta(tasks.map((t) => t.id)), [tasks, loadTaskMeta]);
 
   // Refs so closure callbacks always read current values
   const hoverColRef = useRef<TaskStatus | null>(null);
@@ -109,16 +106,14 @@ export function TaskBoard({
       const handleUp = (ev: PointerEvent) => {
         document.removeEventListener("pointermove", handleMove);
         document.removeEventListener("pointerup", handleUp);
+        document.removeEventListener("pointercancel", handleUp);
         document.body.style.cursor = "";
         document.body.style.userSelect = "";
 
-        if (dragging) {
+        if (ev.type === "pointerup") {
           const col = hoverColRef.current;
-          if (col) onMoveTask(task.id, col);
-        } else {
-          // Short tap/click — select the task
-          void ev; // used to differentiate click path
-          onSelectTask(task.id);
+          if (!dragging) onSelectTask(task.id);
+          else if (col && col !== task.status) onMoveTask(task.id, col);
         }
 
         hoverColRef.current = null;
@@ -129,6 +124,7 @@ export function TaskBoard({
 
       document.addEventListener("pointermove", handleMove);
       document.addEventListener("pointerup", handleUp);
+      document.addEventListener("pointercancel", handleUp);
     },
     [onMoveTask, onSelectTask],
   );
@@ -175,9 +171,17 @@ export function TaskBoard({
                   return (
                     <div
                       key={task.id}
+                      role="button"
+                      tabIndex={0}
+                      data-task-id={task.id}
                       onPointerDown={(e) => startPointerDrag(e, task)}
+                      onKeyDown={(e) => {
+                        if (e.key !== "Enter" && e.key !== " ") return;
+                        e.preventDefault();
+                        onSelectTask(task.id);
+                      }}
                       className={cn(
-                        "cursor-grab select-none rounded-lg border border-border/50 bg-background p-3 shadow-sm transition-all",
+                        "cursor-grab select-none rounded-lg border border-border/50 bg-background p-3 shadow-sm outline-none transition-all focus-visible:ring-2 focus-visible:ring-ring/50",
                         "hover:shadow-md",
                         selectedTaskId === task.id && "ring-2 ring-primary/40",
                         draggingId === task.id && "opacity-40 scale-95",

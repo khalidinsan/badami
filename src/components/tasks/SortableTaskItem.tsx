@@ -15,6 +15,9 @@ interface SortableTaskItemProps {
   onToggle: (id: string) => void;
   onToggleStar?: (id: string) => void;
   onClick: (id: string) => void;
+  onToggleSelect?: (id: string) => void;
+  /** Picked for bulk actions */
+  picked?: boolean;
   onExpand?: (id: string) => void;
   children?: React.ReactNode;
 }
@@ -29,6 +32,8 @@ export function SortableTaskItem({
   onToggle,
   onToggleStar,
   onClick,
+  onToggleSelect,
+  picked,
   onExpand,
   children,
 }: SortableTaskItemProps) {
@@ -59,6 +64,7 @@ export function SortableTaskItem({
           {...listeners}
           className="flex h-6 w-4 shrink-0 cursor-grab items-center justify-center text-muted-foreground/0 transition-colors group-hover:text-muted-foreground/40 active:cursor-grabbing"
           tabIndex={-1}
+          aria-label={`Move ${task.title}`}
         >
           <GripVertical className="h-3.5 w-3.5" />
         </button>
@@ -76,6 +82,8 @@ export function SortableTaskItem({
             onToggle={onToggle}
             onToggleStar={onToggleStar}
             onClick={onClick}
+            onToggleSelect={onToggleSelect}
+            picked={picked}
             onExpand={onExpand}
           />
         </div>

@@ -1,5 +1,6 @@
 import { db } from "@/db/client";
 import { v4 as uuidv4 } from "uuid";
+import { touchTask } from "./tasks";
 import type { LabelRow } from "@/types/db";
 
 export async function getLabels(): Promise<LabelRow[]> {
@@ -37,41 +38,19 @@ export async function createLabel(data: {
   return (await getLabelById(id))!;
 }
 
-export async function updateLabel(
-  id: string,
-  data: { name?: string; color?: string },
-): Promise<LabelRow | undefined> {
-  await db
-    .updateTable("labels")
-    .set(data)
-    .where("id", "=", id)
-    .execute();
-
-  return await getLabelById(id);
-}
-
 export async function deleteLabel(id: string): Promise<void> {
   await db.deleteFrom("labels").where("id", "=", id).execute();
-}
-
-export async function getLabelsForTask(
-  taskId: string,
-): Promise<LabelRow[]> {
-  return await db
-    .selectFrom("task_labels")
-    .innerJoin("labels", "labels.id", "task_labels.label_id")
-    .selectAll("labels")
-    .where("task_labels.task_id", "=", taskId)
-    .execute();
 }
 
 export async function addLabelToTask(
   taskId: string,
   labelId: string,
 ): Promise<void> {
+  await touchTask(taskId);
   await db
     .insertInto("task_labels")
     .values({ task_id: taskId, label_id: labelId })
+    .onConflict((oc) => oc.doNothing())
     .execute();
 }
 
@@ -79,6 +58,7 @@ export async function removeLabelFromTask(
   taskId: string,
   labelId: string,
 ): Promise<void> {
+  await touchTask(taskId);
   await db
     .deleteFrom("task_labels")
     .where("task_id", "=", taskId)
@@ -86,21 +66,13 @@ export async function removeLabelFromTask(
     .execute();
 }
 
-export async function setTaskLabels(
-  taskId: string,
-  labelIds: string[],
-): Promise<void> {
-  await db
-    .deleteFrom("task_labels")
-    .where("task_id", "=", taskId)
-    .execute();
-
-  if (labelIds.length > 0) {
-    await db
-      .insertInto("task_labels")
-      .values(labelIds.map((labelId) => ({ task_id: taskId, label_id: labelId })))
-      .execute();
-  }
+export async function countTasksWithLabel(labelId: string): Promise<number> {
+  const row = await db
+    .selectFrom("task_labels")
+    .select(db.fn.countAll<number>().as("count"))
+    .where("label_id", "=", labelId)
+    .executeTakeFirst();
+  return Number(row?.count ?? 0);
 }
 
 export async function getLabelsForTasks(

@@ -92,7 +92,7 @@ export async function getTasks(filters?: {
     query = query.where("tasks.due_date", "<=", filters.date_to);
   }
 
-  if (filters?.status && !filters?.smart_list) {
+  if (filters?.status) {
     query = query.where("tasks.status", "=", filters.status);
   }
   if (filters?.priority) {
@@ -168,7 +168,17 @@ export async function getTaskById(
     .executeTakeFirst();
 }
 
+/**
+ * Mark a task as changed. Labels and reminders have no time of their own, so
+ * turning on sync looks at the task to see which side has the newer ones.
+ */
+export async function touchTask(id: string): Promise<void> {
+  await db.updateTable("tasks").set({ updated_at: now() }).where("id", "=", id).execute();
+}
+
 export async function createTask(data: {
+  /** Set by callers that already show the task */
+  id?: string;
   title: string;
   parent_id?: string | null;
   project_id?: string | null;
@@ -178,11 +188,12 @@ export async function createTask(data: {
   due_date?: string | null;
   due_time?: string | null;
   estimated_min?: number | null;
+  is_starred?: number;
   depth?: number;
   recurrence_rule?: string | null;
   recurrence_parent_id?: string | null;
 }): Promise<TaskRow> {
-  const id = uuidv4();
+  const id = data.id ?? uuidv4();
   const timestamp = now();
 
   const maxOrder = await db
@@ -212,7 +223,7 @@ export async function createTask(data: {
       estimated_min: data.estimated_min ?? null,
       sort_order: sortOrder,
       depth: data.depth ?? 0,
-      is_starred: 0,
+      is_starred: data.is_starred ?? 0,
       recurrence_rule: data.recurrence_rule ?? null,
       recurrence_parent_id: data.recurrence_parent_id ?? null,
       created_at: timestamp,
@@ -263,47 +274,85 @@ export async function updateTask(
   return await getTaskById(id);
 }
 
-export async function completeTask(id: string): Promise<TaskRow | undefined> {
-  return updateTask(id, { status: "done" });
-}
-
-/** Complete a task AND all its subtasks recursively (one level deep for now). */
-export async function completeTaskCascade(id: string): Promise<TaskRow | undefined> {
-  const ts = now();
-  // Update the task itself
-  await db
+/**
+ * Save the notes of a task, but only over the version the user was editing.
+ * False when the task is gone or its notes were changed somewhere else.
+ */
+export async function saveTaskContent(
+  id: string,
+  content: string,
+  previous: string | null,
+): Promise<boolean> {
+  const result = await db
     .updateTable("tasks")
-    .set({ status: "done", completed_at: ts, updated_at: ts })
+    .set({ content, updated_at: now() })
     .where("id", "=", id)
-    .execute();
-  // Update all descendants (tasks whose parent chain includes this id)
-  // Simple approach: update all tasks with parent_id = id (one level)
-  // and recursively their children too
-  const cascade = async (parentId: string) => {
-    const children = await db
-      .selectFrom("tasks")
-      .select("id")
-      .where("parent_id", "=", parentId)
-      .execute();
-    if (children.length === 0) return;
-    const ids = children.map((c) => c.id);
-    await db
-      .updateTable("tasks")
-      .set({ status: "done", completed_at: ts, updated_at: ts })
-      .where("id", "in", ids)
-      .execute();
-    for (const child of children) await cascade(child.id);
-  };
-  await cascade(id);
-  return await getTaskById(id);
+    .where("content", "is", previous)
+    .executeTakeFirst();
+  return result.numUpdatedRows > 0n;
 }
 
-export async function uncompleteTask(id: string): Promise<TaskRow | undefined> {
-  return updateTask(id, { status: "todo" });
+/** Ids of a set of tasks and everything below them, for use after `IN`. */
+const treeIds = (ids: string[]) => sql<string>`(
+  WITH RECURSIVE tree(id) AS (
+    SELECT id FROM tasks WHERE id IN (${sql.join(ids)})
+    UNION SELECT tasks.id FROM tasks JOIN tree ON tasks.parent_id = tree.id
+  ) SELECT id FROM tree
+)`;
+
+/** Complete a task and its open subtasks, in one statement so it can't stop halfway. */
+export async function completeTaskCascade(id: string): Promise<void> {
+  const ts = now();
+  await sql`
+    UPDATE tasks SET status = 'done', completed_at = ${ts}, updated_at = ${ts}
+    WHERE id = ${id}
+      OR (id IN ${treeIds([id])} AND status NOT IN ('done', 'cancelled'))
+  `.execute(db);
+}
+
+/**
+ * Add the next instance of a repeating task, unless the series already has a
+ * later open one. That happens when a task is reopened and completed again.
+ */
+export async function createNextInstance(
+  task: TaskRow,
+  dueDate: string,
+  rule: string,
+): Promise<void> {
+  const seriesId = task.recurrence_parent_id ?? task.id;
+  const ts = now();
+  await sql`
+    INSERT INTO tasks (
+      id, parent_id, project_id, title, content, status, priority, due_date, due_time,
+      estimated_min, sort_order, depth, is_starred, recurrence_rule, recurrence_parent_id,
+      created_at, updated_at
+    )
+    SELECT
+      ${uuidv4()}, parent_id, project_id, title, content, 'todo', priority, ${dueDate}, due_time,
+      estimated_min,
+      (SELECT COALESCE(MAX(s.sort_order), -1) + 1 FROM tasks s WHERE s.parent_id IS tasks.parent_id),
+      depth, 0, ${rule}, ${seriesId}, ${ts}, ${ts}
+    FROM tasks
+    WHERE id = ${task.id} AND NOT EXISTS (
+      SELECT 1 FROM tasks other
+      WHERE (other.recurrence_parent_id = ${seriesId} OR other.id = ${seriesId})
+        AND other.id <> ${task.id}
+        AND other.status IN ('todo', 'in_progress')
+        AND other.due_date > ${task.due_date ?? ""}
+    )
+  `.execute(db);
 }
 
 export async function deleteTask(id: string): Promise<void> {
-  await db.deleteFrom("tasks").where("id", "=", id).execute();
+  await bulkDeleteTasks([id]);
+}
+
+/** Number of tasks at any level below this one. */
+export async function countDescendants(id: string): Promise<number> {
+  const { rows } = await sql<{ count: number }>`
+    SELECT COUNT(*) - 1 AS count FROM tasks WHERE id IN ${treeIds([id])}
+  `.execute(db);
+  return Math.max(0, Number(rows[0]?.count ?? 0));
 }
 
 export async function getTaskWithSubtasks(
@@ -313,17 +362,6 @@ export async function getTaskWithSubtasks(
   if (!task) return undefined;
   const subtasks = await getSubtasks(taskId);
   return { task, subtasks };
-}
-
-/** Returns the subset of `taskIds` that have at least one child task. */
-export async function getParentIdsAmong(taskIds: string[]): Promise<string[]> {
-  if (taskIds.length === 0) return [];
-  const rows = await db
-    .selectFrom("tasks")
-    .select("parent_id")
-    .where("parent_id", "in", taskIds)
-    .execute();
-  return [...new Set(rows.map((r) => r.parent_id!))];
 }
 
 export async function getTaskCountsByStatus(): Promise<
@@ -410,61 +448,43 @@ export async function getSubtaskProgressBatch(
   return result;
 }
 
-// ─── Star / Unstar ──────────────────────────────────────────────────
-
-export async function starTask(id: string): Promise<TaskRow | undefined> {
-  await db
-    .updateTable("tasks")
-    .set({ is_starred: 1, updated_at: now() })
-    .where("id", "=", id)
-    .execute();
-  return await getTaskById(id);
-}
-
-export async function unstarTask(id: string): Promise<TaskRow | undefined> {
-  await db
-    .updateTable("tasks")
-    .set({ is_starred: 0, updated_at: now() })
-    .where("id", "=", id)
-    .execute();
-  return await getTaskById(id);
-}
-
 // ─── Reorder Tasks ──────────────────────────────────────────────────
 
 export async function reorderTasks(
   updates: Array<{ id: string; sort_order: number }>,
 ): Promise<void> {
-  const ts = now();
-  for (const u of updates) {
-    await db
-      .updateTable("tasks")
-      .set({ sort_order: u.sort_order, updated_at: ts })
-      .where("id", "=", u.id)
-      .execute();
-  }
+  if (updates.length === 0) return;
+  // One statement, so a failure can't leave half of the new order behind
+  const cases = sql.join(
+    updates.map((u) => sql`WHEN ${u.id} THEN ${u.sort_order}`),
+    sql` `,
+  );
+  await sql`
+    UPDATE tasks SET sort_order = CASE id ${cases} END, updated_at = ${now()}
+    WHERE id IN (${sql.join(updates.map((u) => u.id))})
+  `.execute(db);
 }
 
 // ─── Bulk Operations ────────────────────────────────────────────────
 
 export async function bulkUpdateTasks(
   ids: string[],
-  data: { status?: string; priority?: string; project_id?: string | null },
+  data: { priority?: string; project_id?: string | null },
 ): Promise<void> {
   if (ids.length === 0) return;
-  const ts = now();
-  const updates: Record<string, unknown> = { ...data, updated_at: ts };
-  if (data.status === "done" || data.status === "cancelled") {
-    updates.completed_at = ts;
-  }
   await db
     .updateTable("tasks")
-    .set(updates)
+    .set({ ...data, updated_at: now() })
     .where("id", "in", ids)
     .execute();
 }
 
 export async function bulkDeleteTasks(ids: string[]): Promise<void> {
   if (ids.length === 0) return;
+  // Later instances of a repeating task point at the first one without a
+  // cascade rule, which would block deleting it.
+  await sql`
+    UPDATE tasks SET recurrence_parent_id = NULL WHERE recurrence_parent_id IN ${treeIds(ids)}
+  `.execute(db);
   await db.deleteFrom("tasks").where("id", "in", ids).execute();
 }

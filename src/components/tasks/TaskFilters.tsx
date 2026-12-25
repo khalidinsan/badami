@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef, useCallback } from "react";
+import { useEffect, useState, useRef } from "react";
 import { Filter, Search, X, CalendarDays, ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -16,13 +16,13 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
 import { DatePicker } from "@/components/ui/date-picker";
-import * as projectQueries from "@/db/queries/projects";
 import type { ProjectRow, LabelRow } from "@/types/db";
 import type { TaskFilters } from "@/stores/taskStore";
 
 interface TaskFiltersBarProps {
   filters: TaskFilters;
   labels: LabelRow[];
+  projects: ProjectRow[];
   onFilterChange: (filters: TaskFilters) => void;
 }
 
@@ -46,30 +46,30 @@ const PRIORITY_OPTIONS = [
 export function TaskFiltersBar({
   filters,
   labels,
+  projects,
   onFilterChange,
 }: TaskFiltersBarProps) {
-  const [projects, setProjects] = useState<ProjectRow[]>([]);
   const [searchInput, setSearchInput] = useState(filters.search ?? "");
   const debounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
-  useEffect(() => {
-    projectQueries.getProjects("active").then(setProjects);
-  }, []);
+  // The filters can change while the search waits for the user to stop typing
+  const latest = useRef({ filters, onFilterChange });
+  latest.current = { filters, onFilterChange };
+
+  useEffect(() => () => clearTimeout(debounceRef.current), []);
 
   useEffect(() => {
     setSearchInput(filters.search ?? "");
   }, [filters.search]);
 
-  const handleSearchChange = useCallback(
-    (value: string) => {
-      setSearchInput(value);
-      clearTimeout(debounceRef.current);
-      debounceRef.current = setTimeout(() => {
-        onFilterChange({ ...filters, search: value || undefined });
-      }, 300);
-    },
-    [filters, onFilterChange],
-  );
+  const handleSearchChange = (value: string) => {
+    setSearchInput(value);
+    clearTimeout(debounceRef.current);
+    debounceRef.current = setTimeout(() => {
+      const { filters, onFilterChange } = latest.current;
+      onFilterChange({ ...filters, search: value.trim() ? value : undefined });
+    }, 300);
+  };
 
   const activeFilterCount = [
     filters.status,
@@ -80,7 +80,11 @@ export function TaskFiltersBar({
   ].filter(Boolean).length;
 
   const clearPopoverFilters = () => {
-    onFilterChange({ hide_completed: filters.hide_completed, search: filters.search });
+    onFilterChange({
+      hide_completed: filters.hide_completed,
+      search: filters.search,
+      smart_list: filters.smart_list,
+    });
   };
 
   return (
@@ -92,10 +96,12 @@ export function TaskFiltersBar({
           value={searchInput}
           onChange={(e) => handleSearchChange(e.target.value)}
           placeholder="Search tasks..."
+          aria-label="Search tasks"
           className="h-8 w-48 rounded-lg border border-border/60 bg-transparent pl-8 pr-3 text-sm outline-none placeholder:text-muted-foreground/40 focus:border-primary/40 focus:bg-background"
         />
         {searchInput && (
           <button
+            aria-label="Clear search"
             className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground/60 hover:text-foreground"
             onClick={() => handleSearchChange("")}
           >
@@ -271,4 +277,3 @@ export function TaskFiltersBar({
     </div>
   );
 }
-
