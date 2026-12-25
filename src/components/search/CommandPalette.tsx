@@ -1,8 +1,9 @@
-import { useEffect, useState, useMemo, useCallback, useRef } from "react";
+import { useEffect, useState, useMemo } from "react";
 import { Command } from "cmdk";
-import { AnimatePresence, motion } from "framer-motion";
 import Fuse from "fuse.js";
 import {
+  AlertCircle,
+  Loader2,
   FolderKanban,
   CheckSquare,
   FileText,
@@ -18,6 +19,9 @@ import {
   Play,
   Square,
 } from "lucide-react";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { EmptyState, LoadingState } from "@/components/ui/view-state";
+import { toastError } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 import * as projectQueries from "@/db/queries/projects";
 import * as taskQueries from "@/db/queries/tasks";
@@ -25,10 +29,9 @@ import * as credentialQueries from "@/db/queries/credentials";
 import * as serverQueries from "@/db/queries/servers";
 import * as apiQueries from "@/db/queries/api";
 import * as dbClientQueries from "@/db/queries/dbClient";
+import { db } from "@/db/client";
 import { invoke } from "@tauri-apps/api/core";
-import type { PageRow } from "@/types/db";
 import { isMacOS } from "@/lib/platform";
-import { useLocalDevStore } from "@/stores/localDevStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { LOCAL_DEV_ENABLED_SETTING_KEY } from "@/types/localDev";
 
@@ -39,13 +42,8 @@ interface SearchItem {
   type: "project" | "task" | "page" | "credential" | "server" | "api_collection" | "api_request" | "db_connection" | "command";
   title: string;
   subtitle?: string;
+  /** Opened with `useOpenTarget` in the main window */
   route: string;
-  /**
-   * Side-effecting commands (e.g. Start / Stop stack). When present, the
-   * action runs instead of navigating. The route is still used for
-   * dedup / highlighting.
-   */
-  run?: () => void | Promise<void>;
 }
 
 type CategoryFilter = "all" | "projects" | "tasks" | "servers" | "credentials" | "api" | "database" | "commands";
@@ -67,31 +65,11 @@ function addRecentItem(id: string) {
   localStorage.setItem(RECENT_KEY, JSON.stringify(recent.slice(0, MAX_RECENT)));
 }
 
-// ── Props ───────────────────────────────────────────────────────────
-
-interface OverlayProps {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onNavigate: (route: string) => void;
-  isWindow?: false;
-  onClose?: never;
-}
-
-interface WindowProps {
-  isWindow: true;
-  onClose: () => void;
-  open?: never;
-  onOpenChange?: never;
-  onNavigate?: never;
-}
-
-type CommandPaletteProps = OverlayProps | WindowProps;
-
 // ── Commands (quick actions) ────────────────────────────────────────
 
 const COMMANDS: SearchItem[] = [
-  { id: "cmd-new-project", type: "command", title: "New Project", subtitle: "Create a new project", route: "/projects" },
-  { id: "cmd-new-task", type: "command", title: "New Task", subtitle: "Create a new task", route: "/tasks" },
+  { id: "cmd-new-project", type: "command", title: "New Project", subtitle: "Create a new project", route: "/projects?create=1" },
+  { id: "cmd-new-task", type: "command", title: "New Task", subtitle: "Create a new task", route: "/tasks?create=1" },
   { id: "cmd-planning", type: "command", title: "Go to Planning", subtitle: "Daily planning & calendar", route: "/planning" },
   { id: "cmd-projects", type: "command", title: "Go to Projects", subtitle: "All projects", route: "/projects" },
   { id: "cmd-tasks", type: "command", title: "Go to Tasks", subtitle: "Task management", route: "/tasks" },
@@ -99,258 +77,274 @@ const COMMANDS: SearchItem[] = [
   { id: "cmd-credentials", type: "command", title: "Go to Credentials", subtitle: "Credential vault", route: "/credentials" },
   { id: "cmd-api", type: "command", title: "Go to API", subtitle: "REST API tool", route: "/api" },
   { id: "cmd-database", type: "command", title: "Go to Database", subtitle: "Database client", route: "/database" },
+  { id: "cmd-ai", type: "command", title: "Go to AI Chat", subtitle: "Chat with an AI model", route: "/ai" },
   { id: "cmd-stats", type: "command", title: "Go to Statistics", subtitle: "Focus & pomodoro stats", route: "/stats" },
   { id: "cmd-settings", type: "command", title: "Go to Settings", subtitle: "App settings", route: "/settings" },
   { id: "cmd-about", type: "command", title: "About Badami", subtitle: "Version & info", route: "/about" },
 ];
 
+// Local Dev is macOS-only and can be turned off, as in the sidebar.
+const LOCAL_DEV_COMMANDS: SearchItem[] = [
+  { id: "cmd-ld-open", type: "command", title: "Go to Local Dev", subtitle: "Local nginx / PHP-FPM / MariaDB stack", route: "/local-dev" },
+  { id: "cmd-ld-start-stack", type: "command", title: "Local Dev: Start stack", subtitle: "Start all web and database services", route: "/local-dev?run=start" },
+  { id: "cmd-ld-stop-stack", type: "command", title: "Local Dev: Stop stack", subtitle: "Stop all services", route: "/local-dev?run=stop" },
+  { id: "cmd-ld-doctor", type: "command", title: "Local Dev: Open Doctor", subtitle: "Diagnostics and repairs", route: "/local-dev?run=doctor" },
+];
+
+// ── Data ────────────────────────────────────────────────────────────
+
+const selected = (page: string, id: string) => `/${page}?selected=${encodeURIComponent(id)}`;
+const project = (path: string, name?: string) =>
+  name ? `${path}?title=${encodeURIComponent(name)}` : path;
+
+/** Loaded separately, so that one failure doesn't hide the rest. */
+const SOURCES: { label: string; load: () => Promise<SearchItem[]> }[] = [
+  {
+    label: "projects",
+    load: async () =>
+      (await projectQueries.getProjects()).map((p) => ({
+        id: p.id,
+        type: "project",
+        title: p.name,
+        subtitle: p.status,
+        route: project(`/projects/${p.id}`, p.name),
+      })),
+  },
+  {
+    label: "tasks",
+    load: async () =>
+      (await taskQueries.getTasks()).map((t) => ({
+        id: t.id,
+        type: "task",
+        title: t.title,
+        subtitle: t.status,
+        route: selected("tasks", t.id),
+      })),
+  },
+  {
+    label: "pages",
+    load: async () => {
+      const rows = await db
+        .selectFrom("pages")
+        .leftJoin("projects", "projects.id", "pages.project_id")
+        .select([
+          "pages.id",
+          "pages.title",
+          "pages.category",
+          "pages.project_id",
+          "projects.name as project_name",
+        ])
+        .orderBy("pages.created_at", "desc")
+        .execute();
+      return rows.map((p) => ({
+        id: p.id,
+        type: "page",
+        title: p.title,
+        subtitle: [p.project_name, p.category].filter(Boolean).join(" · "),
+        route: project(`/projects/${p.project_id}/pages/${p.id}`, p.project_name ?? undefined),
+      }));
+    },
+  },
+  {
+    label: "credentials",
+    load: async () =>
+      (await credentialQueries.getAllCredentials()).map((c) => ({
+        id: c.id,
+        type: "credential",
+        title: c.name,
+        subtitle: [c.type, c.username, c.service_name, c.url].filter(Boolean).join(" · "),
+        route: selected("credentials", c.id),
+      })),
+  },
+  {
+    label: "servers",
+    load: async () =>
+      (await serverQueries.getAllServers()).map((s) => ({
+        id: s.id,
+        type: "server",
+        title: s.name,
+        subtitle: `${s.protocol.toUpperCase()} · ${s.host}:${s.port}`,
+        route: selected("servers", s.id),
+      })),
+  },
+  {
+    label: "API collections",
+    load: async () =>
+      (await apiQueries.getAllCollections()).map((c) => ({
+        id: c.id,
+        type: "api_collection",
+        title: c.name,
+        subtitle: c.description ?? undefined,
+        route: selected("api", c.id),
+      })),
+  },
+  {
+    label: "API requests",
+    load: async () => {
+      const rows = await db
+        .selectFrom("api_requests")
+        .select(["id", "name", "method", "url"])
+        .orderBy("created_at", "desc")
+        .execute();
+      return rows.map((r) => ({
+        id: r.id,
+        type: "api_request",
+        title: r.name,
+        subtitle: `${r.method} · ${r.url}`,
+        route: selected("api", r.id),
+      }));
+    },
+  },
+  {
+    label: "database connections",
+    load: async () =>
+      (await dbClientQueries.getConnections()).map((d) => ({
+        id: d.id,
+        type: "db_connection",
+        title: d.name,
+        subtitle: d.engine === "sqlite" ? "SQLITE" : `${d.engine.toUpperCase()} · ${d.host}:${d.port}`,
+        route: selected("database", d.id),
+      })),
+  },
+];
+
+const FUSE_OPTIONS = {
+  keys: [{ name: "title", weight: 2 }, { name: "subtitle", weight: 1 }],
+  threshold: 0.35,
+};
+
+const CATEGORY_TYPES: Record<Exclude<CategoryFilter, "all">, SearchItem["type"][]> = {
+  projects: ["project", "page"],
+  tasks: ["task"],
+  servers: ["server"],
+  credentials: ["credential"],
+  api: ["api_collection", "api_request"],
+  database: ["db_connection"],
+  commands: ["command"],
+};
+
+const PREFIXES: Record<string, CategoryFilter> = {
+  ">": "commands",
+  "#": "tasks",
+  "@": "servers",
+  "/": "projects",
+};
+
 // ── Component ───────────────────────────────────────────────────────
 
+type CommandPaletteProps =
+  | {
+      open: boolean;
+      onOpenChange: (open: boolean) => void;
+      onNavigate: (route: string) => void;
+      isWindow?: false;
+    }
+  | { isWindow: true; onClose: () => void };
+
 export function CommandPalette(props: CommandPaletteProps) {
-  const isWindow = props.isWindow === true;
-  const isOpen = isWindow || props.open;
-
-  const [search, setSearch] = useState("");
-  const [items, setItems] = useState<SearchItem[]>([]);
-  const [category, setCategory] = useState<CategoryFilter>("all");
-  const fuseRef = useRef<Fuse<SearchItem> | null>(null);
-
-  // Reactive settings subscription so toggling `local_dev_enabled` adds /
-  // removes the commands the next time the palette opens (without reload).
-  const localDevEnabled = useSettingsStore(
-    (s) => (s.settings[LOCAL_DEV_ENABLED_SETTING_KEY] ?? "true") !== "false",
-  );
-  const localDevGate = isMacOS() && localDevEnabled;
-
-  const handleClose = useCallback(() => {
-    if (isWindow) {
-      props.onClose();
-    } else {
-      props.onOpenChange(false);
-    }
-  }, [isWindow, props]);
-
-  // Detect prefix commands
-  const { effectiveSearch, effectiveCategory } = useMemo(() => {
-    const trimmed = search.trim();
-    if (trimmed.startsWith(">")) return { effectiveSearch: trimmed.slice(1).trim(), effectiveCategory: "commands" as CategoryFilter };
-    if (trimmed.startsWith("#")) return { effectiveSearch: trimmed.slice(1).trim(), effectiveCategory: "tasks" as CategoryFilter };
-    if (trimmed.startsWith("@")) return { effectiveSearch: trimmed.slice(1).trim(), effectiveCategory: "servers" as CategoryFilter };
-    if (trimmed.startsWith("/")) return { effectiveSearch: trimmed.slice(1).trim(), effectiveCategory: "projects" as CategoryFilter };
-    return { effectiveSearch: trimmed, effectiveCategory: category };
-  }, [search, category]);
-
-  // Load searchable items
-  useEffect(() => {
-    if (!isOpen) return;
-    const load = async () => {
-      // Local Dev commands are gated on macOS (the stack is macOS-only in
-      // intent — supervisor is a no-op elsewhere) and the user-facing
-      // `local_dev_enabled` setting. Mirrors the sidebar gate exactly.
-      const localDevCommands: SearchItem[] = localDevGate
-        ? [
-            {
-              id: "cmd-ld-open",
-              type: "command",
-              title: "Open Local Dev",
-              subtitle: "Local nginx / PHP-FPM / MariaDB stack",
-              route: "/local-dev",
-            },
-            {
-              id: "cmd-ld-start-stack",
-              type: "command",
-              title: "Local Dev: Start stack",
-              subtitle: "ld_stack_start — bring the whole web + data tier up",
-              route: "/local-dev",
-              run: () => useLocalDevStore.getState().startStack(),
-            },
-            {
-              id: "cmd-ld-stop-stack",
-              type: "command",
-              title: "Local Dev: Stop stack",
-              subtitle: "ld_stack_stop — shut every service down",
-              route: "/local-dev",
-              run: () => useLocalDevStore.getState().stopStack(),
-            },
-            {
-              id: "cmd-ld-doctor",
-              type: "command",
-              title: "Local Dev: Open Doctor",
-              subtitle: "Diagnostics + repair actions",
-              route: "/local-dev",
-            },
-          ]
-        : [];
-
-      const [projects, tasks, allPages, allCredentials, allServers, allCollections, allRequests, allDbConnections] = await Promise.all([
-        projectQueries.getProjects(),
-        taskQueries.getTasks(),
-        loadAllPages(),
-        credentialQueries.getAllCredentials(),
-        serverQueries.getAllServers(),
-        apiQueries.getAllCollections(),
-        loadAllApiRequests(),
-        dbClientQueries.getConnections(),
-      ]);
-
-      const searchItems: SearchItem[] = [
-        ...projects.map((p) => ({
-          id: p.id,
-          type: "project" as const,
-          title: p.name,
-          subtitle: p.status,
-          route: `/projects/${p.id}`,
-        })),
-        ...tasks.map((t) => ({
-          id: t.id,
-          type: "task" as const,
-          title: t.title,
-          subtitle: t.status,
-          route: "/tasks",
-        })),
-        ...allPages.map((p) => ({
-          id: p.id,
-          type: "page" as const,
-          title: p.title,
-          subtitle: p.category ?? undefined,
-          route: `/projects/${p.project_id}/pages/${p.id}`,
-        })),
-        ...allCredentials.map((c) => ({
-          id: c.id,
-          type: "credential" as const,
-          title: c.name,
-          subtitle: [c.type, c.username, c.service_name, c.url].filter(Boolean).join(" · "),
-          route: "/credentials",
-        })),
-        ...allServers.map((s) => ({
-          id: s.id,
-          type: "server" as const,
-          title: s.name,
-          subtitle: `${s.protocol.toUpperCase()} · ${s.host}:${s.port}`,
-          route: "/servers",
-        })),
-        ...allCollections.map((c) => ({
-          id: c.id,
-          type: "api_collection" as const,
-          title: c.name,
-          subtitle: c.description ?? undefined,
-          route: "/api",
-        })),
-        ...allRequests.map((r) => ({
-          id: r.id,
-          type: "api_request" as const,
-          title: r.name,
-          subtitle: `${r.method} · ${r.url}`,
-          route: "/api",
-        })),
-        ...allDbConnections.map((d) => ({
-          id: d.id,
-          type: "db_connection" as const,
-          title: d.name,
-          subtitle: `${d.engine.toUpperCase()} · ${d.host}:${d.port}`,
-          route: "/database",
-        })),
-        ...localDevCommands,
-        ...COMMANDS,
-      ];
-
-      setItems(searchItems);
-      fuseRef.current = new Fuse(searchItems, {
-        keys: [{ name: "title", weight: 2 }, { name: "subtitle", weight: 1 }],
-        threshold: 0.35,
-      });
-    };
-    load();
-    setSearch("");
-    setCategory("all");
-  }, [isOpen, localDevGate]);
-
-  // Filter by category then search
-  const filtered = useMemo(() => {
-    let pool = items;
-
-    // Category filter
-    if (effectiveCategory !== "all") {
-      const typeMap: Record<CategoryFilter, string[]> = {
-        all: [],
-        projects: ["project", "page"],
-        tasks: ["task"],
-        servers: ["server"],
-        credentials: ["credential"],
-        api: ["api_collection", "api_request"],
-        database: ["db_connection"],
-        commands: ["command"],
-      };
-      const types = typeMap[effectiveCategory];
-      if (types.length > 0) {
-        pool = pool.filter((i) => types.includes(i.type));
-      }
-    }
-
-    // Text search
-    if (!effectiveSearch) {
-      // Show recent items first, then rest
-      const recentIds = getRecentItems();
-      const recentItems = recentIds
-        .map((id) => pool.find((i) => i.id === id))
-        .filter(Boolean) as SearchItem[];
-      const rest = pool.filter((i) => !recentIds.includes(i.id));
-      return [...recentItems, ...rest].slice(0, 25);
-    }
-
-    // Use fuse on the filtered pool
-    const fuse = new Fuse(pool, {
-      keys: [{ name: "title", weight: 2 }, { name: "subtitle", weight: 1 }],
-      threshold: 0.35,
-    });
-    return fuse.search(effectiveSearch, { limit: 25 }).map((r) => r.item);
-  }, [effectiveSearch, effectiveCategory, items]);
-
-  const navigateInMain = useCallback(
-    async (route: string) => {
-      if (isWindow) {
+  if (props.isWindow) {
+    const openInMain = async (route: string) => {
+      try {
         await invoke("navigate_main_window", { path: route });
-        handleClose();
-      } else if (props.onNavigate) {
-        handleClose();
-        props.onNavigate(route);
+        props.onClose();
+      } catch (err) {
+        toastError("Couldn't open it in the main window", err);
       }
-    },
-    [isWindow, handleClose, props],
+    };
+    return (
+      <div className="flex h-screen flex-col overflow-hidden bg-background">
+        <PaletteContent isWindow onOpen={openInMain} onClose={props.onClose} />
+      </div>
+    );
+  }
+
+  const { open, onOpenChange, onNavigate } = props;
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        showCloseButton={false}
+        className="top-[12vh] block translate-y-0 border-0 bg-transparent p-0 shadow-none sm:max-w-[560px]"
+      >
+        <DialogTitle className="sr-only">Search</DialogTitle>
+        <DialogDescription className="sr-only">
+          Search your items or run a command
+        </DialogDescription>
+        <PaletteContent
+          onOpen={(route) => {
+            onOpenChange(false);
+            onNavigate(route);
+          }}
+          onClose={() => onOpenChange(false)}
+        />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function PaletteContent({
+  isWindow = false,
+  onOpen,
+  onClose,
+}: {
+  isWindow?: boolean;
+  onOpen: (route: string) => void;
+  onClose: () => void;
+}) {
+  const [search, setSearch] = useState("");
+  const [found, setFound] = useState<SearchItem[]>([]);
+  const [failed, setFailed] = useState<string[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [attempt, setAttempt] = useState(0);
+  const [category, setCategory] = useState<CategoryFilter>("all");
+  const localDevEnabled = useSettingsStore(
+    (s) => isMacOS() && (s.settings[LOCAL_DEV_ENABLED_SETTING_KEY] ?? "true") !== "false",
   );
 
-  const handleSelect = useCallback(
-    async (item: SearchItem) => {
-      addRecentItem(item.id);
-      // Local Dev "Open Doctor" uses the emitter so a route-level subscriber
-      // can switch the sub-tab after we navigate to /local-dev. Keeping this
-      // branch separate avoids coupling the palette to Local Dev state.
-      if (item.id === "cmd-ld-doctor") {
-        const { openDoctorEmitter } = await import("@/stores/localDevStore");
-        openDoctorEmitter.emit();
-        if (isWindow) {
-          handleClose();
-        } else {
-          handleClose();
-        }
-        return;
-      }
-      if (item.run) {
-        // Fire-and-forget: toast feedback (success / failure) lives inside
-        // the store action. Close the palette before awaiting so the UI
-        // feels responsive.
-        handleClose();
-        try {
-          await item.run();
-        } catch (err) {
-          console.error(`command ${item.id} failed`, err);
-        }
-        return;
-      }
-      navigateInMain(item.route);
-    },
-    [navigateInMain, handleClose, isWindow],
-  );
+  const prefix = PREFIXES[search.trimStart()[0]];
+  const effectiveCategory = prefix ?? category;
+  const effectiveSearch = prefix ? search.trimStart().slice(1).trim() : search.trim();
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    void Promise.allSettled(SOURCES.map((source) => source.load())).then((results) => {
+      if (cancelled) return;
+      setFound(results.flatMap((r) => (r.status === "fulfilled" ? r.value : [])));
+      setFailed(
+        results.flatMap((r, i) => {
+          if (r.status === "fulfilled") return [];
+          console.error(`Search: couldn't load ${SOURCES[i].label}`, r.reason);
+          return [SOURCES[i].label];
+        }),
+      );
+      setLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [attempt]);
+
+  const pool = useMemo(() => {
+    const items = [...found, ...(localDevEnabled ? LOCAL_DEV_COMMANDS : []), ...COMMANDS];
+    if (effectiveCategory === "all") return items;
+    const types = CATEGORY_TYPES[effectiveCategory];
+    return items.filter((i) => types.includes(i.type));
+  }, [found, localDevEnabled, effectiveCategory]);
+
+  const fuse = useMemo(() => new Fuse(pool, FUSE_OPTIONS), [pool]);
+
+  const filtered = useMemo(() => {
+    if (effectiveSearch) return fuse.search(effectiveSearch, { limit: 25 }).map((r) => r.item);
+    // Recent items first, then the rest
+    const recentIds = getRecentItems();
+    const recent = recentIds.flatMap((id) => pool.find((i) => i.id === id) ?? []);
+    return [...recent, ...pool.filter((i) => !recentIds.includes(i.id))].slice(0, 25);
+  }, [effectiveSearch, fuse, pool]);
+
+  const handleSelect = (item: SearchItem) => {
+    addRecentItem(item.id);
+    onOpen(item.route);
+  };
 
   const getIcon = (type: string, id?: string) => {
     // Local Dev commands get domain-specific icons so they stand out from
@@ -399,9 +393,7 @@ export function CommandPalette(props: CommandPaletteProps) {
     { key: "commands", label: "Commands", icon: <ArrowRight className="h-3 w-3" /> },
   ];
 
-  if (!isOpen) return null;
-
-  const commandContent = (
+  return (
     <Command
       className={cn(
         "flex h-full flex-col overflow-hidden bg-popover/95 backdrop-blur-xl",
@@ -411,7 +403,7 @@ export function CommandPalette(props: CommandPaletteProps) {
       )}
       shouldFilter={false}
       onKeyDown={(e) => {
-        if (e.key === "Escape") handleClose();
+        if (isWindow && e.key === "Escape") onClose();
       }}
     >
       {/* Search input */}
@@ -436,7 +428,10 @@ export function CommandPalette(props: CommandPaletteProps) {
         {categories.map((cat) => (
           <button
             key={cat.key}
-            onClick={() => { setCategory(cat.key); setSearch(""); }}
+            aria-pressed={effectiveCategory === cat.key}
+            // Keep the focus in the search field
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => { setCategory(cat.key); if (prefix) setSearch(effectiveSearch); }}
             className={cn(
               "flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium transition-colors",
               effectiveCategory === cat.key
@@ -453,14 +448,20 @@ export function CommandPalette(props: CommandPaletteProps) {
       <Command.List
         className={cn(
           "flex-1 overflow-auto px-2 py-2",
-          isWindow ? "max-h-[calc(100vh-140px)]" : "max-h-[380px]",
+          isWindow ? "max-h-[calc(100vh-140px)]" : "max-h-[min(380px,50vh)]",
         )}
       >
-        <Command.Empty className="flex flex-col items-center gap-2 py-10 text-center">
-          <Search className="h-8 w-8 text-muted-foreground/20" />
-          <p className="text-sm text-muted-foreground/60">No results found</p>
-          <p className="text-xs text-muted-foreground/40">Try a different search or category</p>
-        </Command.Empty>
+        {filtered.length === 0 &&
+          (loading ? (
+            <LoadingState compact />
+          ) : (
+            <EmptyState
+              compact
+              icon={Search}
+              title={failed.length > 0 ? "No results in what could be loaded" : "No results found"}
+              description="Try a different search or category"
+            />
+          ))}
 
         {/* Results grouped by type */}
         {filtered.length > 0 && (() => {
@@ -500,6 +501,22 @@ export function CommandPalette(props: CommandPaletteProps) {
         })()}
       </Command.List>
 
+      {loading && filtered.length > 0 && (
+        <p role="status" className="view-state-delayed flex items-center gap-2 px-4 py-2 text-xs text-muted-foreground">
+          <Loader2 className="h-3 w-3 animate-spin" />
+          Loading your items...
+        </p>
+      )}
+      {failed.length > 0 && !loading && (
+        <div role="alert" className="flex items-center gap-2 border-t border-border/40 px-4 py-2 text-xs text-muted-foreground">
+          <AlertCircle className="h-3.5 w-3.5 shrink-0 text-destructive" />
+          <span className="min-w-0 flex-1">Couldn&apos;t load {failed.join(", ")}.</span>
+          <button className="shrink-0 font-medium text-primary hover:underline" onClick={() => setAttempt((n) => n + 1)}>
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* Footer hints */}
       <div className="flex items-center gap-4 border-t border-border/40 px-4 py-2">
         <span className="flex items-center gap-1.5 text-[10px] text-muted-foreground/40">
@@ -525,52 +542,4 @@ export function CommandPalette(props: CommandPaletteProps) {
       </div>
     </Command>
   );
-
-  // Window mode: fill entire window
-  if (isWindow) {
-    return <div className="flex h-screen flex-col overflow-hidden bg-background">{commandContent}</div>;
-  }
-
-  // Overlay mode
-  return (
-    <AnimatePresence>
-      <div className="fixed inset-0 z-50 flex items-start justify-center pt-[18vh]">
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.12 }}
-          className="absolute inset-0 bg-black/30 backdrop-blur-sm"
-          onClick={handleClose}
-        />
-        <motion.div
-          initial={{ opacity: 0, scale: 0.97, y: -6 }}
-          animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 0.97, y: -6 }}
-          transition={{ duration: 0.12, ease: [0.32, 0.72, 0, 1] }}
-          className="relative w-full max-w-[560px]"
-        >
-          {commandContent}
-        </motion.div>
-      </div>
-    </AnimatePresence>
-  );
-}
-
-async function loadAllPages(): Promise<PageRow[]> {
-  const { db } = await import("@/db/client");
-  return await db
-    .selectFrom("pages")
-    .selectAll()
-    .orderBy("created_at", "desc")
-    .execute();
-}
-
-async function loadAllApiRequests() {
-  const { db } = await import("@/db/client");
-  return await db
-    .selectFrom("api_requests")
-    .select(["id", "collection_id", "name", "method", "url"])
-    .orderBy("created_at", "desc")
-    .execute();
 }

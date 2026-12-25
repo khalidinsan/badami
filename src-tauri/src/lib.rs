@@ -1,63 +1,58 @@
 use tauri::Manager;
 
+mod app_shell;
 mod commands;
 
-/// Navigate the main window to a given path without a full page reload.
-/// Uses the History API + popstate event — TanStack Router picks this up
-/// exactly like a normal SPA link click (no React/event/timing issues).
-#[tauri::command]
-fn navigate_main_window(app: tauri::AppHandle, path: String) {
-    if let Some(win) = app.get_webview_window("main") {
-        let _ = win.show();
-        let _ = win.unminimize();
-        let _ = win.set_focus();
-        // pushState changes the URL without reload.
-        // popstate fires TanStack Router's internal listener so it re-renders.
-        let js = format!(
-            "history.pushState(null,'',{path:?}); window.dispatchEvent(new PopStateEvent('popstate',{{state:null}}));",
-            path = path
-        );
-        let _ = win.eval(&js);
-    }
-}
-
-/// Create the badami temp directory and return the full path for a given filename.
+/// Return a path for a temporary copy of a file, in a new folder of its own:
+/// two files with the same name must not overwrite each other.
 /// This runs on the Rust side to avoid needing frontend fs permissions for $TEMP.
 #[tauri::command]
 fn ensure_temp_dir(filename: String) -> Result<String, String> {
-    let dir = std::env::temp_dir().join("badami-fm");
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Failed to create temp dir: {e}"))?;
-    Ok(dir.join(&filename).to_string_lossy().into_owned())
+    // The name comes from a server and must not lead out of the folder.
+    let name = std::path::Path::new(&filename)
+        .file_name()
+        .ok_or("This file has no usable name.")?;
+    let dir = std::env::temp_dir()
+        .join("badami-fm")
+        .join(format!("{:032x}", rand::random::<u128>()));
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder
+        .create(&dir)
+        .map_err(|e| format!("Failed to create temp dir: {e}"))?;
+    Ok(dir.join(name).to_string_lossy().into_owned())
 }
 
-/// Open a local file in VS Code (falls back to system default editor).
-#[tauri::command]
+/// Open a local file in VS Code, or else in the system's text editor. Not in
+/// the app for its type: that one runs scripts, and the file is from a server.
+#[tauri::command(async)]
 fn open_in_code_editor(path: String) -> Result<(), String> {
-    if std::process::Command::new("code").arg(&path).spawn().is_ok() {
-        return Ok(());
-    }
+    use std::process::Command;
+    let run = |program: &str, args: &[&str]| {
+        Command::new(program)
+            .args(args)
+            .arg(&path)
+            .status()
+            .is_ok_and(|status| status.success())
+    };
     #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("open")
-            .arg(&path)
-            .spawn()
-            .map_err(|e| format!("Failed to open file: {e}"))?;
-    }
+    // Apps started from Finder don't have `code` on their PATH.
+    let opened = run("code", &[])
+        || run("open", &["-a", "Visual Studio Code"])
+        || run("open", &["-t"]);
     #[cfg(target_os = "linux")]
-    {
-        std::process::Command::new("xdg-open")
-            .arg(&path)
-            .spawn()
-            .map_err(|e| format!("Failed to open file: {e}"))?;
-    }
+    let opened = run("code", &[]) || run("xdg-open", &[]);
     #[cfg(target_os = "windows")]
-    {
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", path.as_str()])
-            .spawn()
-            .map_err(|e| format!("Failed to open file: {e}"))?;
+    let opened = run("code.cmd", &[])
+        // Runs until the user closes it.
+        || Command::new("notepad.exe").arg(&path).spawn().is_ok();
+    if opened {
+        Ok(())
+    } else {
+        Err("No editor could open this file.".into())
     }
-    Ok(())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -72,7 +67,6 @@ pub fn run() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
         ))
-        .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             tauri_plugin_window_state::Builder::new()
@@ -87,7 +81,10 @@ pub fn run() {
                 .build(),
         )
         .invoke_handler(tauri::generate_handler![
-            navigate_main_window,
+            app_shell::navigate_main_window,
+            app_shell::set_window_settings,
+            app_shell::acknowledge_quit,
+            app_shell::confirm_quit,
             ensure_temp_dir,
             open_in_code_editor,
             commands::file_watch::watch_file,
@@ -104,6 +101,7 @@ pub fn run() {
             commands::credential::encrypt_pem_key,
             commands::credential::decrypt_pem_key,
             commands::session_manager::test_server_connection,
+            commands::session_manager::test_ftp_connection,
             commands::ssh::ssh_connect,
             commands::ssh::ssh_write,
             commands::ssh::ssh_resize,
@@ -118,10 +116,14 @@ pub fn run() {
             commands::sftp::sftp_rmdir,
             commands::sftp::sftp_read_file,
             commands::sftp::sftp_write_file,
+            commands::sftp::sftp_create_file,
+            commands::sftp::sftp_delete_recursive,
             commands::sftp::sftp_download,
             commands::sftp::sftp_upload,
             commands::sftp::sftp_stat,
             commands::sftp::sftp_search_files,
+            commands::sftp::cancel_transfer,
+            commands::sftp::inspect_local_paths,
             commands::ftp::ftp_connect,
             commands::ftp::ftp_disconnect,
             commands::ftp::ftp_list_dir,
@@ -132,17 +134,13 @@ pub fn run() {
             commands::ftp::ftp_download,
             commands::ftp::ftp_upload,
             // Credential Manager (Phase 10)
-            commands::vault::vault_get_status,
+            commands::vault::vault_init,
             commands::vault::vault_lock,
             commands::vault::vault_unlock,
-            commands::vault::vault_set_master_password,
-            commands::vault::vault_remove_master_password,
-            commands::vault::vault_init,
-            commands::vault::vault_encrypt,
-            commands::vault::vault_decrypt,
-            commands::credentials::credential_encrypt_fields,
+            commands::vault::vault_rekey,
+            commands::vault::vault_replace_device_key,
+            commands::credentials::credential_save,
             commands::credentials::credential_decrypt_field,
-            commands::credentials::credential_copy_to_clipboard,
             commands::credentials::credential_copy_plain_to_clipboard,
             commands::totp::totp_generate_code,
             commands::totp::totp_validate_secret,
@@ -152,6 +150,8 @@ pub fn run() {
             commands::ai::ai_cancel,
             // REST API Tool (Phase 11)
             commands::api::api_send_request,
+            commands::api::api_cancel_request,
+            commands::api::api_save_response,
             commands::api::api_fetch_oauth2_token,
             // Database & Sync (Phase 14)
             commands::db::db_init,
@@ -162,9 +162,8 @@ pub fn run() {
             commands::db::db_enable_sync,
             commands::db::db_disable_sync,
             commands::db::db_get_sync_status,
-            commands::db::save_sync_token,
-            commands::db::get_sync_token,
-            commands::db::delete_sync_token,
+            commands::db::db_set_sync_interval,
+            commands::db::open_data_folder,
             commands::db::test_sync_connection,
             // Turso Platform API helpers (Phase 14.6)
             commands::db::turso_list_organizations,
@@ -176,24 +175,24 @@ pub fn run() {
             commands::db_connection::dbc_disconnect,
             commands::db_connection::dbc_test_connection,
             commands::db_connection::dbc_is_connected,
+            commands::db_connection::dbc_cancel,
             commands::db_schema::dbc_list_databases,
             commands::db_schema::dbc_list_tables,
             commands::db_schema::dbc_get_table_structure,
             commands::db_schema::dbc_get_create_statement,
             commands::db_schema::dbc_execute_ddl,
             commands::db_schema::dbc_drop_table,
+            commands::db_schema::dbc_truncate_table,
             commands::db_schema::dbc_get_er_schema,
-            commands::db_data::dbc_query,
-            commands::db_data::dbc_execute,
-            commands::db_data::dbc_update_cell,
-            commands::db_data::dbc_insert_row,
-            commands::db_data::dbc_delete_rows,
+            commands::db_data::dbc_run_script,
+            commands::db_data::dbc_table_page,
+            commands::db_data::dbc_apply_changes,
             // Database Client — Transfer (Phase 17.6)
-            commands::db_transfer::dbc_export_csv,
-            commands::db_transfer::dbc_export_json,
+            commands::db_transfer::dbc_export_rows,
             commands::db_transfer::dbc_export_sql,
             commands::db_transfer::dbc_import_csv,
             commands::db_transfer::dbc_import_sql,
+            commands::db_transfer::dbc_preview_sql,
             commands::db_transfer::dbc_preview_csv,
             // Local Dev (Phase A — discovery, resources, config gen, guards, import)
             commands::local_dev::ld_discover,
@@ -202,7 +201,6 @@ pub fn run() {
             commands::local_dev::ld_install_runtime_resources,
             commands::local_dev::ld_generate_configs,
             commands::local_dev::ld_generate_dnsmasq_conf,
-            commands::local_dev::ld_generate_isolated_site,
             commands::local_dev::ld_mariadb_preflight,
             commands::local_dev::ld_probe_mariadb_auth,
             // Local Dev (Phase A — sites: park / link / isolate / open / nginx reload)
@@ -217,6 +215,7 @@ pub fn run() {
             commands::local_dev::sites::ld_reload_nginx,
             commands::local_dev::sites::ld_secure,
             commands::local_dev::sites::ld_unsecure,
+            commands::local_dev::sites::ld_regenerate_site_confs,
             // Local Dev (Phase B — TLS CA + per-site certs)
             commands::local_dev::tls::ld_tls_status,
             commands::local_dev::tls::ld_tls_trust_ca,
@@ -255,14 +254,23 @@ pub fn run() {
             commands::local_dev::runtime_updater::ld_runtime_uninstall,
         ])
         .manage(commands::ai::AiState::new())
+        .manage(commands::api::ApiState::new())
         .manage(commands::ssh::SshState::new())
         .manage(commands::sftp::SftpState::new())
+        .manage(commands::sftp::TransferState::default())
         .manage(commands::ftp::FtpState::new())
         .manage(commands::vault::VaultState::new())
         .manage(commands::db::DbState::new())
         .manage(commands::file_watch::FileWatchState::new())
         .manage(commands::db_connection::DbClientState::new())
-        .manage(commands::local_dev::supervisor::LocalDevState::new());
+        .manage(commands::local_dev::supervisor::LocalDevState::new())
+        .manage(app_shell::ShellState::new())
+        .on_menu_event(app_shell::handle_menu_event);
+
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder.menu(app_shell::app_menu);
+    }
 
     #[cfg(debug_assertions)]
     {
@@ -271,50 +279,7 @@ pub fn run() {
 
     builder
         .setup(|app| {
-            use tauri::{
-                menu::{Menu, MenuItem},
-                tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-            };
-
-            let show_i = MenuItem::with_id(app, "show", "Show Badami", true, None::<&str>)?;
-            let quit_i = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show_i, &quit_i])?;
-
-            TrayIconBuilder::new()
-                .icon(app.default_window_icon().unwrap().clone())
-                .icon_as_template(true)
-                .tooltip("Badami")
-                .menu(&menu)
-                .show_menu_on_left_click(false)
-                .on_menu_event(move |app, event| match event.id().as_ref() {
-                    "show" => {
-                        if let Some(win) = app.get_webview_window("main") {
-                            let _ = win.show();
-                            let _ = win.unminimize();
-                            let _ = win.set_focus();
-                        }
-                    }
-                    "quit" => {
-                        app.exit(0);
-                    }
-                    _ => (),
-                })
-                .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click {
-                        button: MouseButton::Left,
-                        button_state: MouseButtonState::Up,
-                        ..
-                    } = event
-                    {
-                        let app = tray.app_handle();
-                        if let Some(win) = app.get_webview_window("main") {
-                            let _ = win.show();
-                            let _ = win.unminimize();
-                            let _ = win.set_focus();
-                        }
-                    }
-                })
-                .build(app)?;
+            app_shell::build_tray(app)?;
 
             // After window-state restores position, validate it is on-screen.
             // Negative or very large coordinates mean the window ended up on a
@@ -345,15 +310,7 @@ pub fn run() {
 
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                // Only intercept close for the main window
-                if window.label() == "main" {
-                    api.prevent_close();
-                    let _ = window.hide();
-                }
-            }
-        })
+        .on_window_event(app_shell::handle_window_event)
         .build(tauri::generate_context!())
         .expect("error building tauri application")
         .run(|app, event| {
@@ -362,25 +319,9 @@ pub fn run() {
                 // `RunEvent::Reopen` is macOS-only in Tauri.
                 #[cfg(target_os = "macos")]
                 tauri::RunEvent::Reopen { .. } => {
-                    if let Some(win) = app.get_webview_window("main") {
-                        let _ = win.show();
-                        let _ = win.unminimize();
-                        let _ = win.set_focus();
-                    }
+                    app_shell::show_main_window(app);
                 }
-                // Sync on app exit (Phase 14)
-                tauri::RunEvent::Exit => {
-                    let db_state = app.state::<commands::db::DbState>();
-                    let inner = db_state.inner.clone();
-                    tauri::async_runtime::block_on(async {
-                        let mut guard = inner.lock().await;
-                        if let Some(ref mut db_inner) = *guard {
-                            if db_inner.sync_enabled {
-                                let _ = db_inner.db.sync().await;
-                            }
-                        }
-                    });
-                }
+                tauri::RunEvent::Exit => app_shell::sync_on_exit(app),
                 _ => {}
             }
         });

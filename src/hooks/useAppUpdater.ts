@@ -1,6 +1,11 @@
-import { useCallback, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { check, type DownloadEvent, type Update } from "@tauri-apps/plugin-updater";
-import { relaunch } from "@tauri-apps/plugin-process";
+import { toast } from "sonner";
+import { create } from "zustand";
+import { openSettings } from "@/components/settings/openSettings";
+import { errorText } from "@/lib/errors";
+import { detectClientPlatform } from "@/lib/platform";
+import { prepareToQuit } from "@/lib/quit";
 
 export type UpdaterStatus =
   | "idle"
@@ -9,157 +14,122 @@ export type UpdaterStatus =
   | "available"
   | "downloading"
   | "installing"
+  | "ready"
   | "error";
 
-export interface UpdaterState {
+interface UpdaterState {
   status: UpdaterStatus;
-  /** Remote version string when an update is available */
+  /** The newer version, once one was found */
   version: string | null;
   notes: string | null;
-  /** 0–100 while downloading; null otherwise */
+  /** 0–100 while downloading, null when the size is unknown */
   progress: number | null;
   error: string | null;
+  checkForUpdates: (options?: { silent?: boolean }) => Promise<void>;
+  /** Download the update. It is not used before a restart. */
+  download: () => Promise<void>;
+  restart: () => Promise<void>;
 }
 
-const INITIAL: UpdaterState = {
+// On Windows the installer ends the app right away, so it has to wait until
+// the user restarts. Elsewhere installing only replaces the files on disk.
+const installsOnRestart = detectClientPlatform() === "windows";
+
+let update: Update | null = null;
+
+function describeError(err: unknown): string {
+  const text = errorText(err);
+  if (/valid release json|404|not found/i.test(text)) {
+    return "No published update was found. Try again later.";
+  }
+  if (/signature/i.test(text)) {
+    return "The update could not be verified, so it was not installed.";
+  }
+  if (/sending request|network|connect|dns|timed? ?out|offline/i.test(text)) {
+    return "Couldn't reach GitHub. Check your internet connection and try again.";
+  }
+  if (/permission|denied|read-only/i.test(text)) {
+    return "Badami isn't allowed to replace itself. Move it to the Applications folder and try again.";
+  }
+  return text;
+}
+
+/** Shared by Settings, About, and the update notice, so progress survives leaving a page. */
+export const useAppUpdater = create<UpdaterState>((set, get) => ({
   status: "idle",
   version: null,
   notes: null,
   progress: null,
   error: null,
-};
 
-function errorMessage(err: unknown): string {
-  if (err instanceof Error) return err.message;
-  if (typeof err === "string") return err;
-  try {
-    return JSON.stringify(err);
-  } catch {
-    return String(err ?? "Unknown error");
-  }
-}
-
-/**
- * In-app updater backed by GitHub Releases (`latest.json`).
- *
- * Flow: check → downloadAndInstall → relaunch.
- * Signing is verified against the pubkey in `tauri.conf.json`.
- */
-export function useAppUpdater() {
-  const [state, setState] = useState<UpdaterState>(INITIAL);
-  const updateRef = useRef<Update | null>(null);
-  const busyRef = useRef(false);
-
-  const checkForUpdates = useCallback(async (opts?: { silent?: boolean }) => {
-    if (busyRef.current) return null;
-    busyRef.current = true;
-    setState((s) => ({
-      ...s,
-      status: "checking",
-      error: null,
-      progress: null,
-    }));
-
+  checkForUpdates: async ({ silent = false } = {}) => {
+    if (["checking", "downloading", "installing", "ready"].includes(get().status)) return;
+    set({ status: "checking", version: null, error: null });
     try {
-      const update = await check();
-      if (!update) {
-        setState({
-          status: "up-to-date",
-          version: null,
-          notes: null,
-          progress: null,
-          error: null,
+      update = await check();
+      set({
+        status: update ? "available" : "up-to-date",
+        version: update?.version ?? null,
+        notes: update?.body ?? null,
+      });
+      if (update && silent) {
+        toast.info(`Badami ${update.version} is available`, {
+          duration: 10_000,
+          action: { label: "View", onClick: () => openSettings("updates") },
         });
-        updateRef.current = null;
-        return null;
       }
-
-      updateRef.current = update;
-      setState({
-        status: "available",
-        version: update.version,
-        notes: update.body ?? null,
-        progress: null,
-        error: null,
-      });
-      return update;
     } catch (err) {
-      // In dev / unsigned builds, check often fails — surface only when not silent.
-      const msg = errorMessage(err);
-      setState({
-        status: "error",
-        version: null,
-        notes: null,
-        progress: null,
-        error: opts?.silent ? null : msg,
-      });
-      if (!opts?.silent) {
-        // keep status error for UI
-      }
-      return null;
-    } finally {
-      busyRef.current = false;
+      console.error("Update check failed", err);
+      set(silent ? { status: "idle" } : { status: "error", error: describeError(err) });
     }
-  }, []);
+  },
 
-  const downloadAndInstall = useCallback(async () => {
-    const update = updateRef.current;
-    if (!update || busyRef.current) return;
-    busyRef.current = true;
-
-    setState((s) => ({
-      ...s,
-      status: "downloading",
-      progress: 0,
-      error: null,
-    }));
-
+  download: async () => {
+    if (!update || !["available", "error"].includes(get().status)) return;
+    set({ status: "downloading", progress: null, error: null });
+    let total = 0;
+    let received = 0;
+    const onEvent = (event: DownloadEvent) => {
+      if (event.event === "Started") {
+        total = event.data.contentLength ?? 0;
+      } else if (event.event === "Progress") {
+        received += event.data.chunkLength;
+        if (total === 0) return;
+        const progress = Math.min(100, Math.round((received / total) * 100));
+        if (progress !== get().progress) set({ progress });
+      } else if (!installsOnRestart) {
+        set({ status: "installing" });
+      }
+    };
     try {
-      let contentLength: number | undefined;
-      let downloaded = 0;
-
-      await update.downloadAndInstall((event: DownloadEvent) => {
-        switch (event.event) {
-          case "Started":
-            contentLength = event.data.contentLength;
-            setState((s) => ({ ...s, status: "downloading", progress: 0 }));
-            break;
-          case "Progress":
-            downloaded += event.data.chunkLength;
-            if (contentLength && contentLength > 0) {
-              const pct = Math.min(100, Math.round((downloaded / contentLength) * 100));
-              setState((s) => ({ ...s, progress: pct }));
-            }
-            break;
-          case "Finished":
-            setState((s) => ({ ...s, status: "installing", progress: 100 }));
-            break;
-        }
+      if (installsOnRestart) await update.download(onEvent);
+      else await update.downloadAndInstall(onEvent);
+      set({ status: "ready" });
+      toast.success(`Badami ${update.version} is ready`, {
+        description: "Restart when it suits you.",
+        duration: 10_000,
+        action: { label: "Restart now", onClick: () => void get().restart() },
       });
-
-      // Install finished — relaunch into the new binary.
-      await relaunch();
     } catch (err) {
-      setState((s) => ({
-        ...s,
-        status: "error",
-        error: errorMessage(err),
-        progress: null,
-      }));
-    } finally {
-      busyRef.current = false;
+      console.error("Update failed", err);
+      set({ status: "error", error: describeError(err) });
     }
-  }, []);
+  },
 
-  const reset = useCallback(() => {
-    updateRef.current = null;
-    setState(INITIAL);
-  }, []);
-
-  return {
-    ...state,
-    checkForUpdates,
-    downloadAndInstall,
-    reset,
-  };
-}
+  restart: async () => {
+    if (!update || get().status !== "ready") return;
+    set({ status: "installing" });
+    try {
+      if (!(await prepareToQuit())) {
+        set({ status: "ready" });
+        return;
+      }
+      if (installsOnRestart) await update.install();
+      await invoke("confirm_quit", { restart: true });
+    } catch (err) {
+      console.error("Restart failed", err);
+      set({ status: "ready" });
+      toast.error("Couldn't restart Badami", { description: describeError(err) });
+    }
+  },
+}));

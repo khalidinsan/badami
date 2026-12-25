@@ -1,5 +1,4 @@
-import { useEffect } from "react";
-import { useNavigate } from "@tanstack/react-router";
+import { useCanGoBack, useRouter } from "@tanstack/react-router";
 import {
   FolderKanban,
   CheckSquare,
@@ -9,7 +8,6 @@ import {
   ChevronRight,
   StickyNote,
   ArrowLeft,
-  RotateCcw,
   Server,
   KeyRound,
   Globe,
@@ -34,7 +32,6 @@ import {
 } from "@/components/ui/context-menu";
 import { Separator } from "@/components/ui/separator";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { useTaskStore } from "@/stores/taskStore";
 import sidebarPattern from "@/assets/sidebar-pattern.svg";
 import { useCredentialStore } from "@/stores/credentialStore";
 import { useServerSessionStore } from "@/stores/serverSessionStore";
@@ -42,6 +39,9 @@ import { getExpiryBadgeCount } from "@/hooks/useExpiryCheck";
 import { SyncStatusIndicator } from "@/components/sync/SyncStatusIndicator";
 import { useAppTabStore, type AppTabType } from "@/stores/appTabStore";
 import { useSettingsStore } from "@/stores/settingsStore";
+import { useAppUpdater } from "@/hooks/useAppUpdater";
+import * as settingsQueries from "@/db/queries/settings";
+import { toastError } from "@/lib/errors";
 import { isMacOS } from "@/lib/platform";
 import { LOCAL_DEV_ENABLED_SETTING_KEY } from "@/types/localDev";
 
@@ -74,6 +74,130 @@ const bottomItems: NavItem[] = [
   { to: "/about", label: "About", icon: Info, iconName: "Info", tabType: "about" },
 ];
 
+const ITEM_CLASS =
+  "relative flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors";
+
+function openItem(item: NavItem, inNewTab: boolean) {
+  useAppTabStore
+    .getState()
+    .openTab(
+      { type: item.tabType, title: item.label, icon: item.iconName, route: item.to },
+      inNewTab,
+    );
+}
+
+async function openTodayWindow() {
+  try {
+    const existing = await WebviewWindow.getByLabel("today");
+    if (existing) {
+      await existing.show();
+      await existing.unminimize();
+      await existing.setFocus();
+      return;
+    }
+
+    const { getSetting } = useSettingsStore.getState();
+    // Written by the Today window, so this window's settings store doesn't have it.
+    const savedGeometry = await settingsQueries.getSetting("today_window_geometry");
+    let geometry: { x?: number; y?: number; width?: number; height?: number } = {};
+    try {
+      geometry = JSON.parse(savedGeometry ?? "{}");
+    } catch {
+      // Unreadable: open at the default size, in the center.
+    }
+
+    const win = new WebviewWindow("today", {
+      url: "/today",
+      title: "Today — Badami",
+      width: geometry.width ?? 300,
+      height: geometry.height ?? 480,
+      minWidth: 260,
+      minHeight: 360,
+      x: geometry.x,
+      y: geometry.y,
+      decorations: false,
+      transparent: false,
+      alwaysOnTop: getSetting("today_window_always_on_top", "true") === "true",
+      resizable: true,
+      center: geometry.x === undefined,
+    });
+    void win.once("tauri://error", (event) =>
+      toastError("Couldn't open the Today window", event.payload),
+    );
+  } catch (err) {
+    toastError("Couldn't open the Today window", err);
+  }
+}
+
+interface NavLinkProps {
+  item: NavItem;
+  isActive: boolean;
+  collapsed: boolean;
+  badge?: { count: number; label: string; className: string };
+}
+
+function NavLink({ item, isActive, collapsed, badge }: NavLinkProps) {
+  const link = (
+    <a
+      href={item.to}
+      aria-label={collapsed ? item.label : undefined}
+      aria-current={isActive ? "page" : undefined}
+      onClick={(e) => {
+        e.preventDefault();
+        openItem(item, isMacOS() ? e.metaKey : e.ctrlKey);
+      }}
+      onAuxClick={(e) => {
+        if (e.button !== 1) return;
+        e.preventDefault();
+        openItem(item, true);
+      }}
+      className={cn(
+        ITEM_CLASS,
+        isActive
+          ? "bg-white/20 text-white shadow-sm backdrop-blur-sm"
+          : "text-white/70 hover:bg-white/10 hover:text-white",
+        collapsed && "justify-center px-0",
+      )}
+    >
+      <item.icon className="h-5 w-5 shrink-0" />
+      {!collapsed && <span className="flex-1 truncate">{item.label}</span>}
+      {badge && badge.count > 0 && (
+        <span
+          title={badge.label}
+          aria-label={badge.label}
+          className={cn(
+            "flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-bold text-white",
+            badge.className,
+            collapsed && "absolute right-1 top-0.5",
+          )}
+        >
+          {badge.count}
+        </span>
+      )}
+    </a>
+  );
+
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <div>
+          {collapsed ? (
+            <Tooltip>
+              <TooltipTrigger asChild>{link}</TooltipTrigger>
+              <TooltipContent side="right">{item.label}</TooltipContent>
+            </Tooltip>
+          ) : (
+            link
+          )}
+        </div>
+      </ContextMenuTrigger>
+      <ContextMenuContent>
+        <ContextMenuItem onClick={() => openItem(item, true)}>Open in New Tab</ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+}
+
 interface SidebarProps {
   collapsed: boolean;
   onCollapsedChange: (collapsed: boolean) => void;
@@ -82,9 +206,9 @@ interface SidebarProps {
 export function Sidebar({ collapsed, onCollapsedChange }: SidebarProps) {
   const activeTab = useAppTabStore((s) => s.tabs.find((t) => t.id === s.activeTabId));
   const currentPath = activeTab?.route ?? "/planning";
-  const navigate = useNavigate();
-  const { credentials, loadAllCredentials } = useCredentialStore();
-  const { loadSmartListCounts } = useTaskStore();
+  const router = useRouter();
+  const canGoBack = useCanGoBack();
+  const credentials = useCredentialStore((s) => s.credentials);
   /**
    * Feature flag. Fallback to `true` so a user without the row (very first
    * run before migration 021 lands) still sees the Local Dev entry on macOS.
@@ -96,16 +220,27 @@ export function Sidebar({ collapsed, onCollapsedChange }: SidebarProps) {
   );
   const macOk = isMacOS() && localDevEnabled;
 
-  useEffect(() => {
-    if (credentials.length === 0) loadAllCredentials();
-  }, []);
-
-  useEffect(() => {
-    loadSmartListCounts();
-  }, []);
-
   const expiryCount = getExpiryBadgeCount(credentials);
   const sessionCount = useServerSessionStore((s) => s.tabs.length);
+  const updateWaiting = useAppUpdater((s) => s.status === "available" || s.status === "ready");
+
+  const badges: Record<string, NavLinkProps["badge"]> = {
+    "/credentials": {
+      count: expiryCount,
+      label: `${expiryCount} expired or expiring soon`,
+      className: "bg-red-500",
+    },
+    "/servers": {
+      count: sessionCount,
+      label: `${sessionCount} open session${sessionCount === 1 ? "" : "s"}`,
+      className: "bg-green-600",
+    },
+    "/settings": {
+      count: updateWaiting ? 1 : 0,
+      label: "Update available",
+      className: "bg-red-500",
+    },
+  };
 
   return (
     <aside
@@ -124,7 +259,7 @@ export function Sidebar({ collapsed, onCollapsedChange }: SidebarProps) {
       />
 
       {/* Content */}
-      <div className="relative z-10 flex flex-1 flex-col">
+      <div className="relative z-10 flex min-h-0 flex-1 flex-col">
         {/* Traffic light zone — drag region, leaves space for macOS native buttons */}
         <div
           className="h-[28px] shrink-0 select-none"
@@ -132,7 +267,7 @@ export function Sidebar({ collapsed, onCollapsedChange }: SidebarProps) {
         />
 
         {/* Header: logo + collapse toggle */}
-        <div className="flex items-center justify-between px-3 pb-3">
+        <div className="flex shrink-0 items-center justify-between px-3 pb-3">
           {!collapsed && (
             <img
               src="/logo-white.png"
@@ -153,6 +288,8 @@ export function Sidebar({ collapsed, onCollapsedChange }: SidebarProps) {
             variant="ghost"
             size="icon"
             className="h-7 w-7 shrink-0 text-white/70 hover:bg-white/10 hover:text-white"
+            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            aria-expanded={!collapsed}
             onClick={() => onCollapsedChange(!collapsed)}
           >
             {collapsed ? (
@@ -163,194 +300,55 @@ export function Sidebar({ collapsed, onCollapsedChange }: SidebarProps) {
           </Button>
         </div>
 
-        {/* Back / Reload — navigation controls */}
-        <div className={cn(
-          "flex items-center gap-1 px-3 pb-3",
-          collapsed && "justify-center flex-col gap-0.5",
-        )}>
+        <div className={cn("flex shrink-0 px-3 pb-3", collapsed && "justify-center")}>
           <Tooltip>
             <TooltipTrigger asChild>
               <button
-                onClick={() => window.history.back()}
-                className="flex h-7 w-7 items-center justify-center rounded-md text-white/60 transition-colors hover:bg-white/10 hover:text-white"
+                aria-label="Go back"
+                disabled={!canGoBack}
+                onClick={() => router.history.back()}
+                className="flex h-7 w-7 items-center justify-center rounded-md text-white/60 transition-colors hover:bg-white/10 hover:text-white disabled:pointer-events-none disabled:opacity-40"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
               </button>
             </TooltipTrigger>
             <TooltipContent side="right">Go back</TooltipContent>
           </Tooltip>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <button
-                onClick={() => window.location.reload()}
-                className="flex h-7 w-7 items-center justify-center rounded-md text-white/60 transition-colors hover:bg-white/10 hover:text-white"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-              </button>
-            </TooltipTrigger>
-            <TooltipContent side="right">Reload</TooltipContent>
-          </Tooltip>
         </div>
 
         <Separator className="bg-white/15" />
 
         {/* Main nav */}
-        <nav className="flex-1 space-y-0.5 px-2 py-3">
-          {navItems.filter((item) => !item.macOnly || macOk).map((item) => {
-            const isActive = currentPath.startsWith(item.to);
-
-            const handleClick = (e: React.MouseEvent) => {
-              e.preventDefault();
-              const isMod = e.metaKey || e.ctrlKey;
-              const { openTab, navigateTab } = useAppTabStore.getState();
-
-              if (isMod) {
-                openTab({
-                  type: item.tabType,
-                  title: item.label,
-                  icon: item.iconName,
-                  route: item.to,
-                }, true);
-              } else {
-                navigateTab({
-                  type: item.tabType,
-                  title: item.label,
-                  icon: item.iconName,
-                  route: item.to,
-                });
-              }
-              navigate({ to: item.to as any });
-            };
-
-            const handleOpenNewTab = () => {
-              const { openTab } = useAppTabStore.getState();
-              openTab({
-                type: item.tabType,
-                title: item.label,
-                icon: item.iconName,
-                route: item.to,
-              }, true);
-              navigate({ to: item.to as any });
-            };
-
-            const linkContent = (
-              <a
-                href={item.to}
-                onClick={handleClick}
-                onAuxClick={(e) => {
-                  if (e.button === 1) { e.preventDefault(); handleOpenNewTab(); }
-                }}
-                className={cn(
-                  "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
-                  isActive
-                    ? "bg-white/20 text-white shadow-sm backdrop-blur-sm"
-                    : "text-white/70 hover:bg-white/10 hover:text-white",
-                  collapsed && "justify-center px-0",
-                )}
-              >
-                <item.icon className="h-5 w-5 shrink-0" />
-                {!collapsed && <span className="flex-1">{item.label}</span>}
-                {item.to === "/credentials" && expiryCount > 0 && (
-                  <span className={cn(
-                    "flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white",
-                    collapsed && "absolute -right-0.5 -top-0.5",
-                  )}>
-                    {expiryCount}
-                  </span>
-                )}
-                {item.to === "/servers" && sessionCount > 0 && (
-                  <span
-                    title={`${sessionCount} open session${sessionCount !== 1 ? "s" : ""}`}
-                    className={cn(
-                      "flex h-4 min-w-4 items-center justify-center rounded-full bg-green-600 px-1 text-[10px] font-bold text-white",
-                      collapsed && "absolute -right-0.5 -top-0.5",
-                    )}
-                  >
-                    {sessionCount}
-                  </span>
-                )}
-              </a>
-            );
-
-            const wrappedWithContext = (
-              <ContextMenu key={item.to}>
-                <ContextMenuTrigger asChild>
-                  {collapsed ? (
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <span className="relative">{linkContent}</span>
-                      </TooltipTrigger>
-                      <TooltipContent side="right">{item.label}</TooltipContent>
-                    </Tooltip>
-                  ) : (
-                    linkContent
-                  )}
-                </ContextMenuTrigger>
-                <ContextMenuContent>
-                  <ContextMenuItem onClick={handleOpenNewTab}>
-                    Open in New Tab
-                  </ContextMenuItem>
-                </ContextMenuContent>
-              </ContextMenu>
-            );
-
-            return wrappedWithContext;
-          })}
+        <nav
+          aria-label="Pages"
+          className="min-h-0 flex-1 space-y-0.5 overflow-y-auto overflow-x-hidden px-2 py-3"
+        >
+          {navItems
+            .filter((item) => !item.macOnly || macOk)
+            .map((item) => (
+              <NavLink
+                key={item.to}
+                item={item}
+                isActive={currentPath.startsWith(item.to)}
+                collapsed={collapsed}
+                badge={badges[item.to]}
+              />
+            ))}
         </nav>
 
         {/* Bottom nav */}
-        <div className="space-y-0.5 px-2 pb-3">
+        <div className="shrink-0 space-y-0.5 px-2 pb-3">
           <Separator className="mb-2 bg-white/15" />
 
-          {/* Sync status indicator (Phase 14) */}
           <SyncStatusIndicator collapsed={collapsed} />
 
-          {/* Today window launcher */}
-          {(() => {
-            const openToday = async () => {
-              try {
-                const existing = await WebviewWindow.getByLabel("today");
-                if (existing) {
-                  await existing.show();
-                  await existing.setFocus();
-                  return;
-                }
-
-                const { useSettingsStore } = await import("@/stores/settingsStore");
-                const store = useSettingsStore.getState();
-                if (!store.loaded) await store.loadSettings();
-                const geoStr = store.getSetting("today_window_geometry", "");
-                let geo: { x?: number; y?: number; width?: number; height?: number } = {};
-                try { geo = geoStr ? JSON.parse(geoStr) : {}; } catch {}
-
-                const win = new WebviewWindow("today", {
-                  url: "/today",
-                  title: "Today — Badami",
-                  width: geo.width ?? 300,
-                  height: geo.height ?? 480,
-                  minWidth: 260,
-                  minHeight: 360,
-                  x: geo.x,
-                  y: geo.y,
-                  decorations: false,
-                  transparent: false,
-                  alwaysOnTop: true,
-                  resizable: true,
-                  center: !geo.x,
-                });
-                win.once("tauri://error", (e) => {
-                  console.error("Today window error:", e);
-                });
-              } catch (err) {
-                console.error("Failed to open Today window:", err);
-              }
-            };
-
-            const btnContent = (
+          <Tooltip>
+            <TooltipTrigger asChild>
               <button
-                onClick={openToday}
+                aria-label="Open the Today window"
+                onClick={() => void openTodayWindow()}
                 className={cn(
-                  "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+                  ITEM_CLASS,
                   "text-white/70 hover:bg-white/10 hover:text-white",
                   collapsed && "justify-center px-0",
                 )}
@@ -358,96 +356,19 @@ export function Sidebar({ collapsed, onCollapsedChange }: SidebarProps) {
                 <StickyNote className="h-5 w-5 shrink-0" />
                 {!collapsed && <span>Today</span>}
               </button>
-            );
+            </TooltipTrigger>
+            {collapsed && <TooltipContent side="right">Today</TooltipContent>}
+          </Tooltip>
 
-            if (collapsed) {
-              return (
-                <Tooltip>
-                  <TooltipTrigger asChild>{btnContent}</TooltipTrigger>
-                  <TooltipContent side="right">Today</TooltipContent>
-                </Tooltip>
-              );
-            }
-            return btnContent;
-          })()}
-
-          {bottomItems.map((item) => {
-            const isActive = currentPath.startsWith(item.to);
-
-            const handleClick = (e: React.MouseEvent) => {
-              e.preventDefault();
-              const isMod = e.metaKey || e.ctrlKey;
-              const { openTab, navigateTab } = useAppTabStore.getState();
-
-              if (isMod) {
-                openTab({
-                  type: item.tabType,
-                  title: item.label,
-                  icon: item.iconName,
-                  route: item.to,
-                }, true);
-              } else {
-                navigateTab({
-                  type: item.tabType,
-                  title: item.label,
-                  icon: item.iconName,
-                  route: item.to,
-                });
-              }
-              navigate({ to: item.to as any });
-            };
-
-            const handleOpenNewTab = () => {
-              const { openTab } = useAppTabStore.getState();
-              openTab({
-                type: item.tabType,
-                title: item.label,
-                icon: item.iconName,
-                route: item.to,
-              }, true);
-              navigate({ to: item.to as any });
-            };
-
-            const linkContent = (
-              <a
-                href={item.to}
-                onClick={handleClick}
-                onAuxClick={(e) => {
-                  if (e.button === 1) { e.preventDefault(); handleOpenNewTab(); }
-                }}
-                className={cn(
-                  "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
-                  isActive
-                    ? "bg-white/20 text-white shadow-sm backdrop-blur-sm"
-                    : "text-white/70 hover:bg-white/10 hover:text-white",
-                  collapsed && "justify-center px-0",
-                )}
-              >
-                <item.icon className="h-5 w-5 shrink-0" />
-                {!collapsed && <span>{item.label}</span>}
-              </a>
-            );
-
-            return (
-              <ContextMenu key={item.to}>
-                <ContextMenuTrigger asChild>
-                  {collapsed ? (
-                    <Tooltip>
-                      <TooltipTrigger asChild>{linkContent}</TooltipTrigger>
-                      <TooltipContent side="right">{item.label}</TooltipContent>
-                    </Tooltip>
-                  ) : (
-                    linkContent
-                  )}
-                </ContextMenuTrigger>
-                <ContextMenuContent>
-                  <ContextMenuItem onClick={handleOpenNewTab}>
-                    Open in New Tab
-                  </ContextMenuItem>
-                </ContextMenuContent>
-              </ContextMenu>
-            );
-          })}
+          {bottomItems.map((item) => (
+            <NavLink
+              key={item.to}
+              item={item}
+              isActive={currentPath.startsWith(item.to)}
+              collapsed={collapsed}
+              badge={badges[item.to]}
+            />
+          ))}
         </div>
       </div>
     </aside>

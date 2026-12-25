@@ -45,8 +45,9 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { closeInnerTab, confirmCloseTabs } from "./TabActive";
 import { useAppTabStore, type AppTab, type AppTabType } from "@/stores/appTabStore";
-import { useNavigate } from "@tanstack/react-router";
+import { useConfirmStore } from "@/lib/confirm";
 import { cn } from "@/lib/utils";
 import { isMacOS } from "@/lib/platform";
 import { Input } from "@/components/ui/input";
@@ -89,10 +90,15 @@ const NEW_TAB_OPTIONS_ALL: {
 
 const NEW_TAB_OPTIONS = NEW_TAB_OPTIONS_ALL.filter((o) => !o.macOnly || isMacOS());
 
+const OPEN_DIALOG =
+  '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]';
+
+const scrollBehavior = (): ScrollBehavior =>
+  window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+
 export function AppTabBar() {
   const { tabs, activeTabId, setActiveTab, closeTab, closeOtherTabs, closeTabsToRight, closeAllTabs, openTab, renameTab, reorderTabs, pinTab, unpinTab } =
     useAppTabStore();
-  const navigate = useNavigate();
   const scrollRef = useRef<HTMLDivElement>(null);
   const [showScrollLeft, setShowScrollLeft] = useState(false);
   const [showScrollRight, setShowScrollRight] = useState(false);
@@ -126,33 +132,32 @@ export function AppTabBar() {
     };
   }, [checkOverflow, tabs.length]);
 
-  const scrollLeftFn = () => scrollRef.current?.scrollBy({ left: -150, behavior: "smooth" });
-  const scrollRightFn = () => scrollRef.current?.scrollBy({ left: 150, behavior: "smooth" });
+  const scrollBy = (left: number) =>
+    scrollRef.current?.scrollBy({ left, behavior: scrollBehavior() });
+
+  // A tab opened from elsewhere may be outside the visible part of the bar
+  useEffect(() => {
+    scrollRef.current
+      ?.querySelector('[role="tab"][aria-selected="true"]')
+      ?.scrollIntoView({ inline: "nearest", block: "nearest", behavior: scrollBehavior() });
+  }, [activeTabId]);
 
   // ── Handlers ────────────────────────────────────────────────────
   const handleTabClick = (tab: AppTab) => {
     if (renamingTabId) return;
     setActiveTab(tab.id);
-    navigate({ to: tab.route as any });
   };
 
-  const handleCloseTab = (tabId: string) => {
-    closeTab(tabId);
-    const state = useAppTabStore.getState();
-    const newActive = state.tabs.find((t) => t.id === state.activeTabId);
-    if (newActive) {
-      navigate({ to: newActive.route as any });
-    }
+  // Pinned tabs stay, so they are never part of the question
+  const closeWhenSafe = async (closing: AppTab[], close: () => void) => {
+    if (await confirmCloseTabs(closing.filter((t) => !t.pinned).map((t) => t.id))) close();
   };
 
   // Middle-click to close
   const handleMouseDown = (e: React.MouseEvent, tabId: string) => {
     if (e.button === 1) {
       e.preventDefault();
-      const tab = tabs.find((t) => t.id === tabId);
-      if (tab && !tab.pinned) {
-        handleCloseTab(tabId);
-      }
+      void closeWhenSafe(tabs.filter((t) => t.id === tabId), () => closeTab(tabId));
     }
   };
 
@@ -177,7 +182,6 @@ export function AppTabBar() {
       icon: option.icon,
       route: option.route,
     }, true);
-    navigate({ to: option.route as any });
   };
 
   // ── Drag & Drop (dnd-kit) ──────────────────────────────────────
@@ -192,21 +196,22 @@ export function AppTabBar() {
     }
   };
 
-  // ── Keyboard shortcuts (Cmd+1-9, Cmd+W) ────────────────────────
+  // ── Keyboard shortcuts (Cmd+1-9, Cmd+W; Ctrl outside macOS) ────
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      const isMod = e.metaKey || e.ctrlKey;
-      if (!isMod) return;
+      const isMod = isMacOS() ? e.metaKey : e.ctrlKey;
+      if (!isMod || e.altKey) return;
 
       // Cmd+W close active tab
       if (e.key === "w" && !e.shiftKey) {
         e.preventDefault();
+        // Don't pull the page away from under an open dialog or question.
+        if (useConfirmStore.getState().queue.length > 0 || document.querySelector(OPEN_DIALOG)) {
+          return;
+        }
         const state = useAppTabStore.getState();
-        if (state.activeTabId) {
-          const tab = state.tabs.find((t) => t.id === state.activeTabId);
-          if (tab && !tab.pinned) {
-            handleCloseTab(state.activeTabId);
-          }
+        if (state.activeTabId && !closeInnerTab(state.activeTabId)) {
+          state.closeTab(state.activeTabId);
         }
         return;
       }
@@ -218,9 +223,7 @@ export function AppTabBar() {
         const state = useAppTabStore.getState();
         const idx = num - 1;
         if (idx < state.tabs.length) {
-          const tab = state.tabs[idx];
-          state.setActiveTab(tab.id);
-          navigate({ to: tab.route as any });
+          state.setActiveTab(state.tabs[idx].id);
         }
       }
     };
@@ -237,7 +240,8 @@ export function AppTabBar() {
       {showScrollLeft && (
         <button
           className="absolute left-0 z-10 flex h-full w-6 items-center justify-center bg-gradient-to-r from-card/90 to-transparent"
-          onClick={scrollLeftFn}
+          aria-label="Scroll tabs left"
+          onClick={() => scrollBy(-150)}
         >
           <ChevronLeft className="h-3 w-3 text-muted-foreground" />
         </button>
@@ -246,6 +250,8 @@ export function AppTabBar() {
       {/* Tabs scroll area */}
       <div
         ref={scrollRef}
+        role="tablist"
+        aria-label="Open tabs"
         className="flex h-full flex-1 items-center gap-0 overflow-x-auto overflow-y-hidden pl-1"
         style={{ scrollbarWidth: "none" }}
       >
@@ -265,12 +271,21 @@ export function AppTabBar() {
                 onClick={() => handleTabClick(tab)}
                 onMouseDown={(e) => handleMouseDown(e, tab.id)}
                 onDoubleClick={() => handleDoubleClick(tab)}
-                onClose={() => handleCloseTab(tab.id)}
+                onClose={() => void closeWhenSafe([tab], () => closeTab(tab.id))}
                 onPin={() => pinTab(tab.id)}
                 onUnpin={() => unpinTab(tab.id)}
-                onCloseOthers={() => closeOtherTabs(tab.id)}
-                onCloseRight={() => closeTabsToRight(tab.id)}
-                onCloseAll={closeAllTabs}
+                onCloseOthers={() =>
+                  void closeWhenSafe(
+                    tabs.filter((t) => t.id !== tab.id),
+                    () => closeOtherTabs(tab.id),
+                  )
+                }
+                onCloseRight={() =>
+                  void closeWhenSafe(tabs.slice(tabs.indexOf(tab) + 1), () =>
+                    closeTabsToRight(tab.id),
+                  )
+                }
+                onCloseAll={() => void closeWhenSafe(tabs, closeAllTabs)}
                 onRenameStart={() => handleDoubleClick(tab)}
               />
             ))}
@@ -282,7 +297,8 @@ export function AppTabBar() {
       {showScrollRight && (
         <button
           className="absolute right-8 z-10 flex h-full w-6 items-center justify-center bg-gradient-to-l from-card/90 to-transparent"
-          onClick={scrollRightFn}
+          aria-label="Scroll tabs right"
+          onClick={() => scrollBy(150)}
         >
           <ChevronRight className="h-3 w-3 text-muted-foreground" />
         </button>
@@ -291,7 +307,7 @@ export function AppTabBar() {
       {/* New tab button */}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <button className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted/40 hover:text-foreground mr-1.5 ml-0.5">
+          <button aria-label="New tab" className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted/40 hover:text-foreground mr-1.5 ml-0.5">
             <Plus className="h-3.5 w-3.5" />
           </button>
         </DropdownMenuTrigger>
@@ -367,6 +383,22 @@ function SortableTab({
 
   const IconComp = ICON_MAP[tab.icon] ?? CalendarDays;
 
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    // Keys pressed in the rename field or on the close button are theirs
+    if (e.target !== e.currentTarget) return;
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      onClick();
+    } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      e.preventDefault();
+      const sibling =
+        e.key === "ArrowLeft"
+          ? e.currentTarget.previousElementSibling
+          : e.currentTarget.nextElementSibling;
+      if (sibling instanceof HTMLElement && sibling.role === "tab") sibling.focus();
+    }
+  };
+
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
@@ -375,11 +407,16 @@ function SortableTab({
           style={style}
           {...attributes}
           {...listeners}
+          role="tab"
+          aria-roledescription={undefined}
+          aria-selected={isActive}
+          tabIndex={isActive ? 0 : -1}
+          onKeyDown={handleKeyDown}
           onMouseDown={onMouseDown}
           onClick={onClick}
           onDoubleClick={onDoubleClick}
           className={cn(
-            "group relative flex h-[34px] shrink-0 cursor-pointer items-center gap-1.5 px-3 text-[12px] font-medium transition-colors select-none",
+            "group relative flex h-[34px] shrink-0 cursor-pointer outline-none focus-visible:bg-muted/60 items-center gap-1.5 px-3 text-[12px] font-medium transition-colors select-none",
             isActive
               ? "bg-background text-foreground after:absolute after:bottom-0 after:left-0 after:right-0 after:h-[2px] after:bg-[#007AFF]"
               : "text-muted-foreground hover:bg-muted/40 hover:text-foreground/80",
@@ -412,7 +449,8 @@ function SortableTab({
 
           {!tab.pinned && !isRenaming && (
             <button
-              className="ml-0.5 shrink-0 rounded p-0.5 opacity-0 hover:bg-muted group-hover:opacity-60"
+              aria-label={`Close ${tab.title}`}
+              className="ml-0.5 shrink-0 rounded p-0.5 opacity-0 hover:bg-muted focus-visible:opacity-100 group-hover:opacity-60 group-focus-visible:opacity-60"
               onClick={(e) => {
                 e.stopPropagation();
                 onClose();

@@ -1,5 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { CommandPalette } from "@/components/search/CommandPalette";
+import { Toaster } from "@/components/ui/sonner";
 
 export const Route = createFileRoute("/search")({
   component: SearchPage,
@@ -8,11 +10,8 @@ export const Route = createFileRoute("/search")({
 function SearchPage() {
   return (
     <div className="flex h-screen flex-col overflow-hidden rounded-lg border border-border/30">
-      <CommandPalette isWindow onClose={() => {
-        import("@tauri-apps/api/window").then(({ getCurrentWindow }) => {
-          getCurrentWindow().close();
-        });
-      }} />
+      <CommandPalette isWindow onClose={() => void getCurrentWindow().close()} />
+      <Toaster richColors position="bottom-center" />
     </div>
   );
 }

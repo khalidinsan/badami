@@ -70,18 +70,19 @@ interface AppTabState {
   tabs: AppTab[];
   activeTabId: string | null;
 
+  /** Show the tab for this route, or add it. Existing tabs are never replaced. */
   openTab: (tab: Omit<AppTab, "id"> & { id?: string }, forceNew?: boolean) => void;
+  /** Show the tab that belongs to a path, adding it if needed */
+  openPath: (path: string, title?: string) => void;
+  /** Close every tab of a project, for example after deleting it */
+  closeProjectTabs: (projectId: string) => void;
   closeTab: (tabId: string) => void;
   closeOtherTabs: (tabId: string) => void;
   closeTabsToRight: (tabId: string) => void;
   closeAllTabs: () => void;
   setActiveTab: (tabId: string) => void;
-  /** Navigate: if a tab with same route exists, switch to it; otherwise replace current */
-  navigateTab: (tab: Omit<AppTab, "id">) => void;
   /** Update tab title */
   renameTab: (tabId: string, title: string) => void;
-  /** Update the active tab's route (for tracking sub-navigation within a tab) */
-  updateActiveRoute: (route: string) => void;
   /** Reorder tabs (drag & drop) */
   reorderTabs: (fromIndex: number, toIndex: number) => void;
   /** Pin/unpin a tab */
@@ -99,6 +100,40 @@ const DEFAULT_TAB: AppTab = {
   route: "/planning",
   pinned: false,
 };
+
+// ── Paths ───────────────────────────────────────────────────────────
+
+const PAGES: Record<string, Pick<AppTab, "type" | "title" | "icon">> = {
+  planning: { type: "planning", title: "Planning", icon: "CalendarDays" },
+  projects: { type: "projects", title: "Projects", icon: "FolderKanban" },
+  tasks: { type: "tasks", title: "Tasks", icon: "CheckSquare" },
+  servers: { type: "servers", title: "Servers", icon: "Server" },
+  "local-dev": { type: "local-dev", title: "Local Dev", icon: "HardDrive" },
+  credentials: { type: "credentials", title: "Credentials", icon: "KeyRound" },
+  api: { type: "api", title: "API", icon: "Globe" },
+  database: { type: "database", title: "Database", icon: "Database" },
+  ai: { type: "ai", title: "AI Chat", icon: "Bot" },
+  stats: { type: "stats", title: "Statistics", icon: "BarChart3" },
+  settings: { type: "settings", title: "Settings", icon: "Settings" },
+  about: { type: "about", title: "About", icon: "Info" },
+};
+
+/** The tab a path belongs to. Unknown paths go to Planning. */
+export function describePath(path: string, title?: string): Omit<AppTab, "id"> {
+  const pathname = path.split(/[?#]/)[0];
+  const [page, projectId] = pathname.split("/").filter(Boolean);
+  if (page === "projects" && projectId) {
+    return {
+      type: "project",
+      title: title ?? "Project",
+      icon: "FolderKanban",
+      route: pathname,
+      contextId: projectId,
+    };
+  }
+  const known = PAGES[page] ? page : "planning";
+  return { ...PAGES[known], route: `/${known}` };
+}
 
 // ── Load persisted or default ───────────────────────────────────────
 
@@ -119,18 +154,36 @@ export const useAppTabStore = create<AppTabState>((set, get) => ({
     set((s) => {
       // Skip dedupe if forceNew — always create a new tab
       if (!forceNew) {
-        const existing = s.tabs.find(
-          (t) => t.route === tab.route && t.contextId === tab.contextId,
+        const existing = s.tabs.find((t) =>
+          tab.type === "project"
+            ? t.type === "project" && t.contextId === tab.contextId
+            : t.route === tab.route && t.contextId === tab.contextId,
         );
         if (existing) {
-          saveState(s.tabs, existing.id);
-          return { activeTabId: existing.id };
+          // Opening a project returns to where the user left it; opening one of
+          // its pages goes to that page.
+          const isPage = tab.type === "project" && tab.route !== `/projects/${tab.contextId}`;
+          const tabs = isPage
+            ? s.tabs.map((t) => (t.id === existing.id ? { ...t, route: tab.route } : t))
+            : s.tabs;
+          saveState(tabs, existing.id);
+          return { tabs, activeTabId: existing.id };
         }
       }
       const newTabs = [...s.tabs, tab];
       saveState(newTabs, id);
       return { tabs: newTabs, activeTabId: id };
     });
+  },
+
+  openPath: (path, title) => get().openTab(describePath(path, title)),
+
+  closeProjectTabs: (projectId) => {
+    for (const tab of get().tabs) {
+      if (tab.type !== "project" || tab.contextId !== projectId) continue;
+      if (tab.pinned) get().unpinTab(tab.id);
+      get().closeTab(tab.id);
+    }
   },
 
   closeTab: (tabId) =>
@@ -173,9 +226,12 @@ export const useAppTabStore = create<AppTabState>((set, get) => ({
     }),
 
   closeAllTabs: () =>
-    set(() => {
-      saveState([DEFAULT_TAB], DEFAULT_TAB.id);
-      return { tabs: [DEFAULT_TAB], activeTabId: DEFAULT_TAB.id };
+    set((s) => {
+      const pinned = s.tabs.filter((t) => t.pinned);
+      const tabs = pinned.length > 0 ? pinned : [DEFAULT_TAB];
+      const activeTabId = tabs.some((t) => t.id === s.activeTabId) ? s.activeTabId : tabs[0].id;
+      saveState(tabs, activeTabId);
+      return { tabs, activeTabId };
     }),
 
   setActiveTab: (tabId) =>
@@ -184,49 +240,9 @@ export const useAppTabStore = create<AppTabState>((set, get) => ({
       return { activeTabId: tabId };
     }),
 
-  navigateTab: (tabData) => {
-    const { tabs, activeTabId } = get();
-
-    const existing = tabs.find(
-      (t) => t.route === tabData.route && t.contextId === tabData.contextId,
-    );
-    if (existing) {
-      if (existing.id !== activeTabId) {
-        set({ activeTabId: existing.id });
-        saveState(tabs, existing.id);
-      }
-      return;
-    }
-
-    set((s) => {
-      const idx = s.tabs.findIndex((t) => t.id === s.activeTabId);
-      if (idx === -1) {
-        const tab: AppTab = { ...tabData, id: uuidv4() };
-        const newTabs = [...s.tabs, tab];
-        saveState(newTabs, tab.id);
-        return { tabs: newTabs, activeTabId: tab.id };
-      }
-      const newId = uuidv4();
-      const updated = [...s.tabs];
-      updated[idx] = { ...tabData, id: newId };
-      saveState(updated, newId);
-      return { tabs: updated, activeTabId: newId };
-    });
-  },
-
   renameTab: (tabId, title) =>
     set((s) => {
       const newTabs = s.tabs.map((t) => (t.id === tabId ? { ...t, title } : t));
-      saveState(newTabs, s.activeTabId);
-      return { tabs: newTabs };
-    }),
-
-  updateActiveRoute: (route) =>
-    set((s) => {
-      if (!s.activeTabId) return {};
-      const newTabs = s.tabs.map((t) =>
-        t.id === s.activeTabId ? { ...t, route } : t,
-      );
       saveState(newTabs, s.activeTabId);
       return { tabs: newTabs };
     }),

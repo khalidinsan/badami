@@ -1,103 +1,151 @@
-import { useState, useRef, useEffect } from 'react';
-import { Bell, CheckCheck, Trash2, Calendar, AlertTriangle, Clock } from 'lucide-react';
-import { cn } from '@/lib/utils';
-import { useNotifications } from '@/hooks/useNotifications';
-import { ScrollArea } from '@/components/ui/scroll-area';
-import dayjs from 'dayjs';
-import relativeTime from 'dayjs/plugin/relativeTime';
+import { useState } from "react";
+import dayjs from "dayjs";
+import relativeTime from "dayjs/plugin/relativeTime";
+import {
+  AlertTriangle,
+  Bell,
+  Calendar,
+  CheckCheck,
+  Clock,
+  KeyRound,
+  Trash2,
+  type LucideIcon,
+} from "lucide-react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { EmptyState, ErrorState } from "@/components/ui/view-state";
+import { useNotifications } from "@/hooks/useNotifications";
+import { useOpenTarget } from "@/hooks/useOpenTarget";
+import { cn } from "@/lib/utils";
+import type { NotificationRow } from "@/types/db";
 
 dayjs.extend(relativeTime);
 
-const NOTIF_ICONS: Record<string, typeof Bell> = {
-  reminder: Clock,
-  overdue: AlertTriangle,
-  daily_summary: Calendar,
+const TYPES: Record<string, { icon: LucideIcon; target: (n: NotificationRow) => string }> = {
+  reminder: {
+    icon: Clock,
+    target: (n) => (n.ref_id ? `/tasks?selected=${encodeURIComponent(n.ref_id)}` : "/tasks"),
+  },
+  overdue: { icon: AlertTriangle, target: () => "/tasks?list=overdue" },
+  daily_summary: { icon: Calendar, target: () => "/planning" },
+  expiry: { icon: KeyRound, target: () => "/credentials" },
 };
 
-export function NotificationBell() {
-  const { unreadCount, notifications, markAsRead, markAllAsRead, clearAll } = useNotifications();
-  const [open, setOpen] = useState(false);
-  const btnRef = useRef<HTMLButtonElement>(null);
-  const [pos, setPos] = useState({ top: 0, right: 0 });
+const iconButton =
+  "flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition-colors";
 
-  useEffect(() => {
-    if (open && btnRef.current) {
-      const rect = btnRef.current.getBoundingClientRect();
-      setPos({ top: rect.bottom + 4, right: window.innerWidth - rect.right });
-    }
-  }, [open]);
+export function NotificationBell() {
+  const { unreadCount, notifications, error, refresh, markAsRead, markAllAsRead, clearAll } =
+    useNotifications();
+  const openTarget = useOpenTarget();
+  const [open, setOpen] = useState(false);
+
+  const openNotification = (n: NotificationRow) => {
+    setOpen(false);
+    if (!n.read) void markAsRead(n.id);
+    const type = TYPES[n.type];
+    if (type) openTarget(type.target(n));
+  };
 
   return (
-    <>
-      <button
-        ref={btnRef}
-        onClick={() => setOpen(!open)}
-        className="relative flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted/40 hover:text-foreground mr-1.5"
-      >
-        <Bell className="h-3.5 w-3.5" />
-        {unreadCount > 0 && (
-          <span className="absolute -right-0.5 -top-0.5 flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-primary px-1 text-[9px] font-bold text-white">
-            {unreadCount > 9 ? '9+' : unreadCount}
-          </span>
-        )}
-      </button>
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          aria-label={unreadCount > 0 ? `Notifications, ${unreadCount} unread` : "Notifications"}
+          className={cn(iconButton, "relative mr-1.5 shrink-0 hover:bg-muted/40 hover:text-foreground")}
+        >
+          <Bell className="h-3.5 w-3.5" />
+          {unreadCount > 0 && (
+            <span className="absolute -right-0.5 -top-0.5 flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-primary px-1 text-[9px] font-bold text-white">
+              {unreadCount > 9 ? "9+" : unreadCount}
+            </span>
+          )}
+        </button>
+      </PopoverTrigger>
 
-      {open && (
-        <>
-          <div className="fixed inset-0 z-[100]" onClick={() => setOpen(false)} />
-          <div
-            className="fixed z-[101] w-[300px] rounded-xl border border-border bg-popover shadow-xl"
-            style={{ top: pos.top, right: pos.right }}
-          >
-            <div className="flex items-center justify-between border-b border-border/60 px-3 py-2">
-              <span className="text-xs font-semibold">Notifications</span>
-              <div className="flex items-center gap-1">
-                {unreadCount > 0 && (
-                  <button onClick={markAllAsRead} className="rounded p-1 text-muted-foreground/60 hover:text-primary" title="Mark all read">
-                    <CheckCheck className="h-3 w-3" />
-                  </button>
-                )}
-                {notifications.length > 0 && (
-                  <button onClick={() => { clearAll(); setOpen(false); }} className="rounded p-1 text-muted-foreground/60 hover:text-destructive" title="Clear all">
-                    <Trash2 className="h-3 w-3" />
-                  </button>
-                )}
-              </div>
-            </div>
-            <ScrollArea className="max-h-[320px]">
-              {notifications.length === 0 ? (
-                <p className="px-3 py-6 text-center text-xs text-muted-foreground/50">No notifications</p>
-              ) : (
-                <div className="p-1">
-                  {notifications.map((n) => {
-                    const Icon = NOTIF_ICONS[n.type] || Bell;
-                    return (
-                      <div
-                        key={n.id}
-                        onClick={() => { if (!n.read) markAsRead(n.id); }}
-                        className={cn(
-                          'flex cursor-pointer gap-2.5 rounded-lg px-2.5 py-2 transition-colors hover:bg-muted/60',
-                          !n.read && 'bg-primary/5',
-                        )}
-                      >
-                        <div className={cn('mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full', !n.read ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground')}>
-                          <Icon className="h-3 w-3" />
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <p className={cn('text-xs', !n.read && 'font-medium')}>{n.title}</p>
-                          {n.body && <p className="truncate text-[11px] text-muted-foreground/70">{n.body}</p>}
-                          <p className="mt-0.5 text-[10px] text-muted-foreground/50">{dayjs(n.created_at).fromNow()}</p>
-                        </div>
-                        {!n.read && <div className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-primary" />}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </ScrollArea>
+      <PopoverContent
+        align="end"
+        aria-label="Notifications"
+        className="w-[300px] rounded-xl bg-popover p-0 shadow-xl backdrop-blur-xl"
+      >
+        <div className="flex h-9 items-center justify-between border-b border-border/60 px-3">
+          <span className="text-xs font-semibold">Notifications</span>
+          <div className="flex items-center gap-2">
+            {unreadCount > 0 && (
+              <button
+                onClick={() => void markAllAsRead()}
+                aria-label="Mark all as read"
+                title="Mark all as read"
+                className={cn(iconButton, "hover:text-primary")}
+              >
+                <CheckCheck className="h-3 w-3" />
+              </button>
+            )}
+            {notifications.length > 0 && (
+              <button
+                onClick={() => {
+                  setOpen(false);
+                  void clearAll();
+                }}
+                aria-label="Clear all"
+                title="Clear all"
+                className={cn(iconButton, "hover:text-destructive")}
+              >
+                <Trash2 className="h-3 w-3" />
+              </button>
+            )}
           </div>
-        </>
-      )}
-    </>
+        </div>
+
+        <div className="max-h-[min(320px,60vh)] overflow-y-auto">
+          {error !== null && notifications.length === 0 ? (
+            <ErrorState
+              compact
+              title="Couldn't load notifications"
+              error={error}
+              onRetry={() => void refresh()}
+            />
+          ) : notifications.length === 0 ? (
+            <EmptyState compact title="No notifications" />
+          ) : (
+            <div className="p-1">
+              {notifications.map((n) => {
+                const Icon = TYPES[n.type]?.icon ?? Bell;
+                return (
+                  <button
+                    key={n.id}
+                    onClick={() => openNotification(n)}
+                    className={cn(
+                      "flex w-full gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-muted/60",
+                      !n.read && "bg-primary/5",
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full",
+                        n.read ? "bg-muted text-muted-foreground" : "bg-primary/10 text-primary",
+                      )}
+                    >
+                      <Icon className="h-3 w-3" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className={cn("block text-xs", !n.read && "font-medium")}>{n.title}</span>
+                      {n.body && (
+                        <span className="line-clamp-2 text-[11px] text-muted-foreground">{n.body}</span>
+                      )}
+                      <span className="mt-0.5 block text-[10px] text-muted-foreground">
+                        {dayjs(n.created_at).fromNow()}
+                      </span>
+                    </span>
+                    {!n.read && (
+                      <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-primary" aria-label="Unread" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }

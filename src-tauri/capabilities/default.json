@@ -6,6 +6,7 @@
   "permissions": [
     "core:default",
     "fs:default",
+    "fs:allow-write-text-file",
     {
       "identifier": "fs:allow-read-text-file",
       "allow": [
@@ -34,7 +35,6 @@
     "global-shortcut:allow-unregister",
     "autostart:default",
     "updater:default",
-    "process:default",
     "window-state:default",
     "core:window:default",
     "core:window:allow-set-always-on-top",
@@ -42,11 +42,14 @@
     "core:window:allow-set-position",
     "core:window:allow-create",
     "core:window:allow-close",
+    "core:window:allow-destroy",
     "core:window:allow-hide",
     "core:window:allow-show",
     "core:window:allow-start-dragging",
     "core:window:allow-set-title-bar-style",
     "core:window:allow-minimize",
+    "core:window:allow-unminimize",
+    "core:window:allow-set-focus",
     "window-state:allow-save-window-state",
     "window-state:allow-restore-state",
     "core:webview:allow-create-webview-window",

@@ -1,6 +1,7 @@
-import { lazy, memo, Suspense, useEffect, useState } from "react";
+import { lazy, memo, Suspense, useEffect, useMemo, useState } from "react";
 import { useAppTabStore, type AppTabType } from "@/stores/appTabStore";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { TabActiveProvider } from "./TabActive";
 
 // Lazy-loaded page components from route files
 const PlanningPage = lazy(() => import("@/routes/planning/index").then((m) => ({ default: m.PlanningPage })));
@@ -63,6 +64,7 @@ function TabLoading() {
 
 /** Memoized tab panel — only re-renders when isActive changes */
 const TabPanel = memo(function TabPanel({
+  tabId,
   type,
   isActive,
   title,
@@ -73,13 +75,16 @@ const TabPanel = memo(function TabPanel({
   title: string;
 }) {
   const Component = TAB_COMPONENT_MAP[type];
+  const active = useMemo(() => ({ tabId, isActive }), [tabId, isActive]);
   if (!Component) return null;
 
   return (
     <div className={isActive ? "h-full" : "hidden"} aria-hidden={!isActive}>
       <ErrorBoundary label={title || TAB_LABELS[type] || type} compact>
         <Suspense fallback={<TabLoading />}>
-          <Component />
+          <TabActiveProvider value={active}>
+            <Component />
+          </TabActiveProvider>
         </Suspense>
       </ErrorBoundary>
     </div>

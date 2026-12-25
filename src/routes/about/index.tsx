@@ -17,7 +17,7 @@ export function AboutPage() {
   }, []);
 
   return (
-    <div className="flex h-full flex-col items-center justify-center px-8">
+    <div className="flex min-h-full flex-col items-center justify-center px-8 py-8">
       <div className="w-full max-w-sm space-y-8">
         {/* App identity */}
         <div className="text-center">

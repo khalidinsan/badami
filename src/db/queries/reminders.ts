@@ -1,6 +1,7 @@
 import { db } from "@/db/client";
 import { v4 as uuidv4 } from "uuid";
 import { now } from "@/lib/dateUtils";
+import { touchTask } from "./tasks";
 import type { ReminderRow } from "@/types/db";
 
 export async function getRemindersForTask(taskId: string): Promise<ReminderRow[]> {
@@ -17,6 +18,7 @@ export async function createReminder(data: {
   remind_at: string;
 }): Promise<ReminderRow> {
   const id = uuidv4();
+  await touchTask(data.task_id);
   await db
     .insertInto("reminders")
     .values({
@@ -35,23 +37,46 @@ export async function createReminder(data: {
 }
 
 export async function deleteReminder(id: string): Promise<void> {
+  const reminder = await db
+    .selectFrom("reminders")
+    .select("task_id")
+    .where("id", "=", id)
+    .executeTakeFirst();
+  if (!reminder) return;
+  await touchTask(reminder.task_id);
   await db.deleteFrom("reminders").where("id", "=", id).execute();
 }
 
-export async function getDueReminders(): Promise<ReminderRow[]> {
-  const currentTime = now();
+export interface DueReminder {
+  id: string;
+  task_id: string;
+  title: string;
+  status: string;
+}
+
+export async function getDueReminders(): Promise<DueReminder[]> {
   return await db
     .selectFrom("reminders")
-    .selectAll()
-    .where("remind_at", "<=", currentTime)
-    .where("is_sent", "=", 0)
+    .innerJoin("tasks", "tasks.id", "reminders.task_id")
+    .select(["reminders.id", "reminders.task_id", "tasks.title", "tasks.status"])
+    .where("reminders.remind_at", "<=", now())
+    .where("reminders.is_sent", "=", 0)
+    .orderBy("reminders.remind_at", "asc")
     .execute();
 }
 
-export async function markReminderSent(id: string): Promise<void> {
-  await db
+/** Mark a reminder as sent. False when it was sent or deleted in the meantime. */
+export async function claimReminder(id: string): Promise<boolean> {
+  const result = await db
     .updateTable("reminders")
     .set({ is_sent: 1 })
     .where("id", "=", id)
-    .execute();
+    .where("is_sent", "=", 0)
+    .executeTakeFirst();
+  return result.numUpdatedRows > 0n;
+}
+
+/** Undo `claimReminder` when the reminder could not be delivered. */
+export async function releaseReminder(id: string): Promise<void> {
+  await db.updateTable("reminders").set({ is_sent: 0 }).where("id", "=", id).execute();
 }

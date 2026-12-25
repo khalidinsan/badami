@@ -1,10 +1,5 @@
-import {
-  createRootRoute,
-  Outlet,
-  useLocation,
-  useNavigate,
-} from "@tanstack/react-router";
-import { useState, useEffect } from "react";
+import { createRootRoute, Outlet, useLocation, useRouter } from "@tanstack/react-router";
+import { useState, useEffect, useRef } from "react";
 import { MainLayout } from "@/components/layout/MainLayout";
 import { TabContentArea } from "@/components/layout/TabContentArea";
 import { ServerSessionHost } from "@/components/server/ServerSessionHost";
@@ -12,15 +7,24 @@ import { useAppTabStore } from "@/stores/appTabStore";
 import { CommandPalette } from "@/components/search/CommandPalette";
 import { Toaster } from "@/components/ui/sonner";
 import { OnboardingDialog } from "@/components/OnboardingDialog";
+import { ConfirmHost } from "@/components/ConfirmHost";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { TabActiveProvider } from "@/components/layout/TabActive";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { register, unregisterAll } from "@tauri-apps/plugin-global-shortcut";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { useAppUpdater } from "@/hooks/useAppUpdater";
 import { useExpiryCheck } from "@/hooks/useExpiryCheck";
+import { useOpenTarget } from "@/hooks/useOpenTarget";
 import { useReminderChecker } from "@/hooks/useReminderChecker";
+import { useVaultAutoLock } from "@/hooks/useVaultAutoLock";
 import { acquireServiceEvents, openDoctorEmitter } from "@/stores/localDevStore";
 import { useSettingsStore } from "@/stores/settingsStore";
+import { toastError } from "@/lib/errors";
 import { isMacOS } from "@/lib/platform";
+import { useFlushOnQuit, useQuitGuard } from "@/lib/quit";
 import { LOCAL_DEV_ENABLED_SETTING_KEY } from "@/types/localDev";
 
 // Tab types rendered by the router's Outlet (e.g. project detail with nested routes)
@@ -30,28 +34,88 @@ export const Route = createRootRoute({
   component: RootComponent,
 });
 
+const isMainWindow = getCurrentWindow().label === "main";
+
 function RootComponent() {
+  return isMainWindow ? <MainWindow /> : <SecondaryWindow />;
+}
+
+/** Today and Quick Search: one page, without tabs or background checks. */
+function SecondaryWindow() {
+  useFlushOnQuit();
+  return (
+    <>
+      <Outlet />
+      <ConfirmHost />
+    </>
+  );
+}
+
+function MainWindow() {
   const location = useLocation();
-  const navigate = useNavigate();
+  const router = useRouter();
+  const openTarget = useOpenTarget();
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const activeTab = useAppTabStore((s) => s.tabs.find((t) => t.id === s.activeTabId));
 
-  // On initial load, navigate router to the active tab's route (keeps router in sync)
-  useEffect(() => {
-    if (location.pathname === "/today" || location.pathname === "/search") return;
-
-    const { tabs, activeTabId } = useAppTabStore.getState();
-    const activeTab = tabs.find((t) => t.id === activeTabId);
-    if (activeTab) {
-      navigate({ to: activeTab.route as any });
-      window.history.replaceState(null, "", activeTab.route);
-    }
-  }, []);
-
-  // Check credential expiry on app startup
+  useQuitGuard();
   useExpiryCheck();
-
-  // Check reminders every 60s and send OS notifications
   useReminderChecker();
+  useVaultAutoLock();
+
+  // The tabs decide what is shown, and the router follows.
+  useEffect(() => {
+    const { pathname } = router.history.location;
+    if (activeTab && activeTab.route !== pathname) {
+      router.navigate({ to: activeTab.route as any, replace: pathname === "/" });
+    }
+  }, [router, activeTab?.id, activeTab?.route]);
+
+  // The router moved on its own: a link inside a project, or Back.
+  const followedPath = useRef(location.pathname);
+  useEffect(() => {
+    if (followedPath.current === location.pathname) return;
+    followedPath.current = location.pathname;
+    // Skip a path that has already been left again.
+    if (location.pathname === "/" || location.pathname !== router.history.location.pathname) return;
+    const { tabs, activeTabId, openPath } = useAppTabStore.getState();
+    const current = tabs.find((t) => t.id === activeTabId);
+    if (current?.route === location.pathname) return;
+    if (current?.type === "project" && location.pathname === `/projects/${current.contextId}`) {
+      useAppTabStore.setState({
+        tabs: tabs.map((t) => (t.id === activeTabId ? { ...t, route: location.pathname } : t)),
+      });
+    } else {
+      openPath(location.pathname);
+    }
+  }, [router, location.pathname]);
+
+  // Quick Search and Today open things here.
+  useEffect(() => {
+    const unlisten = listen<string>("navigate", (event) => openTarget(event.payload));
+    return () => {
+      unlisten.then((stop) => stop()).catch(() => {});
+    };
+  }, [openTarget]);
+
+  // Rust closes the window and sets the Dock icon, so it needs these settings.
+  const closeToTray = useSettingsStore((s) => s.settings.close_to_tray !== "false");
+  const showDockIcon = useSettingsStore((s) => s.settings.show_dock_icon !== "false");
+  useEffect(() => {
+    invoke("set_window_settings", { closeToTray, showDockIcon }).catch((err) =>
+      toastError("Couldn't apply the window settings", err),
+    );
+  }, [closeToTray, showDockIcon]);
+
+  // Look for an update once, after startup has settled down.
+  useEffect(() => {
+    if (import.meta.env.DEV) return;
+    const timer = setTimeout(
+      () => void useAppUpdater.getState().checkForUpdates({ silent: true }),
+      15_000,
+    );
+    return () => clearTimeout(timer);
+  }, []);
 
   // Local Dev — subscribe to supervisor events globally when the feature is
   // enabled on macOS. The subscription is refcounted inside the store, so
@@ -83,38 +147,24 @@ function RootComponent() {
   // via `consumePendingOpenDoctor()`.
   useEffect(() => {
     if (!isMacOS()) return;
-    const unsub = openDoctorEmitter.subscribe(() => {
-      const { tabs, openTab, setActiveTab, activeTabId } = useAppTabStore.getState();
-      const existing = tabs.find((t) => t.type === "local-dev");
-      if (existing) {
-        if (existing.id !== activeTabId) setActiveTab(existing.id);
-      } else {
-        openTab({
-          type: "local-dev",
-          title: "Local Dev",
-          icon: "HardDrive",
-          route: "/local-dev",
-        });
-      }
-      navigate({ to: "/local-dev" });
-    });
+    const unsub = openDoctorEmitter.subscribe(() =>
+      useAppTabStore.getState().openPath("/local-dev"),
+    );
     return () => {
       unsub();
     };
-  }, [navigate]);
+  }, []);
 
   // Set overlay titlebar on macOS main window so traffic lights sit inside content
   useEffect(() => {
-    const win = getCurrentWindow();
-    if (win.label !== "main") return;
-    if (!navigator.userAgent.toLowerCase().includes("mac")) return;
-    win.setTitleBarStyle("overlay").catch(() => {});
+    if (!isMacOS()) return;
+    getCurrentWindow().setTitleBarStyle("overlay").catch(() => {});
   }, []);
 
-  // Cmd+K / Ctrl+K to open palette (in-app)
+  // Cmd+K to open the palette, Ctrl+K outside macOS (there it edits text)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === "k") {
+      if ((isMacOS() ? e.metaKey : e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === "k") {
         e.preventDefault();
         setPaletteOpen((v) => !v);
       }
@@ -123,15 +173,9 @@ function RootComponent() {
     return () => document.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  // Register global shortcut (works even when app not focused) — main window only
+  // Register global shortcut (works even when app not focused)
   useEffect(() => {
-    const win = getCurrentWindow();
-    if (win.label !== "main") return;
-
-    const shortcut =
-      navigator.userAgent.toLowerCase().includes("mac")
-        ? "Command+Shift+K"
-        : "Control+Shift+K";
+    const shortcut = isMacOS() ? "Command+Shift+K" : "Control+Shift+K";
 
     let cancelled = false;
 
@@ -140,7 +184,8 @@ function RootComponent() {
       if (cancelled) return;
       unregisterAll().catch(() => {}).finally(() => {
         if (cancelled) return;
-        register(shortcut, async () => {
+        register(shortcut, async ({ state }) => {
+          if (state !== "Pressed") return;
           // Try to show existing search window
           const existing = await WebviewWindow.getByLabel("search");
           if (existing) {
@@ -175,16 +220,7 @@ function RootComponent() {
     };
   }, []);
 
-  // Listen for "navigate" events from other windows is now handled
-  // via the navigate_main_window Rust command (see src-tauri/src/lib.rs)
-
-  // Today window / search window renders without sidebar/layout
-  if (location.pathname === "/today" || location.pathname === "/search") {
-    return <Outlet />;
-  }
-
   // Is the active tab router-rendered (project detail)?
-  const activeTab = useAppTabStore((s) => s.tabs.find((t) => t.id === s.activeTabId));
   const isRouterTab = activeTab && ROUTER_TAB_TYPES.has(activeTab.type);
 
   return (
@@ -196,8 +232,10 @@ function RootComponent() {
         </div>
         {/* Router Outlet — project detail renders here, other routes return null */}
         <div className={isRouterTab ? "h-full" : "hidden"}>
-          <ErrorBoundary label="project view">
-            <Outlet />
+          <ErrorBoundary key={activeTab?.id} label="project view">
+            <TabActiveProvider value={{ tabId: activeTab?.id ?? null, isActive: !!isRouterTab }}>
+              <Outlet />
+            </TabActiveProvider>
           </ErrorBoundary>
         </div>
       </ErrorBoundary>
@@ -205,19 +243,10 @@ function RootComponent() {
       <CommandPalette
         open={paletteOpen}
         onOpenChange={setPaletteOpen}
-        onNavigate={(path) => {
-          const { tabs, setActiveTab, openTab } = useAppTabStore.getState();
-          const existing = tabs.find((t) => t.route === path);
-          if (existing) {
-            setActiveTab(existing.id);
-          } else {
-            const type = path.split("/").filter(Boolean)[0] || "planning";
-            openTab({ type: type as any, title: type.charAt(0).toUpperCase() + type.slice(1), icon: "CalendarDays", route: path });
-          }
-          navigate({ to: path as any });
-        }}
+        onNavigate={openTarget}
       />
       <OnboardingDialog />
+      <ConfirmHost />
       <Toaster richColors position="bottom-right" />
     </MainLayout>
   );
