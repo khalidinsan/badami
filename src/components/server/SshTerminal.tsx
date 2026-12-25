@@ -86,23 +86,30 @@ export function SshTerminal({ server, onStatusChange, onOpenFileManager, initial
     keepaliveSecs,
   });
 
+  /** Fit to the container. While hidden it measures nonsense, so keep the last size. */
+  const fitVisible = useCallback((): boolean => {
+    if (!termRef.current?.clientWidth) return false;
+    try {
+      fitAddonRef.current?.fit();
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
   // Send correct terminal size to PTY once connected
   const prevStatusRef = useRef<SshConnectionStatus>("idle");
   useEffect(() => {
     if (status === "connected" && prevStatusRef.current !== "connected") {
       // Just became connected — sync PTY size with actual terminal dimensions
-      if (xtermRef.current && fitAddonRef.current) {
-        try {
-          fitAddonRef.current.fit();
-        } catch {
-          // ignore
-        }
+      if (xtermRef.current) {
+        fitVisible();
         const { cols, rows } = xtermRef.current;
         resize(cols, rows);
       }
     }
     prevStatusRef.current = status;
-  }, [status, resize]);
+  }, [status, resize, fitVisible]);
 
   // Initialize xterm
   useEffect(() => {
@@ -129,11 +136,11 @@ export function SshTerminal({ server, onStatusChange, onOpenFileManager, initial
     term.loadAddon(searchAddon);
 
     term.open(termRef.current);
-    fitAddon.fit();
 
     xtermRef.current = term;
     fitAddonRef.current = fitAddon;
     searchAddonRef.current = searchAddon;
+    fitVisible();
 
     // Forward user input to SSH (normalize line endings for multiline paste)
     const inputDisposable = term.onData((data) => {
@@ -143,12 +150,7 @@ export function SshTerminal({ server, onStatusChange, onOpenFileManager, initial
 
     // Handle resize
     const resizeObserver = new ResizeObserver(() => {
-      try {
-        fitAddon.fit();
-        resize(term.cols, term.rows);
-      } catch {
-        // ignore resize errors during mount/unmount
-      }
+      if (fitVisible()) resize(term.cols, term.rows);
     });
     resizeObserver.observe(termRef.current);
 

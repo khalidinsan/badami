@@ -1,4 +1,4 @@
-import { useState, useCallback } from "react";
+import { useState } from "react";
 import {
   ArrowLeft,
   X,
@@ -21,105 +21,24 @@ import { FileManager } from "./FileManager";
 import { RemoteIDE } from "./ide";
 import type { ServerCredentialRow } from "@/types/db";
 import type { SshConnectionStatus } from "@/hooks/useSshSession";
+import { useServerSessionStore, type SessionType } from "@/stores/serverSessionStore";
+import { useServerStore } from "@/stores/serverStore";
 
-type SessionType = "terminal" | "files" | "ide";
-type SessionStatus = SshConnectionStatus;
-
-interface SessionTab {
-  id: string;
-  server: ServerCredentialRow;
-  type: SessionType;
-  status: SessionStatus;
-  /** If a terminal tab should `cd` into a path after connecting */
-  initialCdPath?: string;
-}
-
-interface ServerSessionTabsProps {
-  servers: ServerCredentialRow[];
-  initialServer: ServerCredentialRow;
-  initialType: SessionType;
-  onBack: () => void;
-}
-
-export function ServerSessionTabs({
-  servers,
-  initialServer,
-  initialType,
-  onBack,
-}: ServerSessionTabsProps) {
-  const [tabs, setTabs] = useState<SessionTab[]>(() => [
-    {
-      id: `${initialServer.id}-${initialType}-${Date.now()}`,
-      server: initialServer,
-      type: initialType,
-      status: "idle",
-    },
-  ]);
-  const [activeTabId, setActiveTabId] = useState<string>(
-    tabs[0].id,
-  );
+export function ServerSessionTabs() {
+  const servers = useServerStore((s) => s.servers);
+  const { tabs, activeTabId, addTab, closeTab, setActiveTab, setStatus, setVisible } =
+    useServerSessionStore();
   const [addPopoverOpen, setAddPopoverOpen] = useState(false);
 
-  const addTab = useCallback(
-    (server: ServerCredentialRow, type: SessionType, initialCdPath?: string) => {
-      const tabId = `${server.id}-${type}-${Date.now()}`;
-      setTabs((prev) => [
-        ...prev,
-        { id: tabId, server, type, status: "idle", initialCdPath },
-      ]);
-      setActiveTabId(tabId);
-      setAddPopoverOpen(false);
-      return tabId;
-    },
-    [],
-  );
+  const addFromPopover = (server: ServerCredentialRow, type: SessionType) => {
+    addTab(server, type);
+    setAddPopoverOpen(false);
+  };
 
-  const closeTab = useCallback(
-    (tabId: string) => {
-      setTabs((prev) => {
-        const next = prev.filter((t) => t.id !== tabId);
-        if (next.length === 0) {
-          onBack();
-          return prev;
-        }
-        if (activeTabId === tabId) {
-          setActiveTabId(next[next.length - 1].id);
-        }
-        return next;
-      });
-    },
-    [activeTabId, onBack],
-  );
-
-  const updateTabStatus = useCallback(
-    (tabId: string, status: SessionStatus) => {
-      setTabs((prev) =>
-        prev.map((t) => (t.id === tabId ? { ...t, status } : t)),
-      );
-    },
-    [],
-  );
-
-  /** Open a terminal tab for the same server, cd to the given path */
-  const handleOpenTerminalFromFM = useCallback(
-    (server: ServerCredentialRow, path: string) => {
-      addTab(server, "terminal", path);
-    },
-    [addTab],
-  );
-
-  /** Open a file manager tab for the same server */
-  const handleOpenFileManagerFromTerminal = useCallback(
-    (server: ServerCredentialRow) => {
-      addTab(server, "files");
-    },
-    [addTab],
-  );
-
-  const StatusDot = ({ status }: { status: SessionStatus }) => {
+  const StatusDot = ({ status }: { status: SshConnectionStatus }) => {
     if (status === "connected")
       return <span className="h-1.5 w-1.5 rounded-full bg-green-500" />;
-    if (status === "connecting")
+    if (status === "connecting" || status === "reconnecting")
       return <Loader2 className="h-2.5 w-2.5 animate-spin text-yellow-500" />;
     return <span className="h-1.5 w-1.5 rounded-full bg-muted-foreground/30" />;
   };
@@ -130,7 +49,8 @@ export function ServerSessionTabs({
       <div className="flex items-center border-b border-border/40 bg-card/50">
         {/* Back button */}
         <button
-          onClick={onBack}
+          onClick={() => setVisible(false)}
+          title="Back to the server list. Sessions stay connected."
           className="flex items-center gap-1.5 border-r border-border/30 px-3 py-1.5 text-xs text-muted-foreground hover:bg-muted/50 hover:text-foreground transition-colors"
         >
           <ArrowLeft className="h-3 w-3" />
@@ -142,7 +62,7 @@ export function ServerSessionTabs({
           {tabs.map((tab) => (
             <button
               key={tab.id}
-              onClick={() => setActiveTabId(tab.id)}
+              onClick={() => setActiveTab(tab.id)}
               className={cn(
                 "group flex items-center gap-1.5 border-r border-border/30 px-3 py-1.5 text-xs transition-colors",
                 activeTabId === tab.id
@@ -210,7 +130,7 @@ export function ServerSessionTabs({
                             variant="ghost"
                             size="sm"
                             className="h-6 gap-1 px-1.5 text-[10px]"
-                            onClick={() => addTab(s, "terminal")}
+                            onClick={() => addFromPopover(s, "terminal")}
                           >
                             <Terminal className="h-3 w-3" />
                             SSH
@@ -220,7 +140,7 @@ export function ServerSessionTabs({
                           variant="ghost"
                           size="sm"
                           className="h-6 gap-1 px-1.5 text-[10px]"
-                          onClick={() => addTab(s, "files")}
+                          onClick={() => addFromPopover(s, "files")}
                         >
                           <FolderOpen className="h-3 w-3" />
                           Files
@@ -229,7 +149,7 @@ export function ServerSessionTabs({
                           variant="ghost"
                           size="sm"
                           className="h-6 gap-1 px-1.5 text-[10px]"
-                          onClick={() => addTab(s, "ide")}
+                          onClick={() => addFromPopover(s, "ide")}
                         >
                           <Code2 className="h-3 w-3" />
                           IDE
@@ -257,8 +177,8 @@ export function ServerSessionTabs({
             {tab.type === "terminal" ? (
               <SshTerminal
                 server={tab.server}
-                onStatusChange={(s) => updateTabStatus(tab.id, s)}
-                onOpenFileManager={() => handleOpenFileManagerFromTerminal(tab.server)}
+                onStatusChange={(s) => setStatus(tab.id, s)}
+                onOpenFileManager={() => addTab(tab.server, "files")}
                 initialCdPath={tab.initialCdPath}
               />
             ) : tab.type === "ide" ? (
@@ -266,7 +186,7 @@ export function ServerSessionTabs({
             ) : (
               <FileManager
                 server={tab.server}
-                onOpenTerminal={(path) => handleOpenTerminalFromFM(tab.server, path)}
+                onOpenTerminal={(path) => addTab(tab.server, "terminal", path)}
               />
             )}
           </div>

@@ -7,6 +7,7 @@ import {
 import { useState, useEffect } from "react";
 import { MainLayout } from "@/components/layout/MainLayout";
 import { TabContentArea } from "@/components/layout/TabContentArea";
+import { ServerSessionHost } from "@/components/server/ServerSessionHost";
 import { useAppTabStore } from "@/stores/appTabStore";
 import { CommandPalette } from "@/components/search/CommandPalette";
 import { Toaster } from "@/components/ui/sonner";
@@ -200,6 +201,7 @@ function RootComponent() {
           </ErrorBoundary>
         </div>
       </ErrorBoundary>
+      <ServerSessionHost />
       <CommandPalette
         open={paletteOpen}
         onOpenChange={setPaletteOpen}

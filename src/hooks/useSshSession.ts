@@ -115,6 +115,8 @@ export function useSshSession({
   // changes do not re-run this effect and kill the live session.
   useEffect(() => {
     let active = true;
+    /** Attempts ran out; try again when the network or the user comes back. */
+    let gaveUp = false;
     let unlistenOutput: UnlistenFn | undefined;
     let unlistenStatus: UnlistenFn | undefined;
 
@@ -132,6 +134,7 @@ export function useSshSession({
       } = connectParamsRef.current;
 
       if (!shouldReconnect || reconnectAttemptRef.current >= maxAttempts) {
+        gaveUp = shouldReconnect;
         updateStatus("disconnected");
         return;
       }
@@ -204,6 +207,15 @@ export function useSshSession({
       }, delay);
     };
 
+    const resume = () => {
+      if (!gaveUp || statusRef.current !== "disconnected") return;
+      gaveUp = false;
+      reconnectAttemptRef.current = 0;
+      scheduleReconnect();
+    };
+    window.addEventListener("online", resume);
+    window.addEventListener("focus", resume);
+
     (async () => {
       unlistenOutput = await listen<string>(`ssh-output-${sessionId}`, (event) => {
         if (active) onOutputRef.current(event.payload);
@@ -235,6 +247,8 @@ export function useSshSession({
 
     return () => {
       active = false;
+      window.removeEventListener("online", resume);
+      window.removeEventListener("focus", resume);
       cancelReconnect();
       clearCredentials();
       unlistenOutput?.();

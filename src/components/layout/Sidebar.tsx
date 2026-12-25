@@ -37,6 +37,7 @@ import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { useTaskStore } from "@/stores/taskStore";
 import sidebarPattern from "@/assets/sidebar-pattern.svg";
 import { useCredentialStore } from "@/stores/credentialStore";
+import { useServerSessionStore } from "@/stores/serverSessionStore";
 import { getExpiryBadgeCount } from "@/hooks/useExpiryCheck";
 import { SyncStatusIndicator } from "@/components/sync/SyncStatusIndicator";
 import { useAppTabStore, type AppTabType } from "@/stores/appTabStore";
@@ -104,6 +105,7 @@ export function Sidebar({ collapsed, onCollapsedChange }: SidebarProps) {
   }, []);
 
   const expiryCount = getExpiryBadgeCount(credentials);
+  const sessionCount = useServerSessionStore((s) => s.tabs.length);
 
   return (
     <aside
@@ -254,6 +256,17 @@ export function Sidebar({ collapsed, onCollapsedChange }: SidebarProps) {
                     collapsed && "absolute -right-0.5 -top-0.5",
                   )}>
                     {expiryCount}
+                  </span>
+                )}
+                {item.to === "/servers" && sessionCount > 0 && (
+                  <span
+                    title={`${sessionCount} open session${sessionCount !== 1 ? "s" : ""}`}
+                    className={cn(
+                      "flex h-4 min-w-4 items-center justify-center rounded-full bg-green-600 px-1 text-[10px] font-bold text-white",
+                      collapsed && "absolute -right-0.5 -top-0.5",
+                    )}
+                  >
+                    {sessionCount}
                   </span>
                 )}
               </a>

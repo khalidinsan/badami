@@ -3,7 +3,8 @@ import { Plus, Server } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ServerCard } from "./ServerCard";
 import { ServerForm } from "./ServerForm";
-import { ServerSessionTabs } from "./ServerSessionTabs";
+import { OpenSessionsButton, ServerSessionOutlet } from "./ServerSessionHost";
+import { useServerSessionStore } from "@/stores/serverSessionStore";
 import { useServerStore } from "@/stores/serverStore";
 import { invoke } from "@tauri-apps/api/core";
 import type { ServerCredentialRow } from "@/types/db";
@@ -17,10 +18,7 @@ export function ServerList({ projectId }: ServerListProps) {
   const { servers, loading, loadServers, loadAllServers, deleteServer } = useServerStore();
   const [formOpen, setFormOpen] = useState(false);
   const [editingServer, setEditingServer] = useState<ServerCredentialRow | null>(null);
-  const [sessionInit, setSessionInit] = useState<{
-    server: ServerCredentialRow;
-    type: "terminal" | "files" | "ide";
-  } | null>(null);
+  const { visible: sessionsVisible, openSession } = useServerSessionStore();
 
   const reload = () => {
     if (projectId) {
@@ -54,15 +52,15 @@ export function ServerList({ projectId }: ServerListProps) {
       toast.error("Terminal is only available for SSH servers");
       return;
     }
-    setSessionInit({ server, type: "terminal" });
+    openSession(server, "terminal");
   };
 
   const handleOpenFileManager = (server: ServerCredentialRow) => {
-    setSessionInit({ server, type: "files" });
+    openSession(server, "files");
   };
 
   const handleOpenIDE = (server: ServerCredentialRow) => {
-    setSessionInit({ server, type: "ide" });
+    openSession(server, "ide");
   };
 
   const handleFormClose = (open: boolean) => {
@@ -73,31 +71,14 @@ export function ServerList({ projectId }: ServerListProps) {
     }
   };
 
+  // Full-content session view
+  if (sessionsVisible) return <ServerSessionOutlet />;
+
   if (loading) {
     return (
       <div className="flex items-center justify-center py-12 text-sm text-muted-foreground">
         Loading servers...
       </div>
-    );
-  }
-
-  // Full-content session view
-  if (sessionInit) {
-    return (
-      <>
-        <ServerSessionTabs
-          servers={servers}
-          initialServer={sessionInit.server}
-          initialType={sessionInit.type}
-          onBack={() => setSessionInit(null)}
-        />
-        <ServerForm
-          open={formOpen}
-          onOpenChange={handleFormClose}
-          projectId={projectId}
-          server={editingServer}
-        />
-      </>
     );
   }
 
@@ -110,17 +91,20 @@ export function ServerList({ projectId }: ServerListProps) {
             <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider">
               Servers
             </h2>
-            <Button
-              size="sm"
-              className="h-7 gap-1.5 text-xs"
-              onClick={() => {
-                setEditingServer(null);
-                setFormOpen(true);
-              }}
-            >
-              <Plus className="h-3 w-3" />
-              Add Server
-            </Button>
+            <div className="flex items-center gap-2">
+              <OpenSessionsButton />
+              <Button
+                size="sm"
+                className="h-8 gap-1.5 text-xs"
+                onClick={() => {
+                  setEditingServer(null);
+                  setFormOpen(true);
+                }}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add Server
+              </Button>
+            </div>
           </div>
 
           {/* List */}
@@ -147,7 +131,7 @@ export function ServerList({ projectId }: ServerListProps) {
               </Button>
             </div>
           ) : (
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))]">
               {servers.map((server) => (
                 <ServerCard
                   key={server.id}

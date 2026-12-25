@@ -29,6 +29,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import type { ServerCredentialRow } from "@/types/db";
+import { useServerSessionStore } from "@/stores/serverSessionStore";
 import {
   ENVIRONMENT_LABELS,
   type ServerEnvironment,
@@ -59,32 +60,36 @@ export function ServerCard({
 }: ServerCardProps) {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const env = server.environment as ServerEnvironment;
+  const address = `${server.username}@${server.host}:${server.port}`;
+  const connected = useServerSessionStore((s) =>
+    s.tabs.some((t) => t.server.id === server.id && t.status === "connected"),
+  );
 
   return (
     <>
       <ContextMenu>
         <ContextMenuTrigger asChild>
           <div
-            className="group relative rounded-xl border border-border/60 bg-card p-4 transition-all hover:border-border hover:shadow-sm cursor-default"
+            className="group relative flex flex-col rounded-xl border border-border/60 bg-card p-4 transition-all hover:border-border hover:shadow-sm cursor-default"
           >
             {/* Header */}
-            <div className="mb-3 flex items-start justify-between">
-              <div className="flex items-center gap-2.5">
-                <div
-                  className="flex h-8 w-8 items-center justify-center rounded-lg"
-                  style={{ backgroundColor: `${server.color ?? "#6b7280"}20` }}
-                >
-                  <Server
-                    className="h-4 w-4"
-                    style={{ color: server.color ?? "#6b7280" }}
-                  />
-                </div>
-                <div>
-                  <h3 className="text-sm font-semibold leading-tight">{server.name}</h3>
-                  <p className="text-xs text-muted-foreground">
-                    {server.host} · port {server.port} · {server.username}
-                  </p>
-                </div>
+            <div className="mb-3 flex items-center gap-2.5">
+              <div
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
+                style={{ backgroundColor: `${server.color ?? "#6b7280"}20` }}
+              >
+                <Server
+                  className="h-4 w-4"
+                  style={{ color: server.color ?? "#6b7280" }}
+                />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h3 className="truncate text-sm font-semibold leading-tight" title={server.name}>
+                  {server.name}
+                </h3>
+                <p className="truncate text-xs text-muted-foreground" title={address}>
+                  {address}
+                </p>
               </div>
             </div>
 
@@ -111,19 +116,28 @@ export function ServerCard({
               )}
             </div>
 
-            {/* Last connected */}
-            {server.last_connected_at && (
-              <div className="mb-3 flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                <Clock className="h-3 w-3" />
-                Last connected {dayjs(server.last_connected_at).fromNow()}
-              </div>
-            )}
+            {/* Connection state */}
+            <div className="mb-3 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+              {connected ? (
+                <>
+                  <span className="mx-[3px] h-1.5 w-1.5 rounded-full bg-green-500" />
+                  Connected
+                </>
+              ) : (
+                <>
+                  <Clock className="h-3 w-3" />
+                  {server.last_connected_at
+                    ? `Last connected ${dayjs(server.last_connected_at).fromNow()}`
+                    : "Never connected"}
+                </>
+              )}
+            </div>
 
             {/* Actions */}
-            <div className="flex items-center gap-2">
+            <div className="mt-auto flex gap-2">
               <Button
                 size="sm"
-                className="h-7 gap-1.5 text-xs"
+                className="h-7 min-w-0 flex-1 gap-1.5 text-xs"
                 onClick={() => onOpenTerminal?.(server)}
                 disabled={server.protocol !== "ssh"}
               >
@@ -133,7 +147,7 @@ export function ServerCard({
               <Button
                 size="sm"
                 variant="outline"
-                className="h-7 gap-1.5 text-xs"
+                className="h-7 min-w-0 flex-1 gap-1.5 text-xs"
                 onClick={() => onOpenFileManager?.(server)}
               >
                 <FolderOpen className="h-3 w-3" />
@@ -142,7 +156,7 @@ export function ServerCard({
               <Button
                 size="sm"
                 variant="outline"
-                className="h-7 gap-1.5 text-xs"
+                className="h-7 min-w-0 flex-1 gap-1.5 text-xs"
                 onClick={() => onOpenIDE?.(server)}
                 disabled={server.protocol !== "ssh"}
               >

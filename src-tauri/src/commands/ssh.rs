@@ -21,6 +21,8 @@ const READ_POLL_MS: u64 = 1;
 const READ_BUF_SIZE: usize = 32 * 1024;
 // How long a non-blocking write may retry on WouldBlock before giving up.
 const WRITE_RETRY_TIMEOUT: Duration = Duration::from_secs(5);
+// How long reads may keep failing before the connection counts as lost.
+const READ_ERROR_GRACE: Duration = Duration::from_secs(2);
 
 /// A live SSH shell session with a PTY channel.
 struct LiveSshSession {
@@ -223,6 +225,8 @@ pub async fn ssh_connect(
         // First keepalive check soon after connect, then honor returned seconds.
         let mut next_keepalive = Instant::now() + Duration::from_secs(keepalive_secs.max(5) as u64);
 
+        let mut failing_since: Option<Instant> = None;
+
         enum Tick {
             /// Coalesced payload ready to emit (may be empty if only keepalive ran).
             Chunk(String),
@@ -279,13 +283,17 @@ pub async fn ssh_connect(
                             break;
                         }
                         Ok(n) => {
+                            failing_since = None;
                             acc.extend_from_slice(&buf[..n]);
                             // Cap one emit so we release the lock & emit promptly.
                             if acc.len() >= READ_BUF_SIZE {
                                 break;
                             }
                         }
-                        Err(ref e) if io_would_block(e) => break,
+                        Err(ref e) if io_would_block(e) => {
+                            failing_since = None;
+                            break;
+                        }
                         Err(ref e)
                             if e.kind() == ErrorKind::ConnectionReset
                                 || e.kind() == ErrorKind::BrokenPipe
@@ -295,14 +303,15 @@ pub async fn ssh_connect(
                             break;
                         }
                         Err(_) => {
-                            // Many libssh2 transient codes map to Other. Only
-                            // declare death if the channel has actually EOFed
-                            // or the socket is gone — otherwise keep polling.
+                            // libssh2 reports a dropped socket as Other, the
+                            // same as a transient fault. A fault clears up;
+                            // a dropped socket fails every read from now on.
                             if live.channel.eof() {
                                 saw_eof = true;
-                            } else {
-                                // Soft error: don't kill. Brief idle.
-                                fatal = None;
+                            } else if failing_since.get_or_insert_with(Instant::now).elapsed()
+                                >= READ_ERROR_GRACE
+                            {
+                                fatal = Some("Connection lost");
                             }
                             break;
                         }

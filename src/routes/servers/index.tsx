@@ -28,7 +28,8 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { ServerCard } from "@/components/server/ServerCard";
 import { ServerForm } from "@/components/server/ServerForm";
-import { ServerSessionTabs } from "@/components/server/ServerSessionTabs";
+import { OpenSessionsButton, ServerSessionOutlet } from "@/components/server/ServerSessionHost";
+import { useServerSessionStore } from "@/stores/serverSessionStore";
 import { useServerStore } from "@/stores/serverStore";
 import { invoke } from "@tauri-apps/api/core";
 import * as projectQueries from "@/db/queries/projects";
@@ -49,10 +50,7 @@ export function ServersPage() {
   const [projects, setProjects] = useState<ProjectRow[]>([]);
   const [formOpen, setFormOpen] = useState(false);
   const [editingServer, setEditingServer] = useState<ServerCredentialRow | null>(null);
-  const [sessionInit, setSessionInit] = useState<{
-    server: ServerCredentialRow;
-    type: "terminal" | "files" | "ide";
-  } | null>(null);
+  const { visible: sessionsVisible, openSession } = useServerSessionStore();
 
   // Filters
   const [search, setSearch] = useState("");
@@ -199,11 +197,11 @@ export function ServersPage() {
       toast.error("Terminal is only available for SSH servers");
       return;
     }
-    setSessionInit({ server, type: "terminal" });
+    openSession(server, "terminal");
   };
 
   const handleOpenFileManager = (server: ServerCredentialRow) => {
-    setSessionInit({ server, type: "files" });
+    openSession(server, "files");
   };
 
   const handleOpenIDE = (server: ServerCredentialRow) => {
@@ -211,7 +209,7 @@ export function ServersPage() {
       toast.error("Editor is only available for SSH servers");
       return;
     }
-    setSessionInit({ server, type: "ide" });
+    openSession(server, "ide");
   };
 
   const handleFormClose = useCallback((open: boolean) => {
@@ -229,23 +227,7 @@ export function ServersPage() {
   };
 
   // Session view (full page takeover)
-  if (sessionInit) {
-    return (
-      <>
-        <ServerSessionTabs
-          servers={servers}
-          initialServer={sessionInit.server}
-          initialType={sessionInit.type}
-          onBack={() => setSessionInit(null)}
-        />
-        <ServerForm
-          open={formOpen}
-          onOpenChange={handleFormClose}
-          server={editingServer}
-        />
-      </>
-    );
-  }
+  if (sessionsVisible) return <ServerSessionOutlet />;
 
   return (
     <div className="flex h-full flex-col">
@@ -257,17 +239,20 @@ export function ServersPage() {
             {servers.length} server{servers.length !== 1 ? "s" : ""} total
           </p>
         </div>
-        <Button
-          size="sm"
-          className="h-8 gap-1.5 text-xs"
-          onClick={() => {
-            setEditingServer(null);
-            setFormOpen(true);
-          }}
-        >
-          <Plus className="h-3.5 w-3.5" />
-          Add Server
-        </Button>
+        <div className="flex items-center gap-2">
+          <OpenSessionsButton />
+          <Button
+            size="sm"
+            className="h-8 gap-1.5 text-xs"
+            onClick={() => {
+              setEditingServer(null);
+              setFormOpen(true);
+            }}
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Add Server
+          </Button>
+        </div>
       </div>
 
       {/* Toolbar */}
@@ -364,7 +349,7 @@ export function ServersPage() {
 
         {/* Sort */}
         <Select value={sortKey} onValueChange={(v) => setSortKey(v as SortKey)}>
-          <SelectTrigger className="h-8 w-[150px] text-xs gap-1">
+          <SelectTrigger className="h-8 w-[170px] text-xs gap-1">
             <ArrowUpDown className="h-3 w-3 shrink-0" />
             <SelectValue />
           </SelectTrigger>
@@ -449,7 +434,7 @@ export function ServersPage() {
                     </Badge>
                   </div>
                 )}
-                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))]">
                   {group.servers.map((server) => (
                     <ServerCard
                       key={server.id}
