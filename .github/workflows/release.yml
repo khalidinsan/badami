@@ -58,8 +58,9 @@ jobs:
           node-version: lts/*
           cache: npm
 
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
+      # sqlx 0.7 does not compile with newer versions. Raise this together with sqlx.
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@1.94.0
         with:
           targets: ${{ matrix.rust_targets }}
 
