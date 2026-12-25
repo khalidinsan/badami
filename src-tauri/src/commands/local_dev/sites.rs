@@ -1244,6 +1244,61 @@ pub fn unsecure_site(site: &str) -> Result<SecureSiteCommandResult, String> {
     unsecure_site_at(&build_runtime_paths()?, site)
 }
 
+// ── Regenerate per-site confs ───────────────────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RegenerateSiteConfsResult {
+    pub updated: Vec<String>,
+    /// `site: reason` for every conf that could not be rewritten.
+    pub failed: Vec<String>,
+}
+
+/// Rewrite every isolated or secured site conf for the TLD and HTTP port in
+/// the base config. Each of these confs carries its own `listen` and
+/// `server_name` lines, so changing only the base config strands them.
+/// Secured sites keep HTTPS: they get a cert for the current hostname.
+pub fn regenerate_site_confs_at(paths: &RuntimePaths) -> Result<RegenerateSiteConfsResult, String> {
+    let cfg = read_valet_config(paths);
+    let http_port = parse_nginx_http_port(paths);
+    let mut out = RegenerateSiteConfsResult {
+        updated: Vec::new(),
+        failed: Vec::new(),
+    };
+    let dir = PathBuf::from(&paths.nginx).join("sites");
+    if !dir.is_dir() {
+        return Ok(out);
+    }
+    let entries = fs::read_dir(&dir).map_err(|e| format!("read {}: {e}", dir.display()))?;
+    for entry in entries.flatten() {
+        let file_name = entry.file_name().to_string_lossy().into_owned();
+        let Some(site) = file_name.strip_suffix(".conf") else {
+            continue;
+        };
+        if validate_site_name(site).is_err() {
+            continue;
+        }
+        let result = match read_site_conf_state(paths, site) {
+            (_, _, true, _) => secure_site_at(paths, site, None).map(|_| ()),
+            (_, Some(version), false, _) => version_to_tag(&version).and_then(|php_tag| {
+                let req = IsolatedSiteRequest {
+                    site_name: site.to_string(),
+                    tld: Some(cfg.tld.clone()),
+                    php_version: version,
+                    php_tag,
+                    http_port: Some(http_port),
+                };
+                write_isolated_site_conf(paths, &req, &mut Vec::new())
+            }),
+            _ => continue,
+        };
+        match result {
+            Ok(()) => out.updated.push(site.to_string()),
+            Err(e) => out.failed.push(format!("{site}: {e}")),
+        }
+    }
+    Ok(out)
+}
+
 // ── Nginx reload ────────────────────────────────────────────────────
 
 fn find_nginx_binary() -> Option<PathBuf> {
@@ -1507,6 +1562,13 @@ pub async fn ld_unsecure(site: String) -> Result<SecureSiteCommandResult, String
     tokio::task::spawn_blocking(move || unsecure_site(&site))
         .await
         .map_err(|e| format!("ld_unsecure task failed: {e}"))?
+}
+
+#[tauri::command]
+pub async fn ld_regenerate_site_confs() -> Result<RegenerateSiteConfsResult, String> {
+    tokio::task::spawn_blocking(|| regenerate_site_confs_at(&build_runtime_paths()?))
+        .await
+        .map_err(|e| format!("ld_regenerate_site_confs task failed: {e}"))?
 }
 
 #[tauri::command]
@@ -1990,5 +2052,42 @@ mod tests {
         let tmp = TempLocalDev::new("secure-bad-name");
         assert!(secure_site_at(&tmp.paths, "../etc", Some(8443)).is_err());
         assert!(secure_site_at(&tmp.paths, "a b", None).is_err());
+    }
+
+    #[test]
+    fn regenerate_follows_new_tld_and_port_and_keeps_https() {
+        let tmp = TempLocalDev::new("regenerate");
+        secure_site_at(&tmp.paths, "shop", None).expect("secure");
+        write_isolated_site_conf(
+            &tmp.paths,
+            &IsolatedSiteRequest {
+                site_name: "office".into(),
+                tld: Some("test".into()),
+                php_version: "7.4".into(),
+                php_tag: "74".into(),
+                http_port: Some(8080),
+            },
+            &mut Vec::new(),
+        )
+        .expect("isolate");
+
+        write_valet_config(&tmp.paths, "dev", &[], "127.0.0.1", &mut Vec::new()).unwrap();
+        fs::write(
+            PathBuf::from(&tmp.paths.nginx).join("badami.conf"),
+            "listen 127.0.0.1:9090;\n",
+        )
+        .unwrap();
+        let mut res = regenerate_site_confs_at(&tmp.paths).unwrap();
+        res.updated.sort();
+        assert_eq!(res.updated, vec!["office", "shop"]);
+        assert!(res.failed.is_empty(), "{:?}", res.failed);
+
+        let read = |site| fs::read_to_string(isolated_conf_path(&tmp.paths, site).unwrap()).unwrap();
+        let office = read("office");
+        assert!(office.contains("office.dev") && office.contains("127.0.0.1:9090"));
+        assert!(office.contains("ISOLATED_PHP_VERSION=7.4"));
+        let shop = read("shop");
+        assert!(shop.contains("shop.dev") && shop.contains("BADAMI_SECURED=1"));
+        assert!(tls::site_has_certs(&tmp.paths, "shop", "dev"));
     }
 }

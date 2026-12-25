@@ -46,8 +46,10 @@ import {
   useLocalDevStore,
 } from "@/stores/localDevStore";
 import type { SiteInfo } from "@/types/localDev";
-import * as projectQueries from "@/db/queries/projects";
-import type { ProjectRow } from "@/types/db";
+import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state";
+import { LoadErrorNote } from "@/components/local-dev/LoadErrorNote";
+import { ProjectLinkDialog } from "@/components/local-dev/ProjectLinkDialog";
+import { confirmAction } from "@/lib/confirm";
 import { pickDirectory } from "@/lib/pickDirectory";
 
 /** Sentinel for "no isolation" — Select cannot hold an empty string value. */
@@ -72,13 +74,11 @@ export function SitesPanel() {
   const reloadNginx = useLocalDevStore((s) => s.reloadNginx);
   const secureSite = useLocalDevStore((s) => s.secureSite);
   const unsecureSite = useLocalDevStore((s) => s.unsecureSite);
-  const linkSiteToProject = useLocalDevStore((s) => s.linkSiteToProject);
+  const sitesError = useLocalDevStore((s) => s.loadErrors.sites);
 
   const [parkOpen, setParkOpen] = useState(false);
   const [linkOpen, setLinkOpen] = useState(false);
   const [projectLinkSite, setProjectLinkSite] = useState<SiteInfo | null>(null);
-  const [projects, setProjects] = useState<ProjectRow[]>([]);
-  const [selectedProjectId, setSelectedProjectId] = useState<string>("");
   const [parkInput, setParkInput] = useState("");
   const [linkName, setLinkName] = useState("");
   const [linkPath, setLinkPath] = useState("");
@@ -87,29 +87,17 @@ export function SitesPanel() {
     void listSites();
   }, [listSites]);
 
-  useEffect(() => {
-    if (projectLinkSite) {
-      projectQueries
-        .getProjects("active")
-        .then(setProjects)
-        .catch(() => setProjects([]));
-    }
-  }, [projectLinkSite]);
-
-  const phpOptions = useMemo(() => {
-    const fromDiscovery =
-      discovery?.badami?.php_versions
-        ?.filter((v) => v.available)
-        .map((v) => v.version) ?? [];
-    const defaults = ["8.4", "8.3", "8.2", "8.1", "8.0", "7.4"];
-    return Array.from(new Set([...fromDiscovery, ...defaults]));
-  }, [discovery]);
+  const installedPhp = useMemo(
+    () =>
+      (discovery?.badami?.php_versions ?? []).filter((v) => v.available).map((v) => v.version),
+    [discovery],
+  );
 
   const sites = sitesResult?.sites ?? [];
   const parkPaths = sitesResult?.park_paths ?? [];
 
-  const nginxRunning =
-    services.find((s) => s.id === "nginx")?.status.status === "running";
+  const nginx = services.find((s) => s.id === "nginx");
+  const nginxRunning = nginx?.status.status === "running";
 
   /**
    * Apply a per-site PHP version.
@@ -124,12 +112,25 @@ export function SitesPanel() {
     const current = site.isolated ? site.php_version : null;
     if (target === current) return;
 
-    if (target === null) {
-      await unisolatePhp(site.name);
-    } else {
-      await isolatePhp(site.name, target);
-    }
-    if (nginxRunning) await reloadNginx();
+    const changed = await (target === null
+      ? unisolatePhp(site.name)
+      : isolatePhp(site.name, target));
+    if (changed && nginxRunning) await reloadNginx();
+  };
+
+  const confirmUnpark = async (path: string) => {
+    const count = sites.filter((s) => s.kind === "parked" && s.park_path === path).length;
+    const confirmed = await confirmAction({
+      title: "Unpark this folder?",
+      description: `${
+        count === 0
+          ? "No sites are served from it right now."
+          : `${count} site${count === 1 ? "" : "s"} will stop being served.`
+      } The folder and its files stay where they are: ${path}`,
+      confirmLabel: "Unpark folder",
+      destructive: true,
+    });
+    if (confirmed) await unparkPath(path);
   };
 
   /** Open the native folder picker and feed the result into a path field. */
@@ -157,7 +158,7 @@ export function SitesPanel() {
           )}
           {/* One visible truth instead of quietly-dead row actions: with nginx
               down, every URL in this table refuses connections. */}
-          {!nginxRunning && (
+          {nginx && !nginxRunning && (
             <Badge
               variant="outline"
               className="h-5 gap-1 px-1.5 text-[10px] border-amber-500/40 text-amber-700 dark:text-amber-400"
@@ -245,7 +246,7 @@ export function SitesPanel() {
                     variant="ghost"
                     className="h-7 shrink-0 gap-1 px-2 text-[11px] text-destructive"
                     disabled={!!siteBusy[parkActionKey(p)]}
-                    onClick={() => void unparkPath(p)}
+                    onClick={() => void confirmUnpark(p)}
                   >
                     {siteBusy[parkActionKey(p)] && (
                       <Loader2 className="h-3 w-3 animate-spin" />
@@ -258,21 +259,38 @@ export function SitesPanel() {
           </div>
         )}
 
-        {sites.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-16 text-center">
-            <Globe className="mb-3 h-10 w-10 text-muted-foreground/30" />
-            <p className="mb-1 text-sm font-medium text-muted-foreground">
-              {sitesLoading ? "Loading sites…" : "No sites yet"}
-            </p>
-            <p className="mb-4 max-w-sm text-xs text-muted-foreground/70">
-              Park a directory or link a project path to serve it locally and
-              isolates.
-            </p>
-            <Button size="sm" variant="outline" onClick={() => void listSites()}>
-              <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
-              Retry list
-            </Button>
+        {sitesError && sitesResult && (
+          <div className="mb-4">
+            <LoadErrorNote
+              title="Couldn't refresh the sites. This list may be out of date."
+              error={sitesError}
+              onRetry={() => void listSites()}
+            />
           </div>
+        )}
+
+        {!sitesResult ? (
+          sitesError ? (
+            <ErrorState
+              title="Couldn't load your sites"
+              error={sitesError}
+              onRetry={() => void listSites()}
+            />
+          ) : (
+            <LoadingState label="Loading sites..." />
+          )
+        ) : sites.length === 0 ? (
+          <EmptyState
+            icon={Globe}
+            title="No sites yet"
+            description="Park a folder to serve every project in it, or link a single project."
+            action={
+              <Button size="sm" variant="outline" onClick={() => setParkOpen(true)}>
+                <FolderPlus className="mr-1.5 h-3.5 w-3.5" />
+                Park path
+              </Button>
+            }
+          />
         ) : (
           <div className="overflow-hidden rounded-xl border border-border/60">
             <table className="w-full text-left text-xs">
@@ -334,11 +352,19 @@ export function SitesPanel() {
                           <SelectItem value={PHP_DEFAULT} className="text-xs">
                             Default
                           </SelectItem>
-                          {phpOptions.map((v) => (
+                          {/* Isolating to a missing version is refused, so only
+                              the site's current one may be uninstalled. */}
+                          {Array.from(
+                            new Set([
+                              ...installedPhp,
+                              ...(site.isolated && site.php_version ? [site.php_version] : []),
+                            ]),
+                          ).map((v) => (
                             <SelectItem key={v} value={v} className="text-xs">
                               <span className="flex items-center gap-1.5">
                                 <Code2 className="h-2.5 w-2.5" />
                                 PHP {v}
+                                {discovery && !installedPhp.includes(v) && " (not installed)"}
                               </span>
                             </SelectItem>
                           ))}
@@ -397,10 +423,7 @@ export function SitesPanel() {
                           size="sm"
                           variant="ghost"
                           className="h-7 gap-1 px-2 text-[11px]"
-                          onClick={() => {
-                            setProjectLinkSite(site);
-                            setSelectedProjectId("");
-                          }}
+                          onClick={() => setProjectLinkSite(site)}
                         >
                           <FolderKanban className="h-3 w-3" />
                           Project
@@ -477,7 +500,7 @@ export function SitesPanel() {
               size="sm"
               disabled={!parkInput.trim() || !!siteBusy[SITE_ACTION_PARK]}
               onClick={async () => {
-                await parkPath(parkInput.trim());
+                if (!(await parkPath(parkInput.trim()))) return;
                 setParkInput("");
                 setParkOpen(false);
               }}
@@ -559,7 +582,7 @@ export function SitesPanel() {
               size="sm"
               disabled={!linkName.trim() || !linkPath.trim() || !!siteBusy[SITE_ACTION_LINK]}
               onClick={async () => {
-                await linkSite(linkName.trim(), linkPath.trim());
+                if (!(await linkSite(linkName.trim(), linkPath.trim()))) return;
                 setLinkName("");
                 setLinkPath("");
                 setLinkOpen(false);
@@ -574,61 +597,9 @@ export function SitesPanel() {
         </DialogContent>
       </Dialog>
 
-      {/* Link site → Badami project (local_dev_sites.project_id) */}
-      <Dialog
-        open={!!projectLinkSite}
-        onOpenChange={(o) => !o && setProjectLinkSite(null)}
-      >
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Link to project · {projectLinkSite?.name}</DialogTitle>
-            <DialogDescription>
-              Sets <span className="font-mono text-[11px]">local_dev_sites.project_id</span> so
-              the site appears on the project&apos;s Local sites tab.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-2">
-            <Label className="text-xs">Project</Label>
-            <Select value={selectedProjectId} onValueChange={setSelectedProjectId}>
-              <SelectTrigger className="w-full text-xs">
-                <SelectValue placeholder="Choose a project…" />
-              </SelectTrigger>
-              <SelectContent>
-                {projects.map((p) => (
-                  <SelectItem key={p.id} value={p.id} className="text-xs">
-                    {p.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <DialogFooter className="flex-wrap gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={!projectLinkSite}
-              onClick={async () => {
-                if (!projectLinkSite) return;
-                await linkSiteToProject(projectLinkSite, null);
-                setProjectLinkSite(null);
-              }}
-            >
-              Clear link
-            </Button>
-            <Button
-              size="sm"
-              disabled={!projectLinkSite || !selectedProjectId}
-              onClick={async () => {
-                if (!projectLinkSite || !selectedProjectId) return;
-                await linkSiteToProject(projectLinkSite, selectedProjectId);
-                setProjectLinkSite(null);
-              }}
-            >
-              Link to project
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {projectLinkSite && (
+        <ProjectLinkDialog site={projectLinkSite} onClose={() => setProjectLinkSite(null)} />
+      )}
     </div>
   );
 }

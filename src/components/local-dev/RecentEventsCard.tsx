@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -36,14 +36,17 @@ export function RecentEventsCard() {
   const events = useLocalDevStore((s) => s.recentEvents);
   const clearRecentEvents = useLocalDevStore((s) => s.clearRecentEvents);
   const services = useLocalDevStore((s) => s.services);
-  const revealServiceLog = useLocalDevStore((s) => s.revealServiceLog);
+  const openServiceLog = useLocalDevStore((s) => s.openServiceLog);
   const [open, setOpen] = useState(false);
 
-  const summary = useLocalDevStore((s) => {
-    const errors = s.recentEvents.filter((e) => e.level === "error").length;
-    const warnings = s.recentEvents.filter((e) => e.level === "warn").length;
-    return { errors, warnings, total: s.recentEvents.length };
-  });
+  const summary = useMemo(
+    () => ({
+      errors: events.filter((e) => e.level === "error").length,
+      warnings: events.filter((e) => e.level === "warn").length,
+      total: events.length,
+    }),
+    [events],
+  );
 
   const serviceLabel = (id: string): string =>
     services.find((s) => s.id === id)?.label ?? id;
@@ -122,7 +125,7 @@ export function RecentEventsCard() {
                   key={event.id}
                   event={event}
                   label={serviceLabel(event.service_id)}
-                  onOpenLog={() => revealServiceLog(event.service_id)}
+                  onOpenLog={() => openServiceLog(event.service_id)}
                 />
               ))}
             </ul>

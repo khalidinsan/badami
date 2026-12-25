@@ -1,0 +1,143 @@
+import { toast } from "sonner";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import { setLocalDevSetting } from "@/db/queries/localDev";
+import { useLocalDevStore } from "@/stores/localDevStore";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@/db/queries/localDev");
+
+const initialState = useLocalDevStore.getState();
+const nginx = (status: string) => ({
+  id: "nginx",
+  label: "Nginx",
+  kind: { kind: "nginx" },
+  status: { status },
+  binary_present: true,
+});
+
+let commands: Record<string, (args: { request?: { http_port?: number } }) => unknown>;
+let calls: string[];
+
+beforeEach(() => {
+  useLocalDevStore.setState(initialState, true);
+  calls = [];
+  commands = {
+    ld_bootstrap_status: () => ({ nginx_listen_port: 80, nginx: {}, dnsmasq_conf_port: 53535 }),
+    ld_service_status: () => [nginx("running")],
+    ld_refresh_specs: () => [nginx("running")],
+    ld_list_sites: () => ({ sites: [], park_paths: [], tld: "test", loopback: "127.0.0.1" }),
+    ld_discover: () => ({ badami: { php_versions: [] } }),
+    ld_generate_configs: () => ({ written: [] }),
+    ld_regenerate_site_confs: () => ({ updated: [], failed: [] }),
+    ld_service_restart: () => ({ status: { status: "running" } }),
+    ld_dns_probe: () => ({ healthy: true, tld: "test" }),
+    ld_doctor: () => ({ findings: [] }),
+  };
+  vi.mocked(setLocalDevSetting).mockReset();
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    calls.push(command);
+    return commands[command]((args ?? {}) as { request?: { http_port?: number } }) as never;
+  });
+});
+
+describe("refreshStatus", () => {
+  it("ignores an answer older than the newest request", async () => {
+    let answerOld!: (value: unknown) => void;
+    commands.ld_service_status = () => new Promise((resolve) => (answerOld = resolve));
+    const old = useLocalDevStore.getState().refreshStatus();
+    await Promise.resolve();
+    commands.ld_service_status = () => [nginx("stopped")];
+    await useLocalDevStore.getState().refreshStatus();
+    answerOld([nginx("running")]);
+    await old;
+    expect(useLocalDevStore.getState().services[0].status.status).toBe("stopped");
+  });
+});
+
+describe("runDoctor", () => {
+  it("runs once more when a forced run arrives while one is running", async () => {
+    let answer!: (value: unknown) => void;
+    commands.ld_doctor = () => new Promise((resolve) => (answer = resolve));
+    const first = useLocalDevStore.getState().runDoctor();
+    void useLocalDevStore.getState().runDoctor({ force: true });
+    void useLocalDevStore.getState().runDoctor({ force: true });
+    commands.ld_doctor = () => ({ findings: ["fresh"] });
+    answer({ findings: ["old"] });
+    await first;
+    expect(calls.filter((c) => c === "ld_doctor")).toHaveLength(2);
+    expect(useLocalDevStore.getState().doctorReport?.findings).toEqual(["fresh"]);
+    expect(useLocalDevStore.getState().doctorBusy).toBe(false);
+  });
+});
+
+describe("bootstrapUninstall", () => {
+  const uninstall = (executed: boolean) => {
+    commands.ld_bootstrap_uninstall = () => ({
+      executed,
+      dry_run: false,
+      resolver_refused: false,
+      steps: ["launchctl bootout"],
+      labels: [],
+      notes: ["osascript stderr: User canceled. (-128)"],
+    });
+    useLocalDevStore.setState({
+      settings: { http_port: "80", dns_bootstrap_complete: "true" },
+      services: [nginx("running")] as never,
+      bootstrapStatus: { nginx_listen_port: 80 } as never,
+    });
+    return useLocalDevStore.getState().bootstrapUninstall({ package: "full" });
+  };
+
+  it("changes nothing when the password prompt is cancelled", async () => {
+    await uninstall(false);
+    expect(setLocalDevSetting).not.toHaveBeenCalled();
+    expect(calls).not.toContain("ld_generate_configs");
+    expect(useLocalDevStore.getState().settings.http_port).toBe("80");
+  });
+
+  it("moves nginx to :8080 after removing the port 80 helper", async () => {
+    let port: number | undefined;
+    commands.ld_generate_configs = ({ request }) => {
+      port = request?.http_port;
+      return { written: [] };
+    };
+    await uninstall(true);
+    expect(port).toBe(8080);
+    expect(calls).toContain("ld_service_restart");
+    expect(useLocalDevStore.getState().settings).toMatchObject({
+      http_port: "8080",
+      dns_bootstrap_complete: "false",
+    });
+  });
+});
+
+describe("applySettings", () => {
+  const config = { port: 9000, php: "8.4", tld: "test", loopback: "127.0.0.1" };
+
+  it("keeps the saved settings and the typed values when configs can't be written", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    commands.ld_generate_configs = () => Promise.reject("disk full");
+    useLocalDevStore.setState({ settings: { http_port: "8080" }, settingsDraft: { http_port: "9000" } });
+    await useLocalDevStore.getState().applySettings(config);
+    expect(setLocalDevSetting).not.toHaveBeenCalled();
+    expect(useLocalDevStore.getState()).toMatchObject({
+      settings: { http_port: "8080" },
+      settingsDraft: { http_port: "9000" },
+      settingsBusy: false,
+    });
+  });
+
+  it("says a resync is still needed when the port 80 helper serves nginx", async () => {
+    const warning = vi.spyOn(toast, "warning");
+    const success = vi.spyOn(toast, "success");
+    commands.ld_bootstrap_status = () => ({
+      nginx_listen_port: 80,
+      dnsmasq_conf_port: 53535,
+      nginx: { loaded: true },
+    });
+    await useLocalDevStore.getState().applySettings({ ...config, port: 80 });
+    expect(success).not.toHaveBeenCalled();
+    expect(warning.mock.calls[0][1]?.action).toMatchObject({ label: "Resync" });
+  });
+});

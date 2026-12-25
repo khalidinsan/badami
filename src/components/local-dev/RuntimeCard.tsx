@@ -29,7 +29,9 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { useLocalDevStore } from "@/stores/localDevStore";
+import { ErrorState, LoadingState } from "@/components/ui/view-state";
+import { LoadErrorNote } from "@/components/local-dev/LoadErrorNote";
+import { runtimeKey, useLocalDevStore } from "@/stores/localDevStore";
 
 /** Human label per role, kept short so the row fits at narrow widths. */
 const ROLE_LABEL: Record<string, string> = {
@@ -78,6 +80,8 @@ export function RuntimeCard() {
   const loadShellIntegration = useLocalDevStore((s) => s.loadShellIntegration);
   const installShellIntegration = useLocalDevStore((s) => s.installShellIntegration);
   const uninstallShellIntegration = useLocalDevStore((s) => s.uninstallShellIntegration);
+  const runtimeBusy = useLocalDevStore((s) => s.runtimeBusy);
+  const errors = useLocalDevStore((s) => s.loadErrors);
 
   const [addOpen, setAddOpen] = useState(false);
   const [removeTarget, setRemoveTarget] = useState<{ role: string; version: string } | null>(
@@ -98,13 +102,16 @@ export function RuntimeCard() {
   );
   const preflight = migrationPreflight;
 
-  /** Sources not already installed, so the picker never offers a no-op. */
-  const installable = updateSources.filter(
-    (source) =>
-      !roles.some(
-        (r) => r.role === source.role && r.installed.some((v) => v.version === source.version),
-      ),
-  );
+  /** Sources not already installed, so the picker never offers a no-op. Null until loaded. */
+  const installable =
+    updateSources &&
+    provisionStatus &&
+    updateSources.filter(
+      (source) =>
+        !roles.some(
+          (r) => r.role === source.role && r.installed.some((v) => v.version === source.version),
+        ),
+    );
 
   return (
     <Card className="py-4">
@@ -121,9 +128,11 @@ export function RuntimeCard() {
 
       <CardContent className="space-y-4 px-4">
         <div className="flex flex-wrap items-center gap-2">
-          <Badge variant={ownedCount > 0 ? "secondary" : "outline"} className="text-[10px]">
-            {ownedCount} version{ownedCount === 1 ? "" : "s"} installed
-          </Badge>
+          {provisionStatus && (
+            <Badge variant={ownedCount > 0 ? "secondary" : "outline"} className="text-[10px]">
+              {ownedCount} version{ownedCount === 1 ? "" : "s"} installed
+            </Badge>
+          )}
           {unverified.length > 0 && (
             <Badge variant="destructive" className="text-[10px]">
               {unverified.length} failed verification
@@ -151,6 +160,7 @@ export function RuntimeCard() {
               void loadProvisionStatus();
               void loadUpdateSources();
               void loadDatadirPreflight();
+              void loadShellIntegration();
             }}
           >
             <RefreshCw className="h-3.5 w-3.5" />
@@ -158,7 +168,26 @@ export function RuntimeCard() {
           </Button>
         </div>
 
-        {ownedCount === 0 && (
+        {errors.provision &&
+          (provisionStatus ? (
+            <LoadErrorNote
+              title="Couldn't refresh the installed versions"
+              error={errors.provision}
+              onRetry={() => void loadProvisionStatus()}
+            />
+          ) : (
+            <ErrorState
+              compact
+              title="Couldn't load the installed versions"
+              error={errors.provision}
+              onRetry={() => void loadProvisionStatus()}
+            />
+          ))}
+        {!provisionStatus && !errors.provision && (
+          <LoadingState compact label="Loading installed versions..." />
+        )}
+
+        {provisionStatus && ownedCount === 0 && (
           <div className="rounded-md border border-border/50 bg-muted/20 px-3 py-2 text-[11px] text-muted-foreground">
             No binaries installed yet. Add a version to get the local stack running.
           </div>
@@ -166,70 +195,80 @@ export function RuntimeCard() {
 
         {roles.length > 0 && (
           <div className="space-y-2">
-            {roles.map((role) => (
-              <div key={role.role} className="rounded-lg border border-border/50 p-3">
-                <div className="mb-2 flex items-center gap-2">
-                  <span className="text-xs font-medium">
-                    {ROLE_LABEL[role.role] ?? role.role}
-                  </span>
-                  {role.installed.length === 0 && (
-                    <span className="text-[11px] text-muted-foreground">
-                      {role.missing_reason ?? "not installed"}
+            {roles.map((role) => {
+              const roleBusy =
+                provisionBusy ||
+                role.installed.some((v) => runtimeBusy[runtimeKey(role.role, v.version)]);
+              return (
+                <div key={role.role} className="rounded-lg border border-border/50 p-3">
+                  <div className="mb-2 flex items-center gap-2">
+                    <span className="text-xs font-medium">
+                      {ROLE_LABEL[role.role] ?? role.role}
                     </span>
-                  )}
-                </div>
+                    {role.installed.length === 0 && (
+                      <span className="text-[11px] text-muted-foreground">
+                        {role.missing_reason ?? "not installed"}
+                      </span>
+                    )}
+                  </div>
 
-                {role.installed.length > 0 && (
-                  <ul className="space-y-1">
-                    {role.installed.map((version) => (
-                      <li key={version.version} className="flex items-center gap-2 text-xs">
-                        {version.verified ? (
-                          <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-600" />
-                        ) : (
-                          <XCircle className="h-3 w-3 shrink-0 text-red-600" />
-                        )}
-                        <span className="font-mono">{version.version}</span>
-                        {version.selected && (
-                          <Badge variant="secondary" className="text-[9px]">
-                            in use
-                          </Badge>
-                        )}
-                        {!version.verified && (
-                          <span className="text-[10px] text-red-600">
-                            file changed, add it again
-                          </span>
-                        )}
-                        <div className="ml-auto flex items-center gap-1">
-                          {!version.selected && version.verified && (
+                  {role.installed.length > 0 && (
+                    <ul className="space-y-1">
+                      {role.installed.map((version) => (
+                        <li key={version.version} className="flex items-center gap-2 text-xs">
+                          {version.verified ? (
+                            <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-600" />
+                          ) : (
+                            <XCircle className="h-3 w-3 shrink-0 text-red-600" />
+                          )}
+                          <span className="font-mono">{version.version}</span>
+                          {version.selected && (
+                            <Badge variant="secondary" className="text-[9px]">
+                              in use
+                            </Badge>
+                          )}
+                          {!version.verified && (
+                            <span className="text-[10px] text-red-600">
+                              file changed, add it again
+                            </span>
+                          )}
+                          <div className="ml-auto flex items-center gap-1">
+                            {runtimeBusy[runtimeKey(role.role, version.version)] && (
+                              <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" />
+                            )}
+                            {!version.selected && version.verified && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="h-6 px-2 text-[10px]"
+                                disabled={roleBusy}
+                                onClick={() =>
+                                  void selectRuntimeVersion(role.role, version.version)
+                                }
+                              >
+                                Use
+                              </Button>
+                            )}
                             <Button
                               size="sm"
                               variant="ghost"
-                              className="h-6 px-2 text-[10px]"
+                              className="h-6 w-6 p-0"
+                              aria-label={`Remove ${role.role} ${version.version}`}
+                              disabled={roleBusy}
                               onClick={() =>
-                                void selectRuntimeVersion(role.role, version.version)
+                                setRemoveTarget({ role: role.role, version: version.version })
                               }
                             >
-                              Use
+                              <Trash2 className="h-3 w-3" />
                             </Button>
-                          )}
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="h-6 w-6 p-0"
-                            aria-label={`Remove ${role.role} ${version.version}`}
-                            onClick={() =>
-                              setRemoveTarget({ role: role.role, version: version.version })
-                            }
-                          >
-                            <Trash2 className="h-3 w-3" />
-                          </Button>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            ))}
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
 
@@ -243,6 +282,16 @@ export function RuntimeCard() {
               </Badge>
             )}
           </div>
+
+          {errors.shell && (
+            <div className="mb-2">
+              <LoadErrorNote
+                title="Couldn't check your PATH"
+                error={errors.shell}
+                onRetry={() => void loadShellIntegration()}
+              />
+            </div>
+          )}
 
           <p className="mb-2 text-[11px] text-muted-foreground">
             {shellIntegration?.installed
@@ -348,6 +397,13 @@ export function RuntimeCard() {
                 </ul>
               )}
             </div>
+          ) : errors.preflight ? (
+            <ErrorState
+              compact
+              title="Couldn't check where the database lives"
+              error={errors.preflight}
+              onRetry={() => void loadDatadirPreflight()}
+            />
           ) : (
             <p className="text-[11px] text-muted-foreground">
               Checking where the database lives…
@@ -383,8 +439,23 @@ export function RuntimeCard() {
             <AlertDialogTitle>Add a version</AlertDialogTitle>
             <AlertDialogDescription asChild>
               <div className="space-y-2 text-xs">
-                {installable.length === 0 ? (
-                  <p>Everything available is already installed.</p>
+                {installable === null ? (
+                  errors.sources ? (
+                    <ErrorState
+                      compact
+                      title="Couldn't load the available versions"
+                      error={errors.sources}
+                      onRetry={() => void loadUpdateSources()}
+                    />
+                  ) : (
+                    <LoadingState compact label="Loading versions..." />
+                  )
+                ) : installable.length === 0 ? (
+                  <p>
+                    {updateSources?.length
+                      ? "Everything available is already installed."
+                      : "No versions are available for this Mac right now."}
+                  </p>
                 ) : (
                   <ul className="space-y-1">
                     {installable.map((source) => (

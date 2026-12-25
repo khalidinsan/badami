@@ -24,10 +24,7 @@ use bootstrap::{
     BootstrapInstallResult, BootstrapStatus, BootstrapUninstallRequest, BootstrapUninstallResult,
     DEFAULT_LD_IDENTIFIER,
 };
-use config_gen::{
-    generate_configs, generate_isolated_site, GenerateConfigsRequest, GenerateConfigsResult,
-    IsolatedSiteRequest,
-};
+use config_gen::{generate_configs, GenerateConfigsRequest, GenerateConfigsResult};
 use discovery::{build_runtime_paths, discover, DiscoveryReport, RuntimePaths};
 use doctor::{run_dns_probe_for, run_doctor_for, DnsProbeResult, DoctorReport, DoctorRequest};
 use mariadb_guard::{
@@ -113,16 +110,6 @@ pub async fn ld_generate_dnsmasq_conf(
     })
     .await
     .map_err(|e| format!("ld_generate_dnsmasq_conf task failed: {e}"))?
-}
-
-/// Write an isolated-site nginx conf with a **static** unix socket (no njs).
-#[tauri::command]
-pub async fn ld_generate_isolated_site(
-    request: IsolatedSiteRequest,
-) -> Result<GenerateConfigsResult, String> {
-    tokio::task::spawn_blocking(move || generate_isolated_site(request))
-        .await
-        .map_err(|e| format!("ld_generate_isolated_site task failed: {e}"))?
 }
 
 /// MariaDB pre-start checklist. Also used by supervisor before spawn.

@@ -56,21 +56,6 @@ export async function setLocalDevSetting(
   }
 }
 
-export async function getLocalDevSettings(
-  keys?: LocalDevSettingKey[],
-): Promise<Record<string, string>> {
-  let query = db.selectFrom("local_dev_settings").select(["key", "value"]);
-  if (keys && keys.length > 0) {
-    query = query.where("key", "in", keys);
-  }
-  const rows = await query.execute();
-  const result: Record<string, string> = {};
-  for (const row of rows) {
-    result[row.key] = row.value;
-  }
-  return result;
-}
-
 export async function getAllLocalDevSettings(): Promise<LocalDevSettingRow[]> {
   return db.selectFrom("local_dev_settings").selectAll().execute();
 }
@@ -481,6 +466,21 @@ export async function updateSite(
     .execute();
 
   return getSiteById(id);
+}
+
+/**
+ * Follow a changed domain ending, so sites keep their row and project link.
+ * A site that already has a row for the new ending keeps that one.
+ */
+export async function moveSitesToTld(from: string, to: string): Promise<void> {
+  await db
+    .updateTable("local_dev_sites")
+    .set({ tld: to, updated_at: now() })
+    .where("tld", "=", from)
+    .where("name", "not in", (eb) =>
+      eb.selectFrom("local_dev_sites").select("name").where("tld", "=", to),
+    )
+    .execute();
 }
 
 export async function deleteSite(id: string): Promise<void> {

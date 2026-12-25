@@ -1,4 +1,3 @@
-import { useEffect, useState } from "react";
 import { Loader2, Save, Settings2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -11,74 +10,55 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { useLocalDevStore } from "@/stores/localDevStore";
-import {
-  DEFAULT_LOCAL_DEV_SETTINGS,
-  type LocalDevSettingKey,
-} from "@/types/localDev";
+import { ErrorState, LoadingState } from "@/components/ui/view-state";
+import { useLocalDevStore, type SettingsDraftKey } from "@/stores/localDevStore";
+import { DEFAULT_LOCAL_DEV_SETTINGS } from "@/types/localDev";
 import { BootstrapCard } from "@/components/local-dev/BootstrapCard";
 import { TlsCard } from "@/components/local-dev/TlsCard";
 import { RuntimeCard } from "@/components/local-dev/RuntimeCard";
+import { parsePort, parseTld } from "@/lib/localDevUtils";
 import { cn } from "@/lib/utils";
-
-function settingValue(
-  settings: Record<string, string>,
-  key: LocalDevSettingKey,
-): string {
-  return settings[key] ?? DEFAULT_LOCAL_DEV_SETTINGS[key] ?? "";
-}
 
 export function BinarySettings() {
   const settings = useLocalDevStore((s) => s.settings);
   const settingsBusy = useLocalDevStore((s) => s.settingsBusy);
   const discovery = useLocalDevStore((s) => s.discovery);
   const loadSettings = useLocalDevStore((s) => s.loadSettings);
-  const saveSetting = useLocalDevStore((s) => s.saveSetting);
-  const discover = useLocalDevStore((s) => s.discover);
+  const applySettings = useLocalDevStore((s) => s.applySettings);
   const bootstrapStatus = useLocalDevStore((s) => s.bootstrapStatus);
-  const applyHttpPort = useLocalDevStore((s) => s.applyHttpPort);
 
-  const [httpPort, setHttpPort] = useState("8080");
-  const [defaultPhp, setDefaultPhp] = useState("8.4");
-  const [tld, setTld] = useState("test");
-  const [loopback, setLoopback] = useState("127.0.0.1");
+  const draft = useLocalDevStore((s) => s.settingsDraft);
+  const setDraft = useLocalDevStore((s) => s.setSettingsDraft);
+  const loadError = useLocalDevStore((s) => s.loadErrors.settings);
+  const appliedTld = useLocalDevStore((s) => s.sitesResult?.tld);
 
-  useEffect(() => {
-    void loadSettings();
-    if (!discovery) void discover();
-  }, [loadSettings, discovery, discover]);
+  // The migrations seed every setting, so an empty record means "not loaded".
+  // Showing defaults instead would let Save overwrite the real values.
+  const settingsLoaded = Object.keys(settings).length > 0;
+  const value = (key: SettingsDraftKey) =>
+    draft[key] ?? settings[key] ?? DEFAULT_LOCAL_DEV_SETTINGS[key];
 
-  useEffect(() => {
-    setHttpPort(settingValue(settings, "http_port"));
-    setDefaultPhp(settingValue(settings, "default_php_version"));
-    setTld(settingValue(settings, "tld"));
-    setLoopback(settingValue(settings, "loopback"));
-  }, [settings]);
+  const portText = value("http_port");
+  const php = value("default_php_version");
+  const tldText = value("tld");
+  const loopback = value("loopback");
+  const port = parsePort(portText);
+  const tld = parseTld(tldText);
+  const valid = port !== null && tld !== null && loopback.trim() !== "";
 
-  const phpOptions =
-    discovery?.badami?.php_versions?.filter((v) => v.available).map((v) => v.version) ?? [];
-  const phpChoices = Array.from(new Set([...phpOptions, "8.4", "8.3", "7.4", defaultPhp]));
+  const installedPhp = (discovery?.badami?.php_versions ?? [])
+    .filter((v) => v.available)
+    .map((v) => v.version);
+  const phpChoices = Array.from(new Set([...installedPhp, php]));
 
   const paths = discovery?.runtime_paths;
 
   /** Port nginx is really listening on, read from the generated conf. */
   const effectivePort = bootstrapStatus?.nginx_listen_port ?? null;
-  const requestedPort = Number(httpPort.trim() || "8080");
-  const portDrifted = effectivePort != null && effectivePort !== requestedPort;
 
   const saveAll = async () => {
-    // Saving the port used to write the setting and stop there, leaving nginx on
-    // the old port with no sign anything was unfinished. Route it through the
-    // action that actually applies it: regenerate base config, re-emit every
-    // isolated site conf, then restart nginx.
-    if (effectivePort != null && requestedPort !== effectivePort) {
-      await applyHttpPort(requestedPort);
-    } else {
-      await saveSetting("http_port", String(requestedPort));
-    }
-    await saveSetting("default_php_version", defaultPhp);
-    await saveSetting("tld", tld.trim() || "test");
-    await saveSetting("loopback", loopback.trim() || "127.0.0.1");
+    if (port === null || tld === null) return;
+    await applySettings({ port, php, tld, loopback: loopback.trim() });
   };
 
   return (
@@ -87,7 +67,7 @@ export function BinarySettings() {
         <div>
           <h2 className="text-sm font-semibold">Settings</h2>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            Module config stored in local_dev_settings. Paths are read-only from discovery.
+            Ports, domain ending, and runtime of the local stack.
           </p>
         </div>
 
@@ -98,91 +78,130 @@ export function BinarySettings() {
               HTTP & DNS
             </CardTitle>
             <CardDescription className="text-xs">
-              Mode A uses an unprivileged http_port (default 8080). Saving a new port
-              regenerates config and restarts nginx; port 80 additionally needs the
-              LaunchDaemon below.
+              Saving applies everything at once: configs are regenerated and nginx
+              restarts if it is running. Port 80 also needs the LaunchDaemon below.
             </CardDescription>
           </CardHeader>
-          <CardContent className="grid gap-3 px-4 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="http-port" className="text-xs">
-                HTTP port
-              </Label>
-              <Input
-                id="http-port"
-                value={httpPort}
-                onChange={(e) => setHttpPort(e.target.value)}
-                className="h-8 text-xs"
-                inputMode="numeric"
+          {!settingsLoaded ? (
+            loadError ? (
+              <ErrorState
+                compact
+                title="Couldn't load the settings"
+                error={loadError}
+                onRetry={() => void loadSettings()}
               />
-              {effectivePort != null && (
-                <p
-                  className={cn(
-                    "text-[10px]",
-                    portDrifted
-                      ? "text-amber-700 dark:text-amber-400"
-                      : "text-muted-foreground",
-                  )}
+            ) : (
+              <LoadingState compact label="Loading settings..." />
+            )
+          ) : (
+            <CardContent className="grid gap-3 px-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="http-port" className="text-xs">
+                  HTTP port
+                </Label>
+                <Input
+                  id="http-port"
+                  value={portText}
+                  disabled={settingsBusy}
+                  onChange={(e) => setDraft("http_port", e.target.value)}
+                  className="h-8 text-xs"
+                  inputMode="numeric"
+                  aria-invalid={port === null}
+                />
+                {port === null ? (
+                  <p className="text-[10px] text-destructive">
+                    Enter a whole number from 1 to 65535.
+                  </p>
+                ) : effectivePort != null ? (
+                  <p
+                    className={cn(
+                      "text-[10px]",
+                      effectivePort !== port
+                        ? "text-amber-700 dark:text-amber-400"
+                        : "text-muted-foreground",
+                    )}
+                  >
+                    {effectivePort !== port
+                      ? `nginx is set to :${effectivePort}. Save to apply :${port}.`
+                      : `nginx is set to :${effectivePort}`}
+                  </p>
+                ) : null}
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">Default PHP</Label>
+                <Select
+                  value={php}
+                  disabled={settingsBusy}
+                  onValueChange={(v) => setDraft("default_php_version", v)}
                 >
-                  {portDrifted
-                    ? `nginx is currently on :${effectivePort} — save to apply :${requestedPort}`
-                    : `nginx is listening on :${effectivePort}`}
-                </p>
-              )}
-            </div>
-            <div className="space-y-1.5">
-              <Label className="text-xs">Default PHP</Label>
-              <Select value={defaultPhp} onValueChange={setDefaultPhp}>
-                <SelectTrigger className="h-8 w-full text-xs">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {phpChoices.map((v) => (
-                    <SelectItem key={v} value={v} className="text-xs">
-                      PHP {v}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="tld" className="text-xs">
-                TLD
-              </Label>
-              <Input
-                id="tld"
-                value={tld}
-                onChange={(e) => setTld(e.target.value)}
-                className="h-8 text-xs"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="loopback" className="text-xs">
-                Loopback
-              </Label>
-              <Input
-                id="loopback"
-                value={loopback}
-                onChange={(e) => setLoopback(e.target.value)}
-                className="h-8 font-mono text-xs"
-              />
-            </div>
-            <div className="sm:col-span-2">
-              <Button
-                size="sm"
-                className="h-8 gap-1.5 text-xs"
-                disabled={settingsBusy}
-                onClick={() => void saveAll()}
-              >
-                {settingsBusy ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Save className="h-3.5 w-3.5" />
+                  <SelectTrigger className="h-8 w-full text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {phpChoices.map((v) => (
+                      <SelectItem key={v} value={v} className="text-xs">
+                        PHP {v}
+                        {discovery && !installedPhp.includes(v) && " (not installed)"}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="tld" className="text-xs">
+                  TLD
+                </Label>
+                <Input
+                  id="tld"
+                  value={tldText}
+                  disabled={settingsBusy}
+                  onChange={(e) => setDraft("tld", e.target.value)}
+                  className="h-8 text-xs"
+                  aria-invalid={tld === null}
+                />
+                {tld === null ? (
+                  <p className="text-[10px] text-destructive">
+                    Use letters, numbers, and hyphens only, such as test.
+                  </p>
+                ) : appliedTld !== undefined && tld !== appliedTld ? (
+                  <p className="text-[10px] text-amber-700 dark:text-amber-400">
+                    Sites now use *.{appliedTld}. After saving, run the DNS setup below again.
+                  </p>
+                ) : null}
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="loopback" className="text-xs">
+                  Loopback
+                </Label>
+                <Input
+                  id="loopback"
+                  value={loopback}
+                  disabled={settingsBusy}
+                  onChange={(e) => setDraft("loopback", e.target.value)}
+                  className="h-8 font-mono text-xs"
+                  aria-invalid={!loopback.trim()}
+                />
+                {!loopback.trim() && (
+                  <p className="text-[10px] text-destructive">Enter an address, such as 127.0.0.1.</p>
                 )}
-                Save settings
-              </Button>
-            </div>
-          </CardContent>
+              </div>
+              <div className="sm:col-span-2">
+                <Button
+                  size="sm"
+                  className="h-8 gap-1.5 text-xs"
+                  disabled={settingsBusy || !valid}
+                  onClick={() => void saveAll()}
+                >
+                  {settingsBusy ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Save className="h-3.5 w-3.5" />
+                  )}
+                  {settingsBusy ? "Applying..." : "Save and apply"}
+                </Button>
+              </div>
+            </CardContent>
+          )}
         </Card>
 
         <Card className="py-4">

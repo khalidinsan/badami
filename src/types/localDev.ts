@@ -287,6 +287,8 @@ export interface LogTailResult {
   lines: string[];
   truncated: boolean;
   rotated: boolean;
+  /** Byte offset the lines were read up to; a stream can continue from here. */
+  end_offset: number;
 }
 
 // ── Problems (`ld_log_problems`) ────────────────────────────────────
@@ -746,6 +748,8 @@ export interface BootstrapUninstallResult {
   notes: string[];
   install_command: string | null;
   labels: string[];
+  /** The resolver file lacks the Badami marker, so it was kept. */
+  resolver_refused: boolean;
 }
 
 export interface BootstrapStatus {
@@ -1351,7 +1355,7 @@ export interface MariaDbCrashedEvent {
   at: string;
 }
 
-/** Payload of per-service `ld://log/{service_id}` subscription frames. */
+/** Payload of `ld://log/{subscription_id}` frames. */
 export interface LogStreamFrame {
   subscription_id: string;
   service_id: string;
@@ -1362,15 +1366,6 @@ export interface LogStreamFrame {
   /** Error path — a filesystem error from the tail task. */
   error?: string;
   at: string;
-}
-
-/** Return value of `ld_log_subscribe`. */
-export interface LogSubscribeResult {
-  subscription_id: string;
-  service_id: string;
-  /** Topic the frontend must `listen()` on — equals `ld://log/{service_id}`. */
-  topic: string;
-  log_file: string;
 }
 
 /** Shell integration: the runtime launchers on the user's PATH. */

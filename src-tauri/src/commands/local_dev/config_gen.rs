@@ -917,24 +917,6 @@ pub fn generate_configs_at(
     })
 }
 
-/// Write a single isolated site conf (helper for future site isolate command).
-pub fn generate_isolated_site(req: IsolatedSiteRequest) -> Result<GenerateConfigsResult, String> {
-    let paths = build_runtime_paths()?;
-    ensure_dir(&PathBuf::from(&paths.nginx).join("sites"))?;
-    let mut written = Vec::new();
-    write_isolated_site_conf(&paths, &req, &mut written)?;
-    Ok(GenerateConfigsResult {
-        local_dev_root: paths.local_dev_root,
-        written,
-        notes: vec![format!(
-            "Isolated site conf for {}.{} → php{}",
-            req.site_name,
-            req.tld.as_deref().unwrap_or("test"),
-            req.php_tag
-        )],
-    })
-}
-
 /// Parse key=value pairs from a simple my.cnf (`[mysqld]` section, plus pre-section keys).
 /// Surrounding quotes on values are stripped.
 pub fn parse_mycnf_values(contents: &str) -> std::collections::HashMap<String, String> {
@@ -1332,24 +1314,25 @@ mod smoke_write {
         assert!(parsed.get("pid-file").unwrap().contains("mariadb.pid"));
         assert!(!parsed.get("pid-file").unwrap().starts_with('"'));
 
-        let site = generate_isolated_site(IsolatedSiteRequest {
+        let mut site_written = Vec::new();
+        write_isolated_site_conf(&paths, &IsolatedSiteRequest {
             site_name: "office".into(),
             tld: Some("test".into()),
             php_version: "7.4".into(),
             php_tag: "74".into(),
             http_port: Some(8080),
-        })
+        }, &mut site_written)
         .expect("site");
-        assert!(!site.written.is_empty());
+        assert!(!site_written.is_empty());
 
         // Traversal must fail
-        assert!(generate_isolated_site(IsolatedSiteRequest {
+        assert!(write_isolated_site_conf(&paths, &IsolatedSiteRequest {
             site_name: "../pwned".into(),
             tld: Some("test".into()),
             php_version: "7.4".into(),
             php_tag: "74".into(),
             http_port: Some(8080),
-        })
+        }, &mut Vec::new())
         .is_err());
 
         let report = crate::commands::local_dev::mariadb_guard::run_preflight(

@@ -1506,6 +1506,9 @@ pub struct BootstrapUninstallResult {
     pub install_command: Option<String>,
     /// LaunchDaemon labels this uninstall touched.
     pub labels: Vec<String>,
+    /// The resolver file exists without the Badami marker, so it was kept.
+    /// Removing it needs `confirm_resolver=true`.
+    pub resolver_refused: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2125,6 +2128,7 @@ pub fn bootstrap_uninstall(
         .unwrap_or(DEFAULT_LD_IDENTIFIER)
         .to_string();
 
+    let mut resolver_refused = false;
     let mut steps: Vec<String> = Vec::new();
     let mut notes: Vec<String> = Vec::new();
     let mut labels: Vec<String> = Vec::new();
@@ -2179,6 +2183,7 @@ pub fn bootstrap_uninstall(
                 ));
             }
         } else {
+            resolver_refused = true;
             notes.push(format!(
                 "{} has no `{}` marker — refusing to remove without confirm_resolver=true. Hand-rolled files are left alone.",
                 resolver_path.display(), RESOLVER_MARKER
@@ -2241,6 +2246,7 @@ pub fn bootstrap_uninstall(
         notes,
         install_command,
         labels,
+        resolver_refused,
     })
 }
 

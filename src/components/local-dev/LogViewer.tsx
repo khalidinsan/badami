@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { v4 as uuidv4 } from "uuid";
 import {
   ChevronDown,
-  CircleAlert,
+  CircleCheck,
   FileText,
   Filter,
   Loader2,
@@ -23,13 +24,16 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state";
+import { LoadErrorNote } from "@/components/local-dev/LoadErrorNote";
 import { useLocalDevStore } from "@/stores/localDevStore";
+import { errorText } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 import {
   phpVersionOf,
   serviceStatusShort,
   type LogStreamFrame,
-  type LogSubscribeResult,
+  type LogTailResult,
 } from "@/types/localDev";
 
 interface LogViewerProps {
@@ -123,129 +127,85 @@ export function LogViewer({ className, active }: LogViewerProps) {
   const setLogFollow = useLocalDevStore((s) => s.setLogFollow);
   const setLogMode = useLocalDevStore((s) => s.setLogMode);
   const revealServiceLog = useLocalDevStore((s) => s.revealServiceLog);
+  const errors = useLocalDevStore((s) => s.loadErrors);
 
   const [errorsOnly, setErrorsOnly] = useState(false);
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
-  /**
-   * Live-streamed tail of the currently-selected service. Starts as the
-   * backlog from `fetchLogs` and grows with frames from `ld://log/{id}`.
-   * `null` means "we have not yet synced with the backlog for this service" —
-   * the view falls back to the store's `logTail` snapshot in that case.
-   */
-  const [liveLines, setLiveLines] = useState<string[] | null>(null);
+  /** Lines streamed after the backlog `tail`. Ignored once a newer backlog is in. */
+  const [stream, setStream] = useState<{
+    tail: LogTailResult;
+    replaced: boolean;
+    lines: string[];
+  } | null>(null);
+  const [streamError, setStreamError] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   /** Sticky bottom until the user scrolls up — then stop yanking them back. */
   const stickToBottom = useRef(true);
 
   const selected = selectedServiceId;
   const tailMode = logMode === "tail";
+  const tail = logTail?.service_id === selected ? logTail : null;
 
   // Fetch backlog on open / source change. A collapsed pane never reads a log file.
+  // The lines already on screen stay until the fresh ones replace them.
   useEffect(() => {
     if (!logsOpen || !active || !tailMode || !selected) return;
-    // Reset the live view so a service switch does not briefly show the other
-    // service's lines while the new backlog loads.
-    setLiveLines(null);
     void fetchLogs(selected);
   }, [selected, logsOpen, active, tailMode, fetchLogs]);
 
-  // Seed liveLines from the backlog once it lands for this service.
+  // Live log stream. It continues at the byte where the backlog ends, so no
+  // line is lost or shown twice, and restarts whenever a new backlog arrives.
+  const streaming = logsOpen && active && tailMode && logFollow;
   useEffect(() => {
-    if (!logsOpen || !tailMode || !selected) return;
-    if (logTail?.service_id !== selected) return;
-    setLiveLines((prev) => (prev === null ? logTail.lines.slice() : prev));
-  }, [logTail, selected, logsOpen, tailMode]);
-
-  // Live log stream — replaces the former setInterval tail polling.
-  //
-  // Lifecycle: subscribe when the pane is open, in Tail mode, actively
-  // followed and visible; unsubscribe on any of those flipping off, on
-  // service change, or on unmount. `ld_log_unsubscribe` is idempotent, so
-  // double-teardown is harmless.
-  useEffect(() => {
-    if (!logsOpen || !tailMode || !logFollow || !active || !selected) {
-      return;
-    }
+    if (!streaming || !tail) return;
+    const subscriptionId = uuidv4();
     let cancelled = false;
-    let subscriptionId: string | null = null;
     let unlisten: UnlistenFn | null = null;
+    let subscribed = false;
+    setStream(null);
+    setStreamError(null);
 
     const start = async () => {
       try {
-        const sub = await invoke<LogSubscribeResult>("ld_log_subscribe", {
-          serviceId: selected,
+        const stop = await listen<LogStreamFrame>(`ld://log/${subscriptionId}`, ({ payload }) => {
+          if (cancelled) return;
+          setStreamError(payload.error ?? null);
+          const incoming = payload.lines ?? [];
+          if (incoming.length === 0 && !payload.reset) return;
+          setStream((prev) => ({
+            tail,
+            // The file was truncated or rotated: what was shown is gone from it.
+            replaced: payload.reset || !!prev?.replaced,
+            lines: (payload.reset ? incoming : (prev?.lines ?? []).concat(incoming)).slice(
+              -MAX_LIVE_LINES,
+            ),
+          }));
         });
         if (cancelled) {
-          // The caller already unmounted/switched — tear down what we just made.
-          void invoke("ld_log_unsubscribe", { subscriptionId: sub.subscription_id });
+          stop();
           return;
         }
-        subscriptionId = sub.subscription_id;
-        unlisten = await listen<LogStreamFrame>(sub.topic, (event) => {
-          const payload = event.payload;
-          // Ignore stale frames (shouldn't happen but defensive).
-          if (payload.service_id !== selected) return;
-          if (payload.reset) {
-            // File truncated / rotated. The reset flag already clears the
-            // persistent cursor on the backend; the view must match.
-            setLiveLines([]);
-            return;
-          }
-          if (payload.error) {
-            // Transient filesystem issue — surface as one visible line so the
-            // user sees it, then let the tail task back off.
-            setLiveLines((prev) => {
-              const base = prev ?? [];
-              return [...base.slice(-MAX_LIVE_LINES + 1), `! ${payload.error}`];
-            });
-            return;
-          }
-          const incoming = payload.lines ?? [];
-          if (incoming.length === 0) return;
-          setLiveLines((prev) => {
-            const base = prev ?? [];
-            const combined = base.concat(incoming);
-            // Hard cap: trim from the head so the newest lines stay visible.
-            if (combined.length > MAX_LIVE_LINES) {
-              return combined.slice(combined.length - MAX_LIVE_LINES);
-            }
-            return combined;
-          });
+        unlisten = stop;
+        await invoke("ld_log_subscribe", {
+          serviceId: tail.service_id,
+          subscriptionId,
+          fromOffset: tail.end_offset,
         });
-        if (cancelled) {
-          // Caller cancelled between listen() and here.
-          try {
-            unlisten();
-          } catch {
-            /* ignore */
-          }
-          unlisten = null;
-          void invoke("ld_log_unsubscribe", { subscriptionId });
-          subscriptionId = null;
-        }
+        subscribed = true;
+        if (cancelled) void invoke("ld_log_unsubscribe", { subscriptionId });
       } catch (err) {
-        console.error("ld_log_subscribe failed", err);
+        if (!cancelled) setStreamError(errorText(err));
       }
     };
     void start();
 
     return () => {
       cancelled = true;
-      if (unlisten) {
-        try {
-          unlisten();
-        } catch {
-          /* ignore */
-        }
-        unlisten = null;
-      }
-      if (subscriptionId !== null) {
-        void invoke("ld_log_unsubscribe", { subscriptionId });
-        subscriptionId = null;
-      }
+      unlisten?.();
+      if (subscribed) void invoke("ld_log_unsubscribe", { subscriptionId });
     };
-  }, [selected, logsOpen, active, tailMode, logFollow]);
+  }, [streaming, tail]);
 
   // Problems view has no event stream — poll it on an interval while
   // following. Cheap: the backend caps the scan window per service.
@@ -265,13 +225,14 @@ export function LogViewer({ className, active }: LogViewerProps) {
     stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
   }, []);
 
-  const lines =
-    liveLines !== null
-      ? liveLines
-      : logTail?.service_id === selected
-        ? logTail.lines
-        : [];
-  const path = logTail?.service_id === selected ? logTail.path : null;
+  const lines = useMemo(() => {
+    if (!tail) return [];
+    if (stream?.tail !== tail) return tail.lines;
+    // Hard cap: trim from the head so the newest lines stay visible.
+    return (stream.replaced ? stream.lines : tail.lines.concat(stream.lines)).slice(
+      -MAX_LIVE_LINES,
+    );
+  }, [tail, stream]);
 
   const visibleLines = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -488,8 +449,8 @@ export function LogViewer({ className, active }: LogViewerProps) {
               </TooltipTrigger>
               <TooltipContent side="top" className="text-[10px]">
                 {logFollow
-                  ? "Live tail via ld_log_subscribe"
-                  : "Paused — resume to stream new lines"}
+                  ? "New lines appear as they are written"
+                  : "Paused. Turn on to continue from where it stopped"}
               </TooltipContent>
             </Tooltip>
             <Button
@@ -500,13 +461,7 @@ export function LogViewer({ className, active }: LogViewerProps) {
               disabled={loading}
               onClick={() => {
                 stickToBottom.current = true;
-                if (tailMode && selected) {
-                  // Reseed from backlog — the stream picks up from end-of-file,
-                  // so a Reload button that only fetched tail without clearing
-                  // the view would just show stale lines on top of fresh ones.
-                  setLiveLines(null);
-                  void fetchLogs(selected);
-                }
+                if (tailMode && selected) void fetchLogs(selected);
                 if (!tailMode) void fetchProblems();
               }}
             >
@@ -529,32 +484,65 @@ export function LogViewer({ className, active }: LogViewerProps) {
   return (
     <div className={cn("flex h-full min-h-0 flex-col border-t border-border/40", className)}>
       {header}
-      {tailMode && path && (
+      {tailMode && tail && (
         <p className="truncate border-b border-border/30 px-4 py-1 font-mono text-[10px] text-muted-foreground">
-          {path}
-          {logTail?.truncated ? " · truncated" : ""}
+          {tail.path}
+          {tail.truncated ? " · truncated" : ""}
         </p>
+      )}
+      {tailMode && selected && tail && (errors.logs || streamError) && (
+        <div className="px-3 py-2">
+          <LoadErrorNote
+            title={errors.logs ? "Couldn't reload this log" : "Live updates stopped"}
+            error={errors.logs ?? streamError ?? ""}
+            onRetry={() => void fetchLogs(selected)}
+          />
+        </div>
       )}
 
       {!tailMode ? (
         <div className="min-h-0 flex-1 overflow-auto p-3">
-          {problemsLoading && !problemsReport ? (
-            <div className="flex items-center gap-2 py-4 text-xs text-muted-foreground">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              Scanning logs…
+          {problemsReport && errors.problems && (
+            <div className="mb-2.5">
+              <LoadErrorNote
+                title="The last scan failed. These results are older."
+                error={errors.problems}
+                onRetry={() => void fetchProblems()}
+              />
             </div>
+          )}
+          {/* The last note sums up the scan; the ones before it name logs that
+              could not be read. */}
+          {problemsReport && problemsReport.notes.length > 1 && (
+            <p className="mb-2.5 break-words rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-900 dark:text-amber-100">
+              Some logs couldn&apos;t be read: {problemsReport.notes.slice(0, -1).join(" · ")}
+            </p>
+          )}
+          {!problemsReport ? (
+            errors.problems ? (
+              <ErrorState
+                compact
+                title="Couldn't scan the logs"
+                error={errors.problems}
+                onRetry={() => void fetchProblems()}
+              />
+            ) : (
+              <LoadingState compact label="Scanning logs..." />
+            )
           ) : problemTotal === 0 ? (
-            <div className="flex flex-col items-center justify-center py-10 text-center">
-              <CircleAlert className="mb-2 h-8 w-8 text-emerald-600/40" />
-              <p className="text-xs font-medium text-muted-foreground">No problems found</p>
-              <p className="mt-0.5 max-w-sm text-[11px] text-muted-foreground/70">
-                {problemsReport?.notes[problemsReport.notes.length - 1] ??
-                  "Scanned the tail of every service log"}
-              </p>
-            </div>
+            <EmptyState
+              compact
+              icon={CircleCheck}
+              title={
+                problemsReport.notes.length > 1
+                  ? "No problems in the logs that could be read"
+                  : "No problems found"
+              }
+              description={problemsReport.notes[problemsReport.notes.length - 1]}
+            />
           ) : (
             <div className="flex flex-col gap-2.5">
-              {problemsReport?.services.map((svc) => (
+              {problemsReport.services.map((svc) => (
                 <div
                   key={svc.service_id}
                   className="overflow-hidden rounded-lg border border-border/60"
@@ -606,13 +594,21 @@ export function LogViewer({ className, active }: LogViewerProps) {
           <FileText className="mb-2 h-8 w-8 text-muted-foreground/30" />
           <p className="text-xs text-muted-foreground">Choose a service above to view its log</p>
         </div>
+      ) : errors.logs && !tail ? (
+        <ErrorState
+          compact
+          className="flex-1"
+          title={`Couldn't load the ${label} log`}
+          error={errors.logs}
+          onRetry={() => void fetchLogs(selected)}
+        />
       ) : (
         <div
           ref={scrollRef}
           onScroll={onScroll}
           className="min-h-0 flex-1 overflow-auto bg-[#0d1117] px-3 py-2 font-mono text-[11px] leading-relaxed text-[#c9d1d9]"
         >
-          {logLoading && lines.length === 0 ? (
+          {!tail ? (
             <div className="flex items-center gap-2 py-4 text-white/50">
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
               Loading…

@@ -48,6 +48,7 @@ import type {
   ShellIntegrationStatus,
   MigrationPreflight,
   MigrationResult,
+  RuntimeComponent,
   RuntimeManifest,
   UpdateSource,
 } from "@/types/localDev";
@@ -56,6 +57,7 @@ import {
   DEFAULT_LOCAL_DEV_SETTINGS,
   isServiceRunning,
   LD_EVENT,
+  phpVersionOf,
   serviceGroupOf,
 } from "@/types/localDev";
 import {
@@ -64,11 +66,10 @@ import {
   createParkPath,
   createSite,
   getAllLocalDevSettings,
-  getLocalDevSettings,
   getParkPaths,
   getServiceByKind,
   getSiteByNameTld,
-  getSitesByProject,
+  moveSitesToTld,
   setLocalDevSetting,
   updateService,
   updateSite,
@@ -76,7 +77,8 @@ import {
 import { registerLocalMariaDbConnection } from "@/lib/localDevMariaDb";
 import { openInOS } from "@/lib/osOpen";
 import { parseDnsUnhealthyError } from "@/lib/localDevUtils";
-import type { LocalDevSiteRow } from "@/types/db";
+import { errorText as errMessage, toastError } from "@/lib/errors";
+import { useAppTabStore } from "@/stores/appTabStore";
 
 const POLL_MS = 2500;
 
@@ -113,6 +115,28 @@ export function siteActionKey(site: string): string {
 export function parkActionKey(path: string): string {
   return `park:${path}`;
 }
+/** Key for `runtimeBusy`. */
+export function runtimeKey(role: string, version: string): string {
+  return `${role}:${version}`;
+}
+
+export type LocalDevTab = "services" | "sites" | "doctor" | "settings";
+
+/** Settings the user edits in the Settings form. */
+export type SettingsDraftKey = "http_port" | "default_php_version" | "tld" | "loopback";
+
+type LoadKey =
+  | "bootstrap"
+  | "doctor"
+  | "logs"
+  | "preflight"
+  | "problems"
+  | "provision"
+  | "settings"
+  | "shell"
+  | "sites"
+  | "sources"
+  | "tls";
 
 interface LocalDevState {
   services: ServiceStatusReport[];
@@ -142,7 +166,14 @@ interface LocalDevState {
   doctorBusy: boolean;
   bootstrapBusy: boolean;
   tlsBusy: boolean;
+  /** Stack settings are being applied: configs written, services restarted. */
   settingsBusy: boolean;
+  /** Settings form values the user typed and has not applied yet. */
+  settingsDraft: Partial<Record<SettingsDraftKey, string>>;
+  /** Why the last load of each kind failed. Absent after a success. */
+  loadErrors: Partial<Record<LoadKey, string>>;
+  /** Open sub-tab. In the store so a toast anywhere can switch it. */
+  tab: LocalDevTab;
   registerBusy: boolean;
   fixBusy: Record<string, boolean>;
   loading: boolean;
@@ -178,6 +209,9 @@ interface LocalDevState {
    * otherwise have to go hunting for.
    */
   revealServiceLog: (serviceId: string) => void;
+  /** Show a service's log from anywhere: opens Local Dev on the Services tab. */
+  openServiceLog: (serviceId: string) => void;
+  setTab: (tab: LocalDevTab) => void;
   refreshStatus: () => Promise<void>;
   discover: () => Promise<void>;
   startService: (serviceId: string) => Promise<void>;
@@ -189,7 +223,6 @@ interface LocalDevState {
   startStack: () => Promise<void>;
   stopStack: () => Promise<void>;
   fetchLogs: (serviceId: string, lines?: number) => Promise<void>;
-
 
   /**
    * Rebuild backend service specs from config on disk.
@@ -217,12 +250,13 @@ interface LocalDevState {
 
   // Sites
   listSites: () => Promise<void>;
-  parkPath: (path: string) => Promise<void>;
+  /** Site actions that return a boolean report their own failure and resolve to false. */
+  parkPath: (path: string) => Promise<boolean>;
   unparkPath: (path: string) => Promise<void>;
-  linkSite: (site: string, path: string) => Promise<void>;
+  linkSite: (site: string, path: string) => Promise<boolean>;
   unlinkSite: (site: string) => Promise<void>;
-  isolatePhp: (site: string, version: string) => Promise<void>;
-  unisolatePhp: (site: string) => Promise<void>;
+  isolatePhp: (site: string, version: string) => Promise<boolean>;
+  unisolatePhp: (site: string) => Promise<boolean>;
   openSiteUrl: (site: string, options?: { force?: boolean }) => Promise<void>;
   reloadNginx: () => Promise<void>;
 
@@ -255,7 +289,10 @@ interface LocalDevState {
   migrationPreflight: MigrationPreflight | null;
   migrationResult: MigrationResult | null;
   migrationBusy: boolean;
-  updateSources: UpdateSource[];
+  /** Null until the first successful load. */
+  updateSources: UpdateSource[] | null;
+  /** Use or Remove running for a version — see `runtimeKey`. */
+  runtimeBusy: Record<string, boolean>;
 
   loadProvisionStatus: () => Promise<void>;
   loadShellIntegration: () => Promise<void>;
@@ -274,7 +311,8 @@ interface LocalDevState {
 
   // Doctor / bootstrap
   runDoctor: (options?: { force?: boolean }) => Promise<void>;
-  loadBootstrapStatus: (tld?: string) => Promise<void>;
+  /** False when the status could not be read. */
+  loadBootstrapStatus: (tld?: string) => Promise<boolean>;
   bootstrapInstall: (request: BootstrapInstallRequest) => Promise<void>;
   bootstrapUninstall: (
     request: BootstrapUninstallRequest,
@@ -282,17 +320,15 @@ interface LocalDevState {
 
   // Settings
   loadSettings: () => Promise<void>;
-  saveSetting: (key: LocalDevSettingKey, value: string) => Promise<void>;
+  setSettingsDraft: (key: SettingsDraftKey, value: string) => void;
+  /** Apply every stack setting at once. Keeps the draft when it fails. */
+  applySettings: (config: StackConfig) => Promise<void>;
 
   // MariaDB → Database module registration
   registerMariaDb: (password?: string) => Promise<RegisterMariaDbResult | null>;
 
   // Site ↔ project link (local_dev_sites.project_id)
-  linkSiteToProject: (
-    site: SiteInfo,
-    projectId: string | null,
-  ) => Promise<LocalDevSiteRow | null>;
-  getProjectSites: (projectId: string) => Promise<LocalDevSiteRow[]>;
+  linkSiteToProject: (site: SiteInfo, projectId: string | null) => Promise<boolean>;
 }
 
 function serviceLabel(serviceId: string): string {
@@ -332,8 +368,48 @@ function mergedPhpTags(discovery: DiscoveryReport | null): string[] {
   return Array.from(new Set(tags));
 }
 
-function errMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
+/** Latest request per loader, so an old answer never replaces a newer one. */
+const requests: Record<string, number> = {};
+function beginRequest(key: string): () => boolean {
+  const id = (requests[key] ?? 0) + 1;
+  requests[key] = id;
+  return () => requests[key] === id;
+}
+
+/** Status requests in flight; the poller waits for them. */
+let statusPending = 0;
+
+/** A forced doctor run arrived while one was running. */
+let doctorRerun = false;
+
+/** Remember why a load failed, or forget it after a success. */
+function setLoadError(key: LoadKey, err?: unknown) {
+  const { loadErrors } = useLocalDevStore.getState();
+  if (err !== undefined) {
+    console.error(`Local Dev: loading ${key} failed`, err);
+    useLocalDevStore.setState({ loadErrors: { ...loadErrors, [key]: errMessage(err) } });
+  } else if (loadErrors[key] !== undefined) {
+    const next = { ...loadErrors };
+    delete next[key];
+    useLocalDevStore.setState({ loadErrors: next });
+  }
+}
+
+/** Any start, stop, or restart is running. */
+export function isStackBusy(
+  s: Pick<LocalDevState, "stackBusy" | "serviceBusy" | "groupBusy">,
+): boolean {
+  return (
+    s.stackBusy || Object.keys(s.serviceBusy).length > 0 || Object.keys(s.groupBusy).length > 0
+  );
+}
+
+function stackActionBlocked(state: LocalDevState): boolean {
+  if (!isStackBusy(state)) return false;
+  toast.message("Local Dev is still busy", {
+    description: "Wait for the current action to finish, then try again.",
+  });
+  return true;
 }
 
 export const useLocalDevStore = create<LocalDevState>((set, get) => ({
@@ -356,7 +432,7 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
   migrationPreflight: null,
   migrationResult: null,
   migrationBusy: false,
-  updateSources: [],
+  updateSources: null,
   settings: {},
   stackBusy: false,
   serviceBusy: {},
@@ -367,6 +443,10 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
   bootstrapBusy: false,
   tlsBusy: false,
   settingsBusy: false,
+  settingsDraft: {},
+  runtimeBusy: {},
+  loadErrors: {},
+  tab: "services",
   registerBusy: false,
   fixBusy: {},
   loading: false,
@@ -386,35 +466,54 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
   setLogFollow: (follow) => set({ logFollow: follow }),
   setLogMode: (mode) => set({ logMode: mode }),
 
+  setTab: (tab) => set({ tab }),
+
   fetchProblems: async () => {
+    if (get().problemsLoading) return;
     set({ problemsLoading: true });
     try {
       const problemsReport = await invoke<ProblemsReport>("ld_log_problems", {
         scanLines: 400,
         maxPerService: 20,
       });
-      set({ problemsReport, problemsLoading: false });
+      set({ problemsReport });
+      setLoadError("problems");
     } catch (err) {
+      setLoadError("problems", err);
+    } finally {
       set({ problemsLoading: false });
-      toast.error("Could not scan logs", { description: errMessage(err) });
     }
   },
 
   revealServiceLog: (serviceId) => {
+    const { selectedServiceId, logsOpen, logMode } = get();
     // Force `tail`: the caller wants this service's log, and leaving the pane in
     // Problems mode would show a cross-service scan instead.
     set({ selectedServiceId: serviceId, logsOpen: true, logMode: "tail" });
-    void get().fetchLogs(serviceId);
+    // Any other change makes the pane load the log by itself.
+    if (logsOpen && logMode === "tail" && selectedServiceId === serviceId) {
+      void get().fetchLogs(serviceId);
+    }
+  },
+
+  openServiceLog: (serviceId) => {
+    get().revealServiceLog(serviceId);
+    set({ tab: "services" });
+    useAppTabStore.getState().openPath("/local-dev");
   },
 
   refreshStatus: async () => {
+    const isLatest = beginRequest("status");
+    statusPending += 1;
     try {
       const services = await invoke<ServiceStatusReport[]>("ld_service_status", {
         serviceId: null,
       });
-      set(applyServices(services));
+      if (isLatest()) set(applyServices(services));
     } catch (err) {
-      set({ error: errMessage(err) });
+      if (isLatest()) set({ error: errMessage(err) });
+    } finally {
+      statusPending -= 1;
     }
   },
 
@@ -445,6 +544,7 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
       if (result.status.status === "error" || result.status.status === "unavailable") {
         toast.error(`Failed to start ${label}`, {
           description: result.message || serviceStatusMsg(result.status),
+          action: viewLogAction(serviceId),
         });
         get().revealServiceLog(serviceId);
       } else if (result.message?.includes("already running")) {
@@ -454,7 +554,10 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
       }
       await get().refreshStatus();
     } catch (err) {
-      toast.error(`Failed to start ${label}`, { description: errMessage(err) });
+      toast.error(`Failed to start ${label}`, {
+        description: errMessage(err),
+        action: viewLogAction(serviceId),
+      });
       get().revealServiceLog(serviceId);
       // Always refresh so card leaves a stale "stopped" if process actually started.
       await get().refreshStatus().catch(() => undefined);
@@ -480,6 +583,7 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
       if (result.status.status === "error") {
         toast.error(`Failed to stop ${label}`, {
           description: result.message || serviceStatusMsg(result.status),
+          action: viewLogAction(serviceId),
         });
         get().revealServiceLog(serviceId);
       } else if (result.status.status === "unhealthy") {
@@ -524,6 +628,7 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
       if (result.status.status === "error" || result.status.status === "unavailable") {
         toast.error(`Failed to restart ${label}`, {
           description: result.message || serviceStatusMsg(result.status),
+          action: viewLogAction(serviceId),
         });
         get().revealServiceLog(serviceId);
       } else {
@@ -531,7 +636,10 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
       }
       await get().refreshStatus();
     } catch (err) {
-      toast.error(`Failed to restart ${label}`, { description: errMessage(err) });
+      toast.error(`Failed to restart ${label}`, {
+        description: errMessage(err),
+        action: viewLogAction(serviceId),
+      });
       get().revealServiceLog(serviceId);
       await get().refreshStatus().catch(() => undefined);
     } finally {
@@ -564,6 +672,7 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
   },
 
   startStack: async () => {
+    if (stackActionBlocked(get())) return;
     set({ stackBusy: true });
     try {
       const result = await invoke<StackActionResult>("ld_stack_start");
@@ -589,6 +698,7 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
   },
 
   stopStack: async () => {
+    if (stackActionBlocked(get())) return;
     set({ stackBusy: true });
     try {
       const result = await invoke<StackActionResult>("ld_stack_stop");
@@ -608,27 +718,35 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
   },
 
   fetchLogs: async (serviceId, lines = 200) => {
+    const isLatest = beginRequest("logs");
     set({ logLoading: true });
     try {
       const logTail = await invoke<LogTailResult>("ld_log_tail", {
         serviceId,
         lines,
       });
-      set({ logTail, logLoading: false });
+      if (!isLatest()) return;
+      set({ logTail });
+      setLoadError("logs");
     } catch (err) {
-      set({ logLoading: false });
-      toast.error("Failed to load logs", { description: errMessage(err) });
+      if (isLatest()) setLoadError("logs", err);
+    } finally {
+      if (isLatest()) set({ logLoading: false });
     }
   },
 
   refreshSpecs: async () => {
+    const isLatest = beginRequest("status");
+    statusPending += 1;
     try {
       const services = await invoke<ServiceStatusReport[]>("ld_refresh_specs");
-      set(applyServices(services));
+      if (isLatest()) set(applyServices(services));
     } catch (err) {
       // Fall back to a plain status read so the UI is never left blank.
       console.error("ld_refresh_specs failed", err);
       await get().refreshStatus();
+    } finally {
+      statusPending -= 1;
     }
   },
 
@@ -725,112 +843,7 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
   // ── HTTP port switch (Mode A :8080 ↔ Mode B :80) ───────────────────
 
   applyHttpPort: async (port) => {
-    if (get().fixBusy.httpPort) return;
-    set((s) => ({ fixBusy: { ...s.fixBusy, httpPort: true } }));
-    try {
-      const settings = get().settings;
-      const discovery = get().discovery;
-      const sites = get().sitesResult;
-      const tld = settings.tld || sites?.tld || DEFAULT_LOCAL_DEV_SETTINGS.tld;
-      const loopback =
-        settings.loopback || sites?.loopback || DEFAULT_LOCAL_DEV_SETTINGS.loopback;
-
-      // 1. Persist intent, so regenerated config and displayed URLs agree.
-      await setLocalDevSetting("http_port", String(port));
-      await setLocalDevSetting("http_mode", port === 80 ? "privileged_launchd" : "unprivileged");
-      set((s) => ({
-        settings: {
-          ...s.settings,
-          http_port: String(port),
-          http_mode: port === 80 ? "privileged_launchd" : "unprivileged",
-        },
-      }));
-
-      // 2. Base config. `nginx_as_root` derives from the port in Rust, so the
-      // one value is enough.
-      const phpTags = mergedPhpTags(discovery);
-      const defaultVersion =
-        settings.default_php_version || DEFAULT_LOCAL_DEV_SETTINGS.default_php_version;
-      // Bootstrap status first: it carries the DNS port we must preserve.
-      await get().loadBootstrapStatus(tld);
-      await invoke<GenerateConfigsResult>("ld_generate_configs", {
-        request: {
-          tld,
-          loopback,
-          http_port: port,
-          park_paths: sites?.park_paths ?? null,
-          default_php_tag: defaultVersion.replace(".", "") || null,
-          php_tags: phpTags.length > 0 ? phpTags : null,
-          dns_port: effectiveDnsPort(get()),
-        },
-      });
-
-      // 3. Every isolated site carries its own `listen` line, and
-      // `ld_generate_configs` does not touch them. Skipping this is what made
-      // a port switch leave isolated sites stranded on the old port.
-      const isolated = (sites?.sites ?? []).filter((s) => s.isolated && s.php_version);
-      const siteFailures: string[] = [];
-      for (const site of isolated) {
-        try {
-          await invoke<GenerateConfigsResult>("ld_generate_isolated_site", {
-            request: {
-              site_name: site.name,
-              tld: site.tld || tld,
-              php_version: site.php_version,
-              php_tag: (site.php_version ?? "").replace(".", ""),
-              http_port: port,
-            },
-          });
-        } catch (err) {
-          siteFailures.push(`${site.name}: ${errMessage(err)}`);
-        }
-      }
-
-      if (siteFailures.length > 0) {
-        toast.warning(`${siteFailures.length} isolated site conf(s) not updated`, {
-          description: siteFailures.slice(0, 2).join(" · "),
-        });
-      }
-
-      // nginx's listen port changed, so the cached spec's health probe is now
-      // pointed at the wrong port.
-      await get().refreshSpecs();
-
-      // 4. Report honestly which of the two remaining steps the user still owes.
-      await get().loadBootstrapStatus(tld);
-      const bootstrap = get().bootstrapStatus;
-      const unitReady = port !== 80 || !!bootstrap?.nginx.loaded || !!bootstrap?.nginx.system_plist_present;
-
-      toast.success(`HTTP config rewritten for :${port}`, {
-        description:
-          isolated.length > 0
-            ? `${isolated.length} isolated site conf(s) updated`
-            : "base config updated",
-      });
-
-      if (port === 80 && !unitReady) {
-        toast.warning("nginx LaunchDaemon not installed", {
-          description:
-            "Settings → Mode B / DNS bootstrap → package http_80 → Install with admin. Until then :80 asks for a password on every start.",
-        });
-      }
-
-      // 5. Restart nginx so the new listen port takes effect.
-      const nginx = get().services.find((s) => s.id === "nginx");
-      if (nginx && isServiceRunning(nginx.status)) {
-        await get().restartService("nginx");
-      }
-      await get().listSites();
-      await get().runDoctor({ force: true });
-    } catch (err) {
-      toast.error("HTTP port switch failed", { description: errMessage(err) });
-    } finally {
-      set((s) => {
-        const next = { ...s.fixBusy };
-        delete next.httpPort;
-        return { fixBusy: next };
-      });
-    }
+    await applyStackConfig({ port });
   },
 
   // ── Doctor fix actions (turn hints into buttons) ───────────────────
@@ -839,32 +852,17 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
     if (get().fixBusy.configs) return;
     set((s) => ({ fixBusy: { ...s.fixBusy, configs: true } }));
     try {
-      const settings = get().settings;
-      const sites = get().sitesResult;
-      const discovery = get().discovery;
-      const phpTags = mergedPhpTags(discovery);
-      const defaultVersion =
-        settings.default_php_version || DEFAULT_LOCAL_DEV_SETTINGS.default_php_version;
-      await get().loadBootstrapStatus(settings.tld || undefined);
-      const result = await invoke<GenerateConfigsResult>("ld_generate_configs", {
-        request: {
-          tld: settings.tld || sites?.tld || null,
-          loopback: settings.loopback || sites?.loopback || null,
-          // The generated conf is the truth about the current port; the setting
-          // may be an intent that was never applied.
-          http_port:
-            get().bootstrapStatus?.nginx_listen_port ||
-            Number(settings.http_port || sites?.http_port || 8080),
-          park_paths: sites?.park_paths ?? null,
-          default_php_tag: defaultVersion.replace(".", "") || null,
-          php_tags: phpTags.length > 0 ? phpTags : null,
-          // The datadir and basedir are resolved in Rust.
-          dns_port: effectiveDnsPort(get()),
-        },
-      });
-      toast.success("Configs regenerated", {
-        description: `${result.written.length} file(s) written · reload nginx to apply`,
-      });
+      await get().loadBootstrapStatus();
+      const { written, failedSites } = await writeConfigs(currentStackConfig(get()));
+      if (failedSites.length > 0) {
+        toast.warning(`${failedSites.length} site config(s) not updated`, {
+          description: failedSites.slice(0, 2).join(" · "),
+        });
+      } else {
+        toast.success("Configs regenerated", {
+          description: `${written.length} file(s) written · reload nginx to apply`,
+        });
+      }
       await get().refreshSpecs();
       await get().runDoctor({ force: true });
     } catch (err) {
@@ -914,13 +912,17 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
   // ── Sites ──────────────────────────────────────────────────────────
 
   listSites: async () => {
+    const isLatest = beginRequest("sites");
     set({ sitesLoading: true });
     try {
       const sitesResult = await invoke<ListSitesResult>("ld_list_sites");
-      set({ sitesResult, sitesLoading: false });
+      if (!isLatest()) return;
+      set({ sitesResult });
+      setLoadError("sites");
     } catch (err) {
-      set({ sitesLoading: false });
-      toast.error("Failed to list sites", { description: errMessage(err) });
+      if (isLatest()) setLoadError("sites", err);
+    } finally {
+      if (isLatest()) set({ sitesLoading: false });
     }
   },
 
@@ -941,8 +943,10 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
         /* DB optional */
       }
       await get().listSites();
+      return true;
     } catch (err) {
       toast.error("Park failed", { description: errMessage(err) });
+      return false;
     } finally {
       markSiteBusy(SITE_ACTION_PARK, false);
     }
@@ -979,8 +983,10 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
         /* DB optional */
       }
       await get().listSites();
+      return true;
     } catch (err) {
       toast.error("Link failed", { description: errMessage(err) });
+      return false;
     } finally {
       markSiteBusy(SITE_ACTION_LINK, false);
     }
@@ -1006,24 +1012,26 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
     try {
       const result = await invoke<IsolateResult>("ld_isolate_php", { site, version });
       if (result.refused) {
-        toast.error(`Isolate refused for ${site}`, {
-          description: result.notes.slice(0, 2).join(" · ") || "PHP binary missing",
+        toast.error(`Couldn't switch ${site} to PHP ${version}`, {
+          description: result.notes.slice(0, 2).join(" · ") || "This version is not installed.",
         });
-      } else {
-        toast.success(`Isolated ${site} → PHP ${version}`);
-        try {
-          const tld = get().sitesResult?.tld ?? "test";
-          const existing = await getSiteByNameTld(site, tld);
-          if (existing) {
-            await updateSite(existing.id, { php_version: version });
-          }
-        } catch {
-          /* DB optional */
+        return false;
+      }
+      toast.success(`${site} uses PHP ${version}`);
+      try {
+        const tld = get().sitesResult?.tld ?? "test";
+        const existing = await getSiteByNameTld(site, tld);
+        if (existing) {
+          await updateSite(existing.id, { php_version: version });
         }
+      } catch {
+        /* DB optional */
       }
       await get().listSites();
+      return true;
     } catch (err) {
-      toast.error("Isolate failed", { description: errMessage(err) });
+      toast.error(`Couldn't switch ${site} to PHP ${version}`, { description: errMessage(err) });
+      return false;
     } finally {
       markSiteBusy(key, false);
     }
@@ -1034,7 +1042,7 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
     markSiteBusy(key, true);
     try {
       await invoke<IsolateResult>("ld_unisolate", { site });
-      toast.success(`Unisolated ${site}`);
+      toast.success(`${site} uses the default PHP`);
       try {
         const tld = get().sitesResult?.tld ?? "test";
         const existing = await getSiteByNameTld(site, tld);
@@ -1045,8 +1053,10 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
         /* DB optional */
       }
       await get().listSites();
+      return true;
     } catch (err) {
-      toast.error("Unisolate failed", { description: errMessage(err) });
+      toast.error("Couldn't go back to the default PHP", { description: errMessage(err) });
+      return false;
     } finally {
       markSiteBusy(key, false);
     }
@@ -1193,8 +1203,9 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
         skipLive: false,
       });
       set({ tlsStatus });
+      setLoadError("tls");
     } catch (err) {
-      console.error("ld_tls_status failed", err);
+      setLoadError("tls", err);
     }
   },
 
@@ -1250,8 +1261,9 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
     try {
       const provisionStatus = await invoke<ProvisionStatus>("ld_provision_status");
       set({ provisionStatus });
+      setLoadError("provision");
     } catch (err) {
-      console.error("ld_provision_status failed", err);
+      setLoadError("provision", err);
     }
   },
 
@@ -1286,9 +1298,8 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
         });
       }
       set({ provisionBusy: false, provisionActiveRole: null });
-      await get().loadProvisionStatus();
       await get().loadProvisionPlan();
-      await get().discover();
+      await syncRuntimeChange();
       return report;
     } catch (err) {
       set({ provisionBusy: false, provisionActiveRole: null });
@@ -1301,10 +1312,9 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
     try {
       const status = await invoke<ShellIntegrationStatus>("ld_shell_integration_status");
       set({ shellIntegration: status });
+      setLoadError("shell");
     } catch (err) {
-      // macOS-only feature; other platforms report nothing rather than an error.
-      console.error("ld_shell_integration_status failed", err);
-      set({ shellIntegration: null });
+      setLoadError("shell", err);
     }
   },
 
@@ -1340,24 +1350,26 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
     }
   },
 
-  selectRuntimeVersion: async (role, version) => {
-    try {
-      const manifest = await invoke<RuntimeManifest>("ld_provision_select", {
-        role,
-        version,
-      });
-      set((s) =>
-        s.provisionStatus ? { provisionStatus: { ...s.provisionStatus, manifest } } : {},
-      );
-      toast.success(`${role} pinned to ${version}`, {
-        description: "Restart the service to pick up the new binary.",
-      });
-      await get().loadProvisionStatus();
-      await get().discover();
-    } catch (err) {
-      toast.error("Could not switch version", { description: errMessage(err) });
-    }
-  },
+  selectRuntimeVersion: (role, version) =>
+    withRuntimeBusy(role, version, async () => {
+      try {
+        const manifest = await invoke<RuntimeManifest>("ld_provision_select", {
+          role,
+          version,
+        });
+        set((s) =>
+          s.provisionStatus ? { provisionStatus: { ...s.provisionStatus, manifest } } : {},
+        );
+        await syncRuntimeChange();
+        const restart = restartAction(role, version);
+        toast.success(`${role} ${version} selected`, {
+          description: restart ? "Restart the service to run it." : undefined,
+          action: restart,
+        });
+      } catch (err) {
+        toastError("Couldn't switch version", err);
+      }
+    }),
 
   loadDatadirPreflight: async (source) => {
     try {
@@ -1366,8 +1378,9 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
         { source: source ?? null },
       );
       set({ migrationPreflight });
+      setLoadError("preflight");
     } catch (err) {
-      console.error("ld_datadir_preflight failed", err);
+      setLoadError("preflight", err);
     }
   },
 
@@ -1407,42 +1420,50 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
     try {
       const updateSources = await invoke<UpdateSource[]>("ld_runtime_sources");
       set({ updateSources });
+      setLoadError("sources");
     } catch (err) {
-      console.error("ld_runtime_sources failed", err);
+      setLoadError("sources", err);
     }
   },
 
   installRuntimeFromUpstream: async (sourceId) => {
+    if (get().provisionBusy) return;
     set({ provisionBusy: true });
     try {
-      await invoke("ld_runtime_install", { sourceId });
-      toast.success("Installed from upstream", {
-        description: "Select it in the version list to run it.",
+      const { role, version } = await invoke<RuntimeComponent>("ld_runtime_install", {
+        sourceId,
       });
-      set({ provisionBusy: false });
-      await get().loadProvisionStatus();
-      await get().discover();
+      await syncRuntimeChange();
+      const restart = restartAction(role, version);
+      toast.success(`${role} ${version} installed`, {
+        description: restart
+          ? "Restart the service to run it."
+          : "It is selected and ready to start from Services.",
+        action: restart,
+      });
     } catch (err) {
+      toastError("Couldn't install this version", err);
+    } finally {
       set({ provisionBusy: false });
-      toast.error("Upstream install failed", { description: errMessage(err) });
     }
   },
 
-  uninstallRuntimeVersion: async (role, version) => {
-    try {
-      const manifest = await invoke<RuntimeManifest>("ld_runtime_uninstall", {
-        role,
-        version,
-      });
-      set((s) =>
-        s.provisionStatus ? { provisionStatus: { ...s.provisionStatus, manifest } } : {},
-      );
-      toast.success(`Removed ${role} ${version}`);
-      await get().loadProvisionStatus();
-    } catch (err) {
-      toast.error("Could not remove version", { description: errMessage(err) });
-    }
-  },
+  uninstallRuntimeVersion: (role, version) =>
+    withRuntimeBusy(role, version, async () => {
+      try {
+        const manifest = await invoke<RuntimeManifest>("ld_runtime_uninstall", {
+          role,
+          version,
+        });
+        set((s) =>
+          s.provisionStatus ? { provisionStatus: { ...s.provisionStatus, manifest } } : {},
+        );
+        await syncRuntimeChange();
+        toast.success(`Removed ${role} ${version}`);
+      } catch (err) {
+        toastError("Couldn't remove this version", err);
+      }
+    }),
 
   // ── Doctor / bootstrap ─────────────────────────────────────────────
 
@@ -1456,37 +1477,52 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
   runDoctor: async (options) => {
     const force = options?.force ?? false;
     const { doctorReport, doctorRanAt, doctorBusy } = get();
-    if (doctorBusy) return;
+    if (doctorBusy) {
+      // The running check may have looked before the fix landed, so look again.
+      if (force) doctorRerun = true;
+      return;
+    }
     if (!force && doctorReport && doctorRanAt && Date.now() - doctorRanAt < DOCTOR_TTL_MS) {
       return;
     }
     set({ doctorBusy: true });
     try {
-      const tld = get().settings.tld || get().sitesResult?.tld || undefined;
-      const report = await invoke<DoctorReport>("ld_doctor", {
-        request: tld ? { tld } : null,
-      });
-      set({ doctorReport: report, doctorRanAt: Date.now(), doctorBusy: false });
+      do {
+        doctorRerun = false;
+        const tld = get().settings.tld || get().sitesResult?.tld || undefined;
+        const report = await invoke<DoctorReport>("ld_doctor", {
+          request: tld ? { tld } : null,
+        });
+        set({ doctorReport: report, doctorRanAt: Date.now() });
+      } while (doctorRerun);
+      setLoadError("doctor");
     } catch (err) {
+      setLoadError("doctor", err);
+    } finally {
+      doctorRerun = false;
       set({ doctorBusy: false });
-      toast.error("Doctor failed", { description: errMessage(err) });
     }
   },
 
   loadBootstrapStatus: async (tld) => {
-    set({ bootstrapBusy: true });
+    const isLatest = beginRequest("bootstrap");
     try {
       const bootstrapStatus = await invoke<BootstrapStatus>("ld_bootstrap_status", {
         tld: tld ?? get().settings.tld ?? null,
       });
-      set({ bootstrapStatus, bootstrapBusy: false });
+      if (isLatest()) {
+        set({ bootstrapStatus });
+        setLoadError("bootstrap");
+      }
+      return true;
     } catch (err) {
-      set({ bootstrapBusy: false });
-      toast.error("Bootstrap status failed", { description: errMessage(err) });
+      if (isLatest()) setLoadError("bootstrap", err);
+      return false;
     }
   },
 
   bootstrapInstall: async (request) => {
+    if (get().bootstrapBusy) return;
     set({ bootstrapBusy: true });
     try {
       const bootstrapResult = await invoke<BootstrapInstallResult>("ld_bootstrap_install", {
@@ -1501,7 +1537,7 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
           attempt_privileged_install: request.attempt_privileged_install ?? false,
         },
       });
-      set({ bootstrapResult, bootstrapBusy: false });
+      set({ bootstrapResult });
       if (bootstrapResult.dry_run) {
         toast.success("Bootstrap scaffold written (dry-run)", {
           description: `${bootstrapResult.written.length} file(s) under local-dev/launchd`,
@@ -1518,111 +1554,92 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
         });
       }
       await get().loadBootstrapStatus(request.tld ?? undefined);
+      void get().probeDns();
     } catch (err) {
-      set({ bootstrapBusy: false });
       toast.error("Bootstrap install failed", { description: errMessage(err) });
+    } finally {
+      set({ bootstrapBusy: false });
     }
   },
 
   bootstrapUninstall: async (request) => {
+    if (get().bootstrapBusy || get().settingsBusy) return null;
     set({ bootstrapBusy: true });
+    const dryRun = request.dry_run ?? false;
+    // Read before the uninstall takes nginx down.
+    const nginxRunning = get().services.some(
+      (s) => s.id === "nginx" && isServiceRunning(s.status),
+    );
     try {
       const result = await invoke<BootstrapUninstallResult>("ld_bootstrap_uninstall", {
         request: {
           package: request.package,
-          dry_run: request.dry_run ?? false,
+          dry_run: dryRun,
           confirm_resolver: request.confirm_resolver ?? false,
           tld: request.tld ?? get().settings.tld ?? null,
         },
       });
-      set({ bootstrapUninstallResult: result, bootstrapBusy: false });
-
-      // Reset the matching settings so the UI no longer claims the install is
-      // complete. Keeps the user from seeing a green "bootstrap complete" tick
-      // immediately after an uninstall that actually removed the LaunchDaemon.
-      try {
-        if (
-          request.package === "dns_only" ||
-          request.package === "full" ||
-          request.package === "resolver"
-        ) {
-          await setLocalDevSetting("dns_bootstrap_complete", "false");
-          set((s) => ({
-            settings: { ...s.settings, dns_bootstrap_complete: "false" },
-          }));
-        }
-        if (request.package === "http_80" || request.package === "full") {
-          // Mode A is the only mode that can run unprivileged, so stepping down
-          // to Mode A is the honest default here.
-          await setLocalDevSetting("http_mode", "unprivileged");
-          await setLocalDevSetting("http_port", "8080");
-          set((s) => ({
-            settings: {
-              ...s.settings,
-              http_mode: "unprivileged",
-              http_port: "8080",
-            },
-          }));
-        }
-      } catch (persistErr) {
-        console.error("post-uninstall settings reset failed", persistErr);
-      }
+      set({ bootstrapUninstallResult: result });
 
       if (result.dry_run) {
         toast.message("Uninstall dry-run", {
           description: `${result.steps.length} step(s) planned — nothing executed`,
         });
       } else if (result.executed) {
-        toast.success("Bootstrap package uninstalled", {
+        toast.success("Uninstalled", {
           description: result.labels.join(" · ") || undefined,
         });
+        if (request.package !== "http_80") {
+          await setLocalDevSetting("dns_bootstrap_complete", "false");
+          set((s) => ({ settings: { ...s.settings, dns_bootstrap_complete: "false" } }));
+        }
+        const port = get().bootstrapStatus?.nginx_listen_port ?? Number(get().settings.http_port);
+        if ((request.package === "http_80" || request.package === "full") && port < 1024) {
+          // Without the LaunchDaemon only an unprivileged port works.
+          await applyStackConfig({ port: 8080 }, nginxRunning);
+        }
+      } else if (result.resolver_refused) {
+        // The caller asks whether to remove the file anyway.
+      } else if (result.steps.length === 0) {
+        toast.message("Nothing to remove", { description: result.notes[0] });
+      } else if (result.notes.some((n) => n.includes("(-128)"))) {
+        toast.message("Uninstall cancelled", { description: "Nothing was changed." });
       } else {
-        toast.warning("Uninstall did not complete", {
+        toast.error("Uninstall didn't finish", {
           description: result.notes.slice(0, 2).join(" · ") || undefined,
         });
       }
-      await get().loadBootstrapStatus(request.tld ?? undefined);
+      await Promise.all([
+        get().loadBootstrapStatus(request.tld ?? undefined),
+        get().refreshStatus(),
+        get().probeDns(),
+      ]);
       return result;
     } catch (err) {
-      set({ bootstrapBusy: false });
-      toast.error("Bootstrap uninstall failed", { description: errMessage(err) });
+      toastError("Couldn't uninstall", err);
       return null;
+    } finally {
+      set({ bootstrapBusy: false });
     }
   },
 
   // ── Settings ───────────────────────────────────────────────────────
 
   loadSettings: async () => {
-    set({ settingsBusy: true });
     try {
       const rows = await getAllLocalDevSettings();
-      const settings: Record<string, string> = {};
-      for (const row of rows) {
-        settings[row.key] = row.value;
-      }
-      // Merge defaults for missing keys via getLocalDevSettings isn't needed —
-      // UI falls back to DEFAULT_LOCAL_DEV_SETTINGS.
-      set({ settings, settingsBusy: false });
+      set({ settings: Object.fromEntries(rows.map((r) => [r.key, r.value])) });
+      setLoadError("settings");
     } catch (err) {
-      // Fresh DB may not have rows yet
-      try {
-        const partial = await getLocalDevSettings();
-        set({ settings: partial, settingsBusy: false });
-      } catch {
-        set({ settingsBusy: false });
-        console.error(err);
-      }
+      setLoadError("settings", err);
     }
   },
 
-  saveSetting: async (key, value) => {
-    try {
-      await setLocalDevSetting(key, value);
-      set((s) => ({ settings: { ...s.settings, [key]: value } }));
-      toast.success("Setting saved");
-    } catch (err) {
-      toast.error("Failed to save setting", { description: errMessage(err) });
-    }
+  setSettingsDraft: (key, value) =>
+    set((s) => ({ settingsDraft: { ...s.settingsDraft, [key]: value } })),
+
+  applySettings: async (config) => {
+    if (await applyStackConfig(config)) set({ settingsDraft: {} });
   },
 
   // ── MariaDB registration (Database module + keychain) ────────────
@@ -1665,13 +1682,14 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
       const tld = site.tld || get().sitesResult?.tld || "test";
       const kind: SiteKind =
         site.kind === "linked" || site.kind === "parked" ? site.kind : "parked";
-      let existing = await getSiteByNameTld(site.name, tld);
+      const existing = await getSiteByNameTld(site.name, tld);
       if (!existing) {
+        if (!projectId) return true;
         if (!site.path) {
           toast.error("Cannot link site without a path");
-          return null;
+          return false;
         }
-        existing = await createSite({
+        await createSite({
           name: site.name,
           path: site.path,
           kind,
@@ -1681,27 +1699,17 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
           project_id: projectId,
         });
       } else {
-        existing =
-          (await updateSite(existing.id, { project_id: projectId })) ?? existing;
+        await updateSite(existing.id, { project_id: projectId });
       }
       toast.success(
         projectId
           ? `Linked ${site.name} to project`
           : `Unlinked ${site.name} from project`,
       );
-      return existing;
+      return true;
     } catch (err) {
       toast.error("Site project link failed", { description: errMessage(err) });
-      return null;
-    }
-  },
-
-  getProjectSites: async (projectId) => {
-    try {
-      return await getSitesByProject(projectId);
-    } catch (err) {
-      console.error(err);
-      return [];
+      return false;
     }
   },
 }));
@@ -1733,6 +1741,22 @@ function groupStartOrder(members: ServiceStatusReport[]): ServiceStatusReport[] 
     return 2; // php-fpm and anything unknown
   };
   return [...members].sort((a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id));
+}
+
+/** Run one supervisor command without a toast. Returns why it failed, or null. */
+async function runServiceCommand(action: GroupAction, serviceId: string): Promise<string | null> {
+  try {
+    const { status, message } = await invoke<ServiceActionResult>(`ld_service_${action}`, {
+      serviceId,
+    });
+    const failed =
+      status.status === "error" ||
+      status.status === "unavailable" ||
+      (action !== "stop" && status.status === "unhealthy");
+    return failed ? message || serviceStatusMsg(status) : null;
+  } catch (err) {
+    return errMessage(err);
+  }
 }
 
 /**
@@ -1780,45 +1804,23 @@ async function runGroupAction(
   }
 
   set({ groupBusy: { ...state.groupBusy, [group]: true } });
-  const command =
-    action === "start"
-      ? "ld_service_start"
-      : action === "stop"
-        ? "ld_service_stop"
-        : "ld_service_restart";
-
   const failures: Array<{ id: string; text: string }> = [];
   try {
     for (const service of targets) {
-      try {
-        const result = await invoke<ServiceActionResult>(command, {
-          serviceId: service.id,
-        });
-        if (
-          result.status.status === "error" ||
-          result.status.status === "unavailable" ||
-          (action !== "stop" && result.status.status === "unhealthy")
-        ) {
-          failures.push({
-            id: service.id,
-            text: `${service.label}: ${result.message || serviceStatusMsg(result.status)}`,
-          });
-          // A failed FPM pool means nginx would only serve 502s — stop here so
-          // the user sees the real cause instead of a second, derived error.
-          if (action !== "stop" && group === "web") break;
-        }
-      } catch (err) {
-        failures.push({ id: service.id, text: `${service.label}: ${errMessage(err)}` });
-        if (action !== "stop" && group === "web") break;
-      }
+      const failure = await runServiceCommand(action, service.id);
+      if (!failure) continue;
+      failures.push({ id: service.id, text: `${service.label}: ${failure}` });
+      // A failed FPM pool means nginx would only serve 502s — stop here so
+      // the user sees the real cause instead of a second, derived error.
+      if (action !== "stop" && group === "web") break;
     }
 
-    const verb = action === "start" ? "start" : action === "stop" ? "stop" : "restart";
     if (failures.length === 0) {
-      toast.success(`${GROUP_LABELS[group]} ${verb === "stop" ? "stopped" : `${verb}ed`}`);
+      toast.success(`${GROUP_LABELS[group]} ${action === "stop" ? "stopped" : `${action}ed`}`);
     } else {
-      toast.error(`${GROUP_LABELS[group]} ${verb} failed`, {
+      toast.error(`${GROUP_LABELS[group]} ${action} failed`, {
         description: failures.slice(0, 2).map((f) => f.text).join(" · "),
+        action: viewLogAction(failures[0].id),
       });
       // Reveal the *first* failure — in a web group the later ones are usually
       // consequences of it (nginx failing because its pool never came up).
@@ -1829,6 +1831,230 @@ async function runGroupAction(
     const next = { ...get().groupBusy };
     delete next[group];
     set({ groupBusy: next });
+  }
+}
+
+/** The stack settings that end up in the generated configs. */
+export interface StackConfig {
+  port: number;
+  php: string;
+  tld: string;
+  loopback: string;
+}
+
+/** What the generated configs should contain when nothing is being changed. */
+function currentStackConfig(state: LocalDevState): StackConfig {
+  const { settings, sitesResult: sites } = state;
+  return {
+    // The generated conf is the truth about the port; the setting may be an
+    // intent that was never applied.
+    port:
+      state.bootstrapStatus?.nginx_listen_port ||
+      Number(settings.http_port || sites?.http_port || DEFAULT_LOCAL_DEV_SETTINGS.http_port),
+    php: settings.default_php_version || DEFAULT_LOCAL_DEV_SETTINGS.default_php_version,
+    tld: settings.tld || sites?.tld || DEFAULT_LOCAL_DEV_SETTINGS.tld,
+    loopback: settings.loopback || sites?.loopback || DEFAULT_LOCAL_DEV_SETTINGS.loopback,
+  };
+}
+
+/**
+ * Write the base config and every per-site conf. Returns the files written and
+ * the sites whose conf could not be updated.
+ */
+async function writeConfigs(
+  config: StackConfig,
+): Promise<{ written: string[]; failedSites: string[] }> {
+  const get = useLocalDevStore.getState;
+  if (!get().discovery) await get().discover();
+  const phpTags = mergedPhpTags(get().discovery);
+  // Bootstrap status carries the DNS port that has to be preserved.
+  if (!(await get().loadBootstrapStatus(config.tld))) {
+    throw new Error(get().loadErrors.bootstrap ?? "Could not read the DNS setup");
+  }
+  const { written } = await invoke<GenerateConfigsResult>("ld_generate_configs", {
+    request: {
+      tld: config.tld,
+      loopback: config.loopback,
+      http_port: config.port,
+      // Rust keeps the parked folders that are already registered.
+      park_paths: null,
+      default_php_tag: config.php.replace(".", "") || null,
+      php_tags: phpTags.length > 0 ? phpTags : null,
+      // The datadir and basedir are resolved in Rust.
+      dns_port: effectiveDnsPort(get()),
+    },
+  });
+  const { failed } = await invoke<{ updated: string[]; failed: string[] }>(
+    "ld_regenerate_site_confs",
+  );
+  return { written, failedSites: failed };
+}
+
+/**
+ * Change the stack settings end to end: write configs, save the settings, and
+ * restart what has to pick them up. One toast reports the outcome.
+ *
+ * `restartNginx` overrides whether nginx runs right now, for a caller that
+ * already took it down.
+ */
+async function applyStackConfig(
+  changes: Partial<StackConfig>,
+  restartNginx?: boolean,
+): Promise<boolean> {
+  const { getState: get, setState: set } = useLocalDevStore;
+  if (get().settingsBusy) return false;
+  set({ settingsBusy: true });
+  try {
+    if (!get().sitesResult) await get().listSites();
+    // What the config on disk says, which is what DNS was set up for.
+    const before = get().sitesResult;
+    const config = { ...currentStackConfig(get()), ...changes };
+    const { port, php, tld, loopback } = config;
+    const isRunning = (id: string) =>
+      get().services.some((s) => s.id === id && isServiceRunning(s.status));
+    const nginxRunning = restartNginx ?? isRunning("nginx");
+
+    const { failedSites } = await writeConfigs(config);
+    const saved = {
+      http_port: String(port),
+      http_mode: port < 1024 ? "privileged_launchd" : "unprivileged",
+      default_php_version: php,
+      tld,
+      loopback,
+    } satisfies Partial<Record<LocalDevSettingKey, string>>;
+    for (const [key, value] of Object.entries(saved)) {
+      await setLocalDevSetting(key as LocalDevSettingKey, value);
+    }
+    // Sites keep their project links when the domain ending changes.
+    if (before && before.tld !== tld) await moveSitesToTld(before.tld, tld);
+    set((s) => ({ settings: { ...s.settings, ...saved } }));
+
+    // The cached specs still probe the old port.
+    await get().refreshSpecs();
+
+    const problems = failedSites.map((site) => `Config not updated for ${site}.`);
+    const failedServices: string[] = [];
+    const run = async (action: GroupAction, id: string) => {
+      const failure = await runServiceCommand(action, id);
+      if (!failure) return;
+      failedServices.push(id);
+      problems.push(`${serviceLabel(id)} didn't ${action}: ${failure}`);
+    };
+    if (nginxRunning) {
+      const pool = get().services.find((s) => phpVersionOf(s) === php);
+      if (pool?.binary_present && !isServiceRunning(pool.status)) await run("start", pool.id);
+      await run("restart", "nginx");
+    }
+    const dnsChanged =
+      before !== null && (before.tld !== tld || before.loopback !== loopback);
+    // On a port below 1024 dnsmasq runs from its admin-installed copy, which
+    // only the DNS setup can update.
+    if (dnsChanged && effectiveDnsPort(get()) >= 1024 && isRunning("dnsmasq")) {
+      await run("restart", "dnsmasq");
+    }
+
+    await Promise.all([
+      get().refreshStatus(),
+      get().listSites(),
+      get().loadBootstrapStatus(tld),
+      get().probeDns(),
+    ]);
+    void get().runDoctor({ force: true });
+
+    const { dnsProbe, bootstrapStatus } = get();
+    if (dnsChanged && !(dnsProbe?.healthy && dnsProbe.tld === tld)) {
+      problems.push(`Run the DNS setup again so *.${tld} addresses resolve.`);
+    }
+    const helperInstalled =
+      !!bootstrapStatus?.nginx.loaded || !!bootstrapStatus?.nginx.system_plist_present;
+    // The helper runs nginx from an admin-owned copy of the config, which only
+    // a resync updates.
+    const needsResync = port < 1024 && helperInstalled;
+    if (needsResync) {
+      problems.push("nginx keeps its old config until you resync it with your admin password.");
+    } else if (port < 1024) {
+      problems.push(
+        "Install the HTTP :80 package in Settings, or macOS asks for your password every time nginx starts.",
+      );
+    }
+    if (problems.length > 0) {
+      const resync = {
+        label: "Resync",
+        onClick: () =>
+          void get().bootstrapInstall({
+            package: "resync",
+            dry_run: false,
+            attempt_privileged_install: true,
+          }),
+      };
+      toast.warning(needsResync ? "Settings saved, one step left" : "Settings applied, but something needs attention", {
+        description: problems.join(" "),
+        duration: 15_000,
+        action: needsResync
+          ? resync
+          : failedServices[0]
+            ? viewLogAction(failedServices[0])
+            : undefined,
+      });
+    } else {
+      toast.success("Settings applied", { description: `Sites use *.${tld} on port ${port}.` });
+    }
+    return true;
+  } catch (err) {
+    toastError("Couldn't apply the settings", err);
+    return false;
+  } finally {
+    set({ settingsBusy: false });
+  }
+}
+
+/** Toast action that opens a service's log from anywhere in the app. */
+function viewLogAction(serviceId: string) {
+  return {
+    label: "View log",
+    onClick: () => useLocalDevStore.getState().openServiceLog(serviceId),
+  };
+}
+
+/** Restart button for a toast, when the service still runs its old binary. */
+function restartAction(role: string, version: string) {
+  const id = role === "php" ? `php-fpm-${version}` : role;
+  const { services, restartService } = useLocalDevStore.getState();
+  const running = services.some((s) => s.id === id && isServiceRunning(s.status));
+  return running ? { label: "Restart", onClick: () => void restartService(id) } : undefined;
+}
+
+/**
+ * Bring configs and services in line with the installed runtime. A new PHP
+ * version needs a pool config and MariaDB's config names its version folder,
+ * so without this the service could not start.
+ */
+async function syncRuntimeChange(): Promise<void> {
+  const get = useLocalDevStore.getState;
+  await Promise.all([get().discover(), get().loadProvisionStatus()]);
+  try {
+    await get().loadBootstrapStatus();
+    await writeConfigs(currentStackConfig(get()));
+  } catch (err) {
+    toastError("Couldn't update the service configs", err);
+  }
+  await get().refreshSpecs();
+}
+
+/** Run `work` once at a time per version, so Use and Remove cannot overlap. */
+async function withRuntimeBusy(role: string, version: string, work: () => Promise<void>) {
+  const { getState: get, setState: set } = useLocalDevStore;
+  const key = runtimeKey(role, version);
+  if (get().runtimeBusy[key]) return;
+  set((s) => ({ runtimeBusy: { ...s.runtimeBusy, [key]: true } }));
+  try {
+    await work();
+  } finally {
+    set((s) => {
+      const next = { ...s.runtimeBusy };
+      delete next[key];
+      return { runtimeBusy: next };
+    });
   }
 }
 
@@ -1942,7 +2168,8 @@ export function acquireStatusPolling(): () => void {
   const tick = () => {
     // Honest "don't look" signal: no network / supervisor hit while hidden.
     if (typeof document !== "undefined" && document.hidden) return;
-    if (!appTabActive) return;
+    // A slow answer must not pile up more requests behind it.
+    if (!appTabActive || statusPending > 0) return;
     void useLocalDevStore.getState().refreshStatus();
   };
   const onVisibility = () => {
@@ -2232,16 +2459,14 @@ function handleCrashedEvent(payload: ServiceCrashedEvent): void {
     at: payload.at,
   });
   logEvent("error", payload.service_id, `${label} crashed: ${payload.reason || payload.message}`);
-  toast.error(title, {
-    description: payload.reason || "service exited unexpectedly",
-    duration: 10_000,
-    action: {
-      label: "View log",
-      onClick: () => {
-        useLocalDevStore.getState().revealServiceLog(payload.service_id);
-      },
-    },
-  });
+  // The database has its own crash event, which raises a more precise toast.
+  if (payload.service_id !== "mariadb" && payload.service_id !== "mysql") {
+    toast.error(title, {
+      description: payload.reason || "service exited unexpectedly",
+      duration: 10_000,
+      action: viewLogAction(payload.service_id),
+    });
+  }
   void persistTransition(payload.service_id, {
     last_status: payload.to,
     last_error: payload.reason || payload.message,
@@ -2287,12 +2512,7 @@ function handleRestartFailedEvent(payload: ServiceRestartFailedEvent): void {
   toast.error(`${label} auto-restart failed`, {
     description: payload.message,
     duration: 10_000,
-    action: {
-      label: "View log",
-      onClick: () => {
-        useLocalDevStore.getState().revealServiceLog(payload.service_id);
-      },
-    },
+    action: viewLogAction(payload.service_id),
   });
 }
 
@@ -2328,12 +2548,7 @@ function handleMariaDbCrashedEvent(payload: MariaDbCrashedEvent): void {
   toast.error(payload.title || `${label} stopped unexpectedly`, {
     description: payload.message,
     duration: 15_000,
-    action: {
-      label: "View log",
-      onClick: () => {
-        useLocalDevStore.getState().revealServiceLog(payload.service_id);
-      },
-    },
+    action: viewLogAction(payload.service_id),
   });
   // The Rust side explicitly leaves OS notifications to the frontend
   // (`useNotifications` is the authoritative surface for sendNotification).

@@ -26,6 +26,7 @@ import {
   type RegisterMariaDbResult,
 } from "@/types/localDev";
 import type { DbConnectionRow } from "@/types/db";
+import { emitDataChanged } from "@/lib/dataEvents";
 
 const DEFAULT_HOST = "127.0.0.1";
 const DEFAULT_PORT = 3306;
@@ -72,20 +73,18 @@ export async function testMariaDbConnection(password = ""): Promise<TestResult> 
   });
 }
 
-async function findExistingMariaDbConnection(): Promise<DbConnectionRow | undefined> {
+/**
+ * The connection an earlier registration made. Never one the user saved, even
+ * when it points at the same server.
+ */
+async function findRegisteredConnection(): Promise<DbConnectionRow | undefined> {
   const storedId = await getLocalDevSetting("mariadb_connection_id");
-  if (storedId) {
-    const byId = await getConnectionById(storedId);
-    if (byId) return byId;
-  }
-  const all = await getConnections();
-  return all.find(
-    (c) =>
-      c.name === LOCAL_DEV_MARIADB_CONNECTION_NAME ||
-      (c.engine === "mariadb" &&
-        c.host === DEFAULT_HOST &&
-        c.port === DEFAULT_PORT &&
-        (c.username === DEFAULT_USER || c.username === "root")),
+  const byId = storedId ? await getConnectionById(storedId) : undefined;
+  return (
+    byId ??
+    (await getConnections()).find(
+      (c) => c.name === LOCAL_DEV_MARIADB_CONNECTION_NAME && c.engine === "mariadb",
+    )
   );
 }
 
@@ -143,20 +142,18 @@ export async function registerLocalMariaDbConnection(
   }
 
   // 2. Upsert connection (no password column)
-  const existing = await findExistingMariaDbConnection();
+  const existing = await findRegisteredConnection();
   let connection: DbConnectionRow;
   let created = false;
 
   if (existing) {
+    // The name, colour, and default database are the user's to change.
     connection =
       (await updateConnection(existing.id, {
-        name: LOCAL_DEV_MARIADB_CONNECTION_NAME,
         engine: "mariadb",
         host: DEFAULT_HOST,
         port: DEFAULT_PORT,
         username: DEFAULT_USER,
-        database_name: null,
-        color: CONNECTION_COLOR,
       })) ?? existing;
   } else {
     connection = await createConnection({
@@ -171,7 +168,11 @@ export async function registerLocalMariaDbConnection(
     created = true;
   }
 
-  // 3. Keychain only when password is non-empty (empty root = leave keychain empty)
+  // 3. Persist the id first, so a failed keychain save does not orphan the row
+  await setLocalDevSetting("mariadb_connection_id", connection.id);
+  emitDataChanged("connections", connection.id);
+
+  // 4. Keychain only when password is non-empty (empty root = leave keychain empty)
   let passwordSaved = false;
   if (password.length > 0) {
     await invoke("save_db_password", {
@@ -181,16 +182,11 @@ export async function registerLocalMariaDbConnection(
     passwordSaved = true;
   }
 
-  // 4. Persist connection id for stable lookup
-  await setLocalDevSetting("mariadb_connection_id", connection.id);
-
   return {
     connectionId: connection.id,
     created,
     passwordSaved,
     needsPassword: false,
-    message: created
-      ? `Registered “${LOCAL_DEV_MARIADB_CONNECTION_NAME}”`
-      : `Updated “${LOCAL_DEV_MARIADB_CONNECTION_NAME}”`,
+    message: created ? `Registered “${connection.name}”` : `Updated “${connection.name}”`,
   };
 }

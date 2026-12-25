@@ -32,6 +32,23 @@ export function siteHttpsUrl(name: string, tld: string, httpsPort: number): stri
   return `https://${host}:${httpsPort}`;
 }
 
+/** Port from a text field, or null when it is not a whole number from 1 to 65535. */
+export function parsePort(text: string): number | null {
+  const trimmed = text.trim();
+  if (!/^\d{1,5}$/.test(trimmed)) return null;
+  const port = Number(trimmed);
+  return port >= 1 && port <= 65535 ? port : null;
+}
+
+/**
+ * Domain ending from a text field, without a leading dot, or null when Rust
+ * (`validate_tld`) would refuse it.
+ */
+export function parseTld(text: string): string | null {
+  const tld = text.trim().replace(/^\./, "").toLowerCase();
+  return /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(tld) ? tld : null;
+}
+
 /**
  * Prefix the Rust `open_site_url_at_with_probe` returns when the DNS probe
  * fails and the caller did not pass `force=true`. Must match exactly:

@@ -26,6 +26,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { ErrorState, LoadingState } from "@/components/ui/view-state";
+import { LoadErrorNote } from "@/components/local-dev/LoadErrorNote";
 import { useLocalDevStore } from "@/stores/localDevStore";
 import type { TrustCaResult } from "@/types/localDev";
 
@@ -47,6 +49,7 @@ export function TlsCard() {
   const loadTlsStatus = useLocalDevStore((s) => s.loadTlsStatus);
   const ensureTlsCa = useLocalDevStore((s) => s.ensureTlsCa);
   const trustTlsCa = useLocalDevStore((s) => s.trustTlsCa);
+  const loadError = useLocalDevStore((s) => s.loadErrors.tls);
 
   const [trustOpen, setTrustOpen] = useState(false);
   const [trustPreview, setTrustPreview] = useState<TrustCaResult | null>(null);
@@ -85,67 +88,90 @@ export function TlsCard() {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 px-4">
-        <div className="grid gap-2 sm:grid-cols-2">
-          <StatusCell
-            ok={caExists}
-            title="CA on disk"
-            detail={
-              status?.ca_cert_path
-                ? truncatePath(status.ca_cert_path)
-                : "Not yet generated — click Ensure CA"
-            }
-          />
-          <StatusCell
-            ok={caTrusted}
-            title="CA trusted"
-            detail={
-              caTrusted
-                ? "Already trusted in the System keychain"
-                : "https://*.test will warn until this is set"
-            }
-          />
-        </div>
+        {loadError &&
+          (status ? (
+            <LoadErrorNote
+              title="Couldn't refresh the certificate status"
+              error={loadError}
+              onRetry={() => void loadTlsStatus()}
+            />
+          ) : (
+            <ErrorState
+              compact
+              title="Couldn't read the certificate status"
+              error={loadError}
+              onRetry={() => void loadTlsStatus()}
+            />
+          ))}
+        {!status && !loadError && (
+          <LoadingState compact label="Checking certificates..." />
+        )}
 
-        <div className="flex flex-wrap gap-2">
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-8 gap-1.5 text-xs"
-            disabled={tlsBusy}
-            onClick={() => void ensureTlsCa()}
-          >
-            {tlsBusy ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <ShieldCheck className="h-3.5 w-3.5" />
-            )}
-            {caExists ? "Verify CA" : "Ensure CA"}
-          </Button>
-          <Button
-            size="sm"
-            className="h-8 gap-1.5 text-xs"
-            disabled={tlsBusy || caTrusted}
-            onClick={() => void openTrustDialog()}
-          >
-            {tlsBusy ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Lock className="h-3.5 w-3.5" />
-            )}
-            Trust CA…
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="h-8 gap-1.5 text-xs"
-            disabled={tlsBusy}
-            onClick={() => void loadTlsStatus()}
-          >
-            Refresh
-          </Button>
-        </div>
+        {status && (
+          <>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <StatusCell
+                ok={caExists}
+                title="CA on disk"
+                detail={
+                  status?.ca_cert_path
+                    ? truncatePath(status.ca_cert_path)
+                    : "Not yet generated — click Ensure CA"
+                }
+              />
+              <StatusCell
+                ok={caTrusted}
+                title="CA trusted"
+                detail={
+                  caTrusted
+                    ? "Already trusted in the System keychain"
+                    : "https://*.test will warn until this is set"
+                }
+              />
+            </div>
+    
+            <div className="flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-8 gap-1.5 text-xs"
+                disabled={tlsBusy}
+                onClick={() => void ensureTlsCa()}
+              >
+                {tlsBusy ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                )}
+                {caExists ? "Verify CA" : "Ensure CA"}
+              </Button>
+              <Button
+                size="sm"
+                className="h-8 gap-1.5 text-xs"
+                disabled={tlsBusy || caTrusted}
+                onClick={() => void openTrustDialog()}
+              >
+                {tlsBusy ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Lock className="h-3.5 w-3.5" />
+                )}
+                Trust CA…
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-8 gap-1.5 text-xs"
+                disabled={tlsBusy}
+                onClick={() => void loadTlsStatus()}
+              >
+                Refresh
+              </Button>
+            </div>
+          </>
+        )}
 
-        {!caTrusted && (
+        {status && !caTrusted && (
           <div className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-900 dark:text-amber-100">
             <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <p>

@@ -3,6 +3,8 @@ import {
   DNS_UNHEALTHY_PREFIX,
   isDnsUnhealthyError,
   parseDnsUnhealthyError,
+  parsePort,
+  parseTld,
   siteHttpsUrl,
   siteUrl,
 } from "@/lib/localDevUtils";
@@ -84,5 +86,25 @@ describe("parseDnsUnhealthyError", () => {
     expect(isDnsUnhealthyError(new Error(`${DNS_UNHEALTHY_PREFIX} x`))).toBe(true);
     expect(isDnsUnhealthyError("plain error")).toBe(false);
     expect(isDnsUnhealthyError(null)).toBe(false);
+  });
+});
+
+describe("parsePort", () => {
+  it("accepts whole numbers from 1 to 65535 only", () => {
+    expect(parsePort(" 8080 ")).toBe(8080);
+    expect(parsePort("65535")).toBe(65535);
+    for (const bad of ["", "abc", "0", "65536", "80.5", "-80", "8e3"]) {
+      expect(parsePort(bad)).toBeNull();
+    }
+  });
+});
+
+describe("parseTld", () => {
+  it("normalises what Rust accepts and refuses the rest", () => {
+    expect(parseTld(" .Test ")).toBe("test");
+    expect(parseTld("my-dev")).toBe("my-dev");
+    for (const bad of ["", "a.b", "-dev", "dev-", "de v", "a/b", "a".repeat(64)]) {
+      expect(parseTld(bad)).toBeNull();
+    }
   });
 });

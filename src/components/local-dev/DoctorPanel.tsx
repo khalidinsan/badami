@@ -12,6 +12,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { ErrorState, LoadingState } from "@/components/ui/view-state";
+import { LoadErrorNote } from "@/components/local-dev/LoadErrorNote";
 import { useLocalDevStore } from "@/stores/localDevStore";
 import { RecentEventsCard } from "@/components/local-dev/RecentEventsCard";
 import {
@@ -108,7 +110,13 @@ function fixesFor(finding: DoctorFinding, actions: FixActions): FindingFix[] {
       ];
     case finding.id === "mariadb.hard_fail":
       // Almost always a live mysqld holding the same datadir.
-      return [{ label: "Recheck running services", run: actions.recheckServices }];
+      return [
+        {
+          label: "Recheck running services",
+          busyKey: "recheck",
+          run: actions.recheckServices,
+        },
+      ];
     case finding.id === "logs.total_large" || finding.id.startsWith("logs.file_large."):
       return [{ label: "Reveal logs folder", run: actions.revealLogs }];
     default:
@@ -198,11 +206,9 @@ function relativeTime(ts: number): string {
 interface DoctorPanelProps {
   /** Jump to Settings, where the DNS / Mode B bootstrap card lives. */
   onOpenBootstrap?: () => void;
-  /** Select a service and show the Services tab so its log is visible. */
-  onShowServiceLog?: (serviceId: string) => void;
 }
 
-export function DoctorPanel({ onOpenBootstrap, onShowServiceLog }: DoctorPanelProps = {}) {
+export function DoctorPanel({ onOpenBootstrap }: DoctorPanelProps = {}) {
   const doctorReport = useLocalDevStore((s) => s.doctorReport);
   const refreshSpecs = useLocalDevStore((s) => s.refreshSpecs);
   const doctorRanAt = useLocalDevStore((s) => s.doctorRanAt);
@@ -218,6 +224,9 @@ export function DoctorPanel({ onOpenBootstrap, onShowServiceLog }: DoctorPanelPr
   const generateConfigs = useLocalDevStore((s) => s.generateConfigs);
   const installRuntimeResources = useLocalDevStore((s) => s.installRuntimeResources);
   const revealLogsDir = useLocalDevStore((s) => s.revealLogsDir);
+  const probeDns = useLocalDevStore((s) => s.probeDns);
+  const openServiceLog = useLocalDevStore((s) => s.openServiceLog);
+  const loadError = useLocalDevStore((s) => s.loadErrors.doctor);
 
   // No `force` on mount: doctor probes ports and shells out to `nginx -t`, so
   // re-running it on every tab visit stalled the panel. The store reuses a
@@ -243,17 +252,27 @@ export function DoctorPanel({ onOpenBootstrap, onShowServiceLog }: DoctorPanelPr
   const fixActions: FixActions = {
     dnsStartable:
       !!dnsService && dnsService.binary_present && dnsService.status.status !== "running",
-    startDnsmasq: () =>
-      void (dnsNeedsRestart ? restartService("dnsmasq") : startService("dnsmasq")),
+    startDnsmasq: async () => {
+      await (dnsNeedsRestart ? restartService("dnsmasq") : startService("dnsmasq"));
+      await probeDns();
+      await runDoctor({ force: true });
+    },
     fixDnsPort: () => void fixDnsPortMismatch(),
     openBootstrap: () => onOpenBootstrap?.(),
     generateConfigs: () => void generateConfigs(),
     installResources: () => void installRuntimeResources(),
-    showNginxLog: () => onShowServiceLog?.("nginx"),
-    recheckServices: () => void refreshSpecs(),
+    showNginxLog: () => openServiceLog("nginx"),
+    recheckServices: async () => {
+      await refreshSpecs();
+      await runDoctor({ force: true });
+    },
     revealLogs: () => void revealLogsDir(),
   };
-  const mergedFixBusy = { ...fixBusy, dnsmasq: !!serviceBusy["dnsmasq"] };
+  const mergedFixBusy = {
+    ...fixBusy,
+    dnsmasq: !!serviceBusy["dnsmasq"],
+    recheck: doctorBusy,
+  };
 
   return (
     <div className="h-full overflow-auto p-4 md:p-6">
@@ -285,11 +304,23 @@ export function DoctorPanel({ onOpenBootstrap, onShowServiceLog }: DoctorPanelPr
           </Button>
         </div>
 
-        {!report && doctorBusy && (
-          <div className="flex items-center justify-center gap-2 py-16 text-xs text-muted-foreground">
-            <Loader2 className="h-4 w-4 animate-spin" />
-            Running diagnostics…
-          </div>
+        {!report &&
+          (loadError ? (
+            <ErrorState
+              title="Couldn't run diagnostics"
+              error={loadError}
+              onRetry={() => void runDoctor({ force: true })}
+            />
+          ) : (
+            <LoadingState label="Running diagnostics..." />
+          ))}
+
+        {report && loadError && (
+          <LoadErrorNote
+            title="The last run failed. These results are older."
+            error={loadError}
+            onRetry={() => void runDoctor({ force: true })}
+          />
         )}
 
         {report && (

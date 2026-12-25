@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect } from "react";
 import {
   HardDrive,
   LayoutGrid,
@@ -20,6 +20,7 @@ import {
   openDoctorEmitter,
   setLocalDevTabActive,
   useLocalDevStore,
+  type LocalDevTab,
 } from "@/stores/localDevStore";
 import { useAppTabStore } from "@/stores/appTabStore";
 import { isMacOS } from "@/lib/platform";
@@ -28,8 +29,6 @@ export const Route = createFileRoute("/local-dev/")({
   component: () => null,
 });
 
-type LocalDevTab = "services" | "sites" | "import" | "doctor" | "settings";
-
 export function LocalDevPage() {
   const mac = isMacOS();
   const discover = useLocalDevStore((s) => s.discover);
@@ -37,7 +36,8 @@ export function LocalDevPage() {
   const listSites = useLocalDevStore((s) => s.listSites);
   const loadBootstrapStatus = useLocalDevStore((s) => s.loadBootstrapStatus);
   const probeDns = useLocalDevStore((s) => s.probeDns);
-  const [tab, setTab] = useState<LocalDevTab>("services");
+  const tab = useLocalDevStore((s) => s.tab);
+  const setTab = useLocalDevStore((s) => s.setTab);
   /** In the store so a failed service action can reveal the pane on its own. */
   const logsOpen = useLocalDevStore((s) => s.logsOpen);
   /** Only poll while a local-dev tab is the active (visible) tab — not keep-alive hidden. */
@@ -53,15 +53,17 @@ export function LocalDevPage() {
     // pauses until the next activation.
     setLocalDevTabActive(true);
     void discover();
-    void loadSettings();
     // Sites feed the required-PHP-version set behind the honest service counts,
     // so the Services tab needs them too — not just the Sites tab.
     void listSites();
     // The infra strip reports DNS and the effective HTTP port from these two:
     // bootstrap status carries the real listen/bind ports, and the probe is the
-    // only proof that resolution works.
-    void loadBootstrapStatus();
-    void probeDns();
+    // only proof that resolution works. Both ask about the configured TLD, so
+    // the settings come first.
+    void loadSettings().then(() => {
+      void loadBootstrapStatus();
+      void probeDns();
+    });
     const releasePolling = acquireStatusPolling();
     // Service event bus is already acquired at the app root (so crashes toast
     // when the user is on another app tab too). Acquire again here only to
@@ -83,8 +85,8 @@ export function LocalDevPage() {
     probeDns,
   ]);
 
-  const openDoctor = useCallback(() => setTab("doctor"), []);
-  const openBootstrap = useCallback(() => setTab("settings"), []);
+  const openDoctor = useCallback(() => setTab("doctor"), [setTab]);
+  const openBootstrap = useCallback(() => setTab("settings"), [setTab]);
 
   // Toast actions emit via `openDoctorEmitter` so the store never imports a
   // router — subscribe here and switch tab in response. One listener per
@@ -101,15 +103,7 @@ export function LocalDevPage() {
     return () => {
       unsub();
     };
-  }, []);
-  /**
-   * Doctor's "View nginx log" — select the service and expand the log pane.
-   * Asking for a log is explicit, so overriding the collapsed default is right.
-   */
-  const showServiceLog = useCallback((serviceId: string) => {
-    useLocalDevStore.getState().revealServiceLog(serviceId);
-    setTab("services");
-  }, []);
+  }, [setTab]);
 
   if (!mac) {
     return (
@@ -183,7 +177,7 @@ export function LocalDevPage() {
         </TabsContent>
 
         <TabsContent value="doctor" className="mt-0 min-h-0 flex-1 data-[state=inactive]:hidden">
-          <DoctorPanel onOpenBootstrap={openBootstrap} onShowServiceLog={showServiceLog} />
+          <DoctorPanel onOpenBootstrap={openBootstrap} />
         </TabsContent>
 
         <TabsContent value="settings" className="mt-0 min-h-0 flex-1 data-[state=inactive]:hidden">

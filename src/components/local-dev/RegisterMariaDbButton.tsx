@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { Database, Loader2, ExternalLink, Eye, EyeOff } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
-import { useNavigate } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -38,7 +37,6 @@ export function RegisterMariaDbButton({
   const registerBusy = useLocalDevStore((s) => s.registerBusy);
   const registerMariaDb = useLocalDevStore((s) => s.registerMariaDb);
   const settings = useLocalDevStore((s) => s.settings);
-  const navigate = useNavigate();
 
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [password, setPassword] = useState("");
@@ -58,13 +56,7 @@ export function RegisterMariaDbButton({
     useDbStore.getState().setActiveConnection(connectionId);
     useDbStore.getState().setViewMode("connections");
     void useDbStore.getState().loadConnections();
-    useAppTabStore.getState().openTab({
-      type: "database",
-      title: "Database",
-      icon: "Database",
-      route: "/database",
-    });
-    void navigate({ to: "/database" });
+    useAppTabStore.getState().openPath("/database");
   };
 
   const runRegister = async (pwd: string) => {

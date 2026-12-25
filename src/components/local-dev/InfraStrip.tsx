@@ -68,7 +68,7 @@ export function InfraStrip({ onOpenDoctor, onOpenBootstrap }: InfraStripProps) {
   const effectivePort =
     bootstrapStatus?.nginx_listen_port ?? Number(sitesResult?.http_port ?? 8080);
   const modeB = effectivePort === 80;
-  const portBusy = !!fixBusy.httpPort;
+  const portBusy = useLocalDevStore((s) => s.settingsBusy);
   const dnsBusy = !!fixBusy.dns || !!serviceBusy["dnsmasq"];
 
   const ok = dns.kind === "healthy" || dns.kind === "adopted";

@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { ServiceGroupCard } from "@/components/local-dev/ServiceGroupCard";
 import { StackHeroBar } from "@/components/local-dev/StackHeroBar";
 import { InfraStrip } from "@/components/local-dev/InfraStrip";
-import { useLocalDevStore } from "@/stores/localDevStore";
+import { isStackBusy, useLocalDevStore } from "@/stores/localDevStore";
 import { computeStackHealth, DEFAULT_LOCAL_DEV_SETTINGS } from "@/types/localDev";
 
 interface ServicesPanelProps {
@@ -49,7 +49,7 @@ export function ServicesPanel({ onOpenDoctor, onOpenBootstrap }: ServicesPanelPr
     [services, sitesResult, settings, dnsProbe, bootstrapStatus],
   );
 
-  const anyBusy = stackBusy || Object.keys(serviceBusy).length > 0;
+  const anyBusy = isStackBusy({ stackBusy, serviceBusy, groupBusy });
 
   if (services.length === 0) {
     return (

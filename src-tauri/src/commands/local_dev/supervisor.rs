@@ -89,6 +89,9 @@ pub struct LogTailResult {
     pub lines: Vec<String>,
     pub truncated: bool,
     pub rotated: bool,
+    /// Byte offset the lines were read up to. A stream that starts here
+    /// continues without a gap.
+    pub end_offset: u64,
 }
 
 // ── Runtime state ───────────────────────────────────────────────────
@@ -484,6 +487,18 @@ fn clear_stale_pid_safe(path: &Path) {
 
 // ── Adoption ────────────────────────────────────────────────────────
 
+/// Both binaries are versions of the same Badami runtime
+/// (`runtime/<role>/<version>/…`). After the user switches versions the old one
+/// keeps running until a restart, and it is still ours to show and stop.
+fn same_runtime_role(runtime_root: &Path, a: &Path, b: &Path) -> bool {
+    let role = |p: &Path| {
+        p.strip_prefix(runtime_root)
+            .ok()
+            .and_then(|rel| rel.components().next().map(|c| c.as_os_str().to_owned()))
+    };
+    role(a).is_some_and(|r| Some(r) == role(b))
+}
+
 /// Adopt only when we have a **live pid file** (preferably under local-dev/pids),
 /// optional strict binary match via `proc_pidpath`, and hard health (port/socket).
 ///
@@ -499,7 +514,13 @@ fn try_adopt(spec: &ServiceSpec) -> Option<u32> {
 
     if let Some(running) = proc_pid_path(pid) {
         if !spec.binary_path.as_os_str().is_empty() {
-            if !path_same_binary(&running, &spec.binary_path) {
+            let other_version = under_pids
+                && build_runtime_paths()
+                    .map(|p| {
+                        same_runtime_role(Path::new(&p.runtime), &running, &spec.binary_path)
+                    })
+                    .unwrap_or(false);
+            if !other_version && !path_same_binary(&running, &spec.binary_path) {
                 // Foreign binary at this pid — do not adopt, do not SIGTERM later via this path.
                 return None;
             }
@@ -1755,10 +1776,19 @@ pub fn rotate_log_file(path: &Path) -> Result<bool, String> {
     Ok(true)
 }
 
+/// The last lines of a log file.
+#[derive(Debug, Default)]
+pub struct LogTail {
+    pub lines: Vec<String>,
+    pub truncated: bool,
+    /// Byte offset the lines were read up to.
+    pub end_offset: u64,
+}
+
 /// Read last `lines` lines from log, max 512 KiB.
-pub fn read_log_tail(path: &Path, lines: usize) -> Result<(Vec<String>, bool), String> {
+pub fn read_log_tail(path: &Path, lines: usize) -> Result<LogTail, String> {
     if !path.is_file() {
-        return Ok((Vec::new(), false));
+        return Ok(LogTail::default());
     }
     let meta = fs::metadata(path).map_err(|e| format!("stat log: {e}"))?;
     let file_len = meta.len();
@@ -1768,25 +1798,26 @@ pub fn read_log_tail(path: &Path, lines: usize) -> Result<(Vec<String>, bool), S
     let mut f = fs::File::open(path).map_err(|e| format!("open log: {e}"))?;
     f.seek(SeekFrom::Start(read_from))
         .map_err(|e| format!("seek log: {e}"))?;
-    let mut buf = String::new();
-    f.read_to_string(&mut buf)
+    let mut raw = Vec::new();
+    f.read_to_end(&mut raw)
         .map_err(|e| format!("read log: {e}"))?;
+    let end_offset = read_from + raw.len() as u64;
+    // Lossy: the first byte can fall inside a character.
+    let buf = String::from_utf8_lossy(&raw);
 
     // If we started mid-line, drop the first partial line.
-    let content = if read_from > 0 {
-        match buf.find('\n') {
-            Some(i) => &buf[i + 1..],
-            None => buf.as_str(),
-        }
-    } else {
-        buf.as_str()
+    let content = match buf.find('\n') {
+        Some(i) if truncated => &buf[i + 1..],
+        _ => &buf[..],
     };
 
     let all: Vec<&str> = content.lines().collect();
-    let n = lines.min(all.len());
-    let start = all.len().saturating_sub(n);
-    let out: Vec<String> = all[start..].iter().map(|s| (*s).to_string()).collect();
-    Ok((out, truncated))
+    let start = all.len().saturating_sub(lines);
+    Ok(LogTail {
+        lines: all[start..].iter().map(|s| (*s).to_string()).collect(),
+        truncated,
+        end_offset,
+    })
 }
 
 // ── Status snapshot ─────────────────────────────────────────────────
@@ -2335,8 +2366,8 @@ pub async fn ld_log_problems(
 
     for spec in specs {
         let path = Path::new(&spec.log_file);
-        let (lines, _truncated) = match read_log_tail(path, scan) {
-            Ok(v) => v,
+        let lines = match read_log_tail(path, scan) {
+            Ok(tail) => tail.lines,
             Err(e) => {
                 notes.push(format!("{}: {e}", spec.id));
                 continue;
@@ -2410,14 +2441,15 @@ pub async fn ld_log_tail(
     drop(inner);
 
     let rotated = maybe_rotate_log(&spec.log_file).unwrap_or(false);
-    let (line_vec, truncated) = read_log_tail(&spec.log_file, n)?;
+    let tail = read_log_tail(&spec.log_file, n)?;
 
     Ok(LogTailResult {
         service_id,
         path: spec.log_file.to_string_lossy().into_owned(),
-        lines: line_vec,
-        truncated,
+        lines: tail.lines,
+        truncated: tail.truncated,
         rotated,
+        end_offset: tail.end_offset,
     })
 }
 
@@ -2879,37 +2911,31 @@ pub struct LogSubscribeResult {
     pub log_file: String,
 }
 
-/// Simple unique-ish id (uuid-like) so subscription lookup is O(1) without
-/// requiring the caller to guess a token. Not a security identifier — the
-/// backend never uses it for auth.
-fn new_subscription_id() -> String {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    format!("ldlog-{nanos:x}-{n:x}")
+/// Event topic of one subscription. Named after the subscription because
+/// service ids such as `php-fpm-8.4` contain a dot, which Tauri rejects in
+/// event names.
+fn log_topic(subscription_id: &str) -> String {
+    format!("ld://log/{subscription_id}")
 }
 
-fn log_topic(service_id: &str) -> String {
-    format!("ld://log/{service_id}")
-}
-
-/// Start streaming appended log lines for a service. The frontend must listen
-/// on the returned `topic` for events shaped:
+/// Start streaming appended log lines for a service, from byte `from_offset`.
+/// The caller picks a unique `subscription_id` and listens on
+/// `ld://log/{subscription_id}` before calling this, so no frame is missed.
+/// Frames are shaped:
 /// `{ service_id, lines: Vec<String>, reset: bool, at: ISO }`.
 ///
 /// Returns an error if:
 /// * `service_id` is invalid,
 /// * the service is unknown,
+/// * `subscription_id` is already in use,
 /// * the concurrent-subscription cap (`MAX_LOG_SUBSCRIPTIONS`) is reached.
 #[tauri::command]
 pub async fn ld_log_subscribe(
     app: AppHandle,
     state: tauri::State<'_, LocalDevState>,
     service_id: String,
+    subscription_id: String,
+    from_offset: u64,
 ) -> Result<LogSubscribeResult, String> {
     validate_service_id(&service_id)?;
 
@@ -2936,8 +2962,10 @@ pub async fn ld_log_subscribe(
             "log subscription limit reached ({MAX_LOG_SUBSCRIPTIONS}) — unsubscribe first"
         ));
     }
-    let subscription_id = new_subscription_id();
-    let topic = log_topic(&service_id);
+    if subs.contains_key(&subscription_id) {
+        return Err(format!("subscription {subscription_id} already exists"));
+    }
+    let topic = log_topic(&subscription_id);
 
     let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
     let path = log_file.clone();
@@ -2947,11 +2975,8 @@ pub async fn ld_log_subscribe(
     let app_clone = app.clone();
 
     let join = tauri::async_runtime::spawn(async move {
-        // Start at end-of-file so subscribers only see *new* lines (log_tail
-        // covers the "give me history" case separately).
-        let initial_offset = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         let mut state = TailState {
-            offset: initial_offset,
+            offset: from_offset,
             buffer: String::new(),
         };
         loop {
@@ -3047,7 +3072,7 @@ pub async fn ld_log_subscriptions(
         .map(|(id, h)| LogSubscribeResult {
             subscription_id: id.clone(),
             service_id: h.service_id.clone(),
-            topic: log_topic(&h.service_id),
+            topic: log_topic(id),
             log_file: String::new(),
         })
         .collect();
@@ -3133,20 +3158,31 @@ mod tests {
             writeln!(f, "line-{i}").unwrap();
         }
         drop(f);
-        let (lines, truncated) = read_log_tail(&log, 5).unwrap();
-        assert!(!truncated);
-        assert_eq!(lines.len(), 5);
-        assert_eq!(lines[0], "line-45");
-        assert_eq!(lines[4], "line-49");
+        let tail = read_log_tail(&log, 5).unwrap();
+        assert!(!tail.truncated);
+        assert_eq!(tail.lines.len(), 5);
+        assert_eq!(tail.lines[0], "line-45");
+        assert_eq!(tail.lines[4], "line-49");
+
+        // A stream that starts at the tail's end sees only what comes after it.
+        let mut f = fs::OpenOptions::new().append(true).open(&log).unwrap();
+        writeln!(f, "line-50").unwrap();
+        drop(f);
+        let cursor = TailState {
+            offset: tail.end_offset,
+            buffer: String::new(),
+        };
+        let chunk = tail_read_once(&log, &cursor, 4096).unwrap();
+        assert_eq!(chunk.lines, vec!["line-50"]);
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn log_tail_missing_file_empty() {
-        let (lines, truncated) =
+        let tail =
             read_log_tail(Path::new("/tmp/definitely-missing-badami-log-xyz.log"), 10).unwrap();
-        assert!(lines.is_empty());
-        assert!(!truncated);
+        assert!(tail.lines.is_empty());
+        assert!(!tail.truncated);
     }
 
     #[test]
@@ -3176,6 +3212,19 @@ mod tests {
         if p.is_file() {
             assert!(path_same_binary(p, p));
         }
+    }
+
+    #[test]
+    fn same_runtime_role_accepts_other_versions_only() {
+        let root = Path::new("/ld/runtime");
+        let new = Path::new("/ld/runtime/redis/7.4.1/redis-server");
+        let old = Path::new("/ld/runtime/redis/7.2.0/redis-server");
+        assert!(same_runtime_role(root, old, new));
+        assert!(!same_runtime_role(root, Path::new("/ld/runtime/nginx/1.27/nginx"), new));
+        // Anything outside Badami's runtime stays foreign.
+        let foreign = Path::new("/opt/homebrew/bin/redis-server");
+        assert!(!same_runtime_role(root, foreign, new));
+        assert!(!same_runtime_role(root, foreign, foreign));
     }
 
     #[test]

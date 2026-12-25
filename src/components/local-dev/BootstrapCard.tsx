@@ -11,7 +11,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Checkbox } from "@/components/ui/checkbox";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -29,6 +28,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { ErrorState } from "@/components/ui/view-state";
+import { LoadErrorNote } from "@/components/local-dev/LoadErrorNote";
+import { confirmAction } from "@/lib/confirm";
 import { useLocalDevStore } from "@/stores/localDevStore";
 import type {
   BootstrapPackageId,
@@ -76,7 +78,7 @@ const UNINSTALL_PACKAGES: { id: UninstallKind; label: string; description: strin
     id: "http_80",
     label: "HTTP :80 unit",
     description:
-      "Unload + remove the Badami nginx LaunchDaemon. Mode A on :8080 keeps running.",
+      "Unload + remove the Badami nginx LaunchDaemon. Sites move back to :8080.",
   },
   {
     id: "full",
@@ -87,7 +89,7 @@ const UNINSTALL_PACKAGES: { id: UninstallKind; label: string; description: strin
     id: "resolver",
     label: "/etc/resolver only",
     description:
-      "Removes /etc/resolver/<tld>. Protected by the `# managed-by: badami` marker unless you tick the opt-in below.",
+      "Removes /etc/resolver/<tld>. A file Badami didn't write is kept unless you confirm it.",
   },
 ];
 
@@ -103,13 +105,9 @@ export function BootstrapCard() {
 
   const [pkg, setPkg] = useState<BootstrapPackageId>("dns_only");
   const [uninstallOpen, setUninstallOpen] = useState<UninstallKind | null>(null);
-  /**
-   * Opt-in required for removing a resolver file that does **not** carry the
-   * `# managed-by: badami` marker (or a hand-rolled one). Separate from
-   * the AlertDialog `confirm` button so the user has to physically agree
-   * before the dangerous argv is included in the admin prompt.
-   */
-  const [confirmResolver, setConfirmResolver] = useState(false);
+  const settingsBusy = useLocalDevStore((s) => s.settingsBusy);
+  const loadError = useLocalDevStore((s) => s.loadErrors.bootstrap);
+  const busy = bootstrapBusy || settingsBusy;
 
   useEffect(() => {
     void loadBootstrapStatus(settings.tld || undefined);
@@ -128,7 +126,18 @@ export function BootstrapCard() {
     () => (uninstallOpen ? UNINSTALL_PACKAGES.find((p) => p.id === uninstallOpen) : null),
     [uninstallOpen],
   );
-  const isResolverUninstall = uninstallOpen === "resolver";
+
+  const uninstall = async (kind: UninstallKind) => {
+    const result = await bootstrapUninstall({ package: kind, dry_run: false });
+    if (!result?.resolver_refused) return;
+    const force = await confirmAction({
+      title: "Remove a resolver file Badami didn't write?",
+      description: `${status?.resolver_path ?? "The resolver file"} doesn't have the "# managed-by: badami" marker, so you or another tool created it. It was kept. Removing it stops the DNS setup it belongs to.`,
+      confirmLabel: "Remove anyway",
+      destructive: true,
+    });
+    if (force) await bootstrapUninstall({ package: kind, dry_run: false, confirm_resolver: true });
+  };
 
   return (
     <Card className="py-4">
@@ -144,6 +153,21 @@ export function BootstrapCard() {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 px-4">
+        {loadError &&
+          (status ? (
+            <LoadErrorNote
+              title="Couldn't refresh the setup status"
+              error={loadError}
+              onRetry={() => void loadBootstrapStatus(settings.tld || undefined)}
+            />
+          ) : (
+            <ErrorState
+              compact
+              title="Couldn't read the setup status"
+              error={loadError}
+              onRetry={() => void loadBootstrapStatus(settings.tld || undefined)}
+            />
+          ))}
         {status && (
           <div className="grid gap-2 sm:grid-cols-2">
             <UnitStatus
@@ -201,7 +225,7 @@ export function BootstrapCard() {
           <Button
             size="sm"
             className="h-8 gap-1.5 text-xs"
-            disabled={bootstrapBusy}
+            disabled={busy}
             onClick={() =>
               void bootstrapInstall({
                 package: pkg,
@@ -223,7 +247,7 @@ export function BootstrapCard() {
             size="sm"
             variant="outline"
             className="h-8 gap-1.5 text-xs"
-            disabled={bootstrapBusy}
+            disabled={busy}
             onClick={() =>
               void bootstrapInstall({
                 package: pkg,
@@ -243,7 +267,7 @@ export function BootstrapCard() {
             size="sm"
             variant="outline"
             className="h-8 gap-1.5 text-xs"
-            disabled={bootstrapBusy}
+            disabled={busy}
             onClick={() => void loadBootstrapStatus(settings.tld || undefined)}
           >
             Refresh status
@@ -315,11 +339,8 @@ export function BootstrapCard() {
                 size="sm"
                 variant="outline"
                 className="h-auto justify-start gap-2 whitespace-normal py-2 text-left text-[11px]"
-                disabled={bootstrapBusy}
-                onClick={() => {
-                  setConfirmResolver(false);
-                  setUninstallOpen(item.id);
-                }}
+                disabled={busy}
+                onClick={() => setUninstallOpen(item.id)}
               >
                 <Trash2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-destructive" />
                 <span className="flex-1">
@@ -336,7 +357,11 @@ export function BootstrapCard() {
               <p className="mb-1 font-medium">
                 Last uninstall · {bootstrapUninstallResult.package}
                 {bootstrapUninstallResult.dry_run ? " (dry-run)" : ""}
-                {bootstrapUninstallResult.executed ? " · executed" : " · pending admin"}
+                {bootstrapUninstallResult.dry_run
+                  ? ""
+                  : bootstrapUninstallResult.executed
+                    ? " · done"
+                    : " · nothing removed"}
               </p>
               {bootstrapUninstallResult.labels.length > 0 && (
                 <p className="mb-1 text-[11px] text-muted-foreground">
@@ -356,10 +381,7 @@ export function BootstrapCard() {
       <AlertDialog
         open={uninstallOpen !== null}
         onOpenChange={(open) => {
-          if (!open) {
-            setUninstallOpen(null);
-            setConfirmResolver(false);
-          }
+          if (!open) setUninstallOpen(null);
         }}
       >
         <AlertDialogContent>
@@ -374,40 +396,16 @@ export function BootstrapCard() {
                   macOS will prompt once for your administrator password. Rust composes the
                   argv locally — no user-writable script is executed as root.
                 </p>
-                {isResolverUninstall && (
-                  <div className="rounded-md border border-amber-500/30 bg-amber-500/10 p-2">
-                    <p className="font-medium text-amber-900 dark:text-amber-100">
-                      Resolver files not written by Badami are protected
-                    </p>
-                    <p className="mt-0.5 text-amber-800/90 dark:text-amber-200/90">
-                      <code className="font-mono">/etc/resolver/{settings.tld || "test"}</code>{" "}
-                      is removed only when it carries the{" "}
-                      <code className="font-mono"># managed-by: badami</code> marker. Tick the
-                      box below to force removal, which is what a hand-rolled resolver file uses
-                      too.
-                    </p>
-                    <label className="mt-2 flex items-start gap-2 text-amber-900 dark:text-amber-100">
-                      <Checkbox
-                        checked={confirmResolver}
-                        onCheckedChange={(v) => setConfirmResolver(v === true)}
-                        className="mt-0.5"
-                      />
-                      <span className="text-[11px]">
-                        Remove the resolver file even without the Badami marker (my choice)
-                      </span>
-                    </label>
-                  </div>
-                )}
-                {(uninstallOpen === "dns_only" || uninstallOpen === "full") && (
+                {uninstallOpen === "resolver" && (
                   <p className="text-muted-foreground">
-                    After uninstall, Badami will reset{" "}
-                    <code className="font-mono">dns_bootstrap_complete=false</code>.
+                    <code className="font-mono">/etc/resolver/{settings.tld || "test"}</code> is
+                    removed if Badami wrote it. If something else did, you are asked first.
                   </p>
                 )}
                 {(uninstallOpen === "http_80" || uninstallOpen === "full") && (
                   <p className="text-muted-foreground">
-                    After uninstall, Badami will step the HTTP tier back to Mode A{" "}
-                    <code className="font-mono">:8080</code> (unprivileged).
+                    If nginx is on port 80, Badami then moves your sites to{" "}
+                    <code className="font-mono">:8080</code>.
                   </p>
                 )}
               </div>
@@ -418,18 +416,11 @@ export function BootstrapCard() {
             <AlertDialogAction
               variant="destructive"
               className="text-xs"
-              disabled={bootstrapBusy || (isResolverUninstall && !confirmResolver)}
+              disabled={busy}
               onClick={() => {
                 if (!uninstallOpen) return;
-                const pkgId = uninstallOpen;
                 setUninstallOpen(null);
-                const resolverFlag = confirmResolver;
-                setConfirmResolver(false);
-                void bootstrapUninstall({
-                  package: pkgId,
-                  dry_run: false,
-                  confirm_resolver: resolverFlag,
-                });
+                void uninstall(uninstallOpen);
               }}
             >
               Uninstall
