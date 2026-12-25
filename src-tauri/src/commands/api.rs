@@ -95,7 +95,7 @@ fn build_auth_headers(auth: &AuthPayload) -> Result<Vec<(String, String)>, Strin
                 if add_to == "header" && !key.is_empty() {
                     headers.push((key.to_string(), value.to_string()));
                 }
-                // query params are handled on the frontend side
+                // "query" is handled by api_key_query
             }
         }
         "oauth2" => {
@@ -114,6 +114,13 @@ fn build_auth_headers(auth: &AuthPayload) -> Result<Vec<(String, String)>, Strin
         _ => {} // "none" or unknown
     }
     Ok(headers)
+}
+
+/// The `(name, value)` of an API key configured to go in the query string.
+fn api_key_query(auth: &AuthPayload) -> Option<(&str, &str)> {
+    let cfg = auth.config.as_ref().filter(|_| auth.auth_type == "api_key")?;
+    let get = |name| cfg.get(name).and_then(|v| v.as_str()).unwrap_or("");
+    (get("add_to") == "query" && !get("key").is_empty()).then(|| (get("key"), get("value")))
 }
 
 #[tauri::command]
@@ -143,6 +150,9 @@ pub async fn api_send_request(payload: RequestPayload) -> Result<RequestResponse
         if !p.key.is_empty() {
             url.query_pairs_mut().append_pair(&p.key, &p.value);
         }
+    }
+    if let Some((key, value)) = api_key_query(&payload.auth) {
+        url.query_pairs_mut().append_pair(key, value);
     }
 
     // Build request
@@ -217,7 +227,11 @@ pub async fn api_send_request(payload: RequestPayload) -> Result<RequestResponse
 
     // Send & time
     let start = std::time::Instant::now();
-    let response = req.send().await.map_err(|e| format!("Request failed: {}", e))?;
+    // The URL may carry an API key, so keep it out of the error message.
+    let response = req
+        .send()
+        .await
+        .map_err(|e| format!("Request failed: {}", e.without_url()))?;
     let elapsed_ms = start.elapsed().as_millis() as u64;
 
     // Parse response
