@@ -1,9 +1,10 @@
-import { useState, useCallback } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Zap, CheckCircle2, XCircle, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { invoke } from "@tauri-apps/api/core";
 import { resolveCredentialField } from "@/lib/credentialSecret";
 import { resolveSshTunnel } from "@/lib/sshTunnel";
+import { errorText } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 
 interface TestResult {
@@ -33,15 +34,29 @@ interface TestConnectionButtonProps {
     _ssh_server_id?: string | null;
     _has_saved_password?: boolean;
   };
-  onResult?: (result: TestResult | null) => void;
+  onResult: (result: TestResult | null) => void;
 }
 
 export function TestConnectionButton({ params, onResult }: TestConnectionButtonProps) {
   const [testing, setTesting] = useState(false);
 
-  const handleTest = useCallback(async () => {
+  const run = useRef(0);
+
+  // A result only counts for the settings it was tested with
+  const settings = JSON.stringify(params);
+  useEffect(() => {
+    run.current++;
+    setTesting(false);
+    onResult(null);
+  }, [settings, onResult]);
+
+  const handleTest = async () => {
+    const current = ++run.current;
+    const report = (result: TestResult) => {
+      if (run.current === current) onResult(result);
+    };
     setTesting(true);
-    onResult?.(null);
+    onResult(null);
     try {
       // If the form signals a saved keychain password exists but no explicit password
       // was typed, fetch it from keychain before testing.
@@ -70,17 +85,13 @@ export function TestConnectionButton({ params, onResult }: TestConnectionButtonP
       const r = await invoke<TestResult>("dbc_test_connection", {
         params: { ...testParams, password: effectivePassword, ssh_tunnel: sshTunnel },
       });
-      onResult?.(r);
+      report(r);
     } catch (err) {
-      onResult?.({
-        success: false,
-        message: err instanceof Error ? err.message : String(err),
-        latency_ms: 0,
-      });
+      report({ success: false, message: errorText(err), latency_ms: 0 });
     } finally {
-      setTesting(false);
+      if (run.current === current) setTesting(false);
     }
-  }, [params, onResult]);
+  };
 
   return (
     <Button
@@ -89,14 +100,14 @@ export function TestConnectionButton({ params, onResult }: TestConnectionButtonP
       onClick={handleTest}
       disabled={testing}
     >
-        {testing ? (
-          <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-        ) : (
-          <Zap className="mr-1.5 h-3.5 w-3.5" />
-        )}
-        Test Connection
-      </Button>
-    );
+      {testing ? (
+        <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+      ) : (
+        <Zap className="mr-1.5 h-3.5 w-3.5" />
+      )}
+      {testing ? "Testing..." : "Test connection"}
+    </Button>
+  );
 }
 
 // Exported separately so the parent can place it wherever it wants
@@ -105,18 +116,18 @@ export function TestConnectionResult({ result }: { result: { success: boolean; m
   return (
     <div
       className={cn(
-        "flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs",
+        "flex max-h-32 items-start gap-1.5 overflow-y-auto rounded-md border px-3 py-1.5 text-xs",
         result.success
           ? "border-green-500/30 bg-green-500/10 text-green-600 dark:text-green-400"
           : "border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400",
       )}
     >
       {result.success ? (
-        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+        <CheckCircle2 className="mt-px h-3.5 w-3.5 shrink-0" />
       ) : (
-        <XCircle className="h-3.5 w-3.5 shrink-0" />
+        <XCircle className="mt-px h-3.5 w-3.5 shrink-0" />
       )}
-      <span className="truncate">{result.message}</span>
+      <span className="min-w-0 break-words">{result.message}</span>
       {result.success && (
         <span className="shrink-0 text-muted-foreground">({result.latency_ms}ms)</span>
       )}

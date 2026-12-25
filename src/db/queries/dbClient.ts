@@ -20,17 +20,6 @@ export async function getConnections(): Promise<DbConnectionRow[]> {
     .execute();
 }
 
-export async function getConnectionsByProject(
-  projectId: string,
-): Promise<DbConnectionRow[]> {
-  return db
-    .selectFrom("db_connections")
-    .selectAll()
-    .where("project_id", "=", projectId)
-    .orderBy("sort_order", "asc")
-    .execute();
-}
-
 export async function getConnectionById(
   id: string,
 ): Promise<DbConnectionRow | undefined> {
@@ -154,20 +143,16 @@ export async function touchConnectionConnected(id: string): Promise<void> {
 // ─── Query History ──────────────────────────────────────────────────
 
 export async function getQueryHistory(
-  connectionId?: string,
+  connectionId: string,
   limit = 100,
 ): Promise<DbQueryHistoryRow[]> {
-  let query = db
+  return db
     .selectFrom("db_query_history")
     .selectAll()
+    .where("connection_id", "=", connectionId)
     .orderBy("executed_at", "desc")
-    .limit(limit);
-
-  if (connectionId) {
-    query = query.where("connection_id", "=", connectionId);
-  }
-
-  return query.execute();
+    .limit(limit)
+    .execute();
 }
 
 export async function addQueryHistory(data: {
@@ -178,14 +163,11 @@ export async function addQueryHistory(data: {
   error_message?: string | null;
   rows_affected?: number | null;
   duration_ms?: number | null;
-}): Promise<DbQueryHistoryRow> {
-  const id = uuidv4();
-  const executed_at = now();
-
+}): Promise<void> {
   await db
     .insertInto("db_query_history")
     .values({
-      id,
+      id: uuidv4(),
       connection_id: data.connection_id,
       database_name: data.database_name,
       sql_content: data.sql_content,
@@ -193,42 +175,37 @@ export async function addQueryHistory(data: {
       error_message: data.error_message ?? null,
       rows_affected: data.rows_affected ?? null,
       duration_ms: data.duration_ms ?? null,
-      executed_at,
+      executed_at: now(),
     })
     .execute();
-
-  return (await db
-    .selectFrom("db_query_history")
-    .selectAll()
-    .where("id", "=", id)
-    .executeTakeFirst())!;
 }
 
-export async function clearQueryHistory(
-  connectionId?: string,
-): Promise<void> {
-  let query = db.deleteFrom("db_query_history");
-  if (connectionId) {
-    query = query.where("connection_id", "=", connectionId);
-  }
-  await query.execute();
+export async function clearQueryHistory(connectionId: string): Promise<void> {
+  await db.deleteFrom("db_query_history").where("connection_id", "=", connectionId).execute();
 }
 
 // ─── Saved Queries ──────────────────────────────────────────────────
 
-export async function getSavedQueries(
-  connectionId?: string,
-): Promise<DbSavedQueryRow[]> {
-  let query = db
+/** Queries of a connection, plus those whose connection was deleted. */
+export async function getSavedQueries(connectionId: string): Promise<DbSavedQueryRow[]> {
+  return db
     .selectFrom("db_saved_queries")
     .selectAll()
-    .orderBy("sort_order", "asc");
+    .where((eb) =>
+      eb.or([eb("connection_id", "=", connectionId), eb("connection_id", "is", null)]),
+    )
+    .orderBy("sort_order", "asc")
+    .orderBy("created_at", "asc")
+    .execute();
+}
 
-  if (connectionId) {
-    query = query.where("connection_id", "=", connectionId);
-  }
-
-  return query.execute();
+export async function countSavedQueries(connectionId: string): Promise<number> {
+  const row = await db
+    .selectFrom("db_saved_queries")
+    .select(db.fn.countAll<number>().as("count"))
+    .where("connection_id", "=", connectionId)
+    .executeTakeFirstOrThrow();
+  return Number(row.count);
 }
 
 export async function createSavedQuery(data: {
@@ -319,7 +296,13 @@ export async function createSavedQueryFolder(
     .executeTakeFirst())!;
 }
 
+/** Delete a folder. Its queries stay, outside any folder. */
 export async function deleteSavedQueryFolder(id: string): Promise<void> {
+  await db
+    .updateTable("db_saved_queries")
+    .set({ folder_id: null, updated_at: now() })
+    .where("folder_id", "=", id)
+    .execute();
   await db
     .deleteFrom("db_saved_query_folders")
     .where("id", "=", id)

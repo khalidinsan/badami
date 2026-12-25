@@ -1,5 +1,8 @@
 import type { DbEngine } from "@/stores/dbStore";
 
+// Every function returns statements without a trailing semicolon, ready to run
+// one at a time. Use `joinStatements` to show them.
+
 // ── Types ───────────────────────────────────────────────────────────
 
 export interface ColumnDef {
@@ -9,203 +12,121 @@ export interface ColumnDef {
   isPrimaryKey: boolean;
   defaultValue: string | null;
   extra: string | null; // e.g. AUTO_INCREMENT
-  isNew?: boolean;
 }
 
 export interface IndexDef {
+  /** Blank picks a name from the table and columns */
   name: string;
   type: "PRIMARY" | "UNIQUE" | "INDEX";
   columns: string[];
-  isNew?: boolean;
 }
 
 export interface ForeignKeyDef {
+  /** Blank picks a name from the table and column */
   name: string;
   column: string;
   refTable: string;
   refColumn: string;
   onDelete: string;
   onUpdate: string;
-  isNew?: boolean;
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────
 
-function quoteIdentifier(name: string, engine?: DbEngine): string {
-  if (engine === "mysql" || engine === "mariadb") {
-    return `\`${name.replace(/`/g, "``")}\``;
-  }
-  return `"${name.replace(/"/g, '""')}"`;
+export const isMysql = (engine?: DbEngine) => engine === "mysql" || engine === "mariadb";
+
+export function quoteIdentifier(name: string, engine?: DbEngine): string {
+  return isMysql(engine) ? `\`${name.replace(/`/g, "``")}\`` : `"${name.replace(/"/g, '""')}"`;
 }
 
-// ── ALTER TABLE generators ──────────────────────────────────────────
+export const joinStatements = (statements: string[]) =>
+  statements.map((s) => `${s};`).join("\n\n");
 
-export function generateAddColumn(
-  table: string,
-  col: ColumnDef,
-  engine?: DbEngine,
-): string {
-  const q = (n: string) => quoteIdentifier(n, engine);
-  let sql = `ALTER TABLE ${q(table)} ADD COLUMN ${q(col.name)} ${col.dataType}`;
-  if (!col.nullable) sql += " NOT NULL";
+export const defaultIndexName = (table: string, columns: string[]) =>
+  ["idx", table, ...columns].join("_");
+export const defaultForeignKeyName = (table: string, column: string) => `fk_${table}_${column}`;
+
+const indexName = (table: string, idx: IndexDef) =>
+  idx.name.trim() || defaultIndexName(table, idx.columns);
+
+const columnList = (columns: string[], engine?: DbEngine) =>
+  columns.map((c) => quoteIdentifier(c, engine)).join(", ");
+
+function columnSql(col: ColumnDef, inlinePrimaryKey: boolean, engine?: DbEngine): string {
+  let sql = `${quoteIdentifier(col.name.trim(), engine)} ${col.dataType}`;
+  if (!col.nullable || col.isPrimaryKey) sql += " NOT NULL";
   if (col.defaultValue !== null) sql += ` DEFAULT ${col.defaultValue}`;
+  if (inlinePrimaryKey) sql += " PRIMARY KEY";
   if (col.extra) sql += ` ${col.extra}`;
-  return sql + ";";
+  return sql;
 }
 
-export function generateDropColumn(
-  table: string,
-  columnName: string,
-  engine?: DbEngine,
-): string {
-  const q = (n: string) => quoteIdentifier(n, engine);
-  return `ALTER TABLE ${q(table)} DROP COLUMN ${q(columnName)};`;
+function foreignKeySql(table: string, fk: ForeignKeyDef, engine?: DbEngine): string {
+  const q = (n: string) => quoteIdentifier(n.trim(), engine);
+  const name = fk.name.trim() || defaultForeignKeyName(table, fk.column);
+  return `CONSTRAINT ${q(name)} FOREIGN KEY (${q(fk.column)}) REFERENCES ${q(fk.refTable)} (${q(fk.refColumn)}) ON DELETE ${fk.onDelete} ON UPDATE ${fk.onUpdate}`;
 }
 
-export function generateModifyColumn(
-  table: string,
-  col: ColumnDef,
-  engine?: DbEngine,
-): string {
-  const q = (n: string) => quoteIdentifier(n, engine);
-  if (engine === "mysql" || engine === "mariadb") {
-    let sql = `ALTER TABLE ${q(table)} MODIFY COLUMN ${q(col.name)} ${col.dataType}`;
-    if (!col.nullable) sql += " NOT NULL";
-    else sql += " NULL";
-    if (col.defaultValue !== null) sql += ` DEFAULT ${col.defaultValue}`;
-    if (col.extra) sql += ` ${col.extra}`;
-    return sql + ";";
-  }
-  // PostgreSQL
-  const stmts: string[] = [];
-  stmts.push(`ALTER TABLE ${q(table)} ALTER COLUMN ${q(col.name)} TYPE ${col.dataType};`);
-  stmts.push(
-    `ALTER TABLE ${q(table)} ALTER COLUMN ${q(col.name)} ${col.nullable ? "DROP NOT NULL" : "SET NOT NULL"};`,
-  );
-  if (col.defaultValue !== null) {
-    stmts.push(
-      `ALTER TABLE ${q(table)} ALTER COLUMN ${q(col.name)} SET DEFAULT ${col.defaultValue};`,
-    );
-  } else {
-    stmts.push(`ALTER TABLE ${q(table)} ALTER COLUMN ${q(col.name)} DROP DEFAULT;`);
-  }
-  return stmts.join("\n");
+// ── Changing a table ────────────────────────────────────────────────
+
+export function generateAddColumn(table: string, col: ColumnDef, engine?: DbEngine): string {
+  return `ALTER TABLE ${quoteIdentifier(table, engine)} ADD COLUMN ${columnSql(col, col.isPrimaryKey, engine)}`;
 }
 
-export function generateRenameColumn(
-  table: string,
-  oldName: string,
-  newName: string,
-  engine?: DbEngine,
-): string {
-  const q = (n: string) => quoteIdentifier(n, engine);
-  return `ALTER TABLE ${q(table)} RENAME COLUMN ${q(oldName)} TO ${q(newName)};`;
+export function generateDropColumn(table: string, column: string, engine?: DbEngine): string {
+  return `ALTER TABLE ${quoteIdentifier(table, engine)} DROP COLUMN ${quoteIdentifier(column, engine)}`;
 }
 
-export function generateAddIndex(
-  table: string,
-  idx: IndexDef,
-  engine?: DbEngine,
-): string {
-  const q = (n: string) => quoteIdentifier(n, engine);
-  const cols = idx.columns.map((c) => q(c)).join(", ");
+export function generateAddIndex(table: string, idx: IndexDef, engine?: DbEngine): string {
+  const cols = columnList(idx.columns, engine);
   if (idx.type === "PRIMARY") {
-    return `ALTER TABLE ${q(table)} ADD PRIMARY KEY (${cols});`;
+    return `ALTER TABLE ${quoteIdentifier(table, engine)} ADD PRIMARY KEY (${cols})`;
   }
   const unique = idx.type === "UNIQUE" ? "UNIQUE " : "";
-  return `CREATE ${unique}INDEX ${q(idx.name)} ON ${q(table)} (${cols});`;
+  return `CREATE ${unique}INDEX ${quoteIdentifier(indexName(table, idx), engine)} ON ${quoteIdentifier(table, engine)} (${cols})`;
 }
 
-export function generateDropIndex(
-  table: string,
-  indexName: string,
-  engine?: DbEngine,
-): string {
-  const q = (n: string) => quoteIdentifier(n, engine);
-  if (engine === "mysql" || engine === "mariadb") {
-    return `DROP INDEX ${q(indexName)} ON ${q(table)};`;
-  }
-  return `DROP INDEX IF EXISTS ${q(indexName)};`;
+export function generateDropIndex(table: string, name: string, engine?: DbEngine): string {
+  const drop = `DROP INDEX ${quoteIdentifier(name, engine)}`;
+  return isMysql(engine) ? `${drop} ON ${quoteIdentifier(table, engine)}` : drop;
 }
 
-export function generateAddForeignKey(
-  table: string,
-  fk: ForeignKeyDef,
-  engine?: DbEngine,
-): string {
-  const q = (n: string) => quoteIdentifier(n, engine);
-  return `ALTER TABLE ${q(table)} ADD CONSTRAINT ${q(fk.name)} FOREIGN KEY (${q(fk.column)}) REFERENCES ${q(fk.refTable)} (${q(fk.refColumn)}) ON DELETE ${fk.onDelete} ON UPDATE ${fk.onUpdate};`;
+export function generateAddForeignKey(table: string, fk: ForeignKeyDef, engine?: DbEngine): string {
+  return `ALTER TABLE ${quoteIdentifier(table, engine)} ADD ${foreignKeySql(table, fk, engine)}`;
 }
 
-export function generateDropForeignKey(
-  table: string,
-  fkName: string,
-  engine?: DbEngine,
-): string {
-  const q = (n: string) => quoteIdentifier(n, engine);
-  if (engine === "mysql" || engine === "mariadb") {
-    return `ALTER TABLE ${q(table)} DROP FOREIGN KEY ${q(fkName)};`;
-  }
-  return `ALTER TABLE ${q(table)} DROP CONSTRAINT IF EXISTS ${q(fkName)};`;
+export function generateDropForeignKey(table: string, name: string, engine?: DbEngine): string {
+  const kind = isMysql(engine) ? "FOREIGN KEY" : "CONSTRAINT";
+  return `ALTER TABLE ${quoteIdentifier(table, engine)} DROP ${kind} ${quoteIdentifier(name, engine)}`;
 }
 
 // ── CREATE TABLE ────────────────────────────────────────────────────
 
+/** The CREATE TABLE statement, followed by one statement per normal index. */
 export function generateCreateTable(
-  tableName: string,
+  table: string,
   columns: ColumnDef[],
   indexes: IndexDef[],
   foreignKeys: ForeignKeyDef[],
   engine?: DbEngine,
-): string {
-  const q = (n: string) => quoteIdentifier(n, engine);
-  const lines: string[] = [];
-
-  // Columns
-  for (const col of columns) {
-    let line = `  ${q(col.name)} ${col.dataType}`;
-    if (col.isPrimaryKey && columns.filter((c) => c.isPrimaryKey).length === 1) {
-      line += " PRIMARY KEY";
-    }
-    if (!col.nullable && !col.isPrimaryKey) line += " NOT NULL";
-    if (col.defaultValue !== null) line += ` DEFAULT ${col.defaultValue}`;
-    if (col.extra) line += ` ${col.extra}`;
-    lines.push(line);
-  }
-
-  // Composite primary key
-  const pkCols = columns.filter((c) => c.isPrimaryKey);
-  if (pkCols.length > 1) {
-    lines.push(`  PRIMARY KEY (${pkCols.map((c) => q(c.name)).join(", ")})`);
-  }
-
-  // Indexes (UNIQUE constraints inline)
+): string[] {
+  const primaryKey = columns.filter((c) => c.isPrimaryKey).map((c) => c.name.trim());
+  const lines = columns.map((c) => columnSql(c, c.isPrimaryKey && primaryKey.length === 1, engine));
+  if (primaryKey.length > 1) lines.push(`PRIMARY KEY (${columnList(primaryKey, engine)})`);
   for (const idx of indexes) {
-    if (idx.type === "UNIQUE") {
-      lines.push(`  UNIQUE (${idx.columns.map((c) => q(c)).join(", ")})`);
-    }
+    if (idx.type !== "UNIQUE") continue;
+    const name = quoteIdentifier(indexName(table, idx), engine);
+    lines.push(`CONSTRAINT ${name} UNIQUE (${columnList(idx.columns, engine)})`);
   }
+  for (const fk of foreignKeys) lines.push(foreignKeySql(table, fk, engine));
 
-  // Foreign keys
-  for (const fk of foreignKeys) {
-    lines.push(
-      `  CONSTRAINT ${q(fk.name)} FOREIGN KEY (${q(fk.column)}) REFERENCES ${q(fk.refTable)} (${q(fk.refColumn)}) ON DELETE ${fk.onDelete} ON UPDATE ${fk.onUpdate}`,
-    );
-  }
+  let create = `CREATE TABLE ${quoteIdentifier(table, engine)} (\n  ${lines.join(",\n  ")}\n)`;
+  if (isMysql(engine)) create += " ENGINE=InnoDB DEFAULT CHARSET=utf8mb4";
 
-  let sql = `CREATE TABLE ${q(tableName)} (\n${lines.join(",\n")}\n)`;
-  if (engine === "mysql" || engine === "mariadb") {
-    sql += " ENGINE=InnoDB DEFAULT CHARSET=utf8mb4";
-  }
-  sql += ";";
-
-  // Non-unique indexes as separate statements
-  const extraIndexes = indexes.filter((i) => i.type === "INDEX");
-  if (extraIndexes.length > 0) {
-    sql +=
-      "\n" +
-      extraIndexes.map((idx) => generateAddIndex(tableName, idx, engine)).join("\n");
-  }
-
-  return sql;
+  return [
+    create,
+    ...indexes
+      .filter((idx) => idx.type === "INDEX")
+      .map((idx) => generateAddIndex(table, idx, engine)),
+  ];
 }

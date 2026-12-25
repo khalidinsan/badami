@@ -23,43 +23,49 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
 } from "@/components/ui/dropdown-menu";
-import { cn } from "@/lib/utils";
 
 interface QueryToolbarProps {
   onRun: () => void;
   onRunSelection: () => void;
-  onStop?: () => void;
-  onSave?: () => void;
-  onToggleHistory?: () => void;
-  onToggleSaved?: () => void;
-  onExportCsv?: () => void;
-  onExportJson?: () => void;
-  onExportSqlInsert?: () => void;
-  onExplain?: () => void;
-  executing?: boolean;
-  databases?: string[];
-  activeDatabase?: string;
-  onDatabaseChange?: (db: string) => void;
-  hasResult?: boolean;
+  onStop: () => void;
+  onExplain: () => void;
+  onSave: () => void;
+  onToggleHistory: () => void;
+  onToggleSaved: () => void;
+  status: "idle" | "running" | "stopping";
+  /** False while the connection is lost */
+  connected: boolean;
+  /** Export of the visible result. Null when it has no rows. */
+  exportResult: {
+    /** Missing when running the statement again could change data */
+    onExportAll?: () => void;
+    onExportInserts: () => void;
+    loadedRows: number;
+  } | null;
+  /** Empty for engines without a choice */
+  databases: string[];
+  databaseLabel: string;
+  database?: string;
+  onDatabaseChange: (database: string) => void;
 }
 
 export function QueryToolbar({
   onRun,
   onRunSelection,
   onStop,
+  onExplain,
   onSave,
   onToggleHistory,
   onToggleSaved,
-  onExportCsv,
-  onExportJson,
-  onExportSqlInsert,
-  onExplain,
-  executing,
+  status,
+  connected,
+  exportResult,
   databases,
-  activeDatabase,
+  databaseLabel,
+  database,
   onDatabaseChange,
-  hasResult,
 }: QueryToolbarProps) {
+  const cannotRun = status !== "idle" || !connected;
   return (
     <div className="flex items-center gap-1 border-b border-white/10 px-2 py-1">
       {/* Run */}
@@ -68,7 +74,8 @@ export function QueryToolbar({
         size="sm"
         className="h-7 gap-1 text-xs text-green-400 hover:text-green-300"
         onClick={onRun}
-        disabled={executing}
+        disabled={cannotRun}
+        title="Run everything (Cmd+Enter)"
       >
         <Play className="h-3.5 w-3.5" />
         Run
@@ -80,89 +87,82 @@ export function QueryToolbar({
         size="sm"
         className="h-7 gap-1 text-xs"
         onClick={onRunSelection}
-        disabled={executing}
+        disabled={cannotRun}
         title="Run selection (Cmd+Shift+Enter)"
       >
         <TextCursorInput className="h-3.5 w-3.5" />
-        Run Selection
+        Run selection
       </Button>
 
       {/* Stop */}
-      {executing && onStop && (
+      {status !== "idle" && (
         <Button
           variant="ghost"
           size="sm"
           className="h-7 gap-1 text-xs text-red-400 hover:text-red-300"
           onClick={onStop}
+          disabled={status === "stopping"}
         >
           <Square className="h-3 w-3" />
-          Stop
+          {status === "stopping" ? "Stopping..." : "Stop"}
         </Button>
       )}
 
       {/* Explain */}
-      {onExplain && (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-7 gap-1 text-xs text-amber-400 hover:text-amber-300"
-          onClick={onExplain}
-          disabled={executing}
-          title="Explain query (Cmd+E)"
-        >
-          <FileSearch className="h-3.5 w-3.5" />
-          Explain
-        </Button>
-      )}
+      <Button
+        variant="ghost"
+        size="sm"
+        className="h-7 gap-1 text-xs text-amber-400 hover:text-amber-300"
+        onClick={onExplain}
+        disabled={cannotRun}
+        title="Show the query plan without running it (Cmd+E)"
+      >
+        <FileSearch className="h-3.5 w-3.5" />
+        Explain
+      </Button>
 
       <div className="mx-1 h-4 w-px bg-white/10" />
 
       {/* Save Query */}
-      {onSave && (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-7 gap-1 text-xs"
-          onClick={onSave}
-          title="Save query (Cmd+S)"
-        >
-          <Save className="h-3.5 w-3.5" />
-          Save
-        </Button>
-      )}
+      <Button
+        variant="ghost"
+        size="sm"
+        className="h-7 gap-1 text-xs"
+        onClick={onSave}
+        title="Save query (Cmd+S)"
+      >
+        <Save className="h-3.5 w-3.5" />
+        Save
+      </Button>
 
       {/* History */}
-      {onToggleHistory && (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-7 gap-1 text-xs"
-          onClick={onToggleHistory}
-          title="Query History"
-        >
-          <Clock className="h-3.5 w-3.5" />
-          History
-        </Button>
-      )}
+      <Button
+        variant="ghost"
+        size="sm"
+        className="h-7 gap-1 text-xs"
+        onClick={onToggleHistory}
+        title="Query history"
+      >
+        <Clock className="h-3.5 w-3.5" />
+        History
+      </Button>
 
       {/* Saved Queries */}
-      {onToggleSaved && (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-7 gap-1 text-xs"
-          onClick={onToggleSaved}
-          title="Saved Queries"
-        >
-          <Bookmark className="h-3.5 w-3.5" />
-          Saved
-        </Button>
-      )}
+      <Button
+        variant="ghost"
+        size="sm"
+        className="h-7 gap-1 text-xs"
+        onClick={onToggleSaved}
+        title="Saved queries"
+      >
+        <Bookmark className="h-3.5 w-3.5" />
+        Saved
+      </Button>
 
       <div className="flex-1" />
 
       {/* Export dropdown */}
-      {hasResult && (
+      {exportResult && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="ghost" size="sm" className="h-7 gap-1 text-xs">
@@ -171,21 +171,29 @@ export function QueryToolbar({
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            <DropdownMenuItem onClick={onExportCsv}>Export as CSV</DropdownMenuItem>
-            <DropdownMenuItem onClick={onExportJson}>Export as JSON</DropdownMenuItem>
-            <DropdownMenuItem onClick={onExportSqlInsert}>Export as SQL INSERT</DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={!exportResult.onExportAll || !connected}
+              onClick={exportResult.onExportAll}
+            >
+              All rows as CSV or JSON...
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={exportResult.onExportInserts}>
+              {exportResult.loadedRows.toLocaleString()} loaded{" "}
+              {exportResult.loadedRows === 1 ? "row" : "rows"} as SQL INSERT...
+            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       )}
 
       {/* Database selector */}
-      {databases && databases.length > 0 && (
-        <Select value={activeDatabase ?? ""} onValueChange={(v) => onDatabaseChange?.(v)}>
+      {databases.length > 0 && (
+        <Select value={database ?? ""} onValueChange={onDatabaseChange}>
           <SelectTrigger
-            className={cn("h-7 w-[140px] text-xs border-white/10")}
+            className="h-7 w-[140px] border-white/10 text-xs"
+            aria-label={`Run in ${databaseLabel}`}
           >
             <Database className="mr-1 h-3 w-3 shrink-0 text-muted-foreground" />
-            <SelectValue placeholder="Database" />
+            <SelectValue placeholder={`Select ${databaseLabel}`} />
           </SelectTrigger>
           <SelectContent>
             {databases.map((d) => (

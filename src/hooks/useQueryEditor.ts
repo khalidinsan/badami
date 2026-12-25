@@ -1,119 +1,105 @@
-import { useState, useCallback, useRef } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { splitStatements } from "@/lib/sqlDialect";
-import * as dbQueries from "@/db/queries/dbClient";
-import type { QueryResult, ExecuteResult } from "@/hooks/useDbSchema";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { v4 as uuidv4 } from "uuid";
+import { addQueryHistory } from "@/db/queries/dbClient";
+import { cancelOperation, runScript, type StatementResult } from "@/lib/dbApi";
+import { errorText, toastError } from "@/lib/errors";
 
-export interface StatementResult {
-  sql: string;
-  type: "query" | "execute";
-  queryResult?: QueryResult;
-  executeResult?: ExecuteResult;
-  error?: string;
+const MAX_ROWS = 1000;
+
+export interface QueryRun {
+  id: string;
+  /** Where it ran. The tab may show another database by now. */
+  database: string | null;
+  statements: string[];
+  /** In the order they arrive, which is the order of the statements */
+  results: StatementResult[];
+  status: "running" | "stopping" | "finished" | "stopped";
+  /** Set when the run itself failed. Results from before that still count, for
+   * example when the script left a transaction open, which was rolled back. */
+  error: string | null;
 }
 
-export function useQueryEditor() {
-  const [results, setResults] = useState<StatementResult[]>([]);
-  const [executing, setExecuting] = useState(false);
-  const [activeResultIdx, setActiveResultIdx] = useState(0);
-  const cancelRef = useRef(false);
+function logResult(connectionId: string, run: QueryRun, result: StatementResult) {
+  addQueryHistory({
+    connection_id: connectionId,
+    database_name: run.database,
+    sql_content: run.statements[result.index],
+    status: result.cancelled ? "cancelled" : result.error ? "error" : "success",
+    error_message: result.cancelled ? null : result.error,
+    rows_affected: result.columns ? result.rows.length : result.rows_affected,
+    duration_ms: result.duration_ms,
+  }).catch(console.error);
+}
 
-  const runQuery = useCallback(
-    async (
-      poolId: string,
-      sqlText: string,
-      connectionId: string | null,
-      databaseName: string | null,
-    ) => {
-      const stmts = splitStatements(sqlText);
-      if (stmts.length === 0) return;
+/** Runs one script at a time and shows each result as soon as it arrives. */
+export function useQueryEditor(poolId: string) {
+  const [run, setRun] = useState<QueryRun | null>(null);
+  const runningId = useRef<string | null>(null);
 
-      setExecuting(true);
-      cancelRef.current = false;
-      const newResults: StatementResult[] = [];
-
-      for (const stmt of stmts) {
-        if (cancelRef.current) break;
-
-        const upper = stmt.trimStart().toUpperCase();
-        const isSelect =
-          upper.startsWith("SELECT") ||
-          upper.startsWith("SHOW") ||
-          upper.startsWith("DESCRIBE") ||
-          upper.startsWith("DESC") ||
-          upper.startsWith("EXPLAIN") ||
-          upper.startsWith("PRAGMA") ||
-          upper.startsWith("WITH");
-
-        try {
-          if (isSelect) {
-            const result = await invoke<QueryResult>("dbc_query", {
-              poolId,
-              sql: stmt,
-              database: databaseName ?? null,
-              page: 1,
-              pageSize: 1000,
-            });
-            newResults.push({ sql: stmt, type: "query", queryResult: result });
-          } else {
-            const result = await invoke<ExecuteResult>("dbc_execute", {
-              poolId,
-              sql: stmt,
-              database: databaseName ?? null,
-            });
-            newResults.push({ sql: stmt, type: "execute", executeResult: result });
-          }
-
-          // Log to history — success
-          dbQueries
-            .addQueryHistory({
-              connection_id: connectionId,
-              database_name: databaseName,
-              sql_content: stmt,
-              status: "success",
-              rows_affected: isSelect
-                ? (newResults[newResults.length - 1].queryResult?.rows.length ?? null)
-                : (newResults[newResults.length - 1].executeResult?.rows_affected ?? null),
-              duration_ms: isSelect
-                ? (newResults[newResults.length - 1].queryResult?.duration_ms ?? null)
-                : (newResults[newResults.length - 1].executeResult?.duration_ms ?? null),
-            })
-            .catch(console.error);
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          newResults.push({ sql: stmt, type: isSelect ? "query" : "execute", error: msg });
-
-          // Log to history — error
-          dbQueries
-            .addQueryHistory({
-              connection_id: connectionId,
-              database_name: databaseName,
-              sql_content: stmt,
-              status: "error",
-              error_message: msg,
-            })
-            .catch(console.error);
-        }
-      }
-
-      setResults(newResults);
-      setActiveResultIdx(0);
-      setExecuting(false);
+  // Nobody could stop it once the tab is gone
+  useEffect(
+    () => () => {
+      if (runningId.current) cancelOperation(runningId.current).catch(console.error);
     },
     [],
   );
 
-  const stop = useCallback(() => {
-    cancelRef.current = true;
+  const runStatements = useCallback(
+    async (statements: string[], database: string | null) => {
+      if (runningId.current || statements.length === 0) return;
+      const started: QueryRun = {
+        id: uuidv4(),
+        database,
+        statements,
+        results: [],
+        status: "running",
+        error: null,
+      };
+      const update = (change: (current: QueryRun) => Partial<QueryRun>) =>
+        setRun((current) =>
+          current?.id === started.id ? { ...current, ...change(current) } : current,
+        );
+      runningId.current = started.id;
+      setRun(started);
+
+      let error: string | null = null;
+      try {
+        await runScript(
+          { poolId, database, statements, maxRows: MAX_ROWS, operationId: started.id },
+          (result) => {
+            // May arrive shortly after the script finished
+            update((current) => ({ results: [...current.results, result] }));
+            logResult(poolId, started, result);
+          },
+        );
+      } catch (err) {
+        const reason = errorText(err);
+        if (reason !== "Cancelled") error = reason;
+      }
+      runningId.current = null;
+      update((current) => ({
+        status: current.status === "stopping" ? "stopped" : "finished",
+        error,
+      }));
+    },
+    [poolId],
+  );
+
+  const stop = useCallback(async () => {
+    const id = runningId.current;
+    if (!id) return;
+    const setStatus = (from: QueryRun["status"], to: QueryRun["status"]) =>
+      setRun((current) =>
+        current?.id === id && current.status === from ? { ...current, status: to } : current,
+      );
+    setStatus("running", "stopping");
+    try {
+      await cancelOperation(id);
+    } catch (err) {
+      setStatus("stopping", "running");
+      toastError("Couldn't stop the query", err);
+    }
   }, []);
 
-  return {
-    results,
-    executing,
-    activeResultIdx,
-    setActiveResultIdx,
-    runQuery,
-    stop,
-    setResults,
-  };
+  return { run, runStatements, stop };
 }

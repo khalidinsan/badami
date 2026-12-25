@@ -1,10 +1,12 @@
-import { useState, useEffect, useCallback } from "react";
-import { X, Search, Trash2, Clock, CheckCircle2, AlertCircle } from "lucide-react";
+import { useState, useEffect, useCallback, useRef } from "react";
+import { X, Search, Trash2, Clock, CheckCircle2, AlertCircle, Ban } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import * as dbQueries from "@/db/queries/dbClient";
 import type { DbQueryHistoryRow } from "@/types/db";
-import { cn } from "@/lib/utils";
+import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state";
+import { confirmAction } from "@/lib/confirm";
+import { toastError } from "@/lib/errors";
 
 interface QueryHistoryProps {
   connectionId: string;
@@ -13,34 +15,52 @@ interface QueryHistoryProps {
 }
 
 export function QueryHistory({ connectionId, onSelect, onClose }: QueryHistoryProps) {
-  const [items, setItems] = useState<DbQueryHistoryRow[]>([]);
+  /** Null until loaded */
+  const [items, setItems] = useState<DbQueryHistoryRow[] | null>(null);
+  const [error, setError] = useState<unknown>(null);
   const [search, setSearch] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const request = useRef(0);
 
   const load = useCallback(async () => {
-    setLoading(true);
+    const current = ++request.current;
+    setError(null);
     try {
       const rows = await dbQueries.getQueryHistory(connectionId, 200);
-      setItems(rows);
+      if (request.current === current) setItems(rows);
     } catch (err) {
-      console.error(err);
-    } finally {
-      setLoading(false);
+      if (request.current === current) setError(err);
     }
   }, [connectionId]);
 
   useEffect(() => {
-    load();
+    void load();
   }, [load]);
 
   const handleClear = async () => {
-    await dbQueries.clearQueryHistory(connectionId);
-    setItems([]);
+    const confirmed = await confirmAction({
+      title: "Clear the query history?",
+      description:
+        "This deletes the history of this connection. Saved queries stay. This can't be undone.",
+      confirmLabel: "Clear history",
+      destructive: true,
+    });
+    if (!confirmed) return;
+    setClearing(true);
+    try {
+      await dbQueries.clearQueryHistory(connectionId);
+      request.current++;
+      setItems([]);
+    } catch (err) {
+      toastError("Couldn't clear the history", err);
+    } finally {
+      setClearing(false);
+    }
   };
 
-  const filtered = search
-    ? items.filter((item) => item.sql_content.toLowerCase().includes(search.toLowerCase()))
-    : items;
+  const filtered = (items ?? []).filter((item) =>
+    item.sql_content.toLowerCase().includes(search.toLowerCase()),
+  );
 
   return (
     <div className="flex h-full flex-col">
@@ -48,14 +68,16 @@ export function QueryHistory({ connectionId, onSelect, onClose }: QueryHistoryPr
       <div className="flex items-center justify-between border-b border-white/10 px-3 py-2">
         <div className="flex items-center gap-1.5 text-sm font-medium">
           <Clock className="h-3.5 w-3.5" />
-          Query History
+          Query history
         </div>
         <div className="flex items-center gap-1">
           <Button
             variant="ghost"
             size="icon"
             className="h-6 w-6 text-muted-foreground"
-            onClick={handleClear}
+            onClick={() => void handleClear()}
+            disabled={clearing || !items?.length}
+            aria-label="Clear history"
             title="Clear history"
           >
             <Trash2 className="h-3 w-3" />
@@ -65,6 +87,7 @@ export function QueryHistory({ connectionId, onSelect, onClose }: QueryHistoryPr
             size="icon"
             className="h-6 w-6 text-muted-foreground"
             onClick={onClose}
+            aria-label="Close history"
           >
             <X className="h-3 w-3" />
           </Button>
@@ -79,6 +102,7 @@ export function QueryHistory({ connectionId, onSelect, onClose }: QueryHistoryPr
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search history..."
+            aria-label="Search history"
             className="h-7 pl-7 text-xs"
           />
         </div>
@@ -86,13 +110,26 @@ export function QueryHistory({ connectionId, onSelect, onClose }: QueryHistoryPr
 
       {/* Items */}
       <div className="flex-1 overflow-y-auto">
-        {loading && (
-          <div className="p-3 text-xs text-muted-foreground">Loading...</div>
-        )}
-        {!loading && filtered.length === 0 && (
-          <div className="p-3 text-xs text-muted-foreground">
-            {search ? "No matching queries" : "No query history yet"}
-          </div>
+        {items === null ? (
+          error ? (
+            <ErrorState
+              compact
+              title="Couldn't load the history"
+              error={error}
+              onRetry={() => void load()}
+            />
+          ) : (
+            <LoadingState compact />
+          )
+        ) : (
+          filtered.length === 0 && (
+            <EmptyState
+              compact
+              icon={Clock}
+              title={search ? "No matching queries" : "No queries yet"}
+              description={search ? undefined : "Queries you run on this connection appear here."}
+            />
+          )
         )}
         {filtered.map((item) => (
           <button
@@ -103,6 +140,8 @@ export function QueryHistory({ connectionId, onSelect, onClose }: QueryHistoryPr
             <div className="flex items-center gap-1.5">
               {item.status === "success" ? (
                 <CheckCircle2 className="h-3 w-3 shrink-0 text-green-400" />
+              ) : item.status === "cancelled" ? (
+                <Ban className="h-3 w-3 shrink-0 text-muted-foreground" />
               ) : (
                 <AlertCircle className="h-3 w-3 shrink-0 text-red-400" />
               )}
@@ -113,7 +152,7 @@ export function QueryHistory({ connectionId, onSelect, onClose }: QueryHistoryPr
               {item.duration_ms !== null && <span>{item.duration_ms}ms</span>}
               {item.rows_affected !== null && <span>{item.rows_affected} rows</span>}
               {item.database_name && (
-                <span className={cn("rounded bg-white/5 px-1")}>{item.database_name}</span>
+                <span className="rounded bg-white/5 px-1">{item.database_name}</span>
               )}
             </div>
             {item.error_message && (

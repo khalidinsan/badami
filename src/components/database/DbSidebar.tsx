@@ -1,5 +1,4 @@
-import { useState, useCallback, useEffect } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { memo, useState } from "react";
 import {
   ChevronRight,
   ChevronDown,
@@ -19,7 +18,6 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/skeleton";
 import {
   Select,
   SelectContent,
@@ -38,212 +36,120 @@ import {
   ContextMenuItem,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
-import { useDbSchema } from "@/hooks/useDbSchema";
-import { useDbStore, type DbTab, type DbEngine } from "@/stores/dbStore";
-import type { TableInfo } from "@/hooks/useDbSchema";
+import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state";
+import {
+  refreshDatabases,
+  refreshTables,
+  useDatabaseList,
+  useTableList,
+  type TableInfo,
+} from "@/hooks/useDbSchema";
+import { notifyTableChanged } from "@/hooks/useTableData";
+import { useDbStore, type DbEngine, type DbTab } from "@/stores/dbStore";
+import { confirmDropTable, confirmTruncateTable } from "@/lib/dbTableActions";
 import { CreateTableWizard } from "@/components/database/schema/CreateTableWizard";
 import { ExportModal } from "@/components/database/transfer/ExportModal";
 import { ImportModal } from "@/components/database/transfer/ImportModal";
-import { v4 as uuidv4 } from "uuid";
-import { toast } from "sonner";
+import { cn } from "@/lib/utils";
+import type { DbConnectionRow } from "@/types/db";
 
-interface DbSidebarProps {
-  poolId: string;
-  connectionName: string;
-  engine: string;
-}
+/** Memoized, because typing SQL renders the workspace around it. */
+export const DbSidebar = memo(function DbSidebar({ connection }: { connection: DbConnectionRow }) {
+  const poolId = connection.id;
+  const connected = useDbStore((s) => s.activePoolIds.has(poolId));
+  const activeDatabase = useDbStore((s) => s.activeDatabases[poolId]);
+  const setActiveDatabase = useDbStore((s) => s.setActiveDatabase);
+  const openTab = useDbStore((s) => s.openTab);
+  const openQueryTab = useDbStore((s) => s.openQueryTab);
+  const databases = useDatabaseList(poolId);
+  const tables = useTableList(poolId, activeDatabase);
 
-export function DbSidebar({ poolId, connectionName, engine }: DbSidebarProps) {
-  const {
-    databases,
-    tables,
-    loadingTables,
-    listDatabases,
-    listTables,
-  } = useDbSchema();
-
-  const { activeDatabase, setActiveDatabase, openTab } = useDbStore();
   const [search, setSearch] = useState("");
   const [expandedTables, setExpandedTables] = useState(true);
   const [expandedViews, setExpandedViews] = useState(true);
-  const [showCreateTable, setShowCreateTable] = useState(false);
-  const [showExport, setShowExport] = useState(false);
-  const [showImport, setShowImport] = useState(false);
+  const [modal, setModal] = useState<"create" | "export" | "import" | null>(null);
 
-  // Load databases on mount
-  useEffect(() => {
-    listDatabases(poolId);
-  }, [poolId, listDatabases]);
-
-  // Auto-select first database or set "main" for SQLite
-  useEffect(() => {
-    if (databases.length > 0 && !activeDatabase) {
-      setActiveDatabase(databases[0].name);
-    }
-  }, [databases, activeDatabase, setActiveDatabase]);
-
-  // Load tables when database changes
-  useEffect(() => {
-    if (activeDatabase) {
-      listTables(poolId, activeDatabase);
-    }
-  }, [poolId, activeDatabase, listTables]);
-
-  const refresh = useCallback(() => {
-    if (activeDatabase) listTables(poolId, activeDatabase);
-  }, [poolId, activeDatabase, listTables]);
-
-  const filteredTables = tables.filter(
-    (t) =>
-      t.table_type === "table" &&
-      (!search || t.name.toLowerCase().includes(search.toLowerCase())),
-  );
-
-  const filteredViews = tables.filter(
-    (t) =>
-      t.table_type === "view" &&
-      (!search || t.name.toLowerCase().includes(search.toLowerCase())),
-  );
-
-  const handleOpenTable = (table: TableInfo) => {
-    const tab: DbTab = {
-      id: uuidv4(),
-      type: "table",
-      title: table.name,
-      connectionId: poolId,
-      tableName: table.name,
-      database: activeDatabase ?? undefined,
-    };
-    openTab(tab);
+  const kind = connection.engine === "postgresql" ? "schema" : "database";
+  const refresh = () => {
+    void refreshDatabases(poolId);
+    if (activeDatabase) void refreshTables(poolId, activeDatabase);
   };
 
-  const handleNewQuery = () => {
-    const tab: DbTab = {
-      id: uuidv4(),
-      type: "query",
-      title: "Query " + (useDbStore.getState().tabs.filter((t) => t.type === "query").length + 1),
-      connectionId: poolId,
-      sqlContent: "",
-      database: activeDatabase ?? undefined,
-    };
-    openTab(tab);
-  };
+  const query = search.toLowerCase();
+  const matches = (tables.items ?? []).filter((t) => t.name.toLowerCase().includes(query));
+  const filteredTables = matches.filter((t) => t.table_type === "table");
+  const filteredViews = matches.filter((t) => t.table_type === "view");
 
-  const handleOpenStructure = (tableName: string) => {
-    const tab: DbTab = {
-      id: uuidv4(),
-      type: "structure",
-      title: `Structure: ${tableName}`,
-      connectionId: poolId,
-      tableName,
-      database: activeDatabase ?? undefined,
-    };
-    openTab(tab);
-  };
-
-  const handleOpenErDiagram = () => {
-    const tab: DbTab = {
-      id: uuidv4(),
-      type: "er",
-      title: `ER: ${activeDatabase ?? "default"}`,
-      connectionId: poolId,
-      database: activeDatabase ?? undefined,
-    };
-    openTab(tab);
-  };
-
-  const handleTruncateTable = useCallback(
-    async (tableName: string) => {
-      if (!confirm(`Truncate table "${tableName}"? This will delete all rows.`)) return;
-      try {
-        await invoke("dbc_execute_ddl", {
-          poolId,
-          sql: `TRUNCATE TABLE ${engine === "mysql" || engine === "mariadb" ? `\`${tableName}\`` : `"${tableName}"`}`,
-        });
-        toast.success(`Table "${tableName}" truncated`);
-        refresh();
-      } catch (err) {
-        toast.error(String(err));
-      }
-    },
-    [poolId, engine, refresh],
-  );
-
-  const handleDropTable = useCallback(
-    async (tableName: string) => {
-      if (!confirm(`Drop table "${tableName}"? This action cannot be undone.`)) return;
-      try {
-        await invoke("dbc_drop_table", {
-          poolId,
-          database: activeDatabase ?? null,
-          table: tableName,
-        });
-        toast.success(`Table "${tableName}" dropped`);
-        refresh();
-      } catch (err) {
-        toast.error(String(err));
-      }
-    },
-    [poolId, activeDatabase, refresh],
-  );
+  const open = (type: DbTab["type"], title: string, tableName?: string) =>
+    openTab({ type, title, connectionId: poolId, tableName, database: activeDatabase });
+  const target = (table: TableInfo) => ({
+    poolId,
+    database: activeDatabase ?? "",
+    table: table.name,
+    rowCount: table.row_count,
+  });
 
   return (
     <div className="flex h-full w-full flex-col border-r border-border bg-background/60">
       {/* Connection header */}
-      <div className="flex items-center gap-2 border-b border-border px-3 py-2.5">
-        <span className="h-2 w-2 rounded-full bg-green-500" />
-        <span className="flex-1 truncate text-xs font-semibold">{connectionName}</span>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button variant="ghost" size="icon" className="h-6 w-6" onClick={refresh}>
-              <RefreshCw className="h-3 w-3" />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>Refresh</TooltipContent>
-        </Tooltip>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button variant="ghost" size="icon" className="h-6 w-6" onClick={handleOpenErDiagram}>
-              <GitFork className="h-3 w-3" />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>ER Diagram</TooltipContent>
-        </Tooltip>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => setShowExport(true)}>
-              <Download className="h-3 w-3" />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>Export</TooltipContent>
-        </Tooltip>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => setShowImport(true)}>
-              <Upload className="h-3 w-3" />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>Import</TooltipContent>
-        </Tooltip>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button variant="ghost" size="icon" className="h-6 w-6" onClick={handleNewQuery}>
-              <Plus className="h-3 w-3" />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>New Query</TooltipContent>
-        </Tooltip>
+      <div className="flex items-center gap-1 border-b border-border px-3 py-2.5">
+        <span
+          role="img"
+          aria-label={connected ? "Connected" : "Connection lost"}
+          title={connected ? "Connected" : "Connection lost"}
+          className={cn("h-2 w-2 shrink-0 rounded-full", connected ? "bg-green-500" : "bg-amber-500")}
+        />
+        <span className="ml-1 flex-1 truncate text-xs font-semibold">{connection.name}</span>
+        <HeaderButton
+          label="Refresh"
+          onClick={refresh}
+          disabled={!connected || tables.loading || databases.loading}
+        >
+          <RefreshCw
+            className={cn("h-3 w-3", (tables.loading || databases.loading) && "animate-spin")}
+          />
+        </HeaderButton>
+        <HeaderButton
+          label="ER diagram"
+          onClick={() => open("er", `ER: ${activeDatabase}`)}
+          disabled={!connected || !activeDatabase}
+        >
+          <GitFork className="h-3 w-3" />
+        </HeaderButton>
+        <HeaderButton
+          label="Export"
+          onClick={() => setModal("export")}
+          disabled={!connected || !activeDatabase}
+        >
+          <Download className="h-3 w-3" />
+        </HeaderButton>
+        <HeaderButton
+          label="Import"
+          onClick={() => setModal("import")}
+          disabled={!connected || !activeDatabase}
+        >
+          <Upload className="h-3 w-3" />
+        </HeaderButton>
+        <HeaderButton label="New query" onClick={() => openQueryTab(poolId)}>
+          <Plus className="h-3 w-3" />
+        </HeaderButton>
       </div>
 
-      {/* Database selector (non-SQLite) */}
-      {engine !== "sqlite" && databases.length > 1 && (
-        <div className="border-b border-border px-3 py-2">
-          <Select value={activeDatabase ?? ""} onValueChange={setActiveDatabase}>
-            <SelectTrigger className="h-7 text-xs">
-              <SelectValue placeholder="Select database..." />
+      {/* Database or schema selector */}
+      {connection.engine !== "sqlite" && databases.items && databases.items.length > 0 && (
+        <div className="space-y-1 border-b border-border px-3 py-2">
+          <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+            {kind}
+          </span>
+          <Select
+            value={activeDatabase ?? ""}
+            onValueChange={(name) => setActiveDatabase(poolId, name)}
+          >
+            <SelectTrigger className="h-7 text-xs" aria-label={`Select ${kind}`}>
+              <SelectValue placeholder={`Select ${kind}...`} />
             </SelectTrigger>
             <SelectContent>
-              {databases.map((d) => (
+              {databases.items.map((d) => (
                 <SelectItem key={d.name} value={d.name}>
                   <div className="flex items-center gap-1.5">
                     <Database className="h-3 w-3" />
@@ -261,7 +167,8 @@ export function DbSidebar({ poolId, connectionName, engine }: DbSidebarProps) {
         <div className="relative">
           <Search className="absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground" />
           <Input
-            placeholder="Filter..."
+            placeholder="Filter tables..."
+            aria-label="Filter tables"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="h-7 pl-7 text-xs"
@@ -271,21 +178,36 @@ export function DbSidebar({ poolId, connectionName, engine }: DbSidebarProps) {
 
       {/* Object tree */}
       <div className="flex-1 overflow-x-auto overflow-y-auto px-1 pb-2">
-        {loadingTables ? (
-          <div className="space-y-2 px-2 py-3">
-            <div className="flex items-center gap-2">
-              <Skeleton className="h-3.5 w-3.5 rounded" />
-              <Skeleton className="h-3 w-16" />
-            </div>
-            {Array.from({ length: 6 }).map((_, i) => (
-              <div key={i} className="flex items-center gap-2 pl-5">
-                <Skeleton className="h-3 w-3 rounded" />
-                <Skeleton className="h-3" style={{ width: `${60 + Math.random() * 80}px` }} />
-              </div>
-            ))}
-          </div>
+        {databases.error && !databases.loading && !activeDatabase ? (
+          <ErrorState
+            compact
+            title={`Couldn't load the ${kind} list`}
+            error={databases.error}
+            onRetry={connected ? refresh : undefined}
+          />
+        ) : databases.items?.length === 0 ? (
+          <EmptyState compact icon={Database} title={`No ${kind}s you can open`} />
+        ) : tables.items === null ? (
+          tables.error && !tables.loading ? (
+            <ErrorState
+              compact
+              title="Couldn't load tables"
+              error={tables.error}
+              onRetry={connected ? refresh : undefined}
+            />
+          ) : (
+            connected && <LoadingState compact label="Loading tables..." />
+          )
         ) : (
           <>
+            {tables.error && connected && !tables.loading ? (
+              <button
+                className="mx-1 mb-1 rounded-md bg-amber-500/10 px-2 py-1 text-left text-[11px] text-amber-600 hover:bg-amber-500/20 dark:text-amber-400"
+                onClick={refresh}
+              >
+                Couldn't refresh, so this list may be out of date. Try again
+              </button>
+            ) : null}
             {/* Tables */}
             <TreeSection
               label="Tables"
@@ -293,10 +215,15 @@ export function DbSidebar({ poolId, connectionName, engine }: DbSidebarProps) {
               count={filteredTables.length}
               expanded={expandedTables}
               onToggle={() => setExpandedTables(!expandedTables)}
-              onAction={() => setShowCreateTable(true)}
+              onAction={connected ? () => setModal("create") : undefined}
               actionIcon={<PlusSquare className="h-3 w-3" />}
-              actionTooltip="Create Table"
+              actionTooltip="Create table"
             >
+              {filteredTables.length === 0 && (
+                <p className="px-2 py-1 text-[11px] text-muted-foreground">
+                  {search ? `No tables match "${search}"` : `No tables in ${activeDatabase}`}
+                </p>
+              )}
               {filteredTables.map((t) => (
                 <ContextMenu key={t.name}>
                   <ContextMenuTrigger asChild>
@@ -305,32 +232,34 @@ export function DbSidebar({ poolId, connectionName, engine }: DbSidebarProps) {
                         name={t.name}
                         icon={<Table2 className="h-3 w-3 text-blue-400" />}
                         badge={t.row_count != null ? formatCount(t.row_count) : undefined}
-                        onClick={() => handleOpenTable(t)}
+                        onClick={() => open("table", t.name, t.name)}
                       />
                     </div>
                   </ContextMenuTrigger>
                   <ContextMenuContent>
-                    <ContextMenuItem onClick={() => handleOpenTable(t)}>
+                    <ContextMenuItem onClick={() => open("table", t.name, t.name)}>
                       <Table2 className="mr-2 h-3.5 w-3.5" />
-                      Open Data
+                      Open data
                     </ContextMenuItem>
-                    <ContextMenuItem onClick={() => handleOpenStructure(t.name)}>
+                    <ContextMenuItem onClick={() => open("structure", `Structure: ${t.name}`, t.name)}>
                       <Columns3 className="mr-2 h-3.5 w-3.5" />
-                      View Structure
+                      View structure
                     </ContextMenuItem>
                     <ContextMenuItem
-                      onClick={() => handleTruncateTable(t.name)}
+                      disabled={!connected}
+                      onClick={() => void confirmTruncateTable(target(t))}
                       className="text-orange-400 focus:text-orange-400"
                     >
                       <Eraser className="mr-2 h-3.5 w-3.5" />
-                      Truncate Table
+                      Delete all rows...
                     </ContextMenuItem>
                     <ContextMenuItem
-                      onClick={() => handleDropTable(t.name)}
+                      disabled={!connected}
+                      onClick={() => void confirmDropTable(target(t))}
                       className="text-red-400 focus:text-red-400"
                     >
                       <Trash2 className="mr-2 h-3.5 w-3.5" />
-                      Drop Table
+                      Drop table...
                     </ContextMenuItem>
                   </ContextMenuContent>
                 </ContextMenu>
@@ -351,7 +280,7 @@ export function DbSidebar({ poolId, connectionName, engine }: DbSidebarProps) {
                     key={v.name}
                     name={v.name}
                     icon={<Eye className="h-3 w-3 text-purple-400" />}
-                    onClick={() => handleOpenTable(v)}
+                    onClick={() => open("table", v.name, v.name)}
                   />
                 ))}
               </TreeSection>
@@ -360,42 +289,69 @@ export function DbSidebar({ poolId, connectionName, engine }: DbSidebarProps) {
         )}
       </div>
 
-      {/* Create Table Wizard */}
-      {showCreateTable && (
+      {modal === "create" && (
         <CreateTableWizard
           poolId={poolId}
-          engine={(engine ?? "mysql") as DbEngine}
-          onClose={() => setShowCreateTable(false)}
+          engine={connection.engine as DbEngine}
+          database={activeDatabase}
+          onClose={() => setModal(null)}
           onCreated={() => {
-            setShowCreateTable(false);
+            setModal(null);
             refresh();
           }}
         />
       )}
 
-      {/* Export Modal */}
-      {showExport && (
-        <ExportModal
-          poolId={poolId}
-          database={activeDatabase ?? undefined}
-          onClose={() => setShowExport(false)}
-        />
+      {modal === "export" && (
+        <ExportModal poolId={poolId} database={activeDatabase} onClose={() => setModal(null)} />
       )}
 
-      {/* Import Modal */}
-      {showImport && (
+      {modal === "import" && (
         <ImportModal
           poolId={poolId}
-          database={activeDatabase ?? undefined}
-          onClose={() => setShowImport(false)}
-          onComplete={refresh}
+          database={activeDatabase}
+          onClose={() => setModal(null)}
+          onComplete={() => {
+            refresh();
+            notifyTableChanged({ poolId, database: activeDatabase ?? null, table: null });
+          }}
         />
       )}
     </div>
   );
-}
+});
 
 // ── Sub-components ──────────────────────────────────────────────────
+
+function HeaderButton({
+  label,
+  onClick,
+  disabled,
+  children,
+}: {
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-6 w-6"
+          onClick={onClick}
+          disabled={disabled}
+          aria-label={label}
+        >
+          {children}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
+}
 
 function TreeSection({
   label,
@@ -421,7 +377,11 @@ function TreeSection({
   return (
     <div>
       <div className="group flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-white/5">
-        <button className="flex flex-1 items-center gap-1.5" onClick={onToggle}>
+        <button
+          className="flex flex-1 items-center gap-1.5"
+          onClick={onToggle}
+          aria-expanded={expanded}
+        >
           {expanded ? (
             <ChevronDown className="h-3 w-3" />
           ) : (
@@ -435,7 +395,8 @@ function TreeSection({
           <Tooltip>
             <TooltipTrigger asChild>
               <button
-                className="opacity-0 transition-opacity group-hover:opacity-100"
+                className="opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100"
+                aria-label={actionTooltip}
                 onClick={(e) => { e.stopPropagation(); onAction(); }}
               >
                 {actionIcon}

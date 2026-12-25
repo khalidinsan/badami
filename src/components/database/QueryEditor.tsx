@@ -1,4 +1,4 @@
-import { useRef, useEffect, useCallback, useMemo } from "react";
+import { useRef, useEffect, useImperativeHandle, useMemo, type Ref } from "react";
 import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter } from "@codemirror/view";
 import { EditorState, Compartment } from "@codemirror/state";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
@@ -9,27 +9,32 @@ import { syntaxHighlighting, defaultHighlightStyle, bracketMatching, foldGutter,
 import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
 import { lintGutter } from "@codemirror/lint";
 import { getSqlDialect } from "@/lib/sqlDialect";
+import { useResolvedTheme } from "@/lib/theme";
 import type { DbEngine } from "@/stores/dbStore";
 
+export interface QueryEditorHandle {
+  /** The selected SQL, or an empty string */
+  getSelection: () => string;
+}
+
 interface QueryEditorProps {
+  ref?: Ref<QueryEditorHandle>;
   value: string;
   onChange: (value: string) => void;
   engine?: DbEngine;
   /** Table names for autocomplete */
   tableNames?: string[];
-  /** Column names map for context-aware autocomplete */
-  columnMap?: Record<string, string[]>;
   onRun?: () => void;
   onRunSelection?: () => void;
   className?: string;
 }
 
 export function QueryEditor({
+  ref,
   value,
   onChange,
   engine,
   tableNames,
-  columnMap,
   onRun,
   onRunSelection,
   className = "",
@@ -42,6 +47,9 @@ export function QueryEditor({
   onChangeRef.current = onChange;
   onRunRef.current = onRun;
   onRunSelectionRef.current = onRunSelection;
+  /** What the editor last reported, to tell changes from outside apart */
+  const reported = useRef(value);
+  const isDark = useResolvedTheme() === "dark";
 
   // Compartments for dynamic reconfiguration
   const sqlLangCompartment = useRef(new Compartment());
@@ -53,11 +61,11 @@ export function QueryEditor({
     const schema: Record<string, string[]> = {};
     if (tableNames) {
       for (const t of tableNames) {
-        schema[t] = columnMap?.[t] ?? [];
+        schema[t] = [];
       }
     }
     return { dialect, schema, upperCaseKeywords: true };
-  }, [engine, tableNames, columnMap]);
+  }, [engine, tableNames]);
 
   // Custom keymap for run/run-selection
   const runKeymap = useMemo(
@@ -100,7 +108,7 @@ export function QueryEditor({
         highlightSelectionMatches(),
         lintGutter(),
         syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
-        themeCompartment.current.of(oneDark),
+        themeCompartment.current.of(isDark ? oneDark : []),
         sqlLangCompartment.current.of(sql(sqlConfig)),
         runKeymap,
         keymap.of([
@@ -112,7 +120,8 @@ export function QueryEditor({
         ]),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) {
-            onChangeRef.current(update.state.doc.toString());
+            reported.current = update.state.doc.toString();
+            onChangeRef.current(reported.current);
           }
         }),
         EditorView.theme({
@@ -150,40 +159,30 @@ export function QueryEditor({
     });
   }, [sqlConfig]);
 
-  // Sync external value changes (e.g., loading saved query)
+  useEffect(() => {
+    viewRef.current?.dispatch({
+      effects: themeCompartment.current.reconfigure(isDark ? oneDark : []),
+    });
+  }, [isDark]);
+
+  // Take over changes from outside, such as a loaded query
   useEffect(() => {
     const view = viewRef.current;
-    if (!view) return;
-    const currentDoc = view.state.doc.toString();
-    if (currentDoc !== value) {
-      view.dispatch({
-        changes: { from: 0, to: currentDoc.length, insert: value },
-      });
-    }
+    if (!view || value === reported.current) return;
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: value } });
   }, [value]);
 
-  /** Get the currently selected text, or the full document if nothing is selected */
-  const getSelectedText = useCallback(() => {
-    const view = viewRef.current;
-    if (!view) return "";
-    const { from, to } = view.state.selection.main;
-    if (from !== to) {
-      return view.state.sliceDoc(from, to);
-    }
-    return view.state.doc.toString();
-  }, []);
-
-  // Expose helper via ref-like pattern for parent
-  useEffect(() => {
-    (containerRef.current as unknown as { getSelectedText?: () => string })!.getSelectedText =
-      getSelectedText;
-  }, [getSelectedText]);
+  useImperativeHandle(ref, () => ({
+    getSelection: () => {
+      const state = viewRef.current?.state;
+      return state ? state.sliceDoc(state.selection.main.from, state.selection.main.to) : "";
+    },
+  }));
 
   return (
     <div
       ref={containerRef}
       className={`overflow-hidden border border-white/10 rounded-lg ${className}`}
-      data-query-editor
     />
   );
 }

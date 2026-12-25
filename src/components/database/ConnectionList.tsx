@@ -10,21 +10,9 @@ import {
   Trash2,
   Copy,
   FolderKanban,
-  Eye,
-  EyeOff,
-  KeySquare,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogFooter,
-} from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -33,14 +21,12 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Badge } from "@/components/ui/badge";
-import { useDbConnection } from "@/hooks/useDbConnection";
+import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state";
 import { useDbStore } from "@/stores/dbStore";
-import { invoke } from "@tauri-apps/api/core";
 import type { DbConnectionRow } from "@/types/db";
 import { cn } from "@/lib/utils";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
-import { toast } from "sonner";
 
 dayjs.extend(relativeTime);
 
@@ -61,47 +47,40 @@ const ENGINE_COLORS: Record<string, string> = {
 interface ConnectionListProps {
   onNewConnection: () => void;
   onEditConnection: (conn: DbConnectionRow) => void;
+  /** Open the workspace, connecting first when needed */
+  onOpen: (conn: DbConnectionRow) => void;
+  onDisconnect: (conn: DbConnectionRow) => void;
+  onDelete: (conn: DbConnectionRow) => void;
+  /** Show only the connections of this project */
   projectId?: string;
 }
 
 export function ConnectionList({
   onNewConnection,
   onEditConnection,
+  onOpen,
+  onDisconnect,
+  onDelete,
   projectId,
 }: ConnectionListProps) {
-  const {
-    connections,
-    loading,
-    connecting,
-    connect,
-    disconnect,
-    isConnected,
-    deleteConnection,
-  } = useDbConnection();
-
+  const allConnections = useDbStore((s) => s.connections);
+  const loaded = useDbStore((s) => s.loaded);
+  const loadError = useDbStore((s) => s.loadError);
+  const loadConnections = useDbStore((s) => s.loadConnections);
   const [search, setSearch] = useState("");
 
-  // Password prompt state
-  const [passwordPrompt, setPasswordPrompt] = useState<{
-    conn: DbConnectionRow;
-    password: string;
-    showPassword: boolean;
-    saveToKeychain: boolean;
-  } | null>(null);
-
+  const connections = useMemo(
+    () =>
+      projectId ? allConnections.filter((c) => c.project_id === projectId) : allConnections,
+    [allConnections, projectId],
+  );
   const filtered = useMemo(() => {
-    let list = connections;
-    if (projectId) list = list.filter((c) => c.project_id === projectId);
-    if (!search) return list;
-    const q = search.toLowerCase();
-    return list.filter(
-      (c) =>
-        c.name.toLowerCase().includes(q) ||
-        c.engine.toLowerCase().includes(q) ||
-        c.host?.toLowerCase().includes(q) ||
-        c.database_name?.toLowerCase().includes(q),
+    const q = search.trim().toLowerCase();
+    if (!q) return connections;
+    return connections.filter((c) =>
+      [c.name, c.engine, c.host, c.database_name].some((v) => v?.toLowerCase().includes(q)),
     );
-  }, [connections, search, projectId]);
+  }, [connections, search]);
 
   // Group by project_id
   const grouped = useMemo(() => {
@@ -113,52 +92,6 @@ export function ConnectionList({
     }
     return { withProject, global };
   }, [filtered]);
-
-  const handleConnect = async (conn: DbConnectionRow) => {
-    // SQLite and credential-linked connections don't need a password prompt
-    if (conn.engine === "sqlite" || conn.credential_id) {
-      try {
-        await connect(conn);
-      } catch (err) {
-        toast.error(String(err));
-      }
-      return;
-    }
-
-    // Try to get saved keychain password
-    const savedPassword = await invoke<string>("get_db_password", {
-      connectionId: conn.id,
-    }).catch(() => null);
-    if (savedPassword !== null) {
-      try {
-        await connect(conn, savedPassword);
-        return;
-      } catch (err) {
-        toast.error(String(err));
-      }
-    }
-    // No saved password, or it didn't work → show prompt
-    setPasswordPrompt({ conn, password: "", showPassword: false, saveToKeychain: false });
-  };
-
-  const handlePasswordPromptConnect = async () => {
-    if (!passwordPrompt) return;
-    const { conn, password, saveToKeychain } = passwordPrompt;
-    try {
-      if (saveToKeychain) {
-        await invoke("save_db_password", { connectionId: conn.id, password });
-      }
-      await connect(conn, password);
-      setPasswordPrompt(null);
-    } catch (err) {
-      toast.error(String(err));
-    }
-  };
-
-  const handleDelete = async (id: string) => {
-    await invoke("delete_db_password", { connectionId: id }).catch(() => {});
-    deleteConnection(id);
-  };
 
   const handleDuplicate = async (conn: DbConnectionRow) => {
     const { createConnection } = useDbStore.getState();
@@ -189,8 +122,19 @@ export function ConnectionList({
     }
   };
 
+  const renderCard = (conn: DbConnectionRow) => (
+    <ConnectionCard
+      key={conn.id}
+      connection={conn}
+      onOpen={() => onOpen(conn)}
+      onDisconnect={() => onDisconnect(conn)}
+      onEdit={() => onEditConnection(conn)}
+      onDuplicate={() => handleDuplicate(conn)}
+      onDelete={() => onDelete(conn)}
+    />
+  );
+
   return (
-    <>
     <div className="flex h-full flex-col">
       {/* Header */}
       <div className="flex items-center justify-between border-b border-white/10 px-6 py-4">
@@ -203,7 +147,7 @@ export function ConnectionList({
         </div>
         <Button size="sm" onClick={onNewConnection}>
           <Plus className="mr-1.5 h-4 w-4" />
-          New Connection
+          New connection
         </Button>
       </div>
 
@@ -213,6 +157,7 @@ export function ConnectionList({
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             placeholder="Search connections..."
+            aria-label="Search connections"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="pl-9"
@@ -222,19 +167,40 @@ export function ConnectionList({
 
       {/* Connection cards */}
       <div className="flex-1 overflow-y-auto px-6 py-4">
-        {loading ? (
-          <div className="flex items-center justify-center py-12 text-muted-foreground">
-            Loading connections...
-          </div>
+        {!loaded ? (
+          loadError ? (
+            <ErrorState
+              title="Couldn't load your connections"
+              error={loadError}
+              onRetry={() => void loadConnections()}
+            />
+          ) : (
+            <LoadingState label="Loading connections..." />
+          )
         ) : filtered.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-16 text-muted-foreground">
-            <Database className="mb-3 h-12 w-12 opacity-30" />
-            <p className="text-sm">No database connections yet</p>
-            <Button variant="outline" size="sm" className="mt-3" onClick={onNewConnection}>
-              <Plus className="mr-1.5 h-4 w-4" />
-              Add Connection
-            </Button>
-          </div>
+          search.trim() ? (
+            <EmptyState
+              icon={Search}
+              title={`No connections match "${search.trim()}"`}
+              action={
+                <Button variant="outline" size="sm" onClick={() => setSearch("")}>
+                  Clear search
+                </Button>
+              }
+            />
+          ) : (
+            <EmptyState
+              icon={Database}
+              title={projectId ? "No connections in this project yet" : "No connections yet"}
+              description="Add a MySQL, MariaDB, PostgreSQL, or SQLite database."
+              action={
+                <Button variant="outline" size="sm" onClick={onNewConnection}>
+                  <Plus className="mr-1.5 h-4 w-4" />
+                  Add connection
+                </Button>
+              }
+            />
+          )
         ) : (
           <div className="space-y-6">
             {/* Project connections */}
@@ -242,22 +208,10 @@ export function ConnectionList({
               <div>
                 <div className="mb-2 flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
                   <FolderKanban className="h-3.5 w-3.5" />
-                  Project Connections
+                  Project connections
                 </div>
                 <div className="grid gap-3 sm:grid-cols-1 md:grid-cols-2 xl:grid-cols-3">
-                  {grouped.withProject.map((conn) => (
-                    <ConnectionCard
-                      key={conn.id}
-                      connection={conn}
-                      isConnected={isConnected(conn.id)}
-                      isConnecting={connecting === conn.id}
-                      onConnect={() => handleConnect(conn)}
-                      onDisconnect={() => disconnect(conn.id)}
-                      onEdit={() => onEditConnection(conn)}
-                      onDuplicate={() => handleDuplicate(conn)}
-                      onDelete={() => handleDelete(conn.id)}
-                    />
-                  ))}
+                  {grouped.withProject.map(renderCard)}
                 </div>
               </div>
             )}
@@ -267,22 +221,10 @@ export function ConnectionList({
               <div>
                 <div className="mb-2 flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
                   <Database className="h-3.5 w-3.5" />
-                  Global Connections
+                  Global connections
                 </div>
                 <div className="grid gap-3 sm:grid-cols-1 md:grid-cols-2 xl:grid-cols-3">
-                  {grouped.global.map((conn) => (
-                    <ConnectionCard
-                      key={conn.id}
-                      connection={conn}
-                      isConnected={isConnected(conn.id)}
-                      isConnecting={connecting === conn.id}
-                      onConnect={() => handleConnect(conn)}
-                      onDisconnect={() => disconnect(conn.id)}
-                      onEdit={() => onEditConnection(conn)}
-                      onDuplicate={() => handleDuplicate(conn)}
-                      onDelete={() => handleDelete(conn.id)}
-                    />
-                  ))}
+                  {grouped.global.map(renderCard)}
                 </div>
               </div>
             )}
@@ -290,71 +232,6 @@ export function ConnectionList({
         )}
       </div>
     </div>
-
-    {/* Password prompt dialog */}
-    {passwordPrompt && (
-      <Dialog open onOpenChange={() => setPasswordPrompt(null)}>
-        <DialogContent className="max-w-sm">
-          <DialogHeader>
-            <DialogTitle>Enter Password</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-4 py-2">
-            <p className="text-sm text-muted-foreground">
-              No saved password for <span className="font-medium text-foreground">{passwordPrompt.conn.name}</span>. Enter the password to connect.
-            </p>
-            <div className="space-y-1.5">
-              <Label className="text-xs">Password</Label>
-              <div className="relative">
-                <Input
-                  type={passwordPrompt.showPassword ? "text" : "password"}
-                  value={passwordPrompt.password}
-                  onChange={(e) =>
-                    setPasswordPrompt((p) => p ? { ...p, password: e.target.value } : p)
-                  }
-                  placeholder="Enter password..."
-                  className="pr-9"
-                  autoFocus
-                  onKeyDown={(e) => e.key === "Enter" && handlePasswordPromptConnect()}
-                />
-                <button
-                  type="button"
-                  onClick={() =>
-                    setPasswordPrompt((p) => p ? { ...p, showPassword: !p.showPassword } : p)
-                  }
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                >
-                  {passwordPrompt.showPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                </button>
-              </div>
-            </div>
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <KeySquare className="h-3.5 w-3.5 text-muted-foreground" />
-                <Label className="text-xs font-normal text-muted-foreground">Save to keychain</Label>
-              </div>
-              <Switch
-                checked={passwordPrompt.saveToKeychain}
-                onCheckedChange={(v) =>
-                  setPasswordPrompt((p) => p ? { ...p, saveToKeychain: v } : p)
-                }
-              />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setPasswordPrompt(null)}>
-              Cancel
-            </Button>
-            <Button
-              onClick={handlePasswordPromptConnect}
-              disabled={connecting === passwordPrompt.conn.id}
-            >
-              {connecting === passwordPrompt.conn.id ? "Connecting..." : "Connect"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    )}
-    </>
   );
 }
 
@@ -362,9 +239,7 @@ export function ConnectionList({
 
 interface ConnectionCardProps {
   connection: DbConnectionRow;
-  isConnected: boolean;
-  isConnecting: boolean;
-  onConnect: () => void;
+  onOpen: () => void;
   onDisconnect: () => void;
   onEdit: () => void;
   onDuplicate: () => void;
@@ -373,14 +248,16 @@ interface ConnectionCardProps {
 
 function ConnectionCard({
   connection: conn,
-  isConnected,
-  isConnecting,
-  onConnect,
+  onOpen,
   onDisconnect,
   onEdit,
   onDuplicate,
   onDelete,
 }: ConnectionCardProps) {
+  const isConnected = useDbStore((s) => s.activePoolIds.has(conn.id));
+  const isLost = useDbStore((s) => conn.id in s.lostPools);
+  const activity = useDbStore((s) => s.poolActivity[conn.id]);
+  const status = isConnected ? "Connected" : isLost ? "Connection lost" : "Not connected";
   const label = ENGINE_LABELS[conn.engine] ?? conn.engine;
   const colorCls = ENGINE_COLORS[conn.engine] ?? "bg-gray-500/15 text-gray-600";
 
@@ -396,9 +273,12 @@ function ConnectionCard({
         <div className="flex-1 truncate">
           <div className="flex items-center gap-2">
             <span
+              role="img"
+              aria-label={status}
+              title={status}
               className={cn(
                 "h-2 w-2 shrink-0 rounded-full",
-                isConnected ? "bg-green-500" : "bg-gray-400",
+                isConnected ? "bg-green-500" : isLost ? "bg-amber-500" : "bg-gray-400",
               )}
             />
             <span className="truncate text-sm font-semibold">{conn.name}</span>
@@ -434,34 +314,42 @@ function ConnectionCard({
           size="sm"
           variant={isConnected ? "secondary" : "default"}
           className="flex-1"
-          disabled={isConnecting}
-          onClick={onConnect}
+          disabled={!!activity}
+          onClick={onOpen}
         >
-          {isConnecting ? (
-            "Connecting..."
-          ) : isConnected ? (
-            <>
-              <Plug className="mr-1.5 h-3.5 w-3.5" />
-              Open
-            </>
-          ) : (
-            <>
-              <Plug className="mr-1.5 h-3.5 w-3.5" />
-              Connect
-            </>
-          )}
+          <Plug className="mr-1.5 h-3.5 w-3.5" />
+          {activity === "connecting"
+            ? "Connecting..."
+            : activity === "disconnecting"
+              ? "Disconnecting..."
+              : isConnected
+                ? "Open"
+                : isLost
+                  ? "Reconnect"
+                  : "Connect"}
         </Button>
 
-        {isConnected && (
-          <Button size="sm" variant="outline" className="text-red-500 hover:text-red-600" onClick={onDisconnect}>
+        {(isConnected || isLost) && (
+          <Button
+            size="sm"
+            variant="outline"
+            className="text-red-500 hover:text-red-600"
+            disabled={!!activity}
+            onClick={onDisconnect}
+          >
             <Unplug className="mr-1.5 h-3.5 w-3.5" />
-            Close
+            Disconnect
           </Button>
         )}
 
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon" className="h-8 w-8">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8"
+              aria-label={`More actions for ${conn.name}`}
+            >
               <MoreHorizontal className="h-4 w-4" />
             </Button>
           </DropdownMenuTrigger>
@@ -475,9 +363,13 @@ function ConnectionCard({
               Duplicate
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuItem className="text-red-500 focus:text-red-500" onClick={onDelete}>
+            <DropdownMenuItem
+              className="text-red-500 focus:text-red-500"
+              disabled={!!activity}
+              onClick={onDelete}
+            >
               <Trash2 className="mr-2 h-4 w-4" />
-              Delete
+              Delete...
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

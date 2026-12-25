@@ -1,251 +1,380 @@
 import { create } from "zustand";
 import { toast } from "sonner";
+import { v4 as uuidv4 } from "uuid";
 import type { DbConnectionRow } from "@/types/db";
 import * as dbQueries from "@/db/queries/dbClient";
 import { now as nowISO } from "@/lib/dateUtils";
+import { confirmAction } from "@/lib/confirm";
+import { emitDataChanged } from "@/lib/dataEvents";
+import { toastError } from "@/lib/errors";
 
 // ── Types ───────────────────────────────────────────────────────────
 
 export type DbEngine = "mysql" | "mariadb" | "postgresql" | "sqlite";
 
+/** A tab in the workspace. It belongs to one connection and only runs there. */
 export interface DbTab {
   id: string;
   type: "table" | "query" | "structure" | "er" | "objects";
   title: string;
   connectionId: string;
-  /** For table tabs: the table name */
+  /** For table and structure tabs */
   tableName?: string;
   /** For query tabs: the SQL content */
   sqlContent?: string;
-  /** The selected database / schema */
+  /** The database or schema this tab works in. The Objects tab follows the sidebar. */
   database?: string;
 }
 
-export interface PendingCellEdit {
-  rowIndex: number;
-  column: string;
-  oldValue: unknown;
-  newValue: unknown;
-}
-
-export interface PendingRowInsert {
-  tempId: string;
-  data: Record<string, unknown>;
-}
-
-export interface PendingRowDelete {
-  pkValue: unknown;
-}
+const MAX_CLOSED_QUERIES = 20;
 
 // ── State ───────────────────────────────────────────────────────────
 
 interface DbClientState {
   connections: DbConnectionRow[];
-  loading: boolean;
-  /** Pool IDs currently connected in Rust backend */
+  /** False until connections were loaded once */
+  loaded: boolean;
+  loadError: unknown;
+  /** Pool ids that are connected in the backend. A pool has the id of its connection. */
   activePoolIds: Set<string>;
-  /** Current active connection ID for the workspace */
+  /** Connections that are being opened or closed */
+  poolActivity: Record<string, "connecting" | "disconnecting">;
+  /** Connections that dropped by themselves, with the reason */
+  lostPools: Record<string, string>;
+  /** The connection shown in the workspace */
   activeConnectionId: string | null;
-  /** Current selected database within the active connection */
-  activeDatabase: string | null;
-  /** Open tabs */
+  /** The database selected in the sidebar, per connection */
+  activeDatabases: Record<string, string>;
+  /** Open tabs of all connections */
   tabs: DbTab[];
-  activeTabId: string | null;
+  /** The visible tab, per connection */
+  activeTabIds: Record<string, string>;
+  /** Tabs with unsaved edits or a running query */
+  dirtyTabIds: Set<string>;
+  /** Closed query tabs that had SQL, oldest first */
+  closedQueries: DbTab[];
   /** View mode: 'connections' (list) or 'workspace' (connected + browser) */
   viewMode: "connections" | "workspace";
 
   // Actions — connections
   loadConnections: () => Promise<void>;
-  loadConnectionsByProject: (projectId: string) => Promise<void>;
   createConnection: (data: Parameters<typeof dbQueries.createConnection>[0]) => Promise<DbConnectionRow>;
+  /** Rejects when it was not saved, after telling the user */
   updateConnection: (id: string, data: Parameters<typeof dbQueries.updateConnection>[1]) => Promise<void>;
+  /** Rejects when it was not deleted, after telling the user */
   deleteConnection: (id: string) => Promise<void>;
   touchConnected: (id: string) => void;
   setActiveConnection: (id: string | null) => void;
-  setActiveDatabase: (db: string | null) => void;
+  setActiveDatabase: (connectionId: string, database: string) => void;
+  /** Show the workspace of a connection */
+  openWorkspace: (connectionId: string) => void;
 
   // Actions — pool tracking
+  setPoolActivity: (poolId: string, activity: "connecting" | "disconnecting" | null) => void;
   markPoolConnected: (poolId: string) => void;
   markPoolDisconnected: (poolId: string) => void;
+  markPoolLost: (poolId: string, error: string) => void;
 
   // Actions — tabs
-  openTab: (tab: DbTab) => void;
-  closeTab: (tabId: string) => void;
+  openTab: (tab: Omit<DbTab, "id"> & { id?: string }) => void;
+  openQueryTab: (connectionId: string, content?: { sql: string; database?: string }) => void;
+  /** Ask before closing tabs that have unapplied changes or a running query. */
+  confirmLoss: (tabIds: string[], title?: string) => Promise<boolean>;
+  /** Close without asking. For the user's own requests use `requestCloseTabs`. */
+  closeTabs: (tabIds: string[]) => void;
+  /** Close tabs, asking first when work would be lost. False when the user kept them. */
+  requestCloseTabs: (tabIds: string[]) => Promise<boolean>;
+  reopenClosedQuery: (connectionId: string) => void;
   setActiveTab: (tabId: string) => void;
+  setTabDirty: (tabId: string, dirty: boolean) => void;
   updateTabSql: (tabId: string, sql: string) => void;
-  renameTab: (tabId: string, title: string) => void;
+  updateTabDatabase: (tabId: string, database: string) => void;
 
   // Actions — view
   setViewMode: (mode: "connections" | "workspace") => void;
 }
 
+function withMember(set: Set<string>, id: string, member: boolean): Set<string> {
+  if (set.has(id) === member) return set;
+  const next = new Set(set);
+  if (member) next.add(id);
+  else next.delete(id);
+  return next;
+}
+
+function without<T>(record: Record<string, T>, key: string): Record<string, T> {
+  const { [key]: _, ...rest } = record;
+  return rest;
+}
+
+let loadRequest = 0;
+
 export const useDbStore = create<DbClientState>((set, get) => ({
   connections: [],
-  loading: false,
+  loaded: false,
+  loadError: null,
   activePoolIds: new Set(),
+  poolActivity: {},
+  lostPools: {},
   activeConnectionId: null,
-  activeDatabase: null,
+  activeDatabases: {},
   tabs: [],
-  activeTabId: null,
+  activeTabIds: {},
+  dirtyTabIds: new Set(),
+  closedQueries: [],
   viewMode: "connections",
 
   // ── Connections ─────────────────────────────────────────────────
 
   loadConnections: async () => {
-    set({ loading: true });
+    const request = ++loadRequest;
     try {
       const connections = await dbQueries.getConnections();
-      set({ connections, loading: false });
+      if (request === loadRequest) set({ connections, loaded: true, loadError: null });
     } catch (err) {
-      console.error(err);
-      toast.error("Failed to load database connections");
-      set({ loading: false });
-    }
-  },
-
-  loadConnectionsByProject: async (projectId) => {
-    set({ loading: true });
-    try {
-      const connections = await dbQueries.getConnectionsByProject(projectId);
-      set({ connections, loading: false });
-    } catch (err) {
-      console.error(err);
-      toast.error("Failed to load database connections");
-      set({ loading: false });
+      console.error("Couldn't load database connections", err);
+      if (request === loadRequest) set({ loadError: err });
     }
   },
 
   createConnection: async (data) => {
     try {
       const conn = await dbQueries.createConnection(data);
-      set((s) => ({ connections: [...s.connections, conn] }));
+      set((s) => ({ connections: [...s.connections.filter((c) => c.id !== conn.id), conn] }));
+      emitDataChanged("connections", conn.id);
       toast.success("Connection added");
       return conn;
     } catch (err) {
-      console.error(err);
-      toast.error("Failed to add connection");
+      toastError("Couldn't add the connection", err);
       throw err;
     }
   },
 
   updateConnection: async (id, data) => {
-    const prev = get().connections.find((c) => c.id === id);
-    // Optimistic
-    if (prev) {
-      set((s) => ({
-        connections: s.connections.map((c) =>
-          c.id === id ? { ...c, ...data, updated_at: nowISO() } as DbConnectionRow : c,
-        ),
-      }));
-    }
     try {
       const updated = await dbQueries.updateConnection(id, data);
-      if (updated) {
-        set((s) => ({
-          connections: s.connections.map((c) => (c.id === id ? updated : c)),
-        }));
-      }
+      if (!updated) throw new Error("This connection no longer exists.");
+      set((s) => ({ connections: s.connections.map((c) => (c.id === id ? updated : c)) }));
+      emitDataChanged("connections", id);
     } catch (err) {
-      if (prev) {
-        set((s) => ({
-          connections: s.connections.map((c) => (c.id === id ? prev : c)),
-        }));
-      }
-      console.error(err);
-      toast.error("Failed to update connection");
+      toastError("Couldn't save the connection", err);
+      throw err;
     }
   },
 
   deleteConnection: async (id) => {
-    const prev = get().connections;
-    set((s) => ({
-      connections: s.connections.filter((c) => c.id !== id),
-    }));
     try {
       await dbQueries.deleteConnection(id);
-      toast.success("Connection deleted");
     } catch (err) {
-      set({ connections: prev });
-      console.error(err);
-      toast.error("Failed to delete connection");
+      toastError("Couldn't delete the connection", err);
+      throw err;
     }
+    get().closeTabs(get().tabs.filter((t) => t.connectionId === id).map((t) => t.id));
+    set((s) => ({
+      connections: s.connections.filter((c) => c.id !== id),
+      closedQueries: s.closedQueries.filter((t) => t.connectionId !== id),
+      activeDatabases: without(s.activeDatabases, id),
+    }));
+    emitDataChanged("connections", id);
   },
 
   touchConnected: (id) => {
     const ts = nowISO();
     set((s) => ({
-      connections: s.connections.map((c) =>
-        c.id === id ? { ...c, last_connected_at: ts } as DbConnectionRow : c,
-      ),
+      connections: s.connections.map((c) => (c.id === id ? { ...c, last_connected_at: ts } : c)),
     }));
     dbQueries.touchConnectionConnected(id).catch(console.error);
   },
 
   setActiveConnection: (id) => set({ activeConnectionId: id }),
-  setActiveDatabase: (db) => set({ activeDatabase: db }),
+
+  setActiveDatabase: (connectionId, database) =>
+    set((s) => ({
+      activeDatabases: { ...s.activeDatabases, [connectionId]: database },
+      // Tabs opened before the databases were known get this one for good, so
+      // choosing another in the sidebar never moves them.
+      tabs: s.tabs.some((t) => needsDatabase(t, connectionId))
+        ? s.tabs.map((t) => (needsDatabase(t, connectionId) ? { ...t, database } : t))
+        : s.tabs,
+    })),
+
+  openWorkspace: (connectionId) =>
+    set((s) => {
+      const view = { activeConnectionId: connectionId, viewMode: "workspace" as const };
+      const own = s.tabs.filter((t) => t.connectionId === connectionId);
+      const objects = own.find((t) => t.type === "objects") ?? {
+        id: uuidv4(),
+        type: "objects" as const,
+        title: "Objects",
+        connectionId,
+      };
+      return {
+        ...view,
+        tabs: own.includes(objects) ? s.tabs : [objects, ...s.tabs],
+        activeTabIds: own.some((t) => t.id === s.activeTabIds[connectionId])
+          ? s.activeTabIds
+          : { ...s.activeTabIds, [connectionId]: objects.id },
+      };
+    }),
 
   // ── Pool tracking ─────────────────────────────────────────────
 
+  setPoolActivity: (poolId, activity) =>
+    set((s) => ({
+      poolActivity: activity
+        ? { ...s.poolActivity, [poolId]: activity }
+        : without(s.poolActivity, poolId),
+    })),
+
   markPoolConnected: (poolId) =>
-    set((s) => {
-      const next = new Set(s.activePoolIds);
-      next.add(poolId);
-      return { activePoolIds: next };
-    }),
+    set((s) => ({
+      activePoolIds: withMember(s.activePoolIds, poolId, true),
+      lostPools: without(s.lostPools, poolId),
+    })),
 
   markPoolDisconnected: (poolId) =>
-    set((s) => {
-      const next = new Set(s.activePoolIds);
-      next.delete(poolId);
-      return { activePoolIds: next };
-    }),
+    set((s) => ({
+      activePoolIds: withMember(s.activePoolIds, poolId, false),
+      lostPools: without(s.lostPools, poolId),
+    })),
+
+  markPoolLost: (poolId, error) =>
+    set((s) =>
+      s.activePoolIds.has(poolId)
+        ? {
+            activePoolIds: withMember(s.activePoolIds, poolId, false),
+            lostPools: { ...s.lostPools, [poolId]: error },
+          }
+        : {},
+    ),
 
   // ── Tabs ──────────────────────────────────────────────────────
 
   openTab: (tab) =>
     set((s) => {
-      // If tab for same table already exists, just switch to it
-      const existing = s.tabs.find(
-        (t) =>
-          t.connectionId === tab.connectionId &&
-          t.type === tab.type &&
-          t.tableName === tab.tableName &&
-          (t.type === "table" || t.type === "objects" || t.type === "structure"),
-      );
+      const existing =
+        tab.type !== "query" &&
+        s.tabs.find(
+          (t) =>
+            t.connectionId === tab.connectionId &&
+            t.type === tab.type &&
+            t.tableName === tab.tableName &&
+            (t.type === "objects" || t.database === tab.database),
+        );
       if (existing) {
-        return { activeTabId: existing.id };
+        return { activeTabIds: { ...s.activeTabIds, [tab.connectionId]: existing.id } };
       }
-      return { tabs: [...s.tabs, tab], activeTabId: tab.id };
+      const id = tab.id && !s.tabs.some((t) => t.id === tab.id) ? tab.id : uuidv4();
+      return {
+        tabs: [...s.tabs, { ...tab, id }],
+        activeTabIds: { ...s.activeTabIds, [tab.connectionId]: id },
+      };
     }),
 
-  closeTab: (tabId) =>
+  openQueryTab: (connectionId, content) => {
+    const titles = new Set(
+      get()
+        .tabs.filter((t) => t.connectionId === connectionId && t.type === "query")
+        .map((t) => t.title),
+    );
+    let n = 1;
+    while (titles.has(`Query ${n}`)) n++;
+    get().openTab({
+      type: "query",
+      title: `Query ${n}`,
+      connectionId,
+      sqlContent: content?.sql ?? "",
+      database: content?.database ?? get().activeDatabases[connectionId],
+    });
+  },
+
+  closeTabs: (tabIds) =>
     set((s) => {
-      // Prevent closing the Objects tab
-      const tab = s.tabs.find((t) => t.id === tabId);
-      if (tab?.type === "objects") return {};
+      const closing = new Set(tabIds);
+      const closed = s.tabs.filter((t) => closing.has(t.id));
+      if (closed.length === 0) return {};
 
-      const idx = s.tabs.findIndex((t) => t.id === tabId);
-      const next = s.tabs.filter((t) => t.id !== tabId);
-      let nextActive = s.activeTabId;
-      if (s.activeTabId === tabId) {
-        nextActive = next[Math.min(idx, next.length - 1)]?.id ?? null;
+      const activeTabIds = { ...s.activeTabIds };
+      for (const connectionId of new Set(closed.map((t) => t.connectionId))) {
+        if (!closing.has(activeTabIds[connectionId])) continue;
+        const own = s.tabs.filter((t) => t.connectionId === connectionId);
+        const index = own.findIndex((t) => t.id === activeTabIds[connectionId]);
+        const next =
+          own.slice(index).find((t) => !closing.has(t.id)) ??
+          own.slice(0, index).reverse().find((t) => !closing.has(t.id));
+        if (next) activeTabIds[connectionId] = next.id;
+        else delete activeTabIds[connectionId];
       }
-      return { tabs: next, activeTabId: nextActive };
+      return {
+        tabs: s.tabs.filter((t) => !closing.has(t.id)),
+        activeTabIds,
+        dirtyTabIds: new Set([...s.dirtyTabIds].filter((id) => !closing.has(id))),
+        closedQueries: [
+          ...s.closedQueries,
+          ...closed.filter((t) => t.type === "query" && t.sqlContent?.trim()),
+        ].slice(-MAX_CLOSED_QUERIES),
+      };
     }),
 
-  setActiveTab: (tabId) => set({ activeTabId: tabId }),
+  confirmLoss: async (tabIds, title) => {
+    const { tabs, dirtyTabIds } = get();
+    const dirty = tabs.filter((t) => tabIds.includes(t.id) && dirtyTabIds.has(t.id));
+    if (dirty.length === 0) return true;
+    const unapplied = dirty.filter((t) => t.type !== "query").map((t) => t.title);
+    const running = dirty.filter((t) => t.type === "query").map((t) => t.title);
+    return confirmAction({
+      title: title ?? (tabIds.length === 1 ? `Close ${dirty[0].title}?` : `Close ${tabIds.length} tabs?`),
+      description: [
+        unapplied.length > 0 &&
+          `Changes that are not applied yet will be lost: ${unapplied.join(", ")}.`,
+        running.length > 0 && `Running queries will be stopped: ${running.join(", ")}.`,
+      ]
+        .filter(Boolean)
+        .join("\n"),
+      confirmLabel: unapplied.length > 0 ? "Discard changes" : "Stop and close",
+      destructive: true,
+    });
+  },
+
+  requestCloseTabs: async (tabIds) => {
+    if (!(await get().confirmLoss(tabIds))) return false;
+    get().closeTabs(tabIds);
+    return true;
+  },
+
+  reopenClosedQuery: (connectionId) => {
+    const tab = get()
+      .closedQueries.filter((t) => t.connectionId === connectionId)
+      .pop();
+    if (!tab) return;
+    set((s) => ({ closedQueries: s.closedQueries.filter((t) => t !== tab) }));
+    get().openTab(tab);
+  },
+
+  setActiveTab: (tabId) =>
+    set((s) => {
+      const tab = s.tabs.find((t) => t.id === tabId);
+      return tab ? { activeTabIds: { ...s.activeTabIds, [tab.connectionId]: tabId } } : {};
+    }),
+
+  setTabDirty: (tabId, dirty) =>
+    set((s) => ({ dirtyTabIds: withMember(s.dirtyTabIds, tabId, dirty) })),
 
   updateTabSql: (tabId, sql) =>
     set((s) => ({
       tabs: s.tabs.map((t) => (t.id === tabId ? { ...t, sqlContent: sql } : t)),
     })),
 
-  renameTab: (tabId, title) =>
+  updateTabDatabase: (tabId, database) =>
     set((s) => ({
-      tabs: s.tabs.map((t) => (t.id === tabId ? { ...t, title } : t)),
+      tabs: s.tabs.map((t) => (t.id === tabId ? { ...t, database } : t)),
     })),
 
   // ── View ──────────────────────────────────────────────────────
 
   setViewMode: (mode) => set({ viewMode: mode }),
 }));
+
+function needsDatabase(tab: DbTab, connectionId: string): boolean {
+  return tab.connectionId === connectionId && tab.type !== "objects" && !tab.database;
+}

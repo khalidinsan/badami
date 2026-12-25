@@ -1,161 +1,62 @@
-import { useState, useCallback } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { toast } from "sonner";
+import { v4 as uuidv4 } from "uuid";
+import { useUnsavedInTab } from "@/components/layout/TabActive";
+import { cancelOperation, type TransferProgress } from "@/lib/dbApi";
+import { toastError } from "@/lib/errors";
 
-interface ExportResult {
-  rows_exported: number;
-  file_path: string;
-  duration_ms: number;
-}
+/**
+ * Runs one export or import at a time, with its progress and Cancel. `name`
+ * says what would be cut short by quitting or closing the page meanwhile.
+ */
+export function useDbTransfer(name: string) {
+  const [running, setRunning] = useState(false);
+  useUnsavedInTab(running ? name : null);
+  const [cancelling, setCancelling] = useState(false);
+  const [progress, setProgress] = useState<TransferProgress | null>(null);
+  const current = useRef<string | null>(null);
 
-interface ImportResult {
-  rows_imported: number;
-  rows_failed: number;
-  errors: string[];
-  duration_ms: number;
-}
-
-interface CsvPreview {
-  headers: string[];
-  rows: string[][];
-  total_rows: number;
-}
-
-export function useDbTransfer() {
-  const [exporting, setExporting] = useState(false);
-  const [importing, setImporting] = useState(false);
-  const [lastResult, setLastResult] = useState<ExportResult | ImportResult | null>(null);
-
-  const exportCsv = useCallback(
-    async (poolId: string, sql: string, outputPath: string): Promise<ExportResult> => {
-      setExporting(true);
-      try {
-        const result = await invoke<ExportResult>("dbc_export_csv", {
-          poolId,
-          sql,
-          outputPath,
-        });
-        setLastResult(result);
-        return result;
-      } finally {
-        setExporting(false);
-      }
-    },
-    [],
-  );
-
-  const exportJson = useCallback(
-    async (poolId: string, sql: string, outputPath: string): Promise<ExportResult> => {
-      setExporting(true);
-      try {
-        const result = await invoke<ExportResult>("dbc_export_json", {
-          poolId,
-          sql,
-          outputPath,
-        });
-        setLastResult(result);
-        return result;
-      } finally {
-        setExporting(false);
-      }
-    },
-    [],
-  );
-
-  const exportSql = useCallback(
-    async (
-      poolId: string,
-      database: string | null,
-      tables: string[],
-      outputPath: string,
-      withData: boolean,
-      compress: boolean,
-    ): Promise<ExportResult> => {
-      setExporting(true);
-      try {
-        const result = await invoke<ExportResult>("dbc_export_sql", {
-          poolId,
-          database,
-          tables,
-          outputPath,
-          withData,
-          compress,
-        });
-        setLastResult(result);
-        return result;
-      } finally {
-        setExporting(false);
-      }
-    },
-    [],
-  );
-
-  const importCsv = useCallback(
-    async (
-      poolId: string,
-      table: string,
-      filePath: string,
-      columnMapping: Record<string, string>,
-      skipHeader: boolean,
-      delimiter?: string,
-    ): Promise<ImportResult> => {
-      setImporting(true);
-      try {
-        const result = await invoke<ImportResult>("dbc_import_csv", {
-          poolId,
-          table,
-          filePath,
-          columnMapping,
-          skipHeader,
-          delimiter,
-        });
-        setLastResult(result);
-        return result;
-      } finally {
-        setImporting(false);
-      }
-    },
-    [],
-  );
-
-  const importSql = useCallback(
-    async (poolId: string, filePath: string): Promise<ImportResult> => {
-      setImporting(true);
-      try {
-        const result = await invoke<ImportResult>("dbc_import_sql", {
-          poolId,
-          filePath,
-        });
-        setLastResult(result);
-        return result;
-      } finally {
-        setImporting(false);
-      }
-    },
-    [],
-  );
-
-  const previewCsv = useCallback(
-    async (filePath: string, delimiter?: string, maxRows?: number): Promise<CsvPreview> => {
-      return invoke<CsvPreview>("dbc_preview_csv", {
-        filePath,
-        delimiter,
-        maxRows,
+  const run = useCallback(async <T>(start: (operationId: string) => Promise<T>): Promise<T> => {
+    const operationId = uuidv4();
+    current.current = operationId;
+    setRunning(true);
+    setCancelling(false);
+    setProgress(null);
+    let unlisten: (() => void) | undefined;
+    try {
+      unlisten = await listen<TransferProgress>("dbc-transfer-progress", ({ payload }) => {
+        if (payload.operation_id === operationId) setProgress(payload);
       });
+      return await start(operationId);
+    } finally {
+      unlisten?.();
+      current.current = null;
+      setRunning(false);
+    }
+  }, []);
+
+  /** The transfer ends by itself after this, with a result that says it was cancelled. */
+  const cancel = useCallback(async () => {
+    if (!current.current) return;
+    setCancelling(true);
+    try {
+      await cancelOperation(current.current);
+    } catch (err) {
+      setCancelling(false);
+      toastError("Couldn't cancel", err);
+    }
+  }, []);
+
+  // Nobody could see the progress or the result anymore
+  useEffect(
+    () => () => {
+      if (!current.current) return;
+      cancelOperation(current.current).catch(console.error);
+      toast.info("The transfer was stopped because its tab was closed");
     },
     [],
   );
 
-  return {
-    exporting,
-    importing,
-    lastResult,
-    exportCsv,
-    exportJson,
-    exportSql,
-    importCsv,
-    importSql,
-    previewCsv,
-  };
+  return { running, cancelling, progress, run, cancel };
 }
-
-export type { ExportResult, ImportResult, CsvPreview };

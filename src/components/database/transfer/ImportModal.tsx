@@ -1,12 +1,12 @@
-import { useState, useEffect, useCallback } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { open } from "@tauri-apps/plugin-dialog";
 import {
-  X,
-  Upload,
-  FileSpreadsheet,
-  FileCode,
-  ArrowRight,
+  AlertTriangle,
   ArrowLeft,
-  Loader2,
+  ArrowRight,
+  FileCode,
+  FileSpreadsheet,
+  Upload,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -17,15 +17,34 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { open } from "@tauri-apps/plugin-dialog";
-import { useDbTransfer, type CsvPreview } from "@/hooks/useDbTransfer";
+import { ErrorState, LoadingState } from "@/components/ui/view-state";
 import { useDbSchema, type ColumnInfo } from "@/hooks/useDbSchema";
-import { TransferProgress } from "./TransferProgress";
+import { useDbTransfer } from "@/hooks/useDbTransfer";
+import { notifyTableChanged } from "@/hooks/useTableData";
+import { useTableStructure } from "@/hooks/useTableStructure";
+import { confirmAction } from "@/lib/confirm";
+import {
+  importCsv,
+  importSql,
+  previewCsv,
+  previewSql,
+  type CsvPreview,
+  type SqlPreview,
+} from "@/lib/dbApi";
+import { errorText, toastError } from "@/lib/errors";
 import { cn } from "@/lib/utils";
-import { toast } from "sonner";
+import { useDbStore } from "@/stores/dbStore";
+import { CellValue } from "../CellValue";
+import { DbDialog } from "../DbDialog";
+import {
+  summarizeImport,
+  TransferError,
+  TransferProgress,
+  TransferResult,
+  type TransferSummary,
+} from "./TransferProgress";
 
 type ImportFormat = "csv" | "sql";
-type Step = "file" | "mapping" | "import";
 
 interface ImportModalProps {
   poolId: string;
@@ -34,171 +53,306 @@ interface ImportModalProps {
   onComplete?: () => void;
 }
 
-export function ImportModal({
-  poolId,
-  database,
-  onClose,
-  onComplete,
-}: ImportModalProps) {
-  const { importing, lastResult, importCsv, importSql, previewCsv } = useDbTransfer();
-  const { tables, listTables, getTableStructure } = useDbSchema();
+const FORMATS = [
+  { value: "csv", label: "CSV", icon: FileSpreadsheet },
+  { value: "sql", label: "SQL", icon: FileCode },
+] as const;
 
-  const [format, setFormat] = useState<ImportFormat>("csv");
-  const [step, setStep] = useState<Step>("file");
-  const [filePath, setFilePath] = useState("");
-  const [delimiter, setDelimiter] = useState(",");
-  const [targetTable, setTargetTable] = useState("");
-  const [csvPreview, setCsvPreview] = useState<CsvPreview | null>(null);
-  const [columnMapping, setColumnMapping] = useState<Record<string, string>>({});
-  const [tableColumns, setTableColumns] = useState<ColumnInfo[]>([]);
-  const [done, setDone] = useState(false);
+const DELIMITERS = [
+  { value: ",", label: "Comma (,)" },
+  { value: "\t", label: "Tab" },
+  { value: ";", label: "Semicolon (;)" },
+  { value: "|", label: "Pipe (|)" },
+];
 
+const SKIP = "__skip__";
+
+/** CSV header to the table column with the same name. Only columns that exist. */
+function matchColumns(headers: string[], columns: ColumnInfo[]): Record<string, string> {
+  const mapping: Record<string, string> = {};
+  for (const header of headers) {
+    const wanted = header.trim().toLowerCase();
+    const match = columns.find((c) => c.name.toLowerCase() === wanted);
+    if (match && !Object.values(mapping).includes(match.name)) mapping[header] = match.name;
+  }
+  return mapping;
+}
+
+/** Reads the file again whenever `load` changes. Older answers are ignored. */
+function useFilePreview<T>(load: (() => Promise<T>) | null) {
+  const [state, setState] = useState<{ data: T | null; error: string | null }>({
+    data: null,
+    error: null,
+  });
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    listTables(poolId, database);
-  }, [poolId, database, listTables]);
+    let stale = false;
+    setState({ data: null, error: null });
+    load?.().then(
+      (data) => !stale && setState({ data, error: null }),
+      (err) => !stale && setState({ data: null, error: errorText(err) }),
+    );
+    return () => {
+      stale = true;
+    };
+  }, [load, attempt]);
+  return { ...state, retry: () => setAttempt((n) => n + 1) };
+}
 
-  const handlePickFile = useCallback(async () => {
-    const extensions = format === "csv" ? ["csv", "tsv", "txt"] : ["sql", "sql.gz"];
-    const path = await open({
-      title: `Select ${format.toUpperCase()} file`,
-      filters: [{ name: format.toUpperCase(), extensions }],
-    });
-    if (path) {
-      setFilePath(path);
-      if (format === "csv") {
-        try {
-          const preview = await previewCsv(path, delimiter, 5);
-          setCsvPreview(preview);
-          // Auto-map columns by name match
-          const autoMap: Record<string, string> = {};
-          preview.headers.forEach((h) => {
-            autoMap[h] = h;
-          });
-          setColumnMapping(autoMap);
-        } catch (err) {
-          toast.error(`Preview failed: ${err}`);
-        }
-      }
-    }
-  }, [format, delimiter, previewCsv]);
-
-  const handleTableSelect = useCallback(
-    async (tableName: string) => {
-      setTargetTable(tableName);
-      try {
-        const structure = await getTableStructure(poolId, tableName, database);
-        setTableColumns(structure.columns);
-        // Re-map: try to match CSV headers to table columns
-        if (csvPreview) {
-          const autoMap: Record<string, string> = {};
-          csvPreview.headers.forEach((h) => {
-            const match = structure.columns.find(
-              (c) => c.name.toLowerCase() === h.toLowerCase(),
-            );
-            if (match) {
-              autoMap[h] = match.name;
-            }
-          });
-          setColumnMapping(autoMap);
-        }
-      } catch {
-        setTableColumns([]);
-      }
-    },
-    [poolId, database, csvPreview, getTableStructure],
+export function ImportModal({ poolId, database, onClose, onComplete }: ImportModalProps) {
+  const schema = database ?? null;
+  const connectionName = useDbStore((s) => s.connections.find((c) => c.id === poolId)?.name);
+  const target = [connectionName, database].filter(Boolean).join(" / ") || "this database";
+  const { running, cancelling, progress, run, cancel } = useDbTransfer(
+    `the running import into ${target}`,
   );
 
-  const updateMapping = (csvCol: string, dbCol: string) => {
-    setColumnMapping((prev) => {
-      if (!dbCol) {
-        const next = { ...prev };
-        delete next[csvCol];
-        return next;
-      }
-      return { ...prev, [csvCol]: dbCol };
-    });
+  const [format, setFormat] = useState<ImportFormat>("csv");
+  const [step, setStep] = useState<"file" | "mapping">("file");
+  const [filePath, setFilePath] = useState("");
+  const [delimiter, setDelimiter] = useState(",");
+  const [table, setTable] = useState("");
+  /** What the user picked instead of the matching column. Null skips the header. */
+  const [overrides, setOverrides] = useState<Record<string, string | null>>({});
+  const [stopOnError, setStopOnError] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [summary, setSummary] = useState<TransferSummary | null>(null);
+
+  // ── What to import, and into what ───────────────────────────────
+
+  const { tables, listTables } = useDbSchema();
+  const [tablesError, setTablesError] = useState<string | null>(null);
+  const loadTables = useCallback(async () => {
+    setTablesError(null);
+    try {
+      await listTables(poolId, database);
+    } catch (err) {
+      setTablesError(errorText(err));
+    }
+  }, [poolId, database, listTables]);
+  useEffect(() => {
+    void loadTables();
+  }, [loadTables]);
+
+  const structure = useTableStructure(poolId, schema, table || null);
+  const columns = structure.structure?.columns;
+
+  const csv = useFilePreview<CsvPreview>(
+    useMemo(
+      () =>
+        format === "csv" && filePath
+          ? () => previewCsv({ filePath, delimiter, maxRows: 5 })
+          : null,
+      [format, filePath, delimiter],
+    ),
+  );
+  const sql = useFilePreview<SqlPreview>(
+    useMemo(
+      () => (format === "sql" && filePath ? () => previewSql({ poolId, filePath }) : null),
+      [format, filePath, poolId],
+    ),
+  );
+  const preview = format === "csv" ? csv : sql;
+
+  // Other headers or other columns: earlier choices no longer apply
+  useEffect(() => setOverrides({}), [filePath, delimiter, table]);
+
+  const mapping = useMemo(() => {
+    if (!csv.data || !columns) return {};
+    const result = matchColumns(csv.data.headers, columns);
+    for (const [header, column] of Object.entries(overrides)) {
+      if (column === null) delete result[header];
+      else result[header] = column;
+    }
+    return result;
+  }, [csv.data, columns, overrides]);
+
+  const mapped = Object.values(mapping);
+  const duplicate = mapped.find((column, i) => mapped.indexOf(column) !== i);
+  const mappingProblem =
+    mapped.length === 0
+      ? "Match at least one column."
+      : duplicate
+        ? `Two CSV columns go into ${duplicate}. Skip one of them.`
+        : null;
+
+  const pickFile = async () => {
+    try {
+      const path = await open({
+        title: `Choose a ${format.toUpperCase()} file`,
+        filters: [
+          {
+            name: format.toUpperCase(),
+            extensions: format === "csv" ? ["csv", "tsv", "txt"] : ["sql", "gz"],
+          },
+        ],
+      });
+      if (path) setFilePath(path);
+    } catch (err) {
+      toastError("Couldn't open the file dialog", err);
+    }
   };
 
-  const handleImport = useCallback(async () => {
-    try {
-      if (format === "csv") {
-        if (!targetTable) {
-          toast.error("Select a target table");
-          return;
-        }
-        if (Object.keys(columnMapping).length === 0) {
-          toast.error("Map at least one column");
-          return;
-        }
-        await importCsv(poolId, targetTable, filePath, columnMapping, true, delimiter);
-      } else {
-        await importSql(poolId, filePath);
-      }
-      setDone(true);
-      setStep("import");
-      onComplete?.();
-    } catch (err) {
-      toast.error(String(err));
-    }
-  }, [format, targetTable, columnMapping, filePath, delimiter, poolId, importCsv, importSql, onComplete]);
+  // ── Import ──────────────────────────────────────────────────────
 
-  // Done state — show result
-  if (done) {
-    return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-        <div className="mx-4 w-full max-w-md rounded-xl border border-white/10 bg-background shadow-2xl">
-          <TransferProgress
-            type="import"
-            running={false}
-            result={lastResult}
-            onClose={onClose}
-          />
-        </div>
-      </div>
-    );
-  }
+  const handleImport = async () => {
+    if (format === "sql") {
+      if (!sql.data) return;
+      const { statements, destroys } = sql.data;
+      const confirmed = await confirmAction({
+        title: `Import into ${target}?`,
+        description:
+          `${statements.toLocaleString()} statements will run on ${target}.` +
+          (destroys.length > 0
+            ? `\n\nThe file deletes these tables or their rows first: ${destroys.join(", ")}.`
+            : ""),
+        confirmLabel: "Import",
+        destructive: destroys.length > 0,
+      });
+      if (!confirmed) return;
+    }
+    setError(null);
+    try {
+      const result = await run((operationId) =>
+        format === "csv"
+          ? importCsv({
+              poolId,
+              database: schema,
+              table,
+              filePath,
+              columnMapping: mapping,
+              skipHeader: true,
+              delimiter,
+              onError: stopOnError ? "stop" : "skip",
+              operationId,
+            })
+          : importSql({ poolId, database: schema, filePath, stopOnError, operationId }),
+      );
+      setSummary(summarizeImport(result, format === "csv" ? "row" : "statement", stopOnError));
+      if (result.rolled_back) return;
+    } catch (err) {
+      setError(errorText(err));
+    }
+    // Also after an error: part of the import may have reached the database
+    notifyTableChanged({ poolId, database: schema, table: format === "csv" ? table : null });
+    onComplete?.();
+  };
+
+  // ── Render ──────────────────────────────────────────────────────
+
+  const errorChoice = (
+    <div className="space-y-1.5">
+      <p className="text-xs font-medium text-muted-foreground">
+        If a {format === "csv" ? "row" : "statement"} fails
+      </p>
+      <Select
+        value={stopOnError ? "stop" : "skip"}
+        onValueChange={(v) => setStopOnError(v === "stop")}
+      >
+        <SelectTrigger aria-label="When something fails" className="h-8 w-full text-xs">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="stop">
+            {format === "csv" ? "Stop and undo the whole import" : "Stop at the first error"}
+          </SelectItem>
+          <SelectItem value="skip">Skip it and continue</SelectItem>
+        </SelectContent>
+      </Select>
+    </div>
+  );
+
+  const footer = summary ? (
+    <Button size="sm" className="h-8 text-xs" onClick={onClose}>
+      Close
+    </Button>
+  ) : running ? (
+    <Button
+      variant="outline"
+      size="sm"
+      className="h-8 text-xs"
+      onClick={() => void cancel()}
+      disabled={cancelling}
+    >
+      {cancelling ? "Cancelling..." : "Cancel import"}
+    </Button>
+  ) : (
+    <>
+      {step === "mapping" && (
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => setStep("file")}
+          className="mr-auto h-8 gap-1 text-xs"
+        >
+          <ArrowLeft className="h-3 w-3" />
+          Back
+        </Button>
+      )}
+      <Button variant="ghost" size="sm" onClick={onClose} className="h-8 text-xs">
+        Cancel
+      </Button>
+      {format === "csv" && step === "file" ? (
+        <Button
+          size="sm"
+          onClick={() => setStep("mapping")}
+          disabled={!csv.data || !table}
+          className="h-8 gap-1 text-xs"
+        >
+          Next
+          <ArrowRight className="h-3 w-3" />
+        </Button>
+      ) : (
+        <Button
+          size="sm"
+          onClick={() => void handleImport()}
+          disabled={format === "csv" ? !csv.data || mappingProblem !== null : !sql.data}
+          className="h-8 gap-1.5 text-xs"
+        >
+          <Upload className="h-3 w-3" />
+          Import {format.toUpperCase()}
+        </Button>
+      )}
+    </>
+  );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-      <div className="mx-4 flex max-h-[85vh] w-full max-w-xl flex-col rounded-xl border border-white/10 bg-background shadow-2xl">
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
-          <div className="flex items-center gap-2">
-            <Upload className="h-4 w-4 text-green-400" />
-            <h3 className="text-sm font-medium">
-              Import Data
-              {step === "mapping" && " — Column Mapping"}
-            </h3>
-          </div>
-          <button onClick={onClose} className="rounded p-1 hover:bg-white/10">
-            <X className="h-4 w-4" />
-          </button>
-        </div>
+    <DbDialog
+      title={step === "mapping" ? `Match columns of ${table}` : `Import data into ${target}`}
+      icon={<Upload className="h-4 w-4 text-green-500" />}
+      busy={running}
+      onClose={onClose}
+      className="sm:max-w-xl"
+      footer={footer}
+    >
+      {summary ? (
+        <TransferResult summary={summary} />
+      ) : running ? (
+        <TransferProgress label="Importing..." progress={progress} cancelling={cancelling} />
+      ) : (
+        <>
+          {error && <TransferError title="Import failed" error={error} />}
 
-        {/* Body */}
-        <div className="flex-1 space-y-4 overflow-y-auto p-4">
           {step === "file" && (
             <>
-              {/* Format */}
               <div className="space-y-1.5">
-                <label className="text-xs font-medium text-muted-foreground">Format</label>
+                <p className="text-xs font-medium text-muted-foreground">Format</p>
                 <div className="flex gap-2">
-                  {([
-                    { value: "csv" as const, label: "CSV", icon: FileSpreadsheet },
-                    { value: "sql" as const, label: "SQL", icon: FileCode },
-                  ]).map(({ value, label, icon: Icon }) => (
+                  {FORMATS.map(({ value, label, icon: Icon }) => (
                     <button
                       key={value}
+                      aria-pressed={format === value}
                       onClick={() => {
+                        if (value === format) return;
                         setFormat(value);
                         setFilePath("");
-                        setCsvPreview(null);
+                        setError(null);
                       }}
                       className={cn(
                         "flex flex-1 items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs transition-colors",
                         format === value
-                          ? "border-green-500/50 bg-green-500/10 text-green-400"
-                          : "border-white/10 hover:bg-white/5",
+                          ? "border-green-500/50 bg-green-500/10 text-green-500"
+                          : "border-border hover:bg-muted",
                       )}
                     >
                       <Icon className="h-3.5 w-3.5" />
@@ -208,215 +362,195 @@ export function ImportModal({
                 </div>
               </div>
 
-              {/* File picker */}
               <div className="space-y-1.5">
-                <label className="text-xs font-medium text-muted-foreground">File</label>
+                <p className="text-xs font-medium text-muted-foreground">File</p>
                 <div className="flex gap-2">
                   <Input
+                    aria-label="File"
                     value={filePath}
                     readOnly
-                    placeholder="No file selected"
+                    placeholder="No file chosen"
                     className="h-8 flex-1 text-xs"
                   />
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={handlePickFile}
+                    onClick={() => void pickFile()}
                     className="h-8 text-xs"
                   >
-                    Browse
+                    Browse...
                   </Button>
                 </div>
               </div>
 
-              {/* CSV options */}
               {format === "csv" && (
-                <>
+                <div className="flex gap-3">
                   <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-muted-foreground">
-                      Delimiter
-                    </label>
+                    <p className="text-xs font-medium text-muted-foreground">Delimiter</p>
                     <Select value={delimiter} onValueChange={setDelimiter}>
-                      <SelectTrigger className="h-8 w-32 text-xs">
+                      <SelectTrigger aria-label="Delimiter" className="h-8 w-36 text-xs">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value=",">Comma (,)</SelectItem>
-                        <SelectItem value="	">Tab (\t)</SelectItem>
-                        <SelectItem value=";">Semicolon (;)</SelectItem>
-                        <SelectItem value="|">Pipe (|)</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-
-                  {/* Target table */}
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-muted-foreground">
-                      Target Table
-                    </label>
-                    <Select value={targetTable} onValueChange={handleTableSelect}>
-                      <SelectTrigger className="h-8 text-xs">
-                        <SelectValue placeholder="Choose table..." />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {tables.map((t) => (
-                          <SelectItem key={t.name} value={t.name}>
-                            {t.name}
+                        {DELIMITERS.map(({ value, label }) => (
+                          <SelectItem key={value} value={value}>
+                            {label}
                           </SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
                   </div>
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <p className="text-xs font-medium text-muted-foreground">Into table</p>
+                    {tablesError ? (
+                      <p role="alert" className="text-xs text-destructive">
+                        Couldn't load tables: {tablesError}{" "}
+                        <button className="underline" onClick={() => void loadTables()}>
+                          Retry
+                        </button>
+                      </p>
+                    ) : (
+                      <Select value={table} onValueChange={setTable}>
+                        <SelectTrigger aria-label="Into table" className="h-8 w-full text-xs">
+                          <SelectValue placeholder="Choose table..." />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {tables.map((t) => (
+                            <SelectItem key={t.name} value={t.name}>
+                              {t.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    )}
+                  </div>
+                </div>
+              )}
 
-                  {/* CSV Preview */}
-                  {csvPreview && (
-                    <div className="space-y-1.5">
-                      <label className="text-xs font-medium text-muted-foreground">
-                        Preview ({csvPreview.total_rows} total rows)
-                      </label>
-                      <div className="overflow-x-auto rounded-lg border border-white/10">
-                        <table className="w-full text-xs">
-                          <thead>
-                            <tr className="border-b border-white/10 bg-white/5">
-                              {csvPreview.headers.map((h) => (
-                                <th key={h} className="px-2 py-1 text-left font-medium">
-                                  {h}
-                                </th>
-                              ))}
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {csvPreview.rows.map((row, i) => (
-                              <tr
-                                key={i}
-                                className="border-b border-white/5 hover:bg-white/5"
-                              >
-                                {row.map((cell, j) => (
-                                  <td
-                                    key={j}
-                                    className="max-w-[150px] truncate px-2 py-1 text-muted-foreground"
-                                  >
-                                    {cell || (
-                                      <span className="italic text-muted-foreground/50">
-                                        NULL
-                                      </span>
-                                    )}
-                                  </td>
-                                ))}
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
+              {preview.error ? (
+                <ErrorState
+                  compact
+                  title="Couldn't read the file"
+                  error={preview.error}
+                  onRetry={preview.retry}
+                />
+              ) : (
+                filePath && !preview.data && <LoadingState compact label="Reading the file..." />
+              )}
+
+              {format === "csv" && csv.data && <CsvPreviewTable preview={csv.data} />}
+
+              {format === "sql" && sql.data && (
+                <>
+                  <p className="text-xs text-muted-foreground">
+                    {sql.data.statements.toLocaleString()} statements will run on{" "}
+                    <strong className="text-foreground">{target}</strong>.
+                  </p>
+                  {sql.data.destroys.length > 0 && (
+                    <div className="flex gap-2 rounded-lg bg-destructive/10 px-3 py-2 text-xs">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-destructive" />
+                      <p className="min-w-0 break-words">
+                        This file deletes these tables or their rows before it adds its own data:{" "}
+                        <strong>{sql.data.destroys.join(", ")}</strong>
+                      </p>
                     </div>
                   )}
+                  {errorChoice}
                 </>
               )}
             </>
           )}
 
-          {step === "mapping" && csvPreview && (
-            <>
-              <p className="text-xs text-muted-foreground">
-                Map CSV columns to database columns in <strong>{targetTable}</strong>
-              </p>
-              <div className="space-y-1">
-                {csvPreview.headers.map((header) => (
-                  <div
-                    key={header}
-                    className="flex items-center gap-2 rounded-lg bg-white/5 px-3 py-2"
-                  >
-                    <span className="w-1/3 truncate text-xs font-medium">{header}</span>
-                    <ArrowRight className="h-3 w-3 shrink-0 text-muted-foreground" />
-                    <Select
-                      value={columnMapping[header] ?? "__skip__"}
-                      onValueChange={(v) =>
-                        updateMapping(header, v === "__skip__" ? "" : v)
-                      }
+          {step === "mapping" &&
+            (structure.error ? (
+              <ErrorState
+                compact
+                title={`Couldn't load the columns of ${table}`}
+                error={structure.error}
+                onRetry={() => void structure.reload()}
+              />
+            ) : !columns || !csv.data ? (
+              <LoadingState compact label="Loading columns..." />
+            ) : (
+              <>
+                <div className="space-y-1">
+                  {csv.data.headers.map((header, i) => (
+                    <div
+                      key={i}
+                      className="flex items-center gap-2 rounded-lg bg-muted/60 px-3 py-2"
                     >
-                      <SelectTrigger className="h-7 flex-1 text-xs">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="__skip__">
-                          <span className="text-muted-foreground">Skip</span>
-                        </SelectItem>
-                        {tableColumns.map((col) => (
-                          <SelectItem key={col.name} value={col.name}>
-                            {col.name}{" "}
-                            <span className="text-muted-foreground">({col.data_type})</span>
+                      <span className="w-1/3 truncate text-xs font-medium" title={header}>
+                        {header}
+                      </span>
+                      <ArrowRight className="h-3 w-3 shrink-0 text-muted-foreground" />
+                      <Select
+                        value={mapping[header] ?? SKIP}
+                        onValueChange={(v) =>
+                          setOverrides((prev) => ({ ...prev, [header]: v === SKIP ? null : v }))
+                        }
+                      >
+                        <SelectTrigger
+                          aria-label={`Column for ${header}`}
+                          className="h-7 flex-1 text-xs"
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value={SKIP}>
+                            <span className="text-muted-foreground">Skip</span>
                           </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-        </div>
+                          {columns.map((col) => (
+                            <SelectItem key={col.name} value={col.name}>
+                              {col.name}{" "}
+                              <span className="text-muted-foreground">({col.data_type})</span>
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  ))}
+                </div>
+                {mappingProblem && (
+                  <p className="text-xs text-muted-foreground">{mappingProblem}</p>
+                )}
+                {errorChoice}
+              </>
+            ))}
+        </>
+      )}
+    </DbDialog>
+  );
+}
 
-        {/* Footer */}
-        <div className="flex items-center justify-between border-t border-white/10 px-4 py-3">
-          <div>
-            {step === "mapping" && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setStep("file")}
-                className="h-8 gap-1 text-xs"
-              >
-                <ArrowLeft className="h-3 w-3" />
-                Back
-              </Button>
-            )}
-          </div>
-          <div className="flex gap-2">
-            <Button variant="ghost" size="sm" onClick={onClose} className="h-8 text-xs">
-              Cancel
-            </Button>
-            {step === "file" && format === "csv" && filePath && targetTable && (
-              <Button
-                size="sm"
-                onClick={() => setStep("mapping")}
-                className="h-8 gap-1 text-xs"
-              >
-                Next
-                <ArrowRight className="h-3 w-3" />
-              </Button>
-            )}
-            {step === "file" && format === "sql" && filePath && (
-              <Button
-                size="sm"
-                onClick={handleImport}
-                disabled={importing}
-                className="h-8 gap-1.5 text-xs"
-              >
-                {importing ? (
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                ) : (
-                  <Upload className="h-3 w-3" />
-                )}
-                Import SQL
-              </Button>
-            )}
-            {step === "mapping" && (
-              <Button
-                size="sm"
-                onClick={handleImport}
-                disabled={importing || Object.keys(columnMapping).length === 0}
-                className="h-8 gap-1.5 text-xs"
-              >
-                {importing ? (
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                ) : (
-                  <Upload className="h-3 w-3" />
-                )}
-                Import CSV
-              </Button>
-            )}
-          </div>
-        </div>
+function CsvPreviewTable({ preview }: { preview: CsvPreview }) {
+  return (
+    <div className="space-y-1.5">
+      <p className="text-xs font-medium text-muted-foreground">
+        Preview ({preview.total_rows.toLocaleString()} rows in total)
+      </p>
+      <div className="overflow-x-auto rounded-lg border border-border">
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="border-b border-border bg-muted/60">
+              {preview.headers.map((header, i) => (
+                <th key={i} className="px-2 py-1 text-left font-medium">
+                  {header}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {preview.rows.map((row, i) => (
+              <tr key={i} className="border-b border-border last:border-0">
+                {row.map((cell, j) => (
+                  <td key={j} className="max-w-[150px] truncate px-2 py-1 text-muted-foreground">
+                    <CellValue value={cell} />
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
     </div>
   );

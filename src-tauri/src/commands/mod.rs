@@ -6,6 +6,10 @@ pub mod db;
 pub mod db_connection;
 pub mod db_data;
 pub mod db_schema;
+pub mod db_session;
+pub mod db_sql;
+#[cfg(test)]
+mod db_tests;
 pub mod db_transfer;
 pub mod file_watch;
 pub mod ftp;

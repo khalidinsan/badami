@@ -170,6 +170,7 @@ fn forward(
         if !waiting.is_empty() {
             match session.channel_direct_tcpip(remote_host, remote_port, None) {
                 Ok(channel) => {
+                    *last_error.lock().unwrap() = None;
                     links.extend(waiting.pop_front().map(|tcp| Link::new(tcp, channel)));
                     progressed = true;
                 }

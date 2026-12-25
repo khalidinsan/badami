@@ -1,8 +1,10 @@
-import { useState, useCallback } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import type { Node, Edge } from "reactflow";
-import { autoLayout } from "@/lib/erLayoutEngine";
+import type { Edge, Node, XYPosition } from "reactflow";
 import { getErLayout, saveErLayout } from "@/db/queries/dbClient";
+import { useAutosave } from "@/lib/autosave";
+import { autoLayout } from "@/lib/erLayoutEngine";
+import { errorText } from "@/lib/errors";
 
 interface ErColumnInfo {
   name: string;
@@ -11,50 +13,89 @@ interface ErColumnInfo {
   is_nullable: boolean;
 }
 
-interface ErForeignKey {
-  column: string;
-  ref_table: string;
-  ref_column: string;
-}
-
 interface ErTableInfo {
   name: string;
   columns: ErColumnInfo[];
-  foreign_keys: ErForeignKey[];
+  foreign_keys: { column: string; ref_table: string; ref_column: string }[];
 }
 
-export function useErDiagram() {
-  const [nodes, setNodes] = useState<Node[]>([]);
+export interface ErNodeData {
+  label: string;
+  columns: ErColumnInfo[];
+}
+
+type Positions = Record<string, XYPosition>;
+
+async function loadPositions(connectionId: string, database: string): Promise<Positions> {
+  try {
+    const saved = await getErLayout(connectionId, database);
+    return saved?.layout_data ? JSON.parse(saved.layout_data) : {};
+  } catch (err) {
+    // The diagram is still useful with an automatic layout
+    console.error("Couldn't load the diagram layout", err);
+    return {};
+  }
+}
+
+/** Saved positions stay as they are. New tables go below them. */
+function placeNodes(nodes: Node<ErNodeData>[], edges: Edge[], saved: Positions) {
+  const placed = nodes.filter((n) => saved[n.id]).map((n) => ({ ...n, position: saved[n.id] }));
+  if (placed.length === 0) return autoLayout(nodes, edges);
+  const added = nodes.filter((n) => !saved[n.id]);
+  if (added.length === 0) return placed;
+
+  const ids = new Set(added.map((n) => n.id));
+  const laidOut = autoLayout(
+    added,
+    edges.filter((e) => ids.has(e.source) && ids.has(e.target)),
+  );
+  const left = Math.min(...placed.map((n) => n.position.x));
+  const bottom = Math.max(
+    ...placed.map((n) => n.position.y + 80 + (n.data as ErNodeData).columns.length * 25),
+  );
+  return [
+    ...placed,
+    ...laidOut.map((n) => ({
+      ...n,
+      position: { x: left + n.position.x, y: bottom + n.position.y },
+    })),
+  ];
+}
+
+export function useErDiagram(poolId: string, connectionId: string, database?: string) {
+  const [nodes, setNodes] = useState<Node<ErNodeData>[]>([]);
   const [edges, setEdges] = useState<Edge[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const request = useRef(0);
 
-  const fetchSchema = useCallback(
-    async (poolId: string, connectionId: string, database?: string) => {
-      setLoading(true);
-      setError(null);
-      try {
-        const tables = await invoke<ErTableInfo[]>("dbc_get_er_schema", {
-          poolId,
-          database: database ?? null,
-        });
+  const layoutName = database ?? "default";
+  const layout = useAutosave<Positions>(
+    `er-layout:${connectionId}:${layoutName}`,
+    (positions) => saveErLayout(connectionId, layoutName, JSON.stringify(positions)),
+    600,
+  );
+  const { flush, schedule } = layout;
 
-        // Transform to React Flow nodes
-        const newNodes: Node[] = tables.map((t) => ({
-          id: t.name,
-          type: "tableNode",
-          data: {
-            label: t.name,
-            columns: t.columns,
-          },
-          position: { x: 0, y: 0 },
-        }));
+  const reload = useCallback(async () => {
+    const id = ++request.current;
+    setLoading(true);
+    setError(null);
+    try {
+      await flush();
+      const [tables, saved] = await Promise.all([
+        invoke<ErTableInfo[]>("dbc_get_er_schema", { poolId, database: database ?? null }),
+        loadPositions(connectionId, layoutName),
+      ]);
+      if (id !== request.current) return;
 
-        // Transform FK relations to edges
-        const newEdges: Edge[] = [];
-        for (const t of tables) {
-          for (const fk of t.foreign_keys) {
-            newEdges.push({
+      const names = new Set(tables.map((t) => t.name));
+      const newEdges = tables.flatMap((t) =>
+        t.foreign_keys
+          .filter((fk) => names.has(fk.ref_table))
+          .map(
+            (fk): Edge => ({
               id: `${t.name}.${fk.column}->${fk.ref_table}.${fk.ref_column}`,
               source: t.name,
               target: fk.ref_table,
@@ -65,73 +106,47 @@ export function useErDiagram() {
               label: `${fk.column} → ${fk.ref_column}`,
               style: { stroke: "#007AFF", strokeWidth: 1.5 },
               labelStyle: { fontSize: 10, fill: "#888" },
-            });
-          }
-        }
+            }),
+          ),
+      );
+      const newNodes = tables.map(
+        (t): Node<ErNodeData> => ({
+          id: t.name,
+          type: "tableNode",
+          data: { label: t.name, columns: t.columns },
+          position: { x: 0, y: 0 },
+        }),
+      );
+      setNodes(placeNodes(newNodes, newEdges, saved));
+      setEdges(newEdges);
+      setLoaded(true);
+    } catch (err) {
+      if (id === request.current) setError(errorText(err));
+    } finally {
+      if (id === request.current) setLoading(false);
+    }
+  }, [poolId, connectionId, database, layoutName, flush]);
 
-        // Try loading saved layout
-        const dbName = database ?? "default";
-        const saved = await getErLayout(connectionId, dbName);
-        if (saved?.layout_data) {
-          try {
-            const savedPositions = JSON.parse(saved.layout_data) as Record<
-              string,
-              { x: number; y: number }
-            >;
-            const positioned = newNodes.map((n) => {
-              const pos = savedPositions[n.id];
-              return pos ? { ...n, position: pos } : n;
-            });
-            // Auto-layout for nodes without saved positions
-            const hasAll = positioned.every(
-              (n) => n.position.x !== 0 || n.position.y !== 0,
-            );
-            if (hasAll) {
-              setNodes(positioned);
-            } else {
-              setNodes(autoLayout(positioned, newEdges));
-            }
-          } catch {
-            setNodes(autoLayout(newNodes, newEdges));
-          }
-        } else {
-          setNodes(autoLayout(newNodes, newEdges));
-        }
+  useEffect(() => {
+    void reload();
+  }, [reload]);
 
-        setEdges(newEdges);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
-      } finally {
-        setLoading(false);
-      }
-    },
-    [],
+  const saveLayout = useCallback(
+    (current: Node[]) => schedule(Object.fromEntries(current.map((n) => [n.id, n.position]))),
+    [schedule],
   );
-
-  const persistLayout = useCallback(
-    async (connectionId: string, database: string, currentNodes: Node[]) => {
-      const positions: Record<string, { x: number; y: number }> = {};
-      for (const n of currentNodes) {
-        positions[n.id] = n.position;
-      }
-      await saveErLayout(connectionId, database, JSON.stringify(positions));
-    },
-    [],
-  );
-
-  const applyAutoLayout = useCallback(() => {
-    setNodes((prev) => autoLayout(prev, edges));
-  }, [edges]);
 
   return {
     nodes,
     edges,
     setNodes,
     setEdges,
+    loaded,
     loading,
     error,
-    fetchSchema,
-    persistLayout,
-    applyAutoLayout,
+    reload,
+    saveLayout,
+    layoutFailed: layout.status === "error",
+    retrySaveLayout: layout.retry,
   };
 }

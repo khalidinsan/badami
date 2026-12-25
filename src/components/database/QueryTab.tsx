@@ -1,198 +1,155 @@
-import { useState, useCallback, useRef, useEffect } from "react";
-import { QueryEditor } from "./QueryEditor";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { save } from "@tauri-apps/plugin-dialog";
+import { writeTextFile } from "@tauri-apps/plugin-fs";
+import { toast } from "sonner";
+import { QueryEditor, type QueryEditorHandle } from "./QueryEditor";
 import { QueryToolbar } from "./QueryToolbar";
-import { ResultGrid } from "./ResultGrid";
+import { QueryResults } from "./QueryResults";
 import { QueryHistory } from "./QueryHistory";
 import { SavedQueries } from "./SavedQueries";
+import { ExportModal } from "./transfer/ExportModal";
+import { useTabKeydown } from "@/components/layout/TabActive";
+import {
+  refreshDatabases,
+  refreshTables,
+  useDatabaseList,
+  useTableList,
+} from "@/hooks/useDbSchema";
+import { notifyTableChanged } from "@/hooks/useTableData";
 import { useQueryEditor } from "@/hooks/useQueryEditor";
-import { useDbSchema, type TableInfo } from "@/hooks/useDbSchema";
-import { useDbStore, type DbEngine } from "@/stores/dbStore";
-import { toast } from "sonner";
-import { cn } from "@/lib/utils";
-import { AlertCircle, CheckCircle2 } from "lucide-react";
+import { useDbStore, type DbEngine, type DbTab } from "@/stores/dbStore";
+import { toastError } from "@/lib/errors";
+import { isModKey } from "@/lib/modKey";
+import {
+  changesSchema,
+  explainStatements,
+  isReadStatement,
+  splitStatements,
+  toInsertStatements,
+} from "@/lib/sqlDialect";
 
 interface QueryTabProps {
-  poolId: string;
-  connectionId: string;
+  tab: DbTab;
   engine: DbEngine;
-  initialSql?: string;
-  database?: string;
-  tabId: string;
+  isActive: boolean;
+  /** Reports whether closing the tab would stop a running query */
+  onDirtyChange: (dirty: boolean) => void;
 }
 
-export function QueryTab({
-  poolId,
-  connectionId,
-  engine,
-  initialSql = "",
-  database,
-  tabId,
-}: QueryTabProps) {
-  const { updateTabSql } = useDbStore();
-  const [sqlContent, setSqlContent] = useState(initialSql);
-  const [sidePanel, setSidePanel] = useState<"history" | "saved" | null>(null);
-  const editorContainerRef = useRef<HTMLDivElement>(null);
+export function QueryTab({ tab, engine, isActive, onDirtyChange }: QueryTabProps) {
+  const { id: tabId, connectionId: poolId, database } = tab;
+  const sql = tab.sqlContent ?? "";
+  const connected = useDbStore((s) => s.activePoolIds.has(poolId));
+  const { updateTabSql, updateTabDatabase, openQueryTab } = useDbStore.getState();
 
-  // Per-tab database — initialised from prop, updated by the toolbar selector.
-  // Does NOT derive from global activeDatabase so tabs are independent.
-  const [selectedDb, setSelectedDb] = useState<string | undefined>(
-    database ?? useDbStore.getState().activeDatabase ?? undefined,
+  const editor = useRef<QueryEditorHandle>(null);
+  const [sidePanel, setSidePanel] = useState<"history" | "saved" | "save" | null>(null);
+  const [selected, setSelected] = useState<number | null>(null);
+  const [exporting, setExporting] = useState<{ sql: string; database?: string } | null>(null);
+
+  const { run, runStatements, stop } = useQueryEditor(poolId);
+  const status = run?.status === "running" || run?.status === "stopping" ? run.status : "idle";
+  const isBusy = status !== "idle";
+  useEffect(() => onDirtyChange(isBusy), [isBusy, onDirtyChange]);
+
+  const databases = useDatabaseList(poolId).items;
+  const databaseNames = useMemo(
+    () => (engine === "sqlite" ? [] : (databases ?? []).map((d) => d.name)),
+    [databases, engine],
   );
+  const tables = useTableList(poolId, database).items;
+  const tableNames = useMemo(() => (tables ?? []).map((t) => t.name), [tables]);
 
-  const { results, executing, activeResultIdx, setActiveResultIdx, runQuery, stop } =
-    useQueryEditor();
-  const { tables, listTables, listDatabases } = useDbSchema();
-  const [dbList, setDbList] = useState<string[]>([]);
+  const execute = async (statements: string[]) => {
+    if (isBusy || !connected || statements.length === 0) return;
+    setSelected(null);
+    await runStatements(statements, database ?? null);
+    if (!statements.every(isReadStatement)) {
+      notifyTableChanged({ poolId, database: database ?? null, table: null });
+    }
+    if (statements.some(changesSchema)) {
+      void refreshDatabases(poolId);
+      if (database) void refreshTables(poolId, database);
+    }
+  };
+  const handleRun = () => void execute(splitStatements(sql, engine));
+  const handleRunSelection = () => {
+    const selection = editor.current?.getSelection() ?? "";
+    if (!selection.trim()) {
+      toast.info("Select the SQL you want to run first");
+      return;
+    }
+    void execute(splitStatements(selection, engine));
+  };
+  const handleExplain = () => {
+    const selection = editor.current?.getSelection() ?? "";
+    const statements = splitStatements(selection.trim() ? selection : sql, engine);
+    void execute(explainStatements(statements, engine));
+  };
 
-  // Load databases and tables for autocomplete
-  useEffect(() => {
-    listDatabases(poolId)
-      .then((dbs) => setDbList(dbs.map((d) => d.name)))
-      .catch(() => {});
-    listTables(poolId, selectedDb).catch(() => {});
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [poolId, selectedDb]);
+  useTabKeydown((e) => {
+    if (!isActive || !isModKey(e) || e.shiftKey || e.altKey) return;
+    if (e.key === "s") {
+      e.preventDefault();
+      setSidePanel("save");
+    } else if (e.key === "e") {
+      e.preventDefault();
+      handleExplain();
+    }
+  });
 
-  const tableNames = tables.map((t: TableInfo) => t.name);
+  /** Load a query here, or in a new tab when this one already has other SQL. */
+  const handleLoad = (loaded: string) => {
+    if (loaded === sql) return;
+    if (sql.trim()) openQueryTab(poolId, { sql: loaded, database });
+    else updateTabSql(tabId, loaded);
+  };
 
-  const handleChange = useCallback(
-    (val: string) => {
-      setSqlContent(val);
-      updateTabSql(tabId, val);
-    },
-    [tabId, updateTabSql],
-  );
-
-  const handleRun = useCallback(() => {
-    if (!sqlContent.trim()) return;
-    runQuery(poolId, sqlContent, connectionId, selectedDb ?? null);
-  }, [sqlContent, poolId, connectionId, selectedDb, runQuery]);
-
-  const handleRunSelection = useCallback(() => {
-    // Get selected text from the editor
-    const editorEl = editorContainerRef.current?.querySelector("[data-query-editor]") as
-      | (HTMLDivElement & { getSelectedText?: () => string })
-      | null;
-    const selected = editorEl?.getSelectedText?.() ?? sqlContent;
-    if (!selected.trim()) return;
-    runQuery(poolId, selected, connectionId, selectedDb ?? null);
-  }, [sqlContent, poolId, connectionId, selectedDb, runQuery]);
-
-  const handleSave = useCallback(() => {
-    // Will open save dialog — handled by SavedQueries panel
-    setSidePanel("saved");
-  }, []);
-
-  const handleDatabaseChange = useCallback(
-    (newDb: string) => {
-      setSelectedDb(newDb);
-      listTables(poolId, newDb).catch(() => {});
-    },
-    [poolId, listTables],
-  );
-
-  const handleExplain = useCallback(() => {
-    const sql = sqlContent.trim();
-    if (!sql) return;
-    const explainSql = `EXPLAIN ${sql}`;
-    runQuery(poolId, explainSql, connectionId, selectedDb ?? null);
-  }, [sqlContent, poolId, connectionId, selectedDb, runQuery]);
-
-  const handleLoadFromHistory = useCallback(
-    (sql: string) => {
-      setSqlContent(sql);
-      updateTabSql(tabId, sql);
-      setSidePanel(null);
-    },
-    [tabId, updateTabSql],
-  );
-
-  // Export helpers
-  const activeResult = results[activeResultIdx];
-
-  const exportCsv = useCallback(() => {
-    if (!activeResult?.queryResult) return;
-    const { columns, rows } = activeResult.queryResult;
-    const header = columns.join(",");
-    const body = rows.map((r) =>
-      r.map((v) => {
-        if (v === null) return "";
-        const s = String(v);
-        return s.includes(",") || s.includes('"') || s.includes("\n")
-          ? `"${s.replace(/"/g, '""')}"`
-          : s;
-      }).join(","),
+  const result = run?.results[selected ?? run.results.length - 1];
+  const statement = run && result ? run.statements[result.index] : "";
+  const exportInserts = async () => {
+    if (!result?.columns) return;
+    const content = toInsertStatements(
+      engine,
+      "table_name",
+      result.columns.map((c) => c.name),
+      result.rows,
     );
-    const csv = [header, ...body].join("\n");
-    const blob = new Blob([csv], { type: "text/csv" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "query_result.csv";
-    a.click();
-    URL.revokeObjectURL(url);
-    toast.success("Exported as CSV");
-  }, [activeResult]);
-
-  const exportJson = useCallback(() => {
-    if (!activeResult?.queryResult) return;
-    const { columns, rows } = activeResult.queryResult;
-    const data = rows.map((r) => {
-      const obj: Record<string, unknown> = {};
-      columns.forEach((col, i) => {
-        obj[col] = r[i];
+    try {
+      const path = await save({
+        defaultPath: "query_result.sql",
+        filters: [{ name: "SQL", extensions: ["sql"] }],
       });
-      return obj;
-    });
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "query_result.json";
-    a.click();
-    URL.revokeObjectURL(url);
-    toast.success("Exported as JSON");
-  }, [activeResult]);
-
-  const exportSqlInsert = useCallback(() => {
-    if (!activeResult?.queryResult) return;
-    const { columns, rows } = activeResult.queryResult;
-    const tableName = "table_name"; // Generic placeholder
-    const inserts = rows.map((r) => {
-      const vals = r.map((v) => {
-        if (v === null) return "NULL";
-        if (typeof v === "number") return String(v);
-        if (typeof v === "boolean") return v ? "TRUE" : "FALSE";
-        return `'${String(v).replace(/'/g, "''")}'`;
+      if (!path) return;
+      await writeTextFile(path, content);
+      toast.success(`Exported ${result.rows.length.toLocaleString()} rows`, {
+        description: `Saved to ${path}. Replace table_name with your table.`,
       });
-      return `INSERT INTO ${tableName} (${columns.join(", ")}) VALUES (${vals.join(", ")});`;
-    });
-    const blob = new Blob([inserts.join("\n")], { type: "text/sql" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "query_result.sql";
-    a.click();
-    URL.revokeObjectURL(url);
-    toast.success("Exported as SQL INSERT");
-  }, [activeResult]);
+    } catch (err) {
+      toastError("Couldn't export the rows", err);
+    }
+  };
+
+  const selectResult = useCallback((position: number) => setSelected(position), []);
 
   return (
-    <div className="flex h-full overflow-hidden" ref={editorContainerRef}>
+    <div className="flex h-full overflow-hidden">
       {/* Side panel */}
       {sidePanel && (
         <div className="w-72 shrink-0 overflow-hidden border-r border-white/10">
           {sidePanel === "history" ? (
             <QueryHistory
-              connectionId={connectionId}
-              onSelect={handleLoadFromHistory}
+              connectionId={poolId}
+              onSelect={handleLoad}
               onClose={() => setSidePanel(null)}
             />
           ) : (
             <SavedQueries
-              connectionId={connectionId}
-              currentSql={sqlContent}
-              onSelect={handleLoadFromHistory}
+              connectionId={poolId}
+              currentSql={sql}
+              saving={sidePanel === "save"}
+              onSavingChange={(saving) => setSidePanel(saving ? "save" : "saved")}
+              onSelect={handleLoad}
               onClose={() => setSidePanel(null)}
             />
           )}
@@ -200,101 +157,63 @@ export function QueryTab({
       )}
 
       {/* Main area */}
-      <div className="flex flex-1 flex-col overflow-hidden">
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <QueryToolbar
           onRun={handleRun}
           onRunSelection={handleRunSelection}
-          onStop={stop}
-          onSave={handleSave}
-          onToggleHistory={() => setSidePanel((p) => (p === "history" ? null : "history"))}
-          onToggleSaved={() => setSidePanel((p) => (p === "saved" ? null : "saved"))}
-          onExportCsv={exportCsv}
-          onExportJson={exportJson}
-          onExportSqlInsert={exportSqlInsert}
+          onStop={() => void stop()}
           onExplain={handleExplain}
-          executing={executing}
-          databases={dbList}
-          activeDatabase={selectedDb}
-          onDatabaseChange={handleDatabaseChange}
-          hasResult={!!(activeResult?.queryResult && activeResult.queryResult.rows.length > 0)}
+          onSave={() => setSidePanel("save")}
+          onToggleHistory={() => setSidePanel((p) => (p === "history" ? null : "history"))}
+          onToggleSaved={() =>
+            setSidePanel((p) => (p === "saved" || p === "save" ? null : "saved"))
+          }
+          status={status}
+          connected={connected}
+          exportResult={
+            result?.columns && result.rows.length > 0
+              ? {
+                  loadedRows: result.rows.length,
+                  onExportInserts: () => void exportInserts(),
+                  onExportAll: isReadStatement(statement)
+                    ? () =>
+                        setExporting({ sql: statement, database: run?.database ?? undefined })
+                    : undefined,
+                }
+              : null
+          }
+          databases={databaseNames}
+          databaseLabel={engine === "postgresql" ? "schema" : "database"}
+          database={database}
+          onDatabaseChange={(name) => updateTabDatabase(tabId, name)}
         />
 
-        {/* Editor (resizable top) */}
+        {/* Editor (top) */}
         <div className="flex min-h-[120px] flex-1 flex-col">
           <QueryEditor
-            value={sqlContent}
-            onChange={handleChange}
+            ref={editor}
+            value={sql}
+            onChange={(value) => updateTabSql(tabId, value)}
             engine={engine}
             tableNames={tableNames}
             onRun={handleRun}
             onRunSelection={handleRunSelection}
-            className="flex-1"
+            className="min-h-0 flex-1"
           />
         </div>
 
         {/* Results (bottom) */}
-        {results.length > 0 && (
-          <div className="flex flex-col border-t border-white/10" style={{ height: "40%" }}>
-            {/* Result tabs (for multi-statement) */}
-            {results.length > 1 && (
-              <div className="flex items-center gap-0.5 border-b border-white/10 px-2 py-0.5">
-                {results.map((r, i) => (
-                  <button
-                    key={i}
-                    onClick={() => setActiveResultIdx(i)}
-                    className={cn(
-                      "rounded px-2 py-0.5 text-xs transition-colors",
-                      i === activeResultIdx ? "bg-white/10 text-foreground" : "text-muted-foreground hover:bg-white/5",
-                      r.error ? "text-red-400" : "",
-                    )}
-                  >
-                    Result {i + 1}
-                    {r.error && " ✕"}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {/* Active result */}
-            {activeResult && (
-              <div className="flex-1 overflow-hidden">
-                {activeResult.error ? (
-                  <div className="flex items-start gap-2 p-3 text-sm text-red-400">
-                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                    <div>
-                      <p className="font-medium">Error</p>
-                      <pre className="mt-1 whitespace-pre-wrap text-xs opacity-80">
-                        {activeResult.error}
-                      </pre>
-                      <code className="mt-2 block text-xs text-muted-foreground">
-                        {activeResult.sql}
-                      </code>
-                    </div>
-                  </div>
-                ) : activeResult.type === "query" && activeResult.queryResult ? (
-                  <ResultGrid
-                    columns={activeResult.queryResult.columns}
-                    rows={activeResult.queryResult.rows}
-                    totalRows={activeResult.queryResult.total_rows}
-                    durationMs={activeResult.queryResult.duration_ms}
-                    className="h-full"
-                  />
-                ) : activeResult.executeResult ? (
-                  <div className="flex items-center gap-2 p-3 text-sm text-green-400">
-                    <CheckCircle2 className="h-4 w-4" />
-                    <span>
-                      {activeResult.executeResult.rows_affected} row(s) affected
-                      <span className="ml-2 text-muted-foreground">
-                        ({activeResult.executeResult.duration_ms}ms)
-                      </span>
-                    </span>
-                  </div>
-                ) : null}
-              </div>
-            )}
-          </div>
-        )}
+        {run && <QueryResults run={run} selected={selected} onSelect={selectResult} />}
       </div>
+
+      {exporting && (
+        <ExportModal
+          poolId={poolId}
+          database={exporting.database}
+          initialQuery={exporting.sql}
+          onClose={() => setExporting(null)}
+        />
+      )}
     </div>
   );
 }

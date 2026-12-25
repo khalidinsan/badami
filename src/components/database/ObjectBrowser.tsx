@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState } from "react";
 import {
   Table2,
   Eye,
@@ -12,53 +12,47 @@ import {
   ArrowUp,
   ArrowDown,
 } from "lucide-react";
-import { invoke } from "@tauri-apps/api/core";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/skeleton";
 import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
-import { useDbSchema, type TableInfo } from "@/hooks/useDbSchema";
-import { useDbStore, type DbTab, type DbEngine } from "@/stores/dbStore";
+import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state";
+import { refreshTables, useTableList, type TableInfo } from "@/hooks/useDbSchema";
+import { useDbStore, type DbEngine } from "@/stores/dbStore";
+import { confirmDropTable, confirmTruncateTable } from "@/lib/dbTableActions";
 import { CreateTableWizard } from "@/components/database/schema/CreateTableWizard";
-import { v4 as uuidv4 } from "uuid";
-import { toast } from "sonner";
+import { errorText } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 
 interface ObjectBrowserProps {
   poolId: string;
-  engine: string;
-  database?: string;
+  engine: DbEngine;
 }
 
 type ObjectFilter = "tables" | "views";
 type SortField = "name" | "row_count" | "data_length" | "engine" | "created_at" | "updated_at" | "collation" | "comment";
 type SortDir = "asc" | "desc";
 
-export function ObjectBrowser({ poolId, engine, database }: ObjectBrowserProps) {
-  const { tables, loadingTables, listTables } = useDbSchema();
-  const { openTab, activeDatabase } = useDbStore();
+/** Tables and views of the database that is selected in the sidebar. */
+export function ObjectBrowser({ poolId, engine }: ObjectBrowserProps) {
+  const connected = useDbStore((s) => s.activePoolIds.has(poolId));
+  const db = useDbStore((s) => s.activeDatabases[poolId]);
+  const openTab = useDbStore((s) => s.openTab);
+  const { items, error, loading } = useTableList(poolId, db);
+  const tables = items ?? [];
   const [search, setSearch] = useState("");
   const [activeFilter, setActiveFilter] = useState<ObjectFilter>("tables");
   const [showCreateTable, setShowCreateTable] = useState(false);
   const [sortField, setSortField] = useState<SortField>("name");
   const [sortDir, setSortDir] = useState<SortDir>("asc");
 
-  const db = database ?? activeDatabase ?? undefined;
-
-  useEffect(() => {
-    if (db) {
-      listTables(poolId, db);
-    }
-  }, [poolId, db, listTables]);
-
-  const refresh = useCallback(() => {
-    if (db) listTables(poolId, db);
-  }, [poolId, db, listTables]);
+  const refresh = () => {
+    if (db) void refreshTables(poolId, db);
+  };
 
   const filteredItems = tables
     .filter((t) => {
@@ -107,64 +101,30 @@ export function ObjectBrowser({ poolId, engine, database }: ObjectBrowserProps) 
     }
   };
 
-  const handleOpenTable = (table: TableInfo) => {
-    const tab: DbTab = {
-      id: uuidv4(),
+  const handleOpenTable = (table: TableInfo) =>
+    openTab({
       type: "table",
       title: table.name,
       connectionId: poolId,
       tableName: table.name,
       database: db,
-    };
-    openTab(tab);
-  };
+    });
 
-  const handleOpenStructure = (tableName: string) => {
-    const tab: DbTab = {
-      id: uuidv4(),
+  const handleOpenStructure = (tableName: string) =>
+    openTab({
       type: "structure",
       title: `Structure: ${tableName}`,
       connectionId: poolId,
       tableName,
       database: db,
-    };
-    openTab(tab);
-  };
+    });
 
-  const handleTruncateTable = useCallback(
-    async (tableName: string) => {
-      if (!confirm(`Truncate table "${tableName}"? This will delete all rows.`)) return;
-      try {
-        await invoke("dbc_execute_ddl", {
-          poolId,
-          sql: `TRUNCATE TABLE ${engine === "mysql" || engine === "mariadb" ? `\`${tableName}\`` : `"${tableName}"`}`,
-        });
-        toast.success(`Table "${tableName}" truncated`);
-        refresh();
-      } catch (err) {
-        toast.error(String(err));
-      }
-    },
-    [poolId, engine, refresh],
-  );
-
-  const handleDropTable = useCallback(
-    async (tableName: string) => {
-      if (!confirm(`Drop table "${tableName}"? This action cannot be undone.`)) return;
-      try {
-        await invoke("dbc_drop_table", {
-          poolId,
-          database: db ?? null,
-          table: tableName,
-        });
-        toast.success(`Table "${tableName}" dropped`);
-        refresh();
-      } catch (err) {
-        toast.error(String(err));
-      }
-    },
-    [poolId, db, refresh],
-  );
+  const target = (table: TableInfo) => ({
+    poolId,
+    database: db ?? "",
+    table: table.name,
+    rowCount: table.row_count,
+  });
 
   const tableCount = tables.filter((t) => t.table_type === "table").length;
   const viewCount = tables.filter((t) => t.table_type === "view").length;
@@ -213,6 +173,7 @@ export function ObjectBrowser({ poolId, engine, database }: ObjectBrowserProps) 
           <Search className="absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground" />
           <Input
             placeholder="Filter objects..."
+            aria-label="Filter objects"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="h-7 pl-7 text-xs"
@@ -226,33 +187,58 @@ export function ObjectBrowser({ poolId, engine, database }: ObjectBrowserProps) 
               size="sm"
               className="h-7 gap-1.5 text-xs"
               onClick={() => setShowCreateTable(true)}
+              disabled={!connected || !db}
             >
               <PlusSquare className="h-3 w-3" />
-              Create Table
+              Create table
             </Button>
           )}
-          <Button variant="ghost" size="icon" className="h-7 w-7" onClick={refresh}>
-            <RefreshCw className="h-3 w-3" />
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7"
+            onClick={refresh}
+            disabled={!connected || loading}
+            aria-label="Refresh"
+            title="Refresh"
+          >
+            <RefreshCw className={cn("h-3 w-3", loading && "animate-spin")} />
           </Button>
         </div>
       </div>
 
+      {error && items && connected && !loading ? (
+        <p role="status" className="bg-amber-500/10 px-4 py-1.5 text-xs text-amber-600 dark:text-amber-400">
+          Couldn't refresh, so this list may be out of date. {errorText(error)}
+        </p>
+      ) : null}
+
       {/* Table content */}
       <div className="flex-1 overflow-auto">
-        {loadingTables ? (
-          <div className="space-y-1 p-4">
-            {Array.from({ length: 8 }).map((_, i) => (
-              <Skeleton key={i} className="h-8 w-full rounded" />
-            ))}
-          </div>
+        {items === null ? (
+          error && !loading ? (
+            <ErrorState
+              title="Couldn't load tables"
+              error={error}
+              onRetry={connected ? refresh : undefined}
+            />
+          ) : (
+            connected && db && <LoadingState label="Loading tables..." />
+          )
         ) : filteredItems.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center text-muted-foreground">
-            <p className="text-sm">
-              {search
-                ? `No ${activeFilter} matching "${search}"`
-                : `No ${activeFilter} found`}
-            </p>
-          </div>
+          <EmptyState
+            icon={activeFilter === "tables" ? Table2 : Eye}
+            title={
+              search ? `No ${activeFilter} match "${search}"` : `No ${activeFilter} in ${db}`
+            }
+            action={
+              search && (
+                <Button variant="outline" size="sm" className="h-8 text-xs" onClick={() => setSearch("")}>
+                  Clear filter
+                </Button>
+              )
+            }
+          />
         ) : (
           <table className="w-full text-xs">
             <thead className="sticky top-0 z-10 bg-background/95 backdrop-blur">
@@ -314,7 +300,15 @@ export function ObjectBrowser({ poolId, engine, database }: ObjectBrowserProps) 
                           ) : (
                             <Eye className="h-3.5 w-3.5 shrink-0 text-purple-400" />
                           )}
-                          <span className="font-medium">{item.name}</span>
+                          <button
+                            className="rounded font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleOpenTable(item);
+                            }}
+                          >
+                            {item.name}
+                          </button>
                         </div>
                       </td>
                       <td className="whitespace-nowrap px-3 py-2 text-right text-muted-foreground">
@@ -343,27 +337,29 @@ export function ObjectBrowser({ poolId, engine, database }: ObjectBrowserProps) 
                   <ContextMenuContent>
                     <ContextMenuItem onClick={() => handleOpenTable(item)}>
                       <Table2 className="mr-2 h-3.5 w-3.5" />
-                      Open Data
+                      Open data
                     </ContextMenuItem>
                     <ContextMenuItem onClick={() => handleOpenStructure(item.name)}>
                       <Columns3 className="mr-2 h-3.5 w-3.5" />
-                      View Structure
+                      View structure
                     </ContextMenuItem>
                     {item.table_type === "table" && (
                       <>
                         <ContextMenuItem
-                          onClick={() => handleTruncateTable(item.name)}
+                          disabled={!connected}
+                          onClick={() => void confirmTruncateTable(target(item))}
                           className="text-orange-400 focus:text-orange-400"
                         >
                           <Eraser className="mr-2 h-3.5 w-3.5" />
-                          Truncate Table
+                          Delete all rows...
                         </ContextMenuItem>
                         <ContextMenuItem
-                          onClick={() => handleDropTable(item.name)}
+                          disabled={!connected}
+                          onClick={() => void confirmDropTable(target(item))}
                           className="text-red-400 focus:text-red-400"
                         >
                           <Trash2 className="mr-2 h-3.5 w-3.5" />
-                          Drop Table
+                          Drop table...
                         </ContextMenuItem>
                       </>
                     )}
@@ -379,7 +375,8 @@ export function ObjectBrowser({ poolId, engine, database }: ObjectBrowserProps) 
       {showCreateTable && (
         <CreateTableWizard
           poolId={poolId}
-          engine={(engine ?? "mysql") as DbEngine}
+          engine={engine}
+          database={db}
           onClose={() => setShowCreateTable(false)}
           onCreated={() => {
             setShowCreateTable(false);

@@ -1,16 +1,10 @@
-import { useState, useEffect, useCallback } from "react";
-import {
-  Plus,
-  Trash2,
-  Eye,
-  Key,
-  X,
-  RefreshCw,
-  AlertCircle,
-} from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Eye, Key, Plus, RefreshCw, Trash2, X } from "lucide-react";
+import { toast } from "sonner";
+import { v4 as uuidv4 } from "uuid";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectContent,
@@ -18,327 +12,337 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { useSchemaManager } from "@/hooks/useSchemaManager";
-import type { ColumnInfo, IndexInfo, ForeignKeyInfo } from "@/hooks/useDbSchema";
+import { ErrorState, LoadingState } from "@/components/ui/view-state";
+import type { ColumnInfo, ForeignKeyInfo, IndexInfo } from "@/hooks/useDbSchema";
+import { notifyTableChanged, useTableChanged } from "@/hooks/useTableData";
+import { useTableStructure } from "@/hooks/useTableStructure";
+import { executeDdl } from "@/lib/dbApi";
 import {
+  defaultForeignKeyName,
+  defaultIndexName,
   generateAddColumn,
-  generateDropColumn,
-  generateAddIndex,
-  generateDropIndex,
   generateAddForeignKey,
+  generateAddIndex,
+  generateDropColumn,
   generateDropForeignKey,
+  generateDropIndex,
+  isMysql,
   type ColumnDef,
-  type IndexDef,
   type ForeignKeyDef,
+  type IndexDef,
 } from "@/lib/ddlGenerator";
-import type { DbEngine } from "@/stores/dbStore";
-import { DdlPreviewModal } from "./DdlPreviewModal";
+import { errorText } from "@/lib/errors";
 import { cn } from "@/lib/utils";
-import { toast } from "sonner";
+import type { DbEngine } from "@/stores/dbStore";
+import { ColumnMultiSelect } from "./ColumnMultiSelect";
+import { DdlPreviewModal } from "./DdlPreviewModal";
 
 interface TableStructureEditorProps {
   poolId: string;
   tableName: string;
   engine: DbEngine;
   database?: string;
-  onRefresh?: () => void;
+  /** False while another tab of the database page is shown. The editor stays mounted. */
+  isActive: boolean;
+  onDirtyChange: (dirty: boolean) => void;
 }
 
 type TabType = "columns" | "indexes" | "foreign_keys";
+type Pending<T> = T & { id: string };
+
+/** Statements waiting for the user's go-ahead */
+interface Plan {
+  steps: { sql: string; /** The pending addition it applies */ pendingId?: string }[];
+  destructiveLabel?: string;
+  error: string | null;
+}
+
+/** Additions that are not in the database yet */
+interface PendingList<T> {
+  items: Pending<T>[];
+  add: (item: T) => void;
+  update: (id: string, patch: Partial<T>) => void;
+  remove: (ids: string[]) => void;
+}
+
+function usePending<T extends object>(): PendingList<T> {
+  const [items, setItems] = useState<Pending<T>[]>([]);
+  return {
+    items,
+    add: (item: T) => setItems((all) => [...all, { ...item, id: uuidv4() }]),
+    update: (id: string, patch: Partial<T>) =>
+      setItems((all) => all.map((item) => (item.id === id ? { ...item, ...patch } : item))),
+    remove: (ids: string[]) => setItems((all) => all.filter((item) => !ids.includes(item.id))),
+  };
+}
 
 export function TableStructureEditor({
   poolId,
   tableName,
   engine,
   database,
-  onRefresh,
+  isActive,
+  onDirtyChange,
 }: TableStructureEditorProps) {
-  const { getTableStructure, executeDdl, loading } = useSchemaManager();
-  const [columns, setColumns] = useState<ColumnInfo[]>([]);
-  const [indexes, setIndexes] = useState<IndexInfo[]>([]);
-  const [foreignKeys, setForeignKeys] = useState<ForeignKeyInfo[]>([]);
+  const schema = database ?? null;
+  const { structure, loading, error, reload } = useTableStructure(poolId, schema, tableName);
+  useTableChanged(poolId, schema, tableName, () => void reload());
+
   const [activeTab, setActiveTab] = useState<TabType>("columns");
-  const [ddlPreview, setDdlPreview] = useState<string | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const newColumns = usePending<ColumnDef>();
+  const newIndexes = usePending<IndexDef>();
+  const newFks = usePending<ForeignKeyDef>();
+  const [plan, setPlan] = useState<Plan | null>(null);
+  const [running, setRunning] = useState(false);
 
-  // New items pending
-  const [newColumns, setNewColumns] = useState<ColumnDef[]>([]);
-  const [newIndexes, setNewIndexes] = useState<IndexDef[]>([]);
-  const [newFks, setNewFks] = useState<ForeignKeyDef[]>([]);
+  const availableColumns = [
+    ...(structure?.columns ?? []).map((c) => c.name),
+    ...newColumns.items.map((c) => c.name.trim()).filter(Boolean),
+  ];
+  // Renaming or removing a new column takes it out of the new indexes
+  const indexesToAdd = newIndexes.items.map((idx) => ({
+    ...idx,
+    columns: idx.columns.filter((c) => availableColumns.includes(c)),
+  }));
 
-  const load = useCallback(async () => {
-    setLoadError(null);
-    try {
-      const structure = await getTableStructure(poolId, tableName, database);
-      setColumns(structure.columns);
-      setIndexes(structure.indexes);
-      setForeignKeys(structure.foreign_keys);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setLoadError(msg);
-    }
-  }, [poolId, tableName, database, getTableStructure]);
+  const pendingCount = newColumns.items.length + newIndexes.items.length + newFks.items.length;
+  const reportDirty = useRef(onDirtyChange);
+  reportDirty.current = onDirtyChange;
+  useEffect(() => reportDirty.current(pendingCount > 0), [pendingCount]);
 
-  useEffect(() => {
-    load();
-  }, [load]);
+  const reviewDrop = (destructiveLabel: string, sql: string) =>
+    setPlan({ steps: [{ sql }], destructiveLabel, error: null });
 
-  // ── Column operations ─────────────────────────────
-
-  const addNewColumn = () => {
-    setNewColumns((prev) => [
-      ...prev,
-      {
-        name: "",
-        dataType: "VARCHAR(255)",
-        nullable: true,
-        isPrimaryKey: false,
-        defaultValue: null,
-        extra: null,
-        isNew: true,
-      },
-    ]);
-  };
-
-  const updateNewColumn = (idx: number, field: keyof ColumnDef, value: unknown) => {
-    setNewColumns((prev) =>
-      prev.map((c, i) => (i === idx ? { ...c, [field]: value } : c)),
-    );
-  };
-
-  const removeNewColumn = (idx: number) => {
-    setNewColumns((prev) => prev.filter((_, i) => i !== idx));
-  };
-
-  const handleDropColumn = async (colName: string) => {
-    const sql = generateDropColumn(tableName, colName, engine);
-    setDdlPreview(sql);
-  };
-
-  // ── Index operations ──────────────────────────────
-
-  const addNewIndex = () => {
-    setNewIndexes((prev) => [
-      ...prev,
-      { name: `idx_${tableName}_new`, type: "INDEX", columns: [], isNew: true },
-    ]);
-  };
-
-  const updateNewIndex = (idx: number, field: keyof IndexDef, value: unknown) => {
-    setNewIndexes((prev) =>
-      prev.map((ix, i) => (i === idx ? { ...ix, [field]: value } : ix)),
-    );
-  };
-
-  const removeNewIndex = (idx: number) => {
-    setNewIndexes((prev) => prev.filter((_, i) => i !== idx));
-  };
-
-  const handleDropIndex = async (indexName: string) => {
-    const sql = generateDropIndex(tableName, indexName, engine);
-    setDdlPreview(sql);
-  };
-
-  // ── FK operations ─────────────────────────────────
-
-  const addNewFk = () => {
-    setNewFks((prev) => [
-      ...prev,
-      {
-        name: `fk_${tableName}_new`,
-        column: "",
-        refTable: "",
-        refColumn: "",
-        onDelete: "CASCADE",
-        onUpdate: "CASCADE",
-        isNew: true,
-      },
-    ]);
-  };
-
-  const updateNewFk = (idx: number, field: keyof ForeignKeyDef, value: unknown) => {
-    setNewFks((prev) =>
-      prev.map((fk, i) => (i === idx ? { ...fk, [field]: value } : fk)),
-    );
-  };
-
-  const removeNewFk = (idx: number) => {
-    setNewFks((prev) => prev.filter((_, i) => i !== idx));
-  };
-
-  const handleDropFk = async (fkName: string) => {
-    const sql = generateDropForeignKey(tableName, fkName, engine);
-    setDdlPreview(sql);
-  };
-
-  // ── Apply all pending ─────────────────────────────
-
-  const generatePendingDdl = (): string => {
-    const stmts: string[] = [];
-    for (const col of newColumns) {
-      if (col.name.trim()) {
-        stmts.push(generateAddColumn(tableName, col, engine));
-      }
-    }
-    for (const idx of newIndexes) {
-      if (idx.columns.length > 0) {
-        stmts.push(generateAddIndex(tableName, idx, engine));
-      }
-    }
-    for (const fk of newFks) {
-      if (fk.column && fk.refTable && fk.refColumn) {
-        stmts.push(generateAddForeignKey(tableName, fk, engine));
-      }
-    }
-    return stmts.join("\n");
-  };
-
-  const handlePreviewAll = () => {
-    const ddl = generatePendingDdl();
-    if (!ddl) {
-      toast.info("No pending changes");
+  const reviewPending = () => {
+    const incomplete: [TabType, string] | null = newColumns.items.some((c) => !c.name.trim())
+      ? ["columns", "Name every new column, or remove it"]
+      : indexesToAdd.some((i) => i.columns.length === 0)
+        ? ["indexes", "Choose the columns of every new index, or remove it"]
+        : newFks.items.some((f) => !f.column || !f.refTable.trim() || !f.refColumn.trim())
+          ? ["foreign_keys", "Fill in every new foreign key, or remove it"]
+          : null;
+    if (incomplete) {
+      setActiveTab(incomplete[0]);
+      toast.error(incomplete[1]);
       return;
     }
-    setDdlPreview(ddl);
+    // Columns come first, because the others can use them
+    setPlan({
+      steps: [
+        ...newColumns.items.map((c) => ({
+          sql: generateAddColumn(tableName, c, engine),
+          pendingId: c.id,
+        })),
+        ...indexesToAdd.map((i) => ({
+          sql: generateAddIndex(tableName, i, engine),
+          pendingId: i.id,
+        })),
+        ...newFks.items.map((f) => ({
+          sql: generateAddForeignKey(tableName, f, engine),
+          pendingId: f.id,
+        })),
+      ],
+      error: null,
+    });
   };
 
-  const handleExecuteDdl = async (sql: string) => {
+  const execute = async () => {
+    if (!plan) return;
+    setRunning(true);
     try {
-      await executeDdl(poolId, sql);
-      toast.success("DDL executed");
-      setDdlPreview(null);
-      setNewColumns([]);
-      setNewIndexes([]);
-      setNewFks([]);
-      await load();
-      onRefresh?.();
+      const result = await executeDdl({
+        poolId,
+        database: schema,
+        statements: plan.steps.map((s) => s.sql),
+      });
+      const applied = plan.steps.slice(0, result.executed).flatMap((s) => s.pendingId ?? []);
+      newColumns.remove(applied);
+      newIndexes.remove(applied);
+      newFks.remove(applied);
+      // Also reloads this view
+      if (result.executed > 0) notifyTableChanged({ poolId, database: schema, table: tableName });
+      if (result.error === null) {
+        toast.success(`Structure of ${tableName} updated`);
+        setPlan(null);
+      } else {
+        setPlan({ ...plan, steps: plan.steps.slice(result.executed), error: result.error });
+      }
     } catch (err) {
-      toast.error(String(err));
+      setPlan({ ...plan, error: errorText(err) });
+    } finally {
+      setRunning(false);
     }
   };
 
-  const tabs: { key: TabType; label: string; count: number }[] = [
-    { key: "columns", label: "Columns", count: columns.length },
-    { key: "indexes", label: "Indexes", count: indexes.length },
-    { key: "foreign_keys", label: "Foreign Keys", count: foreignKeys.length },
+  const tabs: { key: TabType; label: string; count?: number; added: number }[] = [
+    {
+      key: "columns",
+      label: "Columns",
+      count: structure?.columns.length,
+      added: newColumns.items.length,
+    },
+    {
+      key: "indexes",
+      label: "Indexes",
+      count: structure?.indexes.length,
+      added: newIndexes.items.length,
+    },
+    {
+      key: "foreign_keys",
+      label: "Foreign keys",
+      count: structure?.foreign_keys.length,
+      added: newFks.items.length,
+    },
   ];
+
+  const hasPrimaryKey =
+    !!structure?.columns.some((c) => c.is_primary_key) ||
+    newColumns.items.some((c) => c.isPrimaryKey);
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
-      {/* Header */}
       <div className="flex items-center justify-between border-b border-border px-3 py-2">
         <span className="text-sm font-medium">
-          Structure: <span className="text-[#007AFF]">{tableName}</span>
+          Structure: <span className="text-primary">{tableName}</span>
           {database && <span className="ml-1.5 text-xs text-muted-foreground">({database})</span>}
         </span>
         <div className="flex items-center gap-1">
           <Button
             variant="ghost"
-            size="sm"
-            className="h-7 gap-1 text-xs"
-            onClick={load}
+            size="icon"
+            className="h-7 w-7"
+            onClick={() => void reload()}
             disabled={loading}
+            aria-label="Reload structure"
             title="Reload structure"
           >
             <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
           </Button>
           <Button
-            variant="ghost"
+            variant={pendingCount > 0 ? "default" : "ghost"}
             size="sm"
             className="h-7 gap-1 text-xs"
-            onClick={handlePreviewAll}
-            disabled={newColumns.length === 0 && newIndexes.length === 0 && newFks.length === 0}
+            onClick={reviewPending}
+            disabled={pendingCount === 0}
           >
             <Eye className="h-3.5 w-3.5" />
-            Preview DDL
+            Review changes{pendingCount > 0 && ` (${pendingCount})`}
           </Button>
         </div>
       </div>
 
-      {/* Tabs */}
-      <div className="flex border-b border-border px-2">
+      <div role="tablist" className="flex border-b border-border px-2">
         {tabs.map((tab) => (
           <button
             key={tab.key}
+            role="tab"
+            aria-selected={activeTab === tab.key}
             onClick={() => setActiveTab(tab.key)}
             className={cn(
               "border-b-2 px-3 py-1.5 text-xs transition-colors",
               activeTab === tab.key
-                ? "border-[#007AFF] text-foreground"
+                ? "border-primary text-foreground"
                 : "border-transparent text-muted-foreground hover:text-foreground",
             )}
           >
-            {tab.label}{" "}
-            <span className="text-muted-foreground">({tab.count})</span>
+            {tab.label}
+            {tab.count !== undefined && (
+              <span className="text-muted-foreground"> ({tab.count})</span>
+            )}
+            {tab.added > 0 && <span className="text-green-500"> +{tab.added}</span>}
           </button>
         ))}
       </div>
 
-      {/* Error banner */}
-      {loadError && (
-        <div className="flex items-start gap-2 border-b border-border bg-red-500/10 px-3 py-2 text-xs text-red-500">
-          <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          <div className="flex-1">
-            <p className="font-medium">Failed to load structure</p>
-            <p className="mt-0.5 opacity-80">{loadError}</p>
-          </div>
-          <Button variant="ghost" size="sm" className="h-6 px-2 text-xs text-red-500" onClick={load}>
+      {structure && error && (
+        <div
+          role="alert"
+          className="flex items-center gap-3 border-b border-border bg-destructive/10 px-3 py-2 text-xs"
+        >
+          <p className="min-w-0 flex-1 break-words text-muted-foreground">
+            <span className="font-medium text-destructive">
+              Couldn't reload the structure. This may be out of date.
+            </span>{" "}
+            {error}
+          </p>
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-6 text-xs"
+            onClick={() => void reload()}
+          >
             Retry
           </Button>
         </div>
       )}
 
-      {/* Content */}
       <div className="flex-1 overflow-auto">
-        {activeTab === "columns" && (
+        {!structure ? (
+          error ? (
+            <ErrorState
+              title={`Couldn't load the structure of ${tableName}`}
+              error={error}
+              onRetry={() => void reload()}
+            />
+          ) : (
+            <LoadingState label="Loading structure..." />
+          )
+        ) : activeTab === "columns" ? (
           <ColumnsPanel
-            columns={columns}
-            newColumns={newColumns}
+            columns={structure.columns}
+            pending={newColumns}
             engine={engine}
-            onAdd={addNewColumn}
-            onUpdate={updateNewColumn}
-            onRemove={removeNewColumn}
-            onDrop={handleDropColumn}
+            canAddPrimaryKey={
+              engine !== "sqlite" && !structure.columns.some((c) => c.is_primary_key)
+            }
+            onDrop={(name) =>
+              reviewDrop(`Drop column ${name}`, generateDropColumn(tableName, name, engine))
+            }
           />
-        )}
-        {activeTab === "indexes" && (
+        ) : activeTab === "indexes" ? (
           <IndexesPanel
-            indexes={indexes}
-            newIndexes={newIndexes}
-            availableColumns={columns.map((c) => c.name)}
-            onAdd={addNewIndex}
-            onUpdate={updateNewIndex}
-            onRemove={removeNewIndex}
-            onDrop={handleDropIndex}
+            tableName={tableName}
+            indexes={structure.indexes}
+            pending={{ ...newIndexes, items: indexesToAdd }}
+            availableColumns={availableColumns}
+            canAddPrimaryKey={engine !== "sqlite" && !hasPrimaryKey}
+            onDrop={(name) =>
+              reviewDrop(`Drop index ${name}`, generateDropIndex(tableName, name, engine))
+            }
           />
-        )}
-        {activeTab === "foreign_keys" && (
+        ) : (
           <ForeignKeysPanel
-            foreignKeys={foreignKeys}
-            newFks={newFks}
-            availableColumns={columns.map((c) => c.name)}
-            onAdd={addNewFk}
-            onUpdate={updateNewFk}
-            onRemove={removeNewFk}
-            onDrop={handleDropFk}
+            tableName={tableName}
+            foreignKeys={structure.foreign_keys}
+            pending={newFks}
+            availableColumns={availableColumns}
+            editable={engine !== "sqlite"}
+            onDrop={(name) =>
+              reviewDrop(
+                `Drop foreign key ${name}`,
+                generateDropForeignKey(tableName, name, engine),
+              )
+            }
           />
         )}
       </div>
 
-      {/* DDL Preview Modal */}
-      {ddlPreview && (
+      {plan && isActive && (
         <DdlPreviewModal
-          sql={ddlPreview}
-          onExecute={() => handleExecuteDdl(ddlPreview)}
-          onClose={() => setDdlPreview(null)}
-          loading={loading}
+          statements={plan.steps.map((s) => s.sql)}
+          destructiveLabel={plan.destructiveLabel}
+          target={database ? `${database}.${tableName}` : tableName}
+          running={running}
+          error={plan.error}
+          onExecute={() => void execute()}
+          onClose={() => setPlan(null)}
         />
       )}
     </div>
   );
 }
 
-// ── Data type lists per engine ──────────────────────────────────────
+// ── Data types ──────────────────────────────────────────────────────
 
 const MYSQL_TYPES = [
   "INT", "BIGINT", "SMALLINT", "TINYINT", "MEDIUMINT",
@@ -357,482 +361,540 @@ const PG_TYPES = [
   "DATE", "TIMESTAMP", "TIMESTAMPTZ", "TIME", "TIMETZ", "INTERVAL",
   "BOOLEAN",
   "JSON", "JSONB", "UUID", "BYTEA",
-  "ARRAY",
 ];
 
-const SQLITE_TYPES = [
-  "INTEGER", "TEXT", "REAL", "BLOB", "NUMERIC",
-];
+const SQLITE_TYPES = ["INTEGER", "TEXT", "REAL", "BLOB", "NUMERIC"];
 
-function getTypesForEngine(engine: DbEngine): string[] {
-  if (engine === "mysql" || engine === "mariadb") return MYSQL_TYPES;
-  if (engine === "postgresql") return PG_TYPES;
-  return SQLITE_TYPES;
+/** Types with an argument, and the one to start with */
+const TYPE_ARGUMENTS: Record<string, string> = {
+  VARCHAR: "255",
+  CHAR: "1",
+  VARBINARY: "255",
+  BINARY: "16",
+  DECIMAL: "10,2",
+  NUMERIC: "10,2",
+  ENUM: "'a','b'",
+  SET: "'a','b'",
+};
+
+/** "varchar(255)" → { base: "VARCHAR", argument: "255" } */
+function splitDataType(raw: string): { base: string; argument: string } {
+  const m = raw.trim().match(/^([A-Z _]+?)(?:\((.*)\))?$/i);
+  if (!m) return { base: raw.toUpperCase(), argument: "" };
+  return { base: m[1].trim().toUpperCase(), argument: m[2] ?? "" };
 }
 
-// ── Helper: split "varchar(255)" → { base: "VARCHAR", length: "255" } ──
+// ── Shared parts ────────────────────────────────────────────────────
 
-function splitDataType(raw: string): { base: string; length: string } {
-  const m = raw.trim().match(/^([A-Z _]+?)(?:\(([^)]*)\))?$/i);
-  if (!m) return { base: raw.toUpperCase(), length: "" };
-  return { base: m[1].trim().toUpperCase(), length: m[2] ?? "" };
+function PanelTable({ headers, children }: { headers: string[]; children: ReactNode }) {
+  return (
+    <table className="w-full border-collapse text-xs">
+      <thead>
+        <tr className="border-b-2 border-b-black/10 bg-muted/60 dark:border-b-white/15">
+          {headers.map((label) => (
+            <th
+              key={label}
+              className="px-2 py-1.5 text-left text-[10px] font-semibold uppercase tracking-wider text-muted-foreground"
+            >
+              {label}
+            </th>
+          ))}
+          <th className="w-8" />
+        </tr>
+      </thead>
+      <tbody>{children}</tbody>
+    </table>
+  );
 }
 
-// ── Columns Panel ───────────────────────────────────────────────────
+function RowButton({
+  label,
+  icon: Icon,
+  onClick,
+}: {
+  label: string;
+  icon: typeof Trash2;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      aria-label={label}
+      title={label}
+      className="rounded p-0.5 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+      onClick={onClick}
+    >
+      <Icon className="h-3 w-3" />
+    </button>
+  );
+}
+
+function AddButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <div className="p-2">
+      <Button variant="ghost" size="sm" className="h-7 gap-1 text-xs" onClick={onClick}>
+        <Plus className="h-3 w-3" />
+        {label}
+      </Button>
+    </div>
+  );
+}
+
+function EmptyRow({ span, children }: { span: number; children: ReactNode }) {
+  return (
+    <tr>
+      <td colSpan={span} className="px-3 py-6 text-center text-muted-foreground">
+        {children}
+      </td>
+    </tr>
+  );
+}
+
+function OptionSelect({
+  label,
+  value,
+  options,
+  onChange,
+  className,
+}: {
+  label: string;
+  value: string;
+  options: string[];
+  onChange: (value: string) => void;
+  className?: string;
+}) {
+  return (
+    <Select value={value} onValueChange={onChange}>
+      <SelectTrigger aria-label={label} className={cn("h-6 text-xs", className)}>
+        <SelectValue placeholder={`${label}...`} />
+      </SelectTrigger>
+      <SelectContent>
+        {options.map((option) => (
+          <SelectItem key={option} value={option}>
+            {option}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+// ── Columns ─────────────────────────────────────────────────────────
 
 function ColumnsPanel({
   columns,
-  newColumns,
+  pending,
   engine,
-  onAdd,
-  onUpdate,
-  onRemove,
+  canAddPrimaryKey,
   onDrop,
 }: {
   columns: ColumnInfo[];
-  newColumns: ColumnDef[];
+  pending: PendingList<ColumnDef>;
   engine: DbEngine;
-  onAdd: () => void;
-  onUpdate: (idx: number, field: keyof ColumnDef, value: unknown) => void;
-  onRemove: (idx: number) => void;
-  onDrop: (colName: string) => void;
+  canAddPrimaryKey: boolean;
+  onDrop: (name: string) => void;
 }) {
-  const typeOptions = getTypesForEngine(engine);
-  const lengthTypes = new Set([
-    "VARCHAR", "CHAR", "VARBINARY", "BINARY", "DECIMAL", "NUMERIC",
-    "FLOAT", "DOUBLE", "REAL",
-  ]);
+  const types = isMysql(engine) ? MYSQL_TYPES : engine === "sqlite" ? SQLITE_TYPES : PG_TYPES;
 
   return (
     <div className="overflow-x-auto">
-      <table className="w-full border-collapse text-xs">
-        <thead>
-          <tr className="border-b-2 border-b-black/10 bg-muted/60 dark:border-b-white/15">
-            <th className="px-2 py-1.5 text-left text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">#</th>
-            <th className="px-2 py-1.5 text-left text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Name</th>
-            <th className="px-2 py-1.5 text-left text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Type</th>
-            <th className="px-2 py-1.5 text-left text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Length</th>
-            <th className="px-2 py-1.5 text-center text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">PK</th>
-            <th className="px-2 py-1.5 text-center text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Null</th>
-            <th className="px-2 py-1.5 text-left text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Default</th>
-            <th className="px-2 py-1.5 text-left text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Extra</th>
-            <th className="w-8"></th>
-          </tr>
-        </thead>
-        <tbody>
-          {columns.map((col, i) => {
-            const { base, length } = splitDataType(col.data_type);
-            return (
-              <tr key={col.name} className="border-b border-border hover:bg-muted/40">
-                <td className="px-2 py-1 text-muted-foreground">{i + 1}</td>
-                <td className="px-2 py-1 font-medium">
-                  {col.is_primary_key && (
-                    <Key className="mr-1 inline h-3 w-3 text-yellow-500" />
-                  )}
-                  {col.name}
-                </td>
-                <td className="px-2 py-1">
-                  <span className="rounded bg-[#007AFF]/10 px-1.5 py-0.5 text-[10px] font-medium text-[#007AFF]">
-                    {base}
-                  </span>
-                </td>
-                <td className="px-2 py-1 text-muted-foreground">{length || "—"}</td>
-                <td className="px-2 py-1 text-center">
-                  {col.is_primary_key && <span className="font-medium text-yellow-500">PK</span>}
-                </td>
-                <td className="px-2 py-1 text-center">
-                  {col.is_nullable ? (
-                    <span className="text-green-500">YES</span>
-                  ) : (
-                    <span className="text-red-500">NO</span>
-                  )}
-                </td>
-                <td className="px-2 py-1 text-muted-foreground">
-                  {col.default_value ?? <span className="italic opacity-40">none</span>}
-                </td>
-                <td className="px-2 py-1 text-muted-foreground">{col.extra ?? ""}</td>
-                <td className="px-2 py-1">
-                  <button
-                    className="rounded p-0.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                    onClick={() => onDrop(col.name)}
-                    title="Drop column"
-                  >
-                    <Trash2 className="h-3 w-3" />
-                  </button>
-                </td>
-              </tr>
-            );
-          })}
-
-          {/* New columns */}
-          {newColumns.map((col, i) => {
-            const { base, length: lenVal } = splitDataType(col.dataType);
-            const showLength = lengthTypes.has(base);
-            return (
-              <tr key={`new-${i}`} className="border-b border-border bg-green-500/5">
-                <td className="px-2 py-1 font-medium text-green-500">+</td>
-                <td className="px-2 py-1">
-                  <Input
-                    value={col.name}
-                    onChange={(e) => onUpdate(i, "name", e.target.value)}
-                    placeholder="column_name"
-                    className="h-6 text-xs"
-                  />
-                </td>
-                <td className="px-2 py-1">
-                  <Select
-                    value={base}
-                    onValueChange={(v) => {
-                      const newFull = showLength && lenVal ? `${v}(${lenVal})` : v;
-                      onUpdate(i, "dataType", newFull);
-                    }}
-                  >
-                    <SelectTrigger className="h-6 min-w-[110px] text-xs">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {typeOptions.map((t) => (
-                        <SelectItem key={t} value={t}>
-                          {t}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </td>
-                <td className="px-2 py-1">
-                  {showLength ? (
-                    <Input
-                      value={lenVal}
-                      onChange={(e) => {
-                        const newFull = e.target.value ? `${base}(${e.target.value})` : base;
-                        onUpdate(i, "dataType", newFull);
-                      }}
-                      placeholder="255"
-                      className="h-6 w-16 text-xs"
-                    />
-                  ) : (
-                    <span className="text-muted-foreground/40">—</span>
-                  )}
-                </td>
-                <td className="px-2 py-1 text-center">
-                  <Checkbox
-                    checked={col.isPrimaryKey}
-                    onCheckedChange={(v) => onUpdate(i, "isPrimaryKey", v)}
-                  />
-                </td>
-                <td className="px-2 py-1 text-center">
-                  <Checkbox
-                    checked={col.nullable}
-                    onCheckedChange={(v) => onUpdate(i, "nullable", v)}
-                  />
-                </td>
-                <td className="px-2 py-1">
-                  <Input
-                    value={col.defaultValue ?? ""}
-                    onChange={(e) => onUpdate(i, "defaultValue", e.target.value || null)}
-                    placeholder="default"
-                    className="h-6 text-xs"
-                  />
-                </td>
-                <td className="px-2 py-1">
-                  <Input
-                    value={col.extra ?? ""}
-                    onChange={(e) => onUpdate(i, "extra", e.target.value || null)}
-                    placeholder="extra"
-                    className="h-6 text-xs"
-                  />
-                </td>
-                <td className="px-2 py-1">
-                  <button
-                    className="rounded p-0.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                    onClick={() => onRemove(i)}
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-
-      <div className="p-2">
-        <Button variant="ghost" size="sm" className="h-7 gap-1 text-xs" onClick={onAdd}>
-          <Plus className="h-3 w-3" />
-          Add Column
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-// ── Indexes Panel ───────────────────────────────────────────────────
-
-function IndexesPanel({
-  indexes,
-  newIndexes,
-  availableColumns: _availableColumns,
-  onAdd,
-  onUpdate,
-  onRemove,
-  onDrop,
-}: {
-  indexes: IndexInfo[];
-  newIndexes: IndexDef[];
-  availableColumns: string[];
-  onAdd: () => void;
-  onUpdate: (idx: number, field: keyof IndexDef, value: unknown) => void;
-  onRemove: (idx: number) => void;
-  onDrop: (indexName: string) => void;
-}) {
-  return (
-    <div>
-      <table className="w-full border-collapse text-xs">
-        <thead>
-          <tr className="border-b-2 border-b-black/10 bg-muted/60 dark:border-b-white/15">
-            <th className="px-2 py-1.5 text-left text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Name</th>
-            <th className="px-2 py-1.5 text-left text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Type</th>
-            <th className="px-2 py-1.5 text-left text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Columns</th>
-            <th className="w-8"></th>
-          </tr>
-        </thead>
-        <tbody>
-          {indexes.map((idx) => (
-            <tr key={idx.name} className="border-b border-border hover:bg-muted/40">
-              <td className="px-2 py-1 font-medium">{idx.name}</td>
+      <PanelTable headers={["#", "Name", "Type", "Length", "PK", "Null", "Default", "Extra"]}>
+        {columns.map((col, i) => {
+          const { base, argument } = splitDataType(col.data_type);
+          return (
+            <tr key={col.name} className="border-b border-border hover:bg-muted/40">
+              <td className="px-2 py-1 text-muted-foreground">{i + 1}</td>
+              <td className="px-2 py-1 font-medium">
+                {col.is_primary_key && <Key className="mr-1 inline h-3 w-3 text-yellow-500" />}
+                {col.name}
+              </td>
               <td className="px-2 py-1">
-                <span
-                  className={cn(
-                    "rounded px-1.5 py-0.5 text-[10px] font-medium",
-                    idx.index_type === "PRIMARY"
-                      ? "bg-yellow-500/15 text-yellow-500"
-                      : idx.index_type === "UNIQUE"
-                        ? "bg-blue-500/15 text-blue-500"
-                        : "bg-muted text-muted-foreground",
-                  )}
-                >
-                  {idx.index_type}
+                <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                  {base}
                 </span>
               </td>
-              <td className="px-2 py-1 text-muted-foreground">{idx.columns.join(", ")}</td>
+              <td className="px-2 py-1 text-muted-foreground">{argument || "—"}</td>
               <td className="px-2 py-1">
-                {idx.index_type !== "PRIMARY" && (
-                  <button
-                    className="rounded p-0.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                    onClick={() => onDrop(idx.name)}
-                  >
-                    <Trash2 className="h-3 w-3" />
-                  </button>
+                {col.is_primary_key && <span className="font-medium text-yellow-500">PK</span>}
+              </td>
+              <td className="px-2 py-1">
+                {col.is_nullable ? (
+                  <span className="text-green-500">YES</span>
+                ) : (
+                  <span className="text-red-500">NO</span>
                 )}
               </td>
+              <td className="px-2 py-1 text-muted-foreground">
+                {col.default_value ?? <span className="italic opacity-40">none</span>}
+              </td>
+              <td className="px-2 py-1 text-muted-foreground">{col.extra ?? ""}</td>
+              <td className="px-2 py-1">
+                <RowButton
+                  label={`Drop column ${col.name}`}
+                  icon={Trash2}
+                  onClick={() => onDrop(col.name)}
+                />
+              </td>
             </tr>
-          ))}
+          );
+        })}
 
-          {/* New indexes */}
-          {newIndexes.map((idx, i) => (
-            <tr key={`new-${i}`} className="border-b border-border bg-green-500/5">
+        {pending.items.map((col) => {
+          const { base, argument } = splitDataType(col.dataType);
+          return (
+            <tr key={col.id} className="border-b border-border bg-green-500/5">
+              <td className="px-2 py-1 font-medium text-green-500">+</td>
               <td className="px-2 py-1">
                 <Input
-                  value={idx.name}
-                  onChange={(e) => onUpdate(i, "name", e.target.value)}
-                  placeholder="index_name"
+                  autoFocus
+                  aria-label="Column name"
+                  value={col.name}
+                  onChange={(e) => pending.update(col.id, { name: e.target.value })}
+                  placeholder="column_name"
                   className="h-6 text-xs"
                 />
               </td>
               <td className="px-2 py-1">
-                <Select
-                  value={idx.type}
-                  onValueChange={(v) => onUpdate(i, "type", v)}
-                >
-                  <SelectTrigger className="h-6 text-xs">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="INDEX">INDEX</SelectItem>
-                    <SelectItem value="UNIQUE">UNIQUE</SelectItem>
-                    <SelectItem value="PRIMARY">PRIMARY</SelectItem>
-                  </SelectContent>
-                </Select>
-              </td>
-              <td className="px-2 py-1">
-                <Input
-                  value={idx.columns.join(", ")}
-                  onChange={(e) =>
-                    onUpdate(
-                      i,
-                      "columns",
-                      e.target.value
-                        .split(",")
-                        .map((s) => s.trim())
-                        .filter(Boolean),
-                    )
+                <OptionSelect
+                  label="Type"
+                  value={base}
+                  options={types}
+                  className="min-w-[110px]"
+                  onChange={(type) =>
+                    pending.update(col.id, {
+                      dataType:
+                        type in TYPE_ARGUMENTS && engine !== "sqlite"
+                          ? `${type}(${TYPE_ARGUMENTS[type]})`
+                          : type,
+                    })
                   }
-                  placeholder="col1, col2"
+                />
+              </td>
+              <td className="px-2 py-1">
+                {base in TYPE_ARGUMENTS && engine !== "sqlite" ? (
+                  <Input
+                    aria-label="Length or values"
+                    value={argument}
+                    onChange={(e) =>
+                      pending.update(col.id, {
+                        dataType: e.target.value ? `${base}(${e.target.value})` : base,
+                      })
+                    }
+                    placeholder={TYPE_ARGUMENTS[base]}
+                    className="h-6 w-20 text-xs"
+                  />
+                ) : (
+                  <span className="text-muted-foreground/40">—</span>
+                )}
+              </td>
+              <td className="px-2 py-1">
+                {canAddPrimaryKey && (
+                  <Checkbox
+                    aria-label="Primary key"
+                    checked={col.isPrimaryKey}
+                    onCheckedChange={(checked) => {
+                      // A table has one primary key, so this one replaces any other
+                      for (const other of pending.items) {
+                        pending.update(other.id, {
+                          isPrimaryKey: other.id === col.id && checked === true,
+                        });
+                      }
+                    }}
+                  />
+                )}
+              </td>
+              <td className="px-2 py-1">
+                <Checkbox
+                  aria-label="Allows NULL"
+                  checked={col.nullable && !col.isPrimaryKey}
+                  disabled={col.isPrimaryKey}
+                  onCheckedChange={(checked) =>
+                    pending.update(col.id, { nullable: checked === true })
+                  }
+                />
+              </td>
+              <td className="px-2 py-1">
+                <Input
+                  aria-label="Default value as SQL"
+                  title="A SQL value, such as 0 or 'text'"
+                  value={col.defaultValue ?? ""}
+                  onChange={(e) =>
+                    pending.update(col.id, { defaultValue: e.target.value || null })
+                  }
+                  placeholder="0 or 'text'"
                   className="h-6 text-xs"
                 />
               </td>
               <td className="px-2 py-1">
-                <button
-                  className="rounded p-0.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                  onClick={() => onRemove(i)}
-                >
-                  <X className="h-3 w-3" />
-                </button>
+                <Input
+                  aria-label="Extra SQL"
+                  value={col.extra ?? ""}
+                  onChange={(e) => pending.update(col.id, { extra: e.target.value || null })}
+                  placeholder="extra"
+                  className="h-6 text-xs"
+                />
+              </td>
+              <td className="px-2 py-1">
+                <RowButton
+                  label="Remove new column"
+                  icon={X}
+                  onClick={() => pending.remove([col.id])}
+                />
               </td>
             </tr>
-          ))}
-        </tbody>
-      </table>
-
-      <div className="p-2">
-        <Button variant="ghost" size="sm" className="h-7 gap-1 text-xs" onClick={onAdd}>
-          <Plus className="h-3 w-3" />
-          Add Index
-        </Button>
-      </div>
+          );
+        })}
+      </PanelTable>
+      <AddButton
+        label="Add column"
+        onClick={() =>
+          pending.add({
+            name: "",
+            dataType: engine === "sqlite" ? "TEXT" : "VARCHAR(255)",
+            nullable: true,
+            isPrimaryKey: false,
+            defaultValue: null,
+            extra: null,
+          })
+        }
+      />
     </div>
   );
 }
 
-// ── Foreign Keys Panel ──────────────────────────────────────────────
+// ── Indexes ─────────────────────────────────────────────────────────
 
-function ForeignKeysPanel({
-  foreignKeys,
-  newFks,
-  availableColumns: _availableColumns,
-  onAdd,
-  onUpdate,
-  onRemove,
+function IndexesPanel({
+  tableName,
+  indexes,
+  pending,
+  availableColumns,
+  canAddPrimaryKey,
   onDrop,
 }: {
-  foreignKeys: ForeignKeyInfo[];
-  newFks: ForeignKeyDef[];
+  tableName: string;
+  indexes: IndexInfo[];
+  pending: PendingList<IndexDef>;
   availableColumns: string[];
-  onAdd: () => void;
-  onUpdate: (idx: number, field: keyof ForeignKeyDef, value: unknown) => void;
-  onRemove: (idx: number) => void;
-  onDrop: (fkName: string) => void;
+  canAddPrimaryKey: boolean;
+  onDrop: (name: string) => void;
 }) {
   return (
     <div>
-      <table className="w-full border-collapse text-xs">
-        <thead>
-          <tr className="border-b-2 border-b-black/10 bg-muted/60 dark:border-b-white/15">
-            <th className="px-2 py-1.5 text-left text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Name</th>
-            <th className="px-2 py-1.5 text-left text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Column</th>
-            <th className="px-2 py-1.5 text-left text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">References</th>
-            <th className="px-2 py-1.5 text-left text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">On Delete</th>
-            <th className="px-2 py-1.5 text-left text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">On Update</th>
-            <th className="w-8"></th>
+      <PanelTable headers={["Name", "Type", "Columns"]}>
+        {indexes.length === 0 && pending.items.length === 0 && (
+          <EmptyRow span={4}>This table has no indexes.</EmptyRow>
+        )}
+        {indexes.map((idx) => (
+          <tr key={idx.name} className="border-b border-border hover:bg-muted/40">
+            <td className="px-2 py-1 font-medium">{idx.name}</td>
+            <td className="px-2 py-1">
+              <span
+                className={cn(
+                  "rounded px-1.5 py-0.5 text-[10px] font-medium",
+                  idx.index_type === "PRIMARY"
+                    ? "bg-yellow-500/15 text-yellow-500"
+                    : idx.index_type === "UNIQUE"
+                      ? "bg-blue-500/15 text-blue-500"
+                      : "bg-muted text-muted-foreground",
+                )}
+              >
+                {idx.index_type}
+              </span>
+            </td>
+            <td className="px-2 py-1 text-muted-foreground">{idx.columns.join(", ")}</td>
+            <td className="px-2 py-1">
+              {idx.index_type !== "PRIMARY" && (
+                <RowButton
+                  label={`Drop index ${idx.name}`}
+                  icon={Trash2}
+                  onClick={() => onDrop(idx.name)}
+                />
+              )}
+            </td>
           </tr>
-        </thead>
-        <tbody>
-          {foreignKeys.map((fk) => (
-            <tr key={fk.name} className="border-b border-border hover:bg-muted/40">
-              <td className="px-2 py-1 font-medium">{fk.name}</td>
-              <td className="px-2 py-1">{fk.column}</td>
-              <td className="px-2 py-1 text-muted-foreground">
-                {fk.ref_table}.{fk.ref_column}
-              </td>
-              <td className="px-2 py-1 text-muted-foreground">{fk.on_delete ?? "—"}</td>
-              <td className="px-2 py-1 text-muted-foreground">{fk.on_update ?? "—"}</td>
-              <td className="px-2 py-1">
-                <button
-                  className="rounded p-0.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+        ))}
+
+        {pending.items.map((idx) => (
+          <tr key={idx.id} className="border-b border-border bg-green-500/5">
+            <td className="px-2 py-1">
+              {idx.type !== "PRIMARY" && (
+                <Input
+                  aria-label="Index name"
+                  value={idx.name}
+                  onChange={(e) => pending.update(idx.id, { name: e.target.value })}
+                  placeholder={defaultIndexName(tableName, idx.columns)}
+                  className="h-6 text-xs"
+                />
+              )}
+            </td>
+            <td className="px-2 py-1">
+              <OptionSelect
+                label="Index type"
+                value={idx.type}
+                options={[
+                  "INDEX",
+                  "UNIQUE",
+                  ...(canAddPrimaryKey || idx.type === "PRIMARY" ? ["PRIMARY"] : []),
+                ]}
+                onChange={(type) => pending.update(idx.id, { type: type as IndexDef["type"] })}
+              />
+            </td>
+            <td className="px-2 py-1">
+              <ColumnMultiSelect
+                columns={availableColumns}
+                value={idx.columns}
+                onChange={(columns) => pending.update(idx.id, { columns })}
+                className="h-6 w-full"
+              />
+            </td>
+            <td className="px-2 py-1">
+              <RowButton
+                label="Remove new index"
+                icon={X}
+                onClick={() => pending.remove([idx.id])}
+              />
+            </td>
+          </tr>
+        ))}
+      </PanelTable>
+      <AddButton
+        label="Add index"
+        onClick={() => pending.add({ name: "", type: "INDEX", columns: [] })}
+      />
+    </div>
+  );
+}
+
+// ── Foreign keys ────────────────────────────────────────────────────
+
+const FK_ACTIONS = ["NO ACTION", "RESTRICT", "CASCADE", "SET NULL"];
+
+function ForeignKeysPanel({
+  tableName,
+  foreignKeys,
+  pending,
+  availableColumns,
+  editable,
+  onDrop,
+}: {
+  tableName: string;
+  foreignKeys: ForeignKeyInfo[];
+  pending: PendingList<ForeignKeyDef>;
+  availableColumns: string[];
+  /** SQLite can't add or drop foreign keys of an existing table */
+  editable: boolean;
+  onDrop: (name: string) => void;
+}) {
+  return (
+    <div>
+      <PanelTable headers={["Name", "Column", "References", "On delete", "On update"]}>
+        {foreignKeys.length === 0 && pending.items.length === 0 && (
+          <EmptyRow span={6}>This table has no foreign keys.</EmptyRow>
+        )}
+        {foreignKeys.map((fk, i) => (
+          // A key over several columns has one row per column
+          <tr key={i} className="border-b border-border hover:bg-muted/40">
+            <td className="px-2 py-1 font-medium">{fk.name}</td>
+            <td className="px-2 py-1">{fk.column}</td>
+            <td className="px-2 py-1 text-muted-foreground">
+              {fk.ref_table}.{fk.ref_column}
+            </td>
+            <td className="px-2 py-1 text-muted-foreground">{fk.on_delete ?? "—"}</td>
+            <td className="px-2 py-1 text-muted-foreground">{fk.on_update ?? "—"}</td>
+            <td className="px-2 py-1">
+              {editable && (
+                <RowButton
+                  label={`Drop foreign key ${fk.name}`}
+                  icon={Trash2}
                   onClick={() => onDrop(fk.name)}
-                >
-                  <Trash2 className="h-3 w-3" />
-                </button>
-              </td>
-            </tr>
-          ))}
-
-          {/* New FKs */}
-          {newFks.map((fk, i) => (
-            <tr key={`new-${i}`} className="border-b border-border bg-green-500/5">
-              <td className="px-2 py-1">
-                <Input
-                  value={fk.name}
-                  onChange={(e) => onUpdate(i, "name", e.target.value)}
-                  placeholder="fk_name"
-                  className="h-6 text-xs"
                 />
-              </td>
-              <td className="px-2 py-1">
+              )}
+            </td>
+          </tr>
+        ))}
+
+        {pending.items.map((fk) => (
+          <tr key={fk.id} className="border-b border-border bg-green-500/5">
+            <td className="px-2 py-1">
+              <Input
+                aria-label="Foreign key name"
+                value={fk.name}
+                onChange={(e) => pending.update(fk.id, { name: e.target.value })}
+                placeholder={defaultForeignKeyName(tableName, fk.column || "column")}
+                className="h-6 text-xs"
+              />
+            </td>
+            <td className="px-2 py-1">
+              <OptionSelect
+                label="Column"
+                value={fk.column}
+                options={availableColumns}
+                onChange={(column) => pending.update(fk.id, { column })}
+              />
+            </td>
+            <td className="px-2 py-1">
+              <div className="flex gap-1">
                 <Input
-                  value={fk.column}
-                  onChange={(e) => onUpdate(i, "column", e.target.value)}
+                  aria-label="Referenced table"
+                  value={fk.refTable}
+                  onChange={(e) => pending.update(fk.id, { refTable: e.target.value })}
+                  placeholder="table"
+                  className="h-6 flex-1 text-xs"
+                />
+                <Input
+                  aria-label="Referenced column"
+                  value={fk.refColumn}
+                  onChange={(e) => pending.update(fk.id, { refColumn: e.target.value })}
                   placeholder="column"
-                  className="h-6 text-xs"
+                  className="h-6 flex-1 text-xs"
                 />
-              </td>
-              <td className="px-2 py-1">
-                <div className="flex gap-1">
-                  <Input
-                    value={fk.refTable}
-                    onChange={(e) => onUpdate(i, "refTable", e.target.value)}
-                    placeholder="ref_table"
-                    className="h-6 flex-1 text-xs"
-                  />
-                  <Input
-                    value={fk.refColumn}
-                    onChange={(e) => onUpdate(i, "refColumn", e.target.value)}
-                    placeholder="ref_col"
-                    className="h-6 flex-1 text-xs"
-                  />
-                </div>
-              </td>
-              <td className="px-2 py-1">
-                <Select
-                  value={fk.onDelete}
-                  onValueChange={(v) => onUpdate(i, "onDelete", v)}
-                >
-                  <SelectTrigger className="h-6 text-xs">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="CASCADE">CASCADE</SelectItem>
-                    <SelectItem value="SET NULL">SET NULL</SelectItem>
-                    <SelectItem value="RESTRICT">RESTRICT</SelectItem>
-                    <SelectItem value="NO ACTION">NO ACTION</SelectItem>
-                  </SelectContent>
-                </Select>
-              </td>
-              <td className="px-2 py-1">
-                <Select
-                  value={fk.onUpdate}
-                  onValueChange={(v) => onUpdate(i, "onUpdate", v)}
-                >
-                  <SelectTrigger className="h-6 text-xs">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="CASCADE">CASCADE</SelectItem>
-                    <SelectItem value="SET NULL">SET NULL</SelectItem>
-                    <SelectItem value="RESTRICT">RESTRICT</SelectItem>
-                    <SelectItem value="NO ACTION">NO ACTION</SelectItem>
-                  </SelectContent>
-                </Select>
-              </td>
-              <td className="px-2 py-1">
-                <button
-                  className="rounded p-0.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                  onClick={() => onRemove(i)}
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-
-      <div className="p-2">
-        <Button variant="ghost" size="sm" className="h-7 gap-1 text-xs" onClick={onAdd}>
-          <Plus className="h-3 w-3" />
-          Add Foreign Key
-        </Button>
-      </div>
+              </div>
+            </td>
+            <td className="px-2 py-1">
+              <OptionSelect
+                label="On delete"
+                value={fk.onDelete}
+                options={FK_ACTIONS}
+                onChange={(onDelete) => pending.update(fk.id, { onDelete })}
+              />
+            </td>
+            <td className="px-2 py-1">
+              <OptionSelect
+                label="On update"
+                value={fk.onUpdate}
+                options={FK_ACTIONS}
+                onChange={(onUpdate) => pending.update(fk.id, { onUpdate })}
+              />
+            </td>
+            <td className="px-2 py-1">
+              <RowButton
+                label="Remove new foreign key"
+                icon={X}
+                onClick={() => pending.remove([fk.id])}
+              />
+            </td>
+          </tr>
+        ))}
+      </PanelTable>
+      {editable ? (
+        <AddButton
+          label="Add foreign key"
+          onClick={() =>
+            pending.add({
+              name: "",
+              column: "",
+              refTable: "",
+              refColumn: "",
+              onDelete: "NO ACTION",
+              onUpdate: "NO ACTION",
+            })
+          }
+        />
+      ) : (
+        <p className="p-3 text-xs text-muted-foreground">
+          SQLite sets foreign keys only when a table is created.
+        </p>
+      )}
     </div>
   );
 }

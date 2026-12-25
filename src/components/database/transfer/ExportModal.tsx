@@ -1,13 +1,6 @@
-import { useState, useEffect, useCallback } from "react";
-import {
-  X,
-  Download,
-  FileSpreadsheet,
-  FileJson,
-  FileCode,
-  Loader2,
-  Archive,
-} from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { save } from "@tauri-apps/plugin-dialog";
+import { Archive, Download, FileCode, FileJson, FileSpreadsheet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -17,12 +10,21 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { save } from "@tauri-apps/plugin-dialog";
-import { useDbTransfer } from "@/hooks/useDbTransfer";
+import { Textarea } from "@/components/ui/textarea";
+import { ErrorState, LoadingState } from "@/components/ui/view-state";
 import { useDbSchema } from "@/hooks/useDbSchema";
-import { TransferProgress } from "./TransferProgress";
+import { useDbTransfer } from "@/hooks/useDbTransfer";
+import { exportRows, exportSql } from "@/lib/dbApi";
+import { errorText } from "@/lib/errors";
 import { cn } from "@/lib/utils";
-import { toast } from "sonner";
+import { DbDialog } from "../DbDialog";
+import {
+  summarizeExport,
+  TransferError,
+  TransferProgress,
+  TransferResult,
+  type TransferSummary,
+} from "./TransferProgress";
 
 type ExportFormat = "csv" | "json" | "sql";
 
@@ -30,189 +32,218 @@ interface ExportModalProps {
   poolId: string;
   database?: string;
   onClose: () => void;
-  /** Pre-fill with a query (from query editor export) */
+  /** Export all rows of this query, as CSV or JSON */
   initialQuery?: string;
 }
 
-export function ExportModal({
-  poolId,
-  database,
-  onClose,
-  initialQuery,
-}: ExportModalProps) {
-  const { exporting, lastResult, exportCsv, exportJson, exportSql } = useDbTransfer();
+const FORMATS = [
+  { value: "csv", label: "CSV", icon: FileSpreadsheet },
+  { value: "json", label: "JSON", icon: FileJson },
+  { value: "sql", label: "SQL", icon: FileCode },
+] as const;
+
+export function ExportModal({ poolId, database, onClose, initialQuery }: ExportModalProps) {
+  const { running, cancelling, progress, run, cancel } = useDbTransfer("the running database export");
   const { tables, listTables } = useDbSchema();
+  const [tablesState, setTablesState] = useState<"loading" | "ready" | { error: string }>(
+    "loading",
+  );
 
   const [format, setFormat] = useState<ExportFormat>("csv");
-  const [mode, setMode] = useState<"query" | "tables">(initialQuery ? "query" : "tables");
+  const [mode, setMode] = useState<"query" | "table">(initialQuery ? "query" : "table");
   const [query, setQuery] = useState(initialQuery ?? "");
+  const [table, setTable] = useState("");
   const [selectedTables, setSelectedTables] = useState<string[]>([]);
   const [withData, setWithData] = useState(true);
   const [compress, setCompress] = useState(false);
-  const [done, setDone] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [summary, setSummary] = useState<TransferSummary | null>(null);
 
-  useEffect(() => {
-    listTables(poolId, database);
-  }, [poolId, database, listTables]);
-
-  const toggleTable = (name: string) => {
-    setSelectedTables((prev) =>
-      prev.includes(name) ? prev.filter((t) => t !== name) : [...prev, name],
-    );
-  };
-
-  const selectAll = () => {
-    setSelectedTables(tables.map((t) => t.name));
-  };
-
-  const getExtension = () => {
-    if (format === "csv") return "csv";
-    if (format === "json") return "json";
-    return compress ? "sql.gz" : "sql";
-  };
-
-  const handleExport = useCallback(async () => {
-    const ext = getExtension();
-    const path = await save({
-      title: "Export Database",
-      defaultPath: `export.${ext}`,
-      filters: [
-        {
-          name: format.toUpperCase(),
-          extensions: [ext],
-        },
-      ],
-    });
-
-    if (!path) return;
-
+  const loadTables = useCallback(async () => {
+    setTablesState("loading");
     try {
-      if (format === "sql" && mode === "tables") {
-        if (selectedTables.length === 0) {
-          toast.error("Select at least one table");
-          return;
-        }
-        await exportSql(poolId, database ?? null, selectedTables, path, withData, compress);
-      } else {
-        const sql =
-          mode === "query"
-            ? query
-            : `SELECT * FROM ${selectedTables[0] ?? "dual"}`;
-
-        if (!sql.trim()) {
-          toast.error("Enter a query or select tables");
-          return;
-        }
-
-        if (format === "csv") {
-          await exportCsv(poolId, sql, path);
-        } else if (format === "json") {
-          await exportJson(poolId, sql, path);
-        } else {
-          // sql format with query mode — wrap as single-table export
-          await exportSql(poolId, database ?? null, selectedTables, path, withData, compress);
-        }
-      }
-      setDone(true);
-      toast.success("Export complete");
+      await listTables(poolId, database);
+      setTablesState("ready");
     } catch (err) {
-      toast.error(String(err));
+      setTablesState({ error: errorText(err) });
     }
-  }, [format, mode, query, selectedTables, withData, compress, poolId, database, exportCsv, exportJson, exportSql]);
+  }, [poolId, database, listTables]);
+  useEffect(() => {
+    void loadTables();
+  }, [loadTables]);
 
-  if (done) {
-    return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-        <div className="mx-4 w-full max-w-md rounded-xl border border-white/10 bg-background shadow-2xl">
-          <TransferProgress
-            type="export"
-            running={false}
-            result={lastResult}
-            onClose={onClose}
-          />
-        </div>
-      </div>
-    );
-  }
+  const ready =
+    format === "sql"
+      ? selectedTables.length > 0
+      : mode === "query"
+        ? query.trim() !== ""
+        : table !== "";
+  const allSelected = tables.length > 0 && selectedTables.length === tables.length;
+
+  const handleExport = async () => {
+    setError(null);
+    const extension = format === "sql" && compress ? "sql.gz" : format;
+    const subject =
+      format === "sql"
+        ? selectedTables.length === 1
+          ? selectedTables[0]
+          : (database ?? "export")
+        : mode === "table"
+          ? table
+          : "query_result";
+    try {
+      const outputPath = await save({
+        title: "Export data",
+        defaultPath: `${subject.replace(/[\\/:]/g, "_")}.${extension}`,
+        filters: [
+          { name: format.toUpperCase(), extensions: [extension === "sql.gz" ? "gz" : extension] },
+        ],
+      });
+      if (!outputPath) return;
+
+      const target = { poolId, database: database ?? null, outputPath };
+      const result = await run((operationId) =>
+        format === "sql"
+          ? exportSql({ ...target, tables: selectedTables, withData, compress, operationId })
+          : exportRows({
+              ...target,
+              source:
+                mode === "query" ? { type: "query", sql: query } : { type: "table", table },
+              format,
+              operationId,
+            }),
+      );
+      setSummary(summarizeExport(result));
+    } catch (err) {
+      setError(errorText(err));
+    }
+  };
+
+  const tablesPlaceholder =
+    tablesState === "loading" ? (
+      <LoadingState compact label="Loading tables..." />
+    ) : tablesState !== "ready" ? (
+      <ErrorState
+        compact
+        title="Couldn't load tables"
+        error={tablesState.error}
+        onRetry={() => void loadTables()}
+      />
+    ) : tables.length === 0 ? (
+      <p className="p-3 text-center text-xs text-muted-foreground">There are no tables here.</p>
+    ) : null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-      <div className="mx-4 flex max-h-[80vh] w-full max-w-lg flex-col rounded-xl border border-white/10 bg-background shadow-2xl">
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
-          <div className="flex items-center gap-2">
-            <Download className="h-4 w-4 text-blue-400" />
-            <h3 className="text-sm font-medium">Export Data</h3>
-          </div>
-          <button onClick={onClose} className="rounded p-1 hover:bg-white/10">
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        {/* Body */}
-        <div className="flex-1 space-y-4 overflow-y-auto p-4">
-          {/* Format picker */}
+    <DbDialog
+      title={`Export data${database ? ` from ${database}` : ""}`}
+      icon={<Download className="h-4 w-4 text-primary" />}
+      busy={running}
+      onClose={onClose}
+      footer={
+        summary ? (
+          <Button size="sm" className="h-8 text-xs" onClick={onClose}>
+            Close
+          </Button>
+        ) : running ? (
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-8 text-xs"
+            onClick={() => void cancel()}
+            disabled={cancelling}
+          >
+            {cancelling ? "Cancelling..." : "Cancel export"}
+          </Button>
+        ) : (
+          <>
+            <Button variant="ghost" size="sm" onClick={onClose} className="h-8 text-xs">
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => void handleExport()}
+              disabled={!ready}
+              className="h-8 gap-1.5 text-xs"
+            >
+              <Download className="h-3 w-3" />
+              Export...
+            </Button>
+          </>
+        )
+      }
+    >
+      {summary ? (
+        <TransferResult summary={summary} />
+      ) : running ? (
+        <TransferProgress label="Exporting..." progress={progress} cancelling={cancelling} />
+      ) : (
+        <>
+          {error && <TransferError title="Export failed" error={error} />}
           <div className="space-y-1.5">
-            <label className="text-xs font-medium text-muted-foreground">Format</label>
+            <p className="text-xs font-medium text-muted-foreground">Format</p>
             <div className="flex gap-2">
-              {([
-                { value: "csv" as const, label: "CSV", icon: FileSpreadsheet },
-                { value: "json" as const, label: "JSON", icon: FileJson },
-                { value: "sql" as const, label: "SQL", icon: FileCode },
-              ]).map(({ value, label, icon: Icon }) => (
-                <button
-                  key={value}
-                  onClick={() => setFormat(value)}
-                  className={cn(
-                    "flex flex-1 items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs transition-colors",
-                    format === value
-                      ? "border-blue-500/50 bg-blue-500/10 text-blue-400"
-                      : "border-white/10 hover:bg-white/5",
-                  )}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  {label}
-                </button>
-              ))}
+              {FORMATS.filter(({ value }) => !initialQuery || value !== "sql").map(
+                ({ value, label, icon: Icon }) => (
+                  <button
+                    key={value}
+                    aria-pressed={format === value}
+                    onClick={() => setFormat(value)}
+                    className={cn(
+                      "flex flex-1 items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs transition-colors",
+                      format === value
+                        ? "border-primary/50 bg-primary/10 text-primary"
+                        : "border-border hover:bg-muted",
+                    )}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    {label}
+                  </button>
+                ),
+              )}
             </div>
           </div>
 
-          {/* Mode: Query vs Tables */}
           {format === "sql" ? (
             <>
-              {/* Table selection */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <label className="text-xs font-medium text-muted-foreground">Tables</label>
-                  <button onClick={selectAll} className="text-xs text-blue-400 hover:underline">
-                    Select all
-                  </button>
-                </div>
-                <div className="max-h-40 overflow-y-auto rounded-lg border border-white/10 bg-white/5">
-                  {tables.map((t) => (
-                    <label
-                      key={t.name}
-                      className="flex cursor-pointer items-center gap-2 px-3 py-1.5 hover:bg-white/5"
+                  <p className="text-xs font-medium text-muted-foreground">
+                    Tables ({selectedTables.length} selected)
+                  </p>
+                  {tables.length > 0 && (
+                    <button
+                      onClick={() => setSelectedTables(allSelected ? [] : tables.map((t) => t.name))}
+                      className="text-xs text-primary hover:underline"
                     >
-                      <Checkbox
-                        checked={selectedTables.includes(t.name)}
-                        onCheckedChange={() => toggleTable(t.name)}
-                      />
-                      <span className="text-xs">{t.name}</span>
-                      <span className="ml-auto text-[10px] text-muted-foreground">
-                        {t.row_count != null ? `${t.row_count} rows` : ""}
-                      </span>
-                    </label>
-                  ))}
-                  {tables.length === 0 && (
-                    <p className="p-3 text-center text-xs text-muted-foreground">
-                      No tables found
-                    </p>
+                      {allSelected ? "Select none" : "Select all"}
+                    </button>
                   )}
                 </div>
+                <div className="max-h-48 overflow-y-auto rounded-lg border border-border bg-muted/40">
+                  {tablesPlaceholder ??
+                    tables.map((t) => (
+                      <label
+                        key={t.name}
+                        className="flex cursor-pointer items-center gap-2 px-3 py-1.5 hover:bg-muted"
+                      >
+                        <Checkbox
+                          checked={selectedTables.includes(t.name)}
+                          onCheckedChange={(checked) =>
+                            setSelectedTables((prev) =>
+                              checked === true
+                                ? [...prev, t.name]
+                                : prev.filter((name) => name !== t.name),
+                            )
+                          }
+                        />
+                        <span className="text-xs">{t.name}</span>
+                        <span className="ml-auto text-[10px] text-muted-foreground">
+                          {t.row_count != null && `${t.row_count.toLocaleString()} rows`}
+                        </span>
+                      </label>
+                    ))}
+                </div>
               </div>
-
-              {/* Options */}
               <div className="flex gap-4">
                 <label className="flex items-center gap-2">
                   <Checkbox
@@ -235,76 +266,60 @@ export function ExportModal({
             </>
           ) : (
             <>
-              {/* Source mode */}
               <div className="space-y-1.5">
-                <label className="text-xs font-medium text-muted-foreground">Source</label>
-                <Select value={mode} onValueChange={(v) => setMode(v as "query" | "tables")}>
-                  <SelectTrigger className="h-8 text-xs">
+                <p className="text-xs font-medium text-muted-foreground">Source</p>
+                <Select value={mode} onValueChange={(v) => setMode(v as "query" | "table")}>
+                  <SelectTrigger aria-label="Source" className="h-8 text-xs">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="query">Custom Query</SelectItem>
-                    <SelectItem value="tables">From Table</SelectItem>
+                    <SelectItem value="table">Table</SelectItem>
+                    <SelectItem value="query">Query</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
-
               {mode === "query" ? (
                 <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-muted-foreground">
-                    SQL Query
+                  <label
+                    htmlFor="export-query"
+                    className="text-xs font-medium text-muted-foreground"
+                  >
+                    SQL query
                   </label>
-                  <textarea
+                  <Textarea
+                    id="export-query"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    className="h-24 w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 font-mono text-xs focus:border-blue-500/50 focus:outline-none"
+                    className="max-h-48 min-h-24 font-mono text-xs"
                     placeholder="SELECT * FROM users WHERE active = 1"
                   />
+                  <p className="text-xs text-muted-foreground">
+                    The query runs again and all its rows are exported.
+                  </p>
                 </div>
               ) : (
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-muted-foreground">Table</label>
-                  <Select
-                    value={selectedTables[0] ?? ""}
-                    onValueChange={(v) => setSelectedTables([v])}
-                  >
-                    <SelectTrigger className="h-8 text-xs">
-                      <SelectValue placeholder="Choose table..." />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {tables.map((t) => (
-                        <SelectItem key={t.name} value={t.name}>
-                          {t.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
+                (tablesPlaceholder ?? (
+                  <div className="space-y-1.5">
+                    <p className="text-xs font-medium text-muted-foreground">Table</p>
+                    <Select value={table} onValueChange={setTable}>
+                      <SelectTrigger aria-label="Table" className="h-8 text-xs">
+                        <SelectValue placeholder="Choose table..." />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {tables.map((t) => (
+                          <SelectItem key={t.name} value={t.name}>
+                            {t.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                ))
               )}
             </>
           )}
-        </div>
-
-        {/* Footer */}
-        <div className="flex items-center justify-end gap-2 border-t border-white/10 px-4 py-3">
-          <Button variant="ghost" size="sm" onClick={onClose} className="h-8 text-xs">
-            Cancel
-          </Button>
-          <Button
-            size="sm"
-            onClick={handleExport}
-            disabled={exporting}
-            className="h-8 gap-1.5 text-xs"
-          >
-            {exporting ? (
-              <Loader2 className="h-3 w-3 animate-spin" />
-            ) : (
-              <Download className="h-3 w-3" />
-            )}
-            Export
-          </Button>
-        </div>
-      </div>
-    </div>
+        </>
+      )}
+    </DbDialog>
   );
 }

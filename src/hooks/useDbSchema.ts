@@ -1,5 +1,8 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { create } from "zustand";
+import { listDatabases, type DatabaseEntry } from "@/lib/dbApi";
+import { useDbStore } from "@/stores/dbStore";
 
 export interface TableInfo {
   name: string;
@@ -11,10 +14,6 @@ export interface TableInfo {
   updated_at: string | null;
   collation: string | null;
   comment: string | null;
-}
-
-interface DatabaseInfo {
-  name: string;
 }
 
 export interface ColumnInfo {
@@ -48,44 +47,99 @@ export interface TableStructure {
   foreign_keys: ForeignKeyInfo[];
 }
 
-interface QueryResult {
-  columns: string[];
-  rows: unknown[][];
-  total_rows: number | null;
-  duration_ms: number;
+function fetchTables(poolId: string, database?: string): Promise<TableInfo[]> {
+  return invoke("dbc_list_tables", { poolId, database: database ?? null });
 }
 
-interface ExecuteResult {
-  rows_affected: number;
-  duration_ms: number;
+// ── Shared lists ────────────────────────────────────────────────────
+// The sidebar, the Objects tab, and the query editors show the same lists, so a
+// refresh in one place reaches all of them.
+
+export interface RemoteList<T> {
+  /** Null until it was loaded once */
+  items: T[] | null;
+  /** Why the last load failed. Older items stay. */
+  error: unknown;
+  loading: boolean;
 }
 
+const EMPTY: RemoteList<never> = { items: null, error: null, loading: false };
+const useLists = create<Record<string, RemoteList<unknown>>>(() => ({}));
+const latestRequest = new Map<string, number>();
+
+const databasesKey = (poolId: string) => `${poolId}\0`;
+const tablesKey = (poolId: string, database: string) => `${poolId}\0${database}`;
+
+async function loadList<T>(key: string, fetchItems: () => Promise<T[]>) {
+  const request = (latestRequest.get(key) ?? 0) + 1;
+  latestRequest.set(key, request);
+  useLists.setState((s) => ({ [key]: { ...(s[key] ?? EMPTY), loading: true } }));
+  let result: Partial<RemoteList<T>>;
+  try {
+    result = { items: await fetchItems(), error: null };
+  } catch (error) {
+    result = { error };
+  }
+  if (latestRequest.get(key) !== request) return;
+  useLists.setState((s) => ({ [key]: { ...(s[key] ?? EMPTY), ...result, loading: false } }));
+}
+
+export function refreshDatabases(poolId: string): Promise<void> {
+  return loadList(databasesKey(poolId), () => listDatabases(poolId));
+}
+
+/** Load the table list again, wherever it is shown. */
+export function refreshTables(poolId: string, database: string): Promise<void> {
+  return loadList(tablesKey(poolId, database), () => fetchTables(poolId, database));
+}
+
+/** Drop the lists of a closed connection. */
+export function forgetSchema(poolId: string) {
+  const keys = Object.keys(useLists.getState()).filter((key) => key.startsWith(`${poolId}\0`));
+  for (const key of keys) latestRequest.set(key, (latestRequest.get(key) ?? 0) + 1);
+  useLists.setState(
+    (s) => Object.fromEntries(Object.entries(s).filter(([key]) => !keys.includes(key))),
+    true,
+  );
+}
+
+function useList<T>(poolId: string, key: string | null, load: () => void): RemoteList<T> {
+  const connected = useDbStore((s) => s.activePoolIds.has(poolId));
+  useEffect(() => {
+    // Also runs after a reconnect. Another view may be loading the same list.
+    if (key !== null && connected && !useLists.getState()[key]?.loading) load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, connected]);
+  return useLists((s) => (key === null ? EMPTY : (s[key] ?? EMPTY))) as RemoteList<T>;
+}
+
+/** The databases (MySQL) or schemas (Postgres) of a connection. */
+export function useDatabaseList(poolId: string): RemoteList<DatabaseEntry> {
+  return useList(poolId, databasesKey(poolId), () => void refreshDatabases(poolId));
+}
+
+/** The tables and views of a database. */
+export function useTableList(poolId: string, database: string | undefined): RemoteList<TableInfo> {
+  return useList(
+    poolId,
+    database === undefined ? null : tablesKey(poolId, database),
+    () => database !== undefined && void refreshTables(poolId, database),
+  );
+}
+
+// ── One-off loads ───────────────────────────────────────────────────
+
+/** Loads for a single view. They resolve with the result and reject on failure. */
 export function useDbSchema() {
-  const [databases, setDatabases] = useState<DatabaseInfo[]>([]);
   const [tables, setTables] = useState<TableInfo[]>([]);
   const [structure, setStructure] = useState<TableStructure | null>(null);
-  const [loadingDbs, setLoadingDbs] = useState(false);
   const [loadingTables, setLoadingTables] = useState(false);
   const [loadingStructure, setLoadingStructure] = useState(false);
-
-  const listDatabases = useCallback(async (poolId: string) => {
-    setLoadingDbs(true);
-    try {
-      const result = await invoke<DatabaseInfo[]>("dbc_list_databases", { poolId });
-      setDatabases(result);
-      return result;
-    } finally {
-      setLoadingDbs(false);
-    }
-  }, []);
 
   const listTables = useCallback(async (poolId: string, database?: string) => {
     setLoadingTables(true);
     try {
-      const result = await invoke<TableInfo[]>("dbc_list_tables", {
-        poolId,
-        database: database ?? null,
-      });
+      const result = await fetchTables(poolId, database);
       setTables(result);
       return result;
     } finally {
@@ -111,123 +165,5 @@ export function useDbSchema() {
     [],
   );
 
-  const getCreateStatement = useCallback(
-    async (poolId: string, table: string, database?: string) => {
-      return invoke<string>("dbc_get_create_statement", {
-        poolId,
-        database: database ?? null,
-        table,
-      });
-    },
-    [],
-  );
-
-  return {
-    databases,
-    tables,
-    structure,
-    loadingDbs,
-    loadingTables,
-    loadingStructure,
-    listDatabases,
-    listTables,
-    getTableStructure,
-    getCreateStatement,
-  };
+  return { tables, structure, loadingTables, loadingStructure, listTables, getTableStructure };
 }
-
-export function useDbData() {
-  const [queryResult, setQueryResult] = useState<QueryResult | null>(null);
-  const [executing, setExecuting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const runQuery = useCallback(
-    async (poolId: string, sql: string, page?: number, pageSize?: number, database?: string) => {
-      setExecuting(true);
-      setError(null);
-      try {
-        const result = await invoke<QueryResult>("dbc_query", {
-          poolId,
-          sql,
-          database: database ?? null,
-          page: page ?? 1,
-          pageSize: pageSize ?? 100,
-        });
-        setQueryResult(result);
-        return result;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        setError(msg);
-        throw err;
-      } finally {
-        setExecuting(false);
-      }
-    },
-    [],
-  );
-
-  const executeSql = useCallback(async (poolId: string, sql: string) => {
-    setExecuting(true);
-    setError(null);
-    try {
-      const result = await invoke<ExecuteResult>("dbc_execute", { poolId, sql });
-      return result;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setError(msg);
-      throw err;
-    } finally {
-      setExecuting(false);
-    }
-  }, []);
-
-  const updateCell = useCallback(
-    async (
-      poolId: string,
-      table: string,
-      pkColumn: string,
-      pkValue: unknown,
-      column: string,
-      value: unknown,
-    ) => {
-      return invoke("dbc_update_cell", {
-        poolId,
-        table,
-        pkColumn,
-        pkValue,
-        column,
-        value,
-      });
-    },
-    [],
-  );
-
-  const insertRow = useCallback(
-    async (poolId: string, table: string, data: Record<string, unknown>) => {
-      return invoke("dbc_insert_row", { poolId, table, data });
-    },
-    [],
-  );
-
-  const deleteRows = useCallback(
-    async (poolId: string, table: string, pkColumn: string, pkValues: unknown[]) => {
-      return invoke<number>("dbc_delete_rows", { poolId, table, pkColumn, pkValues });
-    },
-    [],
-  );
-
-  return {
-    queryResult,
-    executing,
-    error,
-    runQuery,
-    executeSql,
-    updateCell,
-    insertRow,
-    deleteRows,
-    setQueryResult,
-    setError,
-  };
-}
-
-export type { DatabaseInfo, QueryResult, ExecuteResult };

@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Database,
@@ -29,19 +29,24 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { useDbConnection } from "@/hooks/useDbConnection";
+import { toast } from "sonner";
+import { useDbStore } from "@/stores/dbStore";
+import { toastError } from "@/lib/errors";
 import { TestConnectionButton, TestConnectionResult } from "@/components/database/TestConnectionButton";
 import { CredentialPicker } from "@/components/api/CredentialPicker";
 import type { DbConnectionRow, ProjectRow, CredentialRow, ServerCredentialRow } from "@/types/db";
+import * as credentialQueries from "@/db/queries/credentials";
 import * as projectQueries from "@/db/queries/projects";
 import * as serverQueries from "@/db/queries/servers";
 import { open } from "@tauri-apps/plugin-dialog";
 import { cn } from "@/lib/utils";
 
 interface ConnectionFormProps {
+  /** Null to add a new one */
   connection: DbConnectionRow | null;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
+  /** Project of a new connection */
+  defaultProjectId?: string;
+  onClose: () => void;
 }
 
 const DEFAULT_PORTS: Record<string, number> = {
@@ -63,15 +68,12 @@ const CONNECTION_COLORS = [
   "#ec4899",
 ];
 
-export function ConnectionForm({
-  connection,
-  open: isOpen,
-  onOpenChange,
-}: ConnectionFormProps) {
-  const { createConnection, updateConnection } = useDbConnection();
+export function ConnectionForm({ connection, defaultProjectId, onClose }: ConnectionFormProps) {
   const [projects, setProjects] = useState<ProjectRow[]>([]);
   const [servers, setServers] = useState<ServerCredentialRow[]>([]);
   const [saving, setSaving] = useState(false);
+  /** Set once the row exists, so saving again after a keychain failure updates it */
+  const savedId = useRef(connection?.id);
 
   // Form state
   const [engine, setEngine] = useState(connection?.engine ?? "mysql");
@@ -82,7 +84,9 @@ export function ConnectionForm({
   const [username, setUsername] = useState(connection?.username ?? "root");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [projectId, setProjectId] = useState(connection?.project_id || "__none__");
+  const [projectId, setProjectId] = useState(
+    (connection ? connection.project_id : defaultProjectId) || "__none__",
+  );
   const [color, setColor] = useState(connection?.color ?? "#6b7280");
   const [sqliteFilePath, setSqliteFilePath] = useState(connection?.sqlite_file_path ?? "");
 
@@ -113,6 +117,18 @@ export function ConnectionForm({
       .then((all) => setServers(all.filter((s) => s.protocol === "ssh")))
       .catch(console.error);
   }, []);
+
+  useEffect(() => {
+    if (!connection?.credential_id) return;
+    credentialQueries
+      .getCredentialById(connection.credential_id)
+      .then((cred) =>
+        setCredentialLabel(
+          (current) => current || `${cred?.name ?? "Deleted credential"} → ${connection.credential_field ?? "password"}`,
+        ),
+      )
+      .catch(console.error);
+  }, [connection]);
 
   // Check if a password is saved in keychain for this connection
   useEffect(() => {
@@ -167,57 +183,70 @@ export function ConnectionForm({
   };
 
   const handleSave = async () => {
-    if (!name.trim()) return;
+    if (!name.trim() || saving) return;
     setSaving(true);
     try {
+      const tunnel = !isSqlite && useSshTunnel;
+      const ssl = !isSqlite && useSsl;
       const data = {
         name: name.trim(),
         engine,
-        project_id: projectId === "__none__" ? null : projectId || null,
+        project_id: projectId === "__none__" ? null : projectId,
         host: isSqlite ? null : host || null,
         port: isSqlite ? null : port,
         database_name: isSqlite ? null : databaseName || null,
         username: isSqlite ? null : username || null,
-        credential_id: credentialId || null,
-        credential_field: credentialField || null,
-        use_ssh_tunnel: useSshTunnel ? 1 : 0,
-        ssh_server_id: useSshTunnel && sshServerId !== "__none__" ? sshServerId : null,
-        ssh_local_port: useSshTunnel ? sshLocalPort : null,
-        use_ssl: useSsl ? 1 : 0,
-        ssl_mode: useSsl ? sslMode : "prefer",
-        ssl_ca_path: useSsl ? sslCaPath || null : null,
-        ssl_cert_path: useSsl ? sslCertPath || null : null,
-        ssl_key_path: useSsl ? sslKeyPath || null : null,
+        credential_id: isSqlite ? null : credentialId || null,
+        credential_field: isSqlite ? null : credentialField || null,
+        use_ssh_tunnel: tunnel ? 1 : 0,
+        ssh_server_id: tunnel && sshServerId !== "__none__" ? sshServerId : null,
+        ssh_local_port: tunnel ? sshLocalPort : null,
+        use_ssl: ssl ? 1 : 0,
+        ssl_mode: ssl ? sslMode : "prefer",
+        ssl_ca_path: ssl ? sslCaPath || null : null,
+        ssl_cert_path: ssl ? sslCertPath || null : null,
+        ssl_key_path: ssl ? sslKeyPath || null : null,
         sqlite_file_path: isSqlite ? sqliteFilePath || null : null,
         color,
       };
 
-      if (connection) {
-        await updateConnection(connection.id, data);
-        // Save password to keychain if provided
-        if (!credentialId && password) {
-          await invoke("save_db_password", { connectionId: connection.id, password });
-          setHasSavedPassword(true);
-        }
-      } else {
-        const created = await createConnection(data);
-        if (!credentialId && password) {
-          await invoke("save_db_password", { connectionId: created.id, password });
+      const { createConnection, updateConnection, activePoolIds } = useDbStore.getState();
+      try {
+        if (savedId.current) await updateConnection(savedId.current, data);
+        else savedId.current = (await createConnection(data)).id;
+      } catch {
+        return; // The store told the user. The form keeps what was typed.
+      }
+
+      if (!isSqlite && !credentialId && password) {
+        try {
+          await invoke("save_db_password", { connectionId: savedId.current, password });
+        } catch (err) {
+          toastError("Connection saved, but not its password", err);
+          return;
         }
       }
-      onOpenChange(false);
-    } catch {
-      // Handled by store
+      if (connection) {
+        toast.success("Connection saved", {
+          description: activePoolIds.has(connection.id)
+            ? "Disconnect and connect again to use the new settings."
+            : undefined,
+        });
+      }
+      onClose();
     } finally {
       setSaving(false);
     }
   };
 
   const handleClearSavedPassword = async () => {
-    if (!connection?.id) return;
-    await invoke("delete_db_password", { connectionId: connection.id }).catch(() => {});
-    setHasSavedPassword(false);
-    setPassword("");
+    if (!connection) return;
+    try {
+      await invoke("delete_db_password", { connectionId: connection.id });
+      setHasSavedPassword(false);
+    } catch (err) {
+      toastError("Couldn't remove the saved password", err);
+    }
   };
 
   const testParams = {
@@ -244,11 +273,12 @@ export function ConnectionForm({
 
   return (
     <>
-    <Dialog open={isOpen} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg">
+    <Dialog open onOpenChange={(open) => !open && !saving && onClose()}>
+      {/* A stray click outside must not throw away what was typed */}
+      <DialogContent className="max-w-lg" onInteractOutside={(e) => e.preventDefault()}>
         <DialogHeader>
           <DialogTitle>
-            {connection ? "Edit Connection" : "New Connection"}
+            {connection ? "Edit connection" : "New connection"}
           </DialogTitle>
         </DialogHeader>
 
@@ -305,6 +335,9 @@ export function ConnectionForm({
                   {CONNECTION_COLORS.map((c) => (
                     <button
                       key={c}
+                      type="button"
+                      aria-label={`Color ${c}`}
+                      aria-pressed={color === c}
                       className={cn(
                         "h-6 w-6 rounded-full transition-transform",
                         color === c && "ring-2 ring-offset-2 ring-[#007AFF] scale-110",
@@ -417,6 +450,7 @@ export function ConnectionForm({
                         <button
                           type="button"
                           onClick={() => setShowPassword((v) => !v)}
+                          aria-label={showPassword ? "Hide password" : "Show password"}
                           className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
                         >
                           {showPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
@@ -569,11 +603,11 @@ export function ConnectionForm({
           <div className="flex items-center justify-between">
             <TestConnectionButton params={testParams} onResult={setTestResult} />
             <div className="flex gap-2">
-              <Button variant="outline" onClick={() => onOpenChange(false)}>
+              <Button variant="outline" onClick={onClose} disabled={saving}>
                 Cancel
               </Button>
               <Button onClick={handleSave} disabled={saving || !name.trim()}>
-                {saving ? "Saving..." : connection ? "Save" : "Add Connection"}
+                {saving ? "Saving..." : connection ? "Save" : "Add connection"}
               </Button>
             </div>
           </div>

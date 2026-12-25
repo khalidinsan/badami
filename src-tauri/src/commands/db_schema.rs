@@ -1,15 +1,22 @@
-use super::db_connection::DbClientState;
 use serde::Serialize;
-use sqlx::Row;
+use serde_json::Value as JsonValue;
+use std::time::{Duration, Instant};
+use tauri::AppHandle;
+
+use super::db_connection::{report, DbClientState, OpGuard};
+use super::db_session::{text, DbError, ErrorKind, Session};
+use super::db_sql::{Engine, ValueClass};
 
 // ── Types ───────────────────────────────────────────────────────────
 
-#[derive(Debug, Serialize, Clone)]
-pub struct DatabaseInfo {
+#[derive(Debug, Serialize)]
+pub struct DatabaseEntry {
     pub name: String,
+    pub kind: &'static str, // database | schema
+    pub is_default: bool,
 }
 
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Serialize)]
 pub struct TableInfo {
     pub name: String,
     pub table_type: String, // table | view
@@ -22,7 +29,7 @@ pub struct TableInfo {
     pub comment: Option<String>,
 }
 
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Serialize)]
 pub struct ColumnInfo {
     pub name: String,
     pub data_type: String,
@@ -30,17 +37,17 @@ pub struct ColumnInfo {
     pub is_primary_key: bool,
     pub default_value: Option<String>,
     pub extra: Option<String>,
-    pub ordinal_position: u32,
+    pub ordinal_position: usize,
 }
 
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Serialize)]
 pub struct IndexInfo {
     pub name: String,
     pub index_type: String, // PRIMARY | UNIQUE | INDEX
     pub columns: Vec<String>,
 }
 
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Serialize)]
 pub struct ForeignKeyInfo {
     pub name: String,
     pub column: String,
@@ -57,624 +64,689 @@ pub struct TableStructure {
     pub foreign_keys: Vec<ForeignKeyInfo>,
 }
 
-// ── Commands ────────────────────────────────────────────────────────
+#[derive(Debug, Serialize)]
+pub struct DdlResult {
+    pub executed: usize,
+    pub error: Option<String>,
+}
 
-#[tauri::command]
-pub async fn dbc_list_databases(
-    state: tauri::State<'_, DbClientState>,
-    pool_id: String,
-) -> Result<Vec<DatabaseInfo>, String> {
-    let pools = state.pools.lock().await;
-    let pool = pools.get(&pool_id).ok_or("Connection not found")?;
+// ── Reading the catalog ─────────────────────────────────────────────
 
-    match pool {
-        super::db_connection::DbPool::MySQL(p) => {
-            let rows = sqlx::query("SHOW DATABASES")
-                .fetch_all(p)
-                .await
-                .map_err(|e| format!("{e}"))?;
-            Ok(rows
-                .iter()
-                .map(|r| DatabaseInfo {
-                    name: r.get::<String, _>(0),
-                })
-                .collect())
-        }
-        super::db_connection::DbPool::Postgres(p) => {
-            let rows = sqlx::query(
-                "SELECT datname FROM pg_database WHERE datistemplate = false ORDER BY datname",
-            )
-            .fetch_all(p)
-            .await
-            .map_err(|e| format!("{e}"))?;
-            Ok(rows
-                .iter()
-                .map(|r| DatabaseInfo {
-                    name: r.get::<String, _>(0),
-                })
-                .collect())
-        }
-        super::db_connection::DbPool::Sqlite(_) => {
-            Ok(vec![DatabaseInfo {
-                name: "main".into(),
-            }])
-        }
+fn optional(value: &JsonValue) -> Option<String> {
+    value.as_str().filter(|s| !s.is_empty()).map(String::from)
+}
+
+fn truthy(value: &JsonValue) -> bool {
+    value.as_bool().or(value.as_i64().map(|n| n != 0)).unwrap_or(false)
+}
+
+/// The database to look in, as an SQL expression.
+fn scope(engine: Engine, database: Option<&str>) -> String {
+    match database.filter(|d| !d.is_empty()) {
+        Some(database) => engine.text(database),
+        None if engine == Engine::Postgres => "current_schema()".into(),
+        None => "DATABASE()".into(),
     }
 }
 
-#[tauri::command]
-pub async fn dbc_list_tables(
-    state: tauri::State<'_, DbClientState>,
-    pool_id: String,
-    database: Option<String>,
-) -> Result<Vec<TableInfo>, String> {
-    let pools = state.pools.lock().await;
-    let pool = pools.get(&pool_id).ok_or("Connection not found")?;
+fn no_table(table: &str) -> DbError {
+    format!("The table \"{table}\" does not exist.").into()
+}
 
-    match pool {
-        super::db_connection::DbPool::MySQL(p) => {
-            let db_name = database.unwrap_or_default();
-            let rows = sqlx::query(
-                "SELECT TABLE_NAME, TABLE_TYPE, \
-                 CAST(TABLE_ROWS AS SIGNED) AS TABLE_ROWS, \
-                 CAST(DATA_LENGTH AS SIGNED) AS DATA_LENGTH, \
-                 ENGINE, \
-                 CAST(CREATE_TIME AS CHAR) AS CREATE_TIME, \
-                 CAST(UPDATE_TIME AS CHAR) AS UPDATE_TIME, \
-                 TABLE_COLLATION, TABLE_COMMENT \
-                 FROM information_schema.TABLES \
-                 WHERE TABLE_SCHEMA = ? \
-                 ORDER BY TABLE_NAME",
-            )
-            .bind(&db_name)
-            .fetch_all(p)
-            .await
-            .map_err(|e| format!("{e}"))?;
+/// A table column with what is needed to read and write its values.
+#[derive(Debug)]
+pub struct TableColumn {
+    pub name: String,
+    /// The name that query results use for the type
+    pub type_name: String,
+    pub class: ValueClass,
+    /// The type as it is written in CREATE TABLE
+    data_type: String,
+    pub is_text: bool,
+    pub nullable: bool,
+    pub default_value: Option<String>,
+    extra: Option<String>,
+    /// Computed by the server, can't be written
+    pub generated: bool,
+    /// `GENERATED ALWAYS AS IDENTITY` in Postgres
+    pub identity: bool,
+    /// Position in the primary key, from 1
+    pub key_position: Option<i64>,
+}
 
-            Ok(rows
-                .iter()
-                .map(|r| {
-                    let tt: String = r.get("TABLE_TYPE");
-                    TableInfo {
-                        name: r.get("TABLE_NAME"),
-                        table_type: if tt.contains("VIEW") {
-                            "view".into()
-                        } else {
-                            "table".into()
-                        },
-                        row_count: r.try_get("TABLE_ROWS").ok(),
-                        data_length: r.try_get("DATA_LENGTH").ok(),
-                        engine: r.try_get::<String, _>("ENGINE").ok(),
-                        created_at: r.try_get::<String, _>("CREATE_TIME").ok(),
-                        updated_at: r.try_get::<String, _>("UPDATE_TIME").ok(),
-                        collation: r.try_get::<String, _>("TABLE_COLLATION").ok(),
-                        comment: r.try_get::<String, _>("TABLE_COMMENT").ok(),
-                    }
-                })
-                .collect())
-        }
-        super::db_connection::DbPool::Postgres(p) => {
-            let schema = database.as_deref().unwrap_or("public");
-            let rows = sqlx::query(
-                "SELECT c.relname AS table_name, \
-                        CASE WHEN c.relkind = 'v' THEN 'view' ELSE 'table' END AS table_type, \
-                        c.reltuples::bigint AS row_count, \
-                        pg_total_relation_size(c.oid)::bigint AS data_length \
-                 FROM pg_class c \
-                 JOIN pg_namespace n ON n.oid = c.relnamespace \
-                 WHERE n.nspname = $1 AND c.relkind IN ('r', 'v') \
-                 ORDER BY c.relname",
-            )
-            .bind(schema)
-            .fetch_all(p)
-            .await
-            .map_err(|e| format!("{e}"))?;
+pub fn primary_key(columns: &[TableColumn]) -> Vec<&TableColumn> {
+    let mut key: Vec<_> = columns.iter().filter(|c| c.key_position.is_some()).collect();
+    key.sort_by_key(|c| c.key_position);
+    key
+}
 
-            Ok(rows
-                .iter()
-                .map(|r| TableInfo {
-                    name: r.get("table_name"),
-                    table_type: r.get("table_type"),
-                    row_count: r.try_get::<i64, _>("row_count").ok(),
-                    data_length: r.try_get::<i64, _>("data_length").ok(),
-                    engine: None,
-                    created_at: None,
-                    updated_at: None,
-                    collation: None,
-                    comment: None,
-                })
-                .collect())
-        }
-        super::db_connection::DbPool::Sqlite(db) => {
-            let conn = db.connect().map_err(|e| format!("SQLite connect: {e}"))?;
-            let mut rows = conn.query(
-                "SELECT name, type FROM sqlite_master \
-                 WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' \
-                 ORDER BY name",
-                (),
-            ).await.map_err(|e| format!("{e}"))?;
+/// All columns of a table or view in order. Fails when it does not exist.
+pub async fn table_columns(
+    session: &mut Session,
+    database: Option<&str>,
+    table: &str,
+) -> Result<Vec<TableColumn>, DbError> {
+    let engine = session.engine;
+    let name = engine.text(table);
+    let scope = scope(engine, database);
+    let sql = match engine {
+        Engine::MySql => format!(
+            "SELECT c.COLUMN_NAME, c.DATA_TYPE, c.COLUMN_TYPE, c.IS_NULLABLE = 'YES', \
+                    c.COLUMN_DEFAULT, c.EXTRA, s.SEQ_IN_INDEX \
+             FROM information_schema.COLUMNS c \
+             LEFT JOIN information_schema.STATISTICS s \
+               ON s.TABLE_SCHEMA = c.TABLE_SCHEMA AND s.TABLE_NAME = c.TABLE_NAME \
+              AND s.INDEX_NAME = 'PRIMARY' AND s.COLUMN_NAME = c.COLUMN_NAME \
+             WHERE c.TABLE_SCHEMA = {scope} AND c.TABLE_NAME = {name} \
+             ORDER BY c.ORDINAL_POSITION"
+        ),
+        // Read through JSON, as older servers lack some of these columns
+        Engine::Postgres => format!(
+            "SELECT a.attname, t.typname, format_type(a.atttypid, a.atttypmod), NOT a.attnotnull, \
+                    pg_get_expr(d.adbin, d.adrelid), \
+                    to_jsonb(a)->>'attidentity', to_jsonb(a)->>'attgenerated', \
+                    array_position(i.indkey::int2[], a.attnum) + 1, \
+                    t.typcategory = 'S' \
+             FROM pg_attribute a \
+             JOIN pg_class c ON c.oid = a.attrelid \
+             JOIN pg_namespace n ON n.oid = c.relnamespace \
+             JOIN pg_type t ON t.oid = a.atttypid \
+             LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum \
+             LEFT JOIN pg_index i ON i.indrelid = c.oid AND i.indisprimary \
+             WHERE n.nspname = {scope} AND c.relname = {name} \
+               AND c.relkind IN ('r', 'p', 'v', 'm', 'f') AND a.attnum > 0 AND NOT a.attisdropped \
+             ORDER BY a.attnum"
+        ),
+        Engine::Sqlite => format!("PRAGMA table_xinfo({name})"),
+    };
+    let rows = session.rows(&sql).await?;
+    let keys = rows.iter().filter(|r| engine == Engine::Sqlite && r[5] != 0).count();
 
-            let mut table_list: Vec<(String, String)> = Vec::new();
-            while let Some(row) = rows.next().await.map_err(|e| format!("{e}"))? {
-                let name: String = row.get(0).unwrap_or_default();
-                let ttype: String = row.get(1).unwrap_or_default();
-                table_list.push((name, ttype));
-            }
-
-            let mut tables = Vec::new();
-            for (name, ttype) in &table_list {
-                let row_count = if ttype == "table" {
-                    let count_sql = format!("SELECT COUNT(*) FROM \"{}\"", name.replace('"', "\"\""));
-                    let mut cr = conn.query(&count_sql, ()).await.ok();
-                    match &mut cr {
-                        Some(r) => r.next().await.ok().flatten().and_then(|row| row.get::<i64>(0).ok()),
-                        None => None,
-                    }
+    let mut columns = Vec::with_capacity(rows.len());
+    for row in rows {
+        columns.push(match engine {
+            Engine::MySql => {
+                let base = text(&row[1]);
+                let data_type = text(&row[2]);
+                let extra = text(&row[5]);
+                let type_name = if data_type.starts_with("tinyint(1)") {
+                    "TINYINT(1)".into()
+                } else if data_type.contains("unsigned") {
+                    format!("{} UNSIGNED", base.to_ascii_uppercase())
                 } else {
-                    None
+                    base.to_ascii_uppercase()
                 };
-                tables.push(TableInfo {
-                    name: name.clone(),
-                    table_type: ttype.clone(),
-                    row_count,
-                    data_length: None,
-                    engine: Some("SQLite".into()),
-                    created_at: None,
-                    updated_at: None,
-                    collation: None,
-                    comment: None,
-                });
+                TableColumn {
+                    name: text(&row[0]).into(),
+                    type_name,
+                    class: engine.class(base),
+                    data_type: data_type.into(),
+                    is_text: base.ends_with("char") || base.ends_with("text"),
+                    nullable: truthy(&row[3]),
+                    default_value: row[4].as_str().map(String::from),
+                    generated: ["VIRTUAL", "STORED", "PERSISTENT"]
+                        .iter()
+                        .any(|kind| extra.starts_with(kind)),
+                    extra: optional(&row[5]),
+                    identity: false,
+                    key_position: row[6].as_i64(),
+                }
             }
-            Ok(tables)
-        }
-    }
-}
-
-#[tauri::command]
-pub async fn dbc_get_table_structure(
-    state: tauri::State<'_, DbClientState>,
-    pool_id: String,
-    database: Option<String>,
-    table: String,
-) -> Result<TableStructure, String> {
-    let pools = state.pools.lock().await;
-    let pool = pools.get(&pool_id).ok_or("Connection not found")?;
-
-    match pool {
-        super::db_connection::DbPool::MySQL(p) => {
-            get_mysql_table_structure(p, &database.unwrap_or_default(), &table).await
-        }
-        super::db_connection::DbPool::Postgres(p) => {
-            get_pg_table_structure(p, database.as_deref().unwrap_or("public"), &table).await
-        }
-        super::db_connection::DbPool::Sqlite(db) => {
-            get_sqlite_table_structure(db, &table).await
-        }
-    }
-}
-
-#[tauri::command]
-pub async fn dbc_get_create_statement(
-    state: tauri::State<'_, DbClientState>,
-    pool_id: String,
-    database: Option<String>,
-    table: String,
-) -> Result<String, String> {
-    let pools = state.pools.lock().await;
-    let pool = pools.get(&pool_id).ok_or("Connection not found")?;
-
-    match pool {
-        super::db_connection::DbPool::MySQL(p) => {
-            let _db = database.unwrap_or_default();
-            let row = sqlx::query(&format!("SHOW CREATE TABLE `{}`", table.replace('`', "``")))
-                .fetch_one(p)
-                .await
-                .map_err(|e| format!("{e}"))?;
-            Ok(row.try_get::<String, _>(1).unwrap_or_default())
-        }
-        super::db_connection::DbPool::Postgres(_p) => {
-            // PostgreSQL doesn't have SHOW CREATE TABLE; we'd need pg_dump or manual reconstruction
-            // For now, return a placeholder that the frontend can populate via schema info
-            Err("PostgreSQL CREATE TABLE reconstruction not yet implemented — use Schema Manager".into())
-        }
-        super::db_connection::DbPool::Sqlite(db) => {
-            let conn = db.connect().map_err(|e| format!("SQLite connect: {e}"))?;
-            let mut rows = conn.query(
-                &format!("SELECT sql FROM sqlite_master WHERE type='table' AND name='{}'",
-                    table.replace('\'', "''")),
-                (),
-            ).await.map_err(|e| format!("{e}"))?;
-            match rows.next().await.map_err(|e| format!("{e}"))? {
-                Some(row) => Ok(row.get::<String>(0).unwrap_or_default()),
-                None => Err(format!("Table '{}' not found", table)),
+            Engine::Postgres => {
+                let base = text(&row[1]);
+                let identity = !text(&row[5]).is_empty();
+                let generated = !text(&row[6]).is_empty();
+                TableColumn {
+                    name: text(&row[0]).into(),
+                    type_name: match base.strip_prefix('_') {
+                        Some(element) => format!("{}[]", element.to_ascii_uppercase()),
+                        None => base.to_ascii_uppercase(),
+                    },
+                    class: ValueClass::Other,
+                    data_type: text(&row[2]).into(),
+                    is_text: truthy(&row[8]),
+                    nullable: truthy(&row[3]),
+                    default_value: row[4].as_str().map(String::from),
+                    extra: match (identity, generated) {
+                        (true, _) => Some("identity".into()),
+                        (_, true) => Some("generated".into()),
+                        _ => None,
+                    },
+                    generated,
+                    identity: text(&row[5]) == "a",
+                    key_position: row[7].as_i64(),
+                }
             }
-        }
+            Engine::Sqlite => {
+                // Hidden columns of virtual tables are not part of SELECT *
+                if row[6] == 1 {
+                    continue;
+                }
+                let data_type = text(&row[2]);
+                let upper = data_type.to_ascii_uppercase();
+                let key_position = row[5].as_i64().filter(|n| *n > 0);
+                let generated = row[6] == 2 || row[6] == 3;
+                let row_id = key_position.is_some() && keys == 1 && upper == "INTEGER";
+                TableColumn {
+                    name: text(&row[1]).into(),
+                    class: engine.class(data_type),
+                    data_type: data_type.into(),
+                    is_text: ["CHAR", "CLOB", "TEXT"].iter().any(|t| upper.contains(t)),
+                    type_name: upper,
+                    nullable: row[3] == 0,
+                    default_value: row[4].as_str().map(String::from),
+                    extra: match (row_id, generated) {
+                        (true, _) => Some("auto_increment".into()),
+                        (_, true) => Some("generated".into()),
+                        _ => None,
+                    },
+                    generated,
+                    identity: false,
+                    key_position,
+                }
+            }
+        });
     }
+    if columns.is_empty() {
+        return Err(no_table(table));
+    }
+    Ok(columns)
 }
 
-// ── Helpers ─────────────────────────────────────────────────────────
-
-async fn get_mysql_table_structure(
-    p: &sqlx::Pool<sqlx::MySql>,
-    db: &str,
+/// Whether a name is a view. Fails when it does not exist.
+pub async fn is_view(
+    session: &mut Session,
+    database: Option<&str>,
     table: &str,
-) -> Result<TableStructure, String> {
-    // If db is empty, fall back to the pool's current database
-    let effective_db: String = if db.is_empty() {
-        let row = sqlx::query("SELECT DATABASE()")
-            .fetch_one(p)
-            .await
-            .map_err(|e| format!("Failed to get current database: {e}"))?;
-        row.get::<Option<String>, _>(0).unwrap_or_default()
-    } else {
-        db.to_string()
+) -> Result<bool, DbError> {
+    let engine = session.engine;
+    let name = engine.text(table);
+    let scope = scope(engine, database);
+    let rows = session
+        .rows(&match engine {
+            Engine::MySql => format!(
+                "SELECT TABLE_TYPE LIKE '%VIEW%' FROM information_schema.TABLES \
+                 WHERE TABLE_SCHEMA = {scope} AND TABLE_NAME = {name}"
+            ),
+            Engine::Postgres => format!(
+                "SELECT c.relkind = 'v' FROM pg_class c \
+                 JOIN pg_namespace n ON n.oid = c.relnamespace \
+                 WHERE n.nspname = {scope} AND c.relname = {name} \
+                   AND c.relkind IN ('r', 'p', 'v', 'm', 'f')"
+            ),
+            Engine::Sqlite => format!(
+                "SELECT type = 'view' FROM sqlite_master \
+                 WHERE type IN ('table', 'view') AND name = {name} COLLATE NOCASE"
+            ),
+        })
+        .await?;
+    rows.first().map(|r| truthy(&r[0])).ok_or_else(|| no_table(table))
+}
+
+pub async fn list_databases(op: &OpGuard) -> Result<Vec<DatabaseEntry>, DbError> {
+    let mut session = Session::pooled(op).await?;
+    let (sql, kind) = match session.engine {
+        Engine::MySql => ("SHOW DATABASES", "database"),
+        Engine::Postgres => (
+            "SELECT nspname, nspname = current_schema() FROM pg_namespace \
+             WHERE nspname NOT LIKE 'pg\\_%' AND nspname <> 'information_schema' ORDER BY nspname",
+            "schema",
+        ),
+        Engine::Sqlite => ("SELECT 'main'", "database"),
     };
-    let db = effective_db.as_str();
-    // Columns
-    let col_rows = sqlx::query(
-        "SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_KEY, COLUMN_DEFAULT, EXTRA, ORDINAL_POSITION \
-         FROM information_schema.COLUMNS \
-         WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? \
-         ORDER BY ORDINAL_POSITION",
-    )
-    .bind(db)
-    .bind(table)
-    .fetch_all(p)
-    .await
-    .map_err(|e| format!("{e}"))?;
-
-    let columns: Vec<ColumnInfo> = col_rows
-        .iter()
-        .map(|r| ColumnInfo {
-            name: r.get("COLUMN_NAME"),
-            data_type: r.get("COLUMN_TYPE"),
-            is_nullable: r.get::<String, _>("IS_NULLABLE") == "YES",
-            is_primary_key: r.get::<String, _>("COLUMN_KEY") == "PRI",
-            default_value: r.try_get("COLUMN_DEFAULT").ok(),
-            extra: r.try_get::<String, _>("EXTRA").ok().filter(|s| !s.is_empty()),
-            ordinal_position: r.get::<u64, _>("ORDINAL_POSITION") as u32,
-        })
-        .collect();
-
-    // Indexes
-    let idx_rows = sqlx::query(
-        "SELECT INDEX_NAME, NON_UNIQUE, COLUMN_NAME \
-         FROM information_schema.STATISTICS \
-         WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? \
-         ORDER BY INDEX_NAME, SEQ_IN_INDEX",
-    )
-    .bind(db)
-    .bind(table)
-    .fetch_all(p)
-    .await
-    .map_err(|e| format!("{e}"))?;
-
-    let mut idx_map: std::collections::HashMap<String, (String, Vec<String>)> =
-        std::collections::HashMap::new();
-    for r in &idx_rows {
-        let name: String = r.get("INDEX_NAME");
-        let non_unique: i32 = r.try_get("NON_UNIQUE").unwrap_or(1);
-        let col: String = r.get("COLUMN_NAME");
-        let entry = idx_map.entry(name.clone()).or_insert_with(|| {
-            let idx_type = if name == "PRIMARY" {
-                "PRIMARY".into()
-            } else if non_unique == 0 {
-                "UNIQUE".into()
-            } else {
-                "INDEX".into()
-            };
-            (idx_type, Vec::new())
-        });
-        entry.1.push(col);
+    let rows = session.rows(sql).await?;
+    let is_system =
+        |name: &str| matches!(name, "information_schema" | "mysql" | "performance_schema" | "sys");
+    let named = |wanted: &str| rows.iter().position(|r| text(&r[0]) == wanted);
+    let default = match session.engine {
+        Engine::Postgres => {
+            rows.iter().position(|r| truthy(&r[1])).or_else(|| named("public"))
+        }
+        _ => op
+            .connection
+            .default_database
+            .as_deref()
+            .and_then(named)
+            .or_else(|| rows.iter().position(|r| !is_system(text(&r[0])))),
     }
-    let indexes: Vec<IndexInfo> = idx_map
-        .into_iter()
-        .map(|(name, (index_type, columns))| IndexInfo {
-            name,
-            index_type,
-            columns,
-        })
-        .collect();
-
-    // Foreign keys
-    let fk_rows = sqlx::query(
-        "SELECT CONSTRAINT_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME \
-         FROM information_schema.KEY_COLUMN_USAGE \
-         WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND REFERENCED_TABLE_NAME IS NOT NULL",
-    )
-    .bind(db)
-    .bind(table)
-    .fetch_all(p)
-    .await
-    .map_err(|e| format!("{e}"))?;
-
-    let mut foreign_keys: Vec<ForeignKeyInfo> = Vec::new();
-    for r in &fk_rows {
-        let fk_name: String = r.get("CONSTRAINT_NAME");
-        // Get ON DELETE / ON UPDATE from referential constraints
-        let rc_row = sqlx::query(
-            "SELECT DELETE_RULE, UPDATE_RULE \
-             FROM information_schema.REFERENTIAL_CONSTRAINTS \
-             WHERE CONSTRAINT_SCHEMA = ? AND CONSTRAINT_NAME = ?",
-        )
-        .bind(db)
-        .bind(&fk_name)
-        .fetch_optional(p)
-        .await
-        .map_err(|e| format!("{e}"))?;
-
-        foreign_keys.push(ForeignKeyInfo {
-            name: fk_name,
-            column: r.get("COLUMN_NAME"),
-            ref_table: r.get("REFERENCED_TABLE_NAME"),
-            ref_column: r.get("REFERENCED_COLUMN_NAME"),
-            on_delete: rc_row.as_ref().and_then(|rr| rr.try_get("DELETE_RULE").ok()),
-            on_update: rc_row.as_ref().and_then(|rr| rr.try_get("UPDATE_RULE").ok()),
-        });
-    }
-
-    Ok(TableStructure {
-        columns,
-        indexes,
-        foreign_keys,
-    })
+    .unwrap_or(0);
+    let entry = |(i, row): (usize, &Vec<JsonValue>)| DatabaseEntry {
+        name: text(&row[0]).into(),
+        kind,
+        is_default: i == default,
+    };
+    Ok(rows.iter().enumerate().map(entry).collect())
 }
 
-async fn get_pg_table_structure(
-    p: &sqlx::Pool<sqlx::Postgres>,
-    schema: &str,
-    table: &str,
-) -> Result<TableStructure, String> {
-    // Columns
-    let col_rows = sqlx::query(
-        "SELECT c.column_name, c.udt_name || COALESCE('(' || c.character_maximum_length || ')', '') AS data_type, \
-                c.is_nullable, c.column_default, c.ordinal_position, \
-                CASE WHEN pk.column_name IS NOT NULL THEN true ELSE false END AS is_pk \
-         FROM information_schema.columns c \
-         LEFT JOIN ( \
-           SELECT ku.column_name FROM information_schema.table_constraints tc \
-           JOIN information_schema.key_column_usage ku ON tc.constraint_name = ku.constraint_name \
-           WHERE tc.table_schema = $1 AND tc.table_name = $2 AND tc.constraint_type = 'PRIMARY KEY' \
-         ) pk ON pk.column_name = c.column_name \
-         WHERE c.table_schema = $1 AND c.table_name = $2 \
-         ORDER BY c.ordinal_position",
-    )
-    .bind(schema)
-    .bind(table)
-    .fetch_all(p)
-    .await
-    .map_err(|e| format!("{e}"))?;
-
-    let columns: Vec<ColumnInfo> = col_rows
+pub async fn list_tables(
+    op: &OpGuard,
+    database: Option<&str>,
+) -> Result<Vec<TableInfo>, DbError> {
+    let mut session = Session::pooled(op).await?;
+    let engine = session.engine;
+    let scope = scope(engine, database);
+    let rows = session
+        .rows(&match engine {
+            Engine::MySql => format!(
+                "SELECT TABLE_NAME, IF(TABLE_TYPE LIKE '%VIEW%', 'view', 'table'), TABLE_ROWS, \
+                        DATA_LENGTH, ENGINE, CREATE_TIME, UPDATE_TIME, TABLE_COLLATION, TABLE_COMMENT \
+                 FROM information_schema.TABLES WHERE TABLE_SCHEMA = {scope} ORDER BY TABLE_NAME"
+            ),
+            // -1 means the table was never analyzed
+            Engine::Postgres => format!(
+                "SELECT c.relname, CASE WHEN c.relkind IN ('v', 'm') THEN 'view' ELSE 'table' END, \
+                        CASE WHEN c.reltuples >= 0 AND c.relkind <> 'v' THEN c.reltuples::bigint END, \
+                        pg_total_relation_size(c.oid), \
+                        NULL, NULL, NULL, NULL, obj_description(c.oid, 'pg_class') \
+                 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
+                 WHERE n.nspname = {scope} AND c.relkind IN ('r', 'p', 'v', 'm', 'f') \
+                 ORDER BY c.relname"
+            ),
+            Engine::Sqlite => "SELECT name, type, NULL, NULL, 'SQLite', NULL, NULL, NULL, NULL \
+                 FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite\\_%' \
+                 ESCAPE '\\' ORDER BY name"
+                .into(),
+        })
+        .await?;
+    let mut tables: Vec<_> = rows
         .iter()
-        .map(|r| ColumnInfo {
-            name: r.get("column_name"),
-            data_type: r.get("data_type"),
-            is_nullable: r.get::<String, _>("is_nullable") == "YES",
-            is_primary_key: r.get::<bool, _>("is_pk"),
-            default_value: r.try_get("column_default").ok(),
-            extra: None,
-            ordinal_position: r.get::<i32, _>("ordinal_position") as u32,
+        .map(|r| TableInfo {
+            name: text(&r[0]).into(),
+            table_type: text(&r[1]).into(),
+            row_count: r[2].as_i64(),
+            data_length: r[3].as_i64(),
+            engine: optional(&r[4]),
+            created_at: optional(&r[5]),
+            updated_at: optional(&r[6]),
+            collation: optional(&r[7]),
+            comment: optional(&r[8]),
         })
         .collect();
 
-    // Indexes
-    let idx_rows = sqlx::query(
-        "SELECT i.relname AS index_name, ix.indisunique, ix.indisprimary, \
-                array_agg(a.attname ORDER BY array_position(ix.indkey, a.attnum)) AS columns \
-         FROM pg_index ix \
-         JOIN pg_class t ON t.oid = ix.indrelid \
-         JOIN pg_class i ON i.oid = ix.indexrelid \
-         JOIN pg_namespace n ON n.oid = t.relnamespace \
-         JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY(ix.indkey) \
-         WHERE n.nspname = $1 AND t.relname = $2 \
-         GROUP BY i.relname, ix.indisunique, ix.indisprimary",
-    )
-    .bind(schema)
-    .bind(table)
-    .fetch_all(p)
-    .await
-    .map_err(|e| format!("{e}"))?;
-
-    let indexes: Vec<IndexInfo> = idx_rows
-        .iter()
-        .map(|r| {
-            let is_primary: bool = r.get("indisprimary");
-            let is_unique: bool = r.get("indisunique");
-            IndexInfo {
-                name: r.get("index_name"),
-                index_type: if is_primary {
-                    "PRIMARY".into()
-                } else if is_unique {
-                    "UNIQUE".into()
-                } else {
-                    "INDEX".into()
-                },
-                columns: r.get::<Vec<String>, _>("columns"),
+    if engine == Engine::Sqlite {
+        // SQLite has no estimate, and counting large tables takes time
+        let end = Instant::now() + Duration::from_secs(1);
+        for table in tables.iter_mut().filter(|t| t.table_type == "table") {
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
             }
-        })
-        .collect();
+            let sql = format!("SELECT COUNT(*) FROM {}", engine.ident(&table.name));
+            // A virtual table can be unreadable without its extension
+            let count = session.count_within(&sql, left).await.ok().flatten();
+            table.row_count = count.map(|n| n as i64);
+        }
+    }
+    Ok(tables)
+}
 
-    // Foreign keys
-    let fk_rows = sqlx::query(
-        "SELECT tc.constraint_name, kcu.column_name, ccu.table_name AS ref_table, \
-                ccu.column_name AS ref_column, rc.delete_rule, rc.update_rule \
-         FROM information_schema.table_constraints tc \
-         JOIN information_schema.key_column_usage kcu ON tc.constraint_name = kcu.constraint_name \
-         JOIN information_schema.constraint_column_usage ccu ON ccu.constraint_name = tc.constraint_name \
-         JOIN information_schema.referential_constraints rc ON rc.constraint_name = tc.constraint_name \
-         WHERE tc.table_schema = $1 AND tc.table_name = $2 AND tc.constraint_type = 'FOREIGN KEY'",
-    )
-    .bind(schema)
-    .bind(table)
-    .fetch_all(p)
-    .await
-    .map_err(|e| format!("{e}"))?;
+/// Rows of (index, type, column), grouped by index
+fn group_indexes(rows: &[Vec<JsonValue>]) -> Vec<IndexInfo> {
+    let mut indexes: Vec<IndexInfo> = Vec::new();
+    for row in rows {
+        let (name, column) = (text(&row[0]), text(&row[2]).to_string());
+        match indexes.last_mut().filter(|i| i.name == name) {
+            Some(index) => index.columns.push(column),
+            None => indexes.push(IndexInfo {
+                name: name.into(),
+                index_type: text(&row[1]).into(),
+                columns: vec![column],
+            }),
+        }
+    }
+    indexes.sort_by_key(|i| i.index_type != "PRIMARY");
+    indexes
+}
 
-    let foreign_keys: Vec<ForeignKeyInfo> = fk_rows
-        .iter()
-        .map(|r| ForeignKeyInfo {
-            name: r.get("constraint_name"),
-            column: r.get("column_name"),
-            ref_table: r.get("ref_table"),
-            ref_column: r.get("ref_column"),
-            on_delete: r.try_get("delete_rule").ok(),
-            on_update: r.try_get("update_rule").ok(),
-        })
-        .collect();
+pub async fn table_structure(
+    op: &OpGuard,
+    database: Option<&str>,
+    table: &str,
+) -> Result<TableStructure, DbError> {
+    let mut session = Session::pooled(op).await?;
+    let engine = session.engine;
+    let columns = table_columns(&mut session, database, table).await?;
+    let scope = scope(engine, database);
+    let name = engine.text(table);
+
+    let (index_sql, key_sql) = match engine {
+        Engine::MySql => (
+            format!(
+                "SELECT INDEX_NAME, \
+                        CASE WHEN INDEX_NAME = 'PRIMARY' THEN 'PRIMARY' \
+                             WHEN NON_UNIQUE = 0 THEN 'UNIQUE' ELSE 'INDEX' END, \
+                        COALESCE(COLUMN_NAME, '(expression)') \
+                 FROM information_schema.STATISTICS \
+                 WHERE TABLE_SCHEMA = {scope} AND TABLE_NAME = {name} \
+                 ORDER BY INDEX_NAME, SEQ_IN_INDEX"
+            ),
+            format!(
+                "SELECT k.CONSTRAINT_NAME, k.COLUMN_NAME, k.REFERENCED_TABLE_NAME, \
+                        k.REFERENCED_COLUMN_NAME, r.DELETE_RULE, r.UPDATE_RULE \
+                 FROM information_schema.KEY_COLUMN_USAGE k \
+                 JOIN information_schema.REFERENTIAL_CONSTRAINTS r \
+                   ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA AND r.TABLE_NAME = k.TABLE_NAME \
+                  AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME \
+                 WHERE k.TABLE_SCHEMA = {scope} AND k.TABLE_NAME = {name} \
+                   AND k.REFERENCED_TABLE_NAME IS NOT NULL \
+                 ORDER BY k.CONSTRAINT_NAME, k.ORDINAL_POSITION"
+            ),
+        ),
+        Engine::Postgres => (
+            format!(
+                "SELECT i.relname, \
+                        CASE WHEN x.indisprimary THEN 'PRIMARY' WHEN x.indisunique THEN 'UNIQUE' ELSE 'INDEX' END, \
+                        COALESCE(a.attname, pg_get_indexdef(x.indexrelid, k.n::int, true)) \
+                 FROM pg_index x \
+                 JOIN pg_class t ON t.oid = x.indrelid \
+                 JOIN pg_class i ON i.oid = x.indexrelid \
+                 JOIN pg_namespace n ON n.oid = t.relnamespace \
+                 CROSS JOIN LATERAL unnest(x.indkey) WITH ORDINALITY k(attnum, n) \
+                 LEFT JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum AND k.attnum <> 0 \
+                 WHERE n.nspname = {scope} AND t.relname = {name} \
+                 ORDER BY i.relname, k.n"
+            ),
+            format!(
+                "SELECT c.conname, a.attname, r.relname, b.attname, \
+                        CASE c.confdeltype {PG_RULE} END, CASE c.confupdtype {PG_RULE} END \
+                 FROM pg_constraint c \
+                 JOIN pg_class t ON t.oid = c.conrelid \
+                 JOIN pg_namespace n ON n.oid = t.relnamespace \
+                 JOIN pg_class r ON r.oid = c.confrelid \
+                 CROSS JOIN LATERAL unnest(c.conkey, c.confkey) WITH ORDINALITY k(col, ref, n) \
+                 JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.col \
+                 JOIN pg_attribute b ON b.attrelid = r.oid AND b.attnum = k.ref \
+                 WHERE c.contype = 'f' AND n.nspname = {scope} AND t.relname = {name} \
+                 ORDER BY c.conname, k.n"
+            ),
+        ),
+        Engine::Sqlite => (
+            format!(
+                "SELECT i.name, \
+                        CASE WHEN i.origin = 'pk' THEN 'PRIMARY' WHEN i.\"unique\" THEN 'UNIQUE' ELSE 'INDEX' END, \
+                        COALESCE(c.name, '(expression)') \
+                 FROM pragma_index_list({name}) i JOIN pragma_index_info(i.name) c \
+                 ORDER BY i.seq, c.seqno"
+            ),
+            // A reference without a column means the primary key
+            format!(
+                "SELECT 'fk_' || {name} || '_' || f.\"from\", f.\"from\", f.\"table\", \
+                        COALESCE(f.\"to\", (SELECT p.name FROM pragma_table_info(f.\"table\") p \
+                                            WHERE p.pk = f.seq + 1)), \
+                        f.on_delete, f.on_update \
+                 FROM pragma_foreign_key_list({name}) f ORDER BY f.id, f.seq"
+            ),
+        ),
+    };
+    let indexes = group_indexes(&session.rows(&index_sql).await?);
+    let foreign_keys = session.rows(&key_sql).await?;
 
     Ok(TableStructure {
-        columns,
+        columns: columns
+            .into_iter()
+            .enumerate()
+            .map(|(i, c)| ColumnInfo {
+                name: c.name,
+                data_type: c.data_type,
+                is_nullable: c.nullable,
+                is_primary_key: c.key_position.is_some(),
+                default_value: c.default_value,
+                extra: c.extra,
+                ordinal_position: i + 1,
+            })
+            .collect(),
         indexes,
-        foreign_keys,
+        foreign_keys: foreign_keys
+            .iter()
+            .map(|r| ForeignKeyInfo {
+                name: text(&r[0]).into(),
+                column: text(&r[1]).into(),
+                ref_table: text(&r[2]).into(),
+                ref_column: text(&r[3]).into(),
+                on_delete: optional(&r[4]),
+                on_update: optional(&r[5]),
+            })
+            .collect(),
     })
 }
 
-async fn get_sqlite_table_structure(
-    db: &libsql::Database,
+const PG_RULE: &str = "WHEN 'a' THEN 'NO ACTION' WHEN 'r' THEN 'RESTRICT' WHEN 'c' THEN 'CASCADE' \
+                       WHEN 'n' THEN 'SET NULL' WHEN 'd' THEN 'SET DEFAULT'";
+
+// ── CREATE statements ───────────────────────────────────────────────
+
+/// The statements that recreate a table or view, in the order to run them.
+#[derive(Default)]
+pub struct CreateScript {
+    pub is_view: bool,
+    /// Types and sequences the table needs
+    pub before: Vec<String>,
+    pub create: String,
+    /// Indexes, triggers and sequence positions, to run once the rows are in
+    pub after: Vec<String>,
+    /// To run once every table exists
+    pub foreign_keys: Vec<String>,
+}
+
+/// Needs a session that works in the database of the table, so that names in
+/// it need no prefix.
+pub async fn create_script(session: &mut Session, table: &str) -> Result<CreateScript, DbError> {
+    let engine = session.engine;
+    let name = engine.ident(table);
+    let literal = engine.text(table);
+    let mut script =
+        CreateScript { is_view: is_view(session, None, table).await?, ..Default::default() };
+
+    match engine {
+        Engine::MySql => {
+            let rows = session.rows(&format!("SHOW CREATE TABLE {name}")).await?;
+            script.create = rows.first().map(|r| text(&r[1]).into()).ok_or_else(|| no_table(table))?;
+        }
+        Engine::Sqlite => {
+            let rows = session
+                .rows(&format!(
+                    "SELECT type, sql FROM sqlite_master \
+                     WHERE tbl_name = {literal} COLLATE NOCASE AND sql IS NOT NULL ORDER BY rowid"
+                ))
+                .await?;
+            for row in rows {
+                match text(&row[0]) {
+                    "table" | "view" => script.create = text(&row[1]).into(),
+                    _ => script.after.push(text(&row[1]).into()),
+                }
+            }
+        }
+        Engine::Postgres => postgres_script(session, table, &mut script).await?,
+    }
+    Ok(script)
+}
+
+async fn postgres_script(
+    session: &mut Session,
     table: &str,
-) -> Result<TableStructure, String> {
-    let conn = db.connect().map_err(|e| format!("SQLite connect: {e}"))?;
-    let safe_table = table.replace('"', "\"\"");
-
-    // Columns via PRAGMA
-    let mut col_rows = conn
-        .query(&format!("PRAGMA table_info(\"{}\")", safe_table), ())
-        .await
-        .map_err(|e| format!("{e}"))?;
-
-    let mut columns = Vec::new();
-    let mut idx: u32 = 0;
-    while let Some(r) = col_rows.next().await.map_err(|e| format!("{e}"))? {
-        columns.push(ColumnInfo {
-            name: r.get::<String>(1).unwrap_or_default(),     // name
-            data_type: r.get::<String>(2).unwrap_or_default(), // type
-            is_nullable: r.get::<i32>(3).unwrap_or(0) == 0,   // notnull
-            is_primary_key: r.get::<i32>(5).unwrap_or(0) > 0, // pk
-            default_value: r.get::<String>(4).ok(),            // dflt_value
-            extra: None,
-            ordinal_position: idx + 1,
-        });
-        idx += 1;
-    }
-
-    // Indexes
-    let mut idx_rows = conn
-        .query(&format!("PRAGMA index_list(\"{}\")", safe_table), ())
-        .await
-        .map_err(|e| format!("{e}"))?;
-
-    let mut index_entries: Vec<(String, i32)> = Vec::new();
-    while let Some(r) = idx_rows.next().await.map_err(|e| format!("{e}"))? {
-        let name: String = r.get(1).unwrap_or_default();
-        let unique: i32 = r.get(2).unwrap_or(0);
-        index_entries.push((name, unique));
-    }
-
-    let mut indexes = Vec::new();
-    for (idx_name, unique) in &index_entries {
-        let mut detail_rows = conn
-            .query(
-                &format!("PRAGMA index_info(\"{}\")", idx_name.replace('"', "\"\"")),
-                (),
+    script: &mut CreateScript,
+) -> Result<(), DbError> {
+    let engine = session.engine;
+    let name = engine.ident(table);
+    let rows = session
+        .rows(&format!(
+            "SELECT c.oid::text, c.relkind::text, to_jsonb(c)->>'relispartition' FROM pg_class c \
+             WHERE c.relname = {} AND c.relnamespace = current_schema()::regnamespace \
+               AND c.relkind IN ('r', 'p', 'v', 'm', 'f')",
+            engine.text(table)
+        ))
+        .await?;
+    let row = rows.first().ok_or_else(|| no_table(table))?;
+    let oid = text(&row[0]).to_string();
+    match (text(&row[1]), text(&row[2])) {
+        ("v" | "m", _) => {
+            let sql = format!("SELECT pg_get_viewdef({oid}::oid, true)");
+            let rows = session.rows(&sql).await?;
+            let query = text(&rows[0][0]).trim().trim_end_matches(';').to_string();
+            let kind = if text(&row[1]) == "m" { "MATERIALIZED VIEW" } else { "VIEW" };
+            script.create = format!("CREATE {kind} {name} AS\n{query}");
+        }
+        ("p" | "f", _) | (_, "true") => {
+            return Err(format!(
+                "\"{table}\" is a partitioned or foreign table. Use pg_dump to export it."
             )
-            .await
-            .map_err(|e| format!("{e}"))?;
-
-        let mut cols = Vec::new();
-        while let Some(d) = detail_rows.next().await.map_err(|e| format!("{e}"))? {
-            cols.push(d.get::<String>(2).unwrap_or_default());
+            .into())
         }
-        indexes.push(IndexInfo {
-            name: idx_name.clone(),
-            index_type: if *unique == 1 { "UNIQUE".into() } else { "INDEX".into() },
-            columns: cols,
-        });
+        _ => {}
     }
 
-    // Foreign keys
-    let mut fk_rows = conn
-        .query(&format!("PRAGMA foreign_key_list(\"{}\")", safe_table), ())
-        .await
-        .map_err(|e| format!("{e}"))?;
+    if script.create.is_empty() {
+        let types = session
+            .rows(&format!(
+                "SELECT format_type(e.oid, NULL), string_agg(quote_literal(l.enumlabel), ', ' ORDER BY l.enumsortorder) \
+                 FROM pg_attribute a JOIN pg_type t ON t.oid = a.atttypid \
+                 JOIN pg_type e ON e.oid IN (t.oid, t.typelem) AND e.typtype = 'e' \
+                 JOIN pg_enum l ON l.enumtypid = e.oid \
+                 WHERE a.attrelid = {oid} AND NOT a.attisdropped GROUP BY e.oid ORDER BY e.oid"
+            ))
+            .await?;
+        for row in types {
+            script.before.push(format!(
+                "DO $badami$ BEGIN CREATE TYPE {} AS ENUM ({}); \
+                 EXCEPTION WHEN duplicate_object THEN NULL; END $badami$",
+                text(&row[0]),
+                text(&row[1])
+            ));
+        }
 
-    let mut foreign_keys = Vec::new();
-    while let Some(r) = fk_rows.next().await.map_err(|e| format!("{e}"))? {
-        let from: String = r.get::<String>(3).unwrap_or_default();
-        let ref_table: String = r.get::<String>(2).unwrap_or_default();
-        let ref_column: String = r.get::<String>(4).unwrap_or_default();
-        foreign_keys.push(ForeignKeyInfo {
-            name: format!("fk_{}_{}", table, from),
-            column: from,
-            ref_table,
-            ref_column,
-            on_delete: r.get::<String>(6).ok(),
-            on_update: r.get::<String>(5).ok(),
-        });
+        let mut lines = Vec::new();
+        for column in table_columns(session, None, table).await? {
+            let mut line = format!("{} {}", engine.ident(&column.name), column.data_type);
+            let default = column.default_value.as_deref();
+            match (column.extra.as_deref(), default) {
+                (Some("identity"), _) => {
+                    let when = if column.identity { "ALWAYS" } else { "BY DEFAULT" };
+                    line.push_str(&format!(" GENERATED {when} AS IDENTITY"));
+                }
+                (Some("generated"), Some(value)) => {
+                    line.push_str(&format!(" GENERATED ALWAYS AS ({value}) STORED"));
+                }
+                (_, Some(value)) => line.push_str(&format!(" DEFAULT {value}")),
+                _ => {}
+            }
+            if !column.nullable {
+                line.push_str(" NOT NULL");
+            }
+            lines.push(line);
+        }
+        let constraints = session
+            .rows(&format!(
+                "SELECT quote_ident(conname), contype::text, pg_get_constraintdef(oid) FROM pg_constraint \
+                 WHERE conrelid = {oid} AND contype IN ('p', 'u', 'c', 'x', 'f') ORDER BY contype <> 'p', conname"
+            ))
+            .await?;
+        for row in constraints {
+            let constraint = format!("CONSTRAINT {} {}", text(&row[0]), text(&row[2]));
+            if text(&row[1]) == "f" {
+                script.foreign_keys.push(format!("ALTER TABLE {name} ADD {constraint}"));
+            } else {
+                lines.push(constraint);
+            }
+        }
+        script.create = format!("CREATE TABLE {name} (\n  {}\n)", lines.join(",\n  "));
+
+        // Sequences behind serial ('a') and identity ('i') columns
+        let sequences = session
+            .rows(&format!(
+                "SELECT s.oid::regclass::text, a.attname, d.deptype::text FROM pg_depend d \
+                 JOIN pg_class s ON s.oid = d.objid AND s.relkind = 'S' \
+                 JOIN pg_attribute a ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid \
+                 WHERE d.refobjid = {oid} AND d.deptype IN ('a', 'i')"
+            ))
+            .await?;
+        for row in sequences {
+            let (sequence, column) = (text(&row[0]), text(&row[1]));
+            if text(&row[2]) == "a" {
+                script.before.push(format!("CREATE SEQUENCE IF NOT EXISTS {sequence}"));
+                script.after.push(format!(
+                    "ALTER SEQUENCE {sequence} OWNED BY {name}.{}",
+                    engine.ident(column)
+                ));
+            }
+            let state =
+                session.rows(&format!("SELECT last_value::text, is_called FROM {sequence}")).await?;
+            script.after.push(format!(
+                "SELECT setval(pg_get_serial_sequence({}, {}), {}, {})",
+                engine.text(&name),
+                engine.text(column),
+                text(&state[0][0]),
+                truthy(&state[0][1])
+            ));
+        }
     }
 
-    Ok(TableStructure {
-        columns,
-        indexes,
-        foreign_keys,
-    })
+    let indexes = session
+        .rows(&format!(
+            "SELECT pg_get_indexdef(i.indexrelid, 0, true) FROM pg_index i WHERE i.indrelid = {oid} \
+             AND NOT EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conindid = i.indexrelid AND c.contype <> 'f') \
+             ORDER BY i.indexrelid"
+        ))
+        .await?;
+    script.after.extend(indexes.iter().map(|r| text(&r[0]).to_string()));
+    Ok(())
 }
 
-// ── DDL Commands (Phase 17.4) ───────────────────────────────────────
+// ── Changing the schema ─────────────────────────────────────────────
 
-#[tauri::command]
-pub async fn dbc_execute_ddl(
-    state: tauri::State<'_, DbClientState>,
-    pool_id: String,
-    sql: String,
-) -> Result<String, String> {
-    let pools = state.pools.lock().await;
-    let pool = pools.get(&pool_id).ok_or("Connection not found")?;
-
-    match pool {
-        super::db_connection::DbPool::MySQL(p) => {
-            sqlx::query(&sql)
-                .execute(p)
-                .await
-                .map_err(|e| format!("{e}"))?;
-        }
-        super::db_connection::DbPool::Postgres(p) => {
-            sqlx::query(&sql)
-                .execute(p)
-                .await
-                .map_err(|e| format!("{e}"))?;
-        }
-        super::db_connection::DbPool::Sqlite(db) => {
-            let conn = db.connect().map_err(|e| format!("SQLite connect: {e}"))?;
-            conn.execute(&sql, ()).await.map_err(|e| format!("{e}"))?;
-        }
-    }
-
-    Ok("DDL executed successfully".to_string())
+fn locked(e: DbError) -> DbError {
+    e.explain_lock("table", "It was not changed.")
 }
 
-#[tauri::command]
-pub async fn dbc_drop_table(
-    state: tauri::State<'_, DbClientState>,
-    pool_id: String,
-    database: Option<String>,
-    table: String,
-) -> Result<String, String> {
-    let safe_table = table.replace(['\'', '"', ';', '\\'], "");
-    let sql = match database {
-        Some(ref db) => {
-            let safe_db = db.replace(['\'', '"', ';', '\\'], "");
-            format!("DROP TABLE IF EXISTS `{safe_db}`.`{safe_table}`")
+pub async fn execute_ddl(
+    op: &OpGuard,
+    database: Option<&str>,
+    statements: &[String],
+) -> Result<DdlResult, DbError> {
+    let mut session = Session::dedicated(op, database).await?;
+    session.limit_lock_wait().await?;
+    for (executed, sql) in statements.iter().enumerate() {
+        match session.exec(sql).await {
+            Ok(_) => {}
+            Err(e) if e.kind == ErrorKind::Other => {
+                return Ok(DdlResult { executed, error: Some(locked(e).message) })
+            }
+            Err(e) => return Err(e),
         }
-        None => format!("DROP TABLE IF EXISTS \"{safe_table}\""),
+    }
+    Ok(DdlResult { executed: statements.len(), error: None })
+}
+
+pub async fn drop_table(
+    op: &OpGuard,
+    database: Option<&str>,
+    table: &str,
+) -> Result<(), DbError> {
+    let mut session = Session::dedicated(op, database).await?;
+    session.limit_lock_wait().await?;
+    let view = is_view(&mut session, database, table).await?;
+    let kind = if view { "VIEW" } else { "TABLE" };
+    let name = session.engine.table(database, table);
+    session.exec(&format!("DROP {kind} {name}")).await.map(|_| ()).map_err(locked)
+}
+
+pub async fn truncate_table(
+    op: &OpGuard,
+    database: Option<&str>,
+    table: &str,
+) -> Result<(), DbError> {
+    let mut session = Session::dedicated(op, database).await?;
+    session.limit_lock_wait().await?;
+    let command = match session.engine {
+        Engine::Sqlite => "DELETE FROM",
+        _ => "TRUNCATE TABLE",
     };
-
-    dbc_execute_ddl(state, pool_id, sql).await
+    let name = session.engine.table(database, table);
+    session.exec(&format!("{command} {name}")).await.map(|_| ()).map_err(locked)
 }
 
-// ── ER Schema (Phase 17.5) ─────────────────────────────────────────
+// ── ER schema ───────────────────────────────────────────────────────
 
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Serialize)]
 pub struct ErColumnInfo {
     pub name: String,
     pub data_type: String,
@@ -682,246 +754,212 @@ pub struct ErColumnInfo {
     pub is_nullable: bool,
 }
 
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Serialize)]
 pub struct ErForeignKey {
     pub column: String,
     pub ref_table: String,
     pub ref_column: String,
 }
 
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Serialize)]
 pub struct ErTableInfo {
     pub name: String,
     pub columns: Vec<ErColumnInfo>,
     pub foreign_keys: Vec<ErForeignKey>,
 }
 
-/// Fetch the full ER schema: all tables with their columns and FK relations.
+/// All tables with their columns and relations.
+pub async fn er_schema(
+    op: &OpGuard,
+    database: Option<&str>,
+) -> Result<Vec<ErTableInfo>, DbError> {
+    let mut session = Session::pooled(op).await?;
+    let scope = scope(session.engine, database);
+    // Both queries return the table name first and are sorted by it
+    let (column_sql, key_sql) = match session.engine {
+        Engine::MySql => (
+            format!(
+                "SELECT c.TABLE_NAME, c.COLUMN_NAME, c.COLUMN_TYPE, c.COLUMN_KEY = 'PRI', c.IS_NULLABLE = 'YES' \
+                 FROM information_schema.COLUMNS c JOIN information_schema.TABLES t \
+                   ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME \
+                 WHERE c.TABLE_SCHEMA = {scope} AND t.TABLE_TYPE = 'BASE TABLE' \
+                 ORDER BY c.TABLE_NAME, c.ORDINAL_POSITION"
+            ),
+            format!(
+                "SELECT TABLE_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME \
+                 FROM information_schema.KEY_COLUMN_USAGE \
+                 WHERE TABLE_SCHEMA = {scope} AND REFERENCED_TABLE_NAME IS NOT NULL \
+                 ORDER BY TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION"
+            ),
+        ),
+        Engine::Postgres => (
+            format!(
+                "SELECT c.relname, a.attname, format_type(a.atttypid, a.atttypmod), \
+                        COALESCE(a.attnum = ANY(i.indkey), false), NOT a.attnotnull \
+                 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
+                 LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped \
+                 LEFT JOIN pg_index i ON i.indrelid = c.oid AND i.indisprimary \
+                 WHERE n.nspname = {scope} AND c.relkind IN ('r', 'p') ORDER BY c.relname, a.attnum"
+            ),
+            format!(
+                "SELECT t.relname, a.attname, r.relname, b.attname FROM pg_constraint c \
+                 JOIN pg_class t ON t.oid = c.conrelid \
+                 JOIN pg_namespace n ON n.oid = t.relnamespace \
+                 JOIN pg_class r ON r.oid = c.confrelid \
+                 CROSS JOIN LATERAL unnest(c.conkey, c.confkey) WITH ORDINALITY k(col, ref, n) \
+                 JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.col \
+                 JOIN pg_attribute b ON b.attrelid = r.oid AND b.attnum = k.ref \
+                 WHERE c.contype = 'f' AND n.nspname = {scope} ORDER BY t.relname, c.conname, k.n"
+            ),
+        ),
+        Engine::Sqlite => (
+            "SELECT m.name, c.name, c.type, c.pk > 0, c.\"notnull\" = 0 \
+             FROM sqlite_master m JOIN pragma_table_info(m.name) c \
+             WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY m.name, c.cid"
+                .into(),
+            "SELECT m.name, f.\"from\", f.\"table\", \
+                    COALESCE(f.\"to\", (SELECT p.name FROM pragma_table_info(f.\"table\") p WHERE p.pk = f.seq + 1)) \
+             FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f \
+             WHERE m.type = 'table' ORDER BY m.name, f.id, f.seq"
+                .into(),
+        ),
+    };
+
+    let mut tables: Vec<ErTableInfo> = Vec::new();
+    for row in session.rows(&column_sql).await? {
+        let name = text(&row[0]);
+        if tables.last().is_none_or(|t| t.name != name) {
+            tables.push(ErTableInfo {
+                name: name.into(),
+                columns: Vec::new(),
+                foreign_keys: Vec::new(),
+            });
+        }
+        if !row[1].is_null() {
+            tables.last_mut().expect("just added").columns.push(ErColumnInfo {
+                name: text(&row[1]).into(),
+                data_type: text(&row[2]).into(),
+                is_primary_key: truthy(&row[3]),
+                is_nullable: truthy(&row[4]),
+            });
+        }
+    }
+    for row in session.rows(&key_sql).await? {
+        if let Some(table) = tables.iter_mut().find(|t| t.name == text(&row[0])) {
+            table.foreign_keys.push(ErForeignKey {
+                column: text(&row[1]).into(),
+                ref_table: text(&row[2]).into(),
+                ref_column: text(&row[3]).into(),
+            });
+        }
+    }
+    Ok(tables)
+}
+
+// ── Commands ────────────────────────────────────────────────────────
+
+#[tauri::command]
+pub async fn dbc_list_databases(
+    app: AppHandle,
+    state: tauri::State<'_, DbClientState>,
+    pool_id: String,
+) -> Result<Vec<DatabaseEntry>, String> {
+    let op = state.begin(&pool_id, None)?;
+    op.run(list_databases(&op)).await.map_err(|e| report(&app, &op, e))
+}
+
+#[tauri::command]
+pub async fn dbc_list_tables(
+    app: AppHandle,
+    state: tauri::State<'_, DbClientState>,
+    pool_id: String,
+    database: Option<String>,
+) -> Result<Vec<TableInfo>, String> {
+    let op = state.begin(&pool_id, None)?;
+    op.run(list_tables(&op, database.as_deref())).await.map_err(|e| report(&app, &op, e))
+}
+
+#[tauri::command]
+pub async fn dbc_get_table_structure(
+    app: AppHandle,
+    state: tauri::State<'_, DbClientState>,
+    pool_id: String,
+    database: Option<String>,
+    table: String,
+) -> Result<TableStructure, String> {
+    let op = state.begin(&pool_id, None)?;
+    op.run(table_structure(&op, database.as_deref(), &table))
+        .await
+        .map_err(|e| report(&app, &op, e))
+}
+
+#[tauri::command]
+pub async fn dbc_get_create_statement(
+    app: AppHandle,
+    state: tauri::State<'_, DbClientState>,
+    pool_id: String,
+    database: Option<String>,
+    table: String,
+) -> Result<String, String> {
+    let op = state.begin(&pool_id, None)?;
+    let work = async {
+        let mut session = Session::dedicated(&op, database.as_deref()).await?;
+        create_script(&mut session, &table).await
+    };
+    let script = op.run(work).await.map_err(|e| report(&app, &op, e))?;
+    let CreateScript { before, create, after, foreign_keys, .. } = script;
+    let after = after.into_iter().filter(|s| !s.starts_with("SELECT setval"));
+    let parts = before.into_iter().chain([create]).chain(after).chain(foreign_keys);
+    Ok(parts.collect::<Vec<_>>().join(";\n\n"))
+}
+
+#[tauri::command]
+pub async fn dbc_execute_ddl(
+    app: AppHandle,
+    state: tauri::State<'_, DbClientState>,
+    pool_id: String,
+    database: Option<String>,
+    statements: Vec<String>,
+) -> Result<DdlResult, String> {
+    let op = state.begin(&pool_id, None)?;
+    op.run(execute_ddl(&op, database.as_deref(), &statements))
+        .await
+        .map_err(|e| report(&app, &op, e))
+}
+
+#[tauri::command]
+pub async fn dbc_drop_table(
+    app: AppHandle,
+    state: tauri::State<'_, DbClientState>,
+    pool_id: String,
+    database: Option<String>,
+    table: String,
+) -> Result<(), String> {
+    let op = state.begin(&pool_id, None)?;
+    op.run(drop_table(&op, database.as_deref(), &table)).await.map_err(|e| report(&app, &op, e))
+}
+
+#[tauri::command]
+pub async fn dbc_truncate_table(
+    app: AppHandle,
+    state: tauri::State<'_, DbClientState>,
+    pool_id: String,
+    database: Option<String>,
+    table: String,
+) -> Result<(), String> {
+    let op = state.begin(&pool_id, None)?;
+    op.run(truncate_table(&op, database.as_deref(), &table))
+        .await
+        .map_err(|e| report(&app, &op, e))
+}
+
 #[tauri::command]
 pub async fn dbc_get_er_schema(
+    app: AppHandle,
     state: tauri::State<'_, DbClientState>,
     pool_id: String,
     database: Option<String>,
 ) -> Result<Vec<ErTableInfo>, String> {
-    let pools = state.pools.lock().await;
-    let pool = pools.get(&pool_id).ok_or("Connection not found")?;
-
-    match pool {
-        super::db_connection::DbPool::MySQL(p) => {
-            er_schema_mysql(p, database.as_deref()).await
-        }
-        super::db_connection::DbPool::Postgres(p) => {
-            er_schema_postgres(p, database.as_deref()).await
-        }
-        super::db_connection::DbPool::Sqlite(db) => {
-            er_schema_sqlite(db).await
-        }
-    }
-}
-
-async fn er_schema_mysql(
-    pool: &sqlx::MySqlPool,
-    database: Option<&str>,
-) -> Result<Vec<ErTableInfo>, String> {
-    let db_clause = match database {
-        Some(db) => format!("'{}'", db.replace('\'', "''")),
-        None => "DATABASE()".to_string(),
-    };
-
-    let table_rows = sqlx::query(&format!(
-        "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = {} AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME",
-        db_clause
-    ))
-    .fetch_all(pool)
-    .await
-    .map_err(|e| format!("{e}"))?;
-
-    let mut result = Vec::new();
-
-    for trow in &table_rows {
-        let table_name: String = trow.get(0);
-
-        let col_rows = sqlx::query(&format!(
-            "SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_KEY FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = {} AND TABLE_NAME = '{}' ORDER BY ORDINAL_POSITION",
-            db_clause,
-            table_name.replace('\'', "''")
-        ))
-        .fetch_all(pool)
-        .await
-        .map_err(|e| format!("{e}"))?;
-
-        let columns: Vec<ErColumnInfo> = col_rows
-            .iter()
-            .map(|r| ErColumnInfo {
-                name: r.get(0),
-                data_type: r.get(1),
-                is_primary_key: r.get::<String, _>(3) == "PRI",
-                is_nullable: r.get::<String, _>(2) == "YES",
-            })
-            .collect();
-
-        let fk_rows = sqlx::query(&format!(
-            "SELECT COLUMN_NAME, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA = {} AND TABLE_NAME = '{}' AND REFERENCED_TABLE_NAME IS NOT NULL",
-            db_clause,
-            table_name.replace('\'', "''")
-        ))
-        .fetch_all(pool)
-        .await
-        .map_err(|e| format!("{e}"))?;
-
-        let foreign_keys: Vec<ErForeignKey> = fk_rows
-            .iter()
-            .map(|r| ErForeignKey {
-                column: r.get(0),
-                ref_table: r.get(1),
-                ref_column: r.get(2),
-            })
-            .collect();
-
-        result.push(ErTableInfo {
-            name: table_name,
-            columns,
-            foreign_keys,
-        });
-    }
-
-    Ok(result)
-}
-
-async fn er_schema_postgres(
-    pool: &sqlx::PgPool,
-    database: Option<&str>,
-) -> Result<Vec<ErTableInfo>, String> {
-    let schema = database.unwrap_or("public");
-
-    let table_rows = sqlx::query(
-        "SELECT tablename FROM pg_tables WHERE schemaname = $1 ORDER BY tablename",
-    )
-    .bind(schema)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| format!("{e}"))?;
-
-    let mut result = Vec::new();
-
-    for trow in &table_rows {
-        let table_name: String = trow.get(0);
-
-        let col_rows = sqlx::query(
-            "SELECT c.column_name, c.data_type, c.is_nullable, \
-             CASE WHEN tc.constraint_type = 'PRIMARY KEY' THEN true ELSE false END as is_pk \
-             FROM information_schema.columns c \
-             LEFT JOIN information_schema.key_column_usage kcu ON c.column_name = kcu.column_name AND c.table_name = kcu.table_name AND c.table_schema = kcu.table_schema \
-             LEFT JOIN information_schema.table_constraints tc ON kcu.constraint_name = tc.constraint_name AND tc.constraint_type = 'PRIMARY KEY' \
-             WHERE c.table_schema = $1 AND c.table_name = $2 \
-             ORDER BY c.ordinal_position"
-        )
-        .bind(schema)
-        .bind(&table_name)
-        .fetch_all(pool)
-        .await
-        .map_err(|e| format!("{e}"))?;
-
-        let columns: Vec<ErColumnInfo> = col_rows
-            .iter()
-            .map(|r| ErColumnInfo {
-                name: r.get(0),
-                data_type: r.get(1),
-                is_primary_key: r.try_get::<bool, _>(3).unwrap_or(false),
-                is_nullable: r.get::<String, _>(2) == "YES",
-            })
-            .collect();
-
-        let fk_rows = sqlx::query(
-            "SELECT kcu.column_name, ccu.table_name AS ref_table, ccu.column_name AS ref_column \
-             FROM information_schema.table_constraints tc \
-             JOIN information_schema.key_column_usage kcu ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema \
-             JOIN information_schema.constraint_column_usage ccu ON tc.constraint_name = ccu.constraint_name AND tc.table_schema = ccu.table_schema \
-             WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_schema = $1 AND tc.table_name = $2"
-        )
-        .bind(schema)
-        .bind(&table_name)
-        .fetch_all(pool)
-        .await
-        .map_err(|e| format!("{e}"))?;
-
-        let foreign_keys: Vec<ErForeignKey> = fk_rows
-            .iter()
-            .map(|r| ErForeignKey {
-                column: r.get(0),
-                ref_table: r.get(1),
-                ref_column: r.get(2),
-            })
-            .collect();
-
-        result.push(ErTableInfo {
-            name: table_name,
-            columns,
-            foreign_keys,
-        });
-    }
-
-    Ok(result)
-}
-
-async fn er_schema_sqlite(
-    db: &libsql::Database,
-) -> Result<Vec<ErTableInfo>, String> {
-    let conn = db.connect().map_err(|e| format!("SQLite connect: {e}"))?;
-
-    let mut table_rows = conn
-        .query(
-            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
-            (),
-        )
-        .await
-        .map_err(|e| format!("{e}"))?;
-
-    let mut table_names = Vec::new();
-    while let Some(row) = table_rows.next().await.map_err(|e| format!("{e}"))? {
-        table_names.push(row.get::<String>(0).unwrap_or_default());
-    }
-
-    let mut result = Vec::new();
-
-    for table_name in &table_names {
-        let safe_table = table_name.replace(['\'', '"', ';', '\\'], "");
-
-        let mut col_rows = conn
-            .query(&format!("PRAGMA table_info(\"{}\")", safe_table), ())
-            .await
-            .map_err(|e| format!("{e}"))?;
-
-        let mut columns = Vec::new();
-        while let Some(r) = col_rows.next().await.map_err(|e| format!("{e}"))? {
-            columns.push(ErColumnInfo {
-                name: r.get::<String>(1).unwrap_or_default(),
-                data_type: r.get::<String>(2).unwrap_or_default(),
-                is_primary_key: r.get::<i32>(5).unwrap_or(0) > 0,
-                is_nullable: r.get::<i32>(3).unwrap_or(0) == 0,
-            });
-        }
-
-        let mut fk_rows = conn
-            .query(&format!("PRAGMA foreign_key_list(\"{}\")", safe_table), ())
-            .await
-            .map_err(|e| format!("{e}"))?;
-
-        let mut foreign_keys = Vec::new();
-        while let Some(r) = fk_rows.next().await.map_err(|e| format!("{e}"))? {
-            foreign_keys.push(ErForeignKey {
-                column: r.get::<String>(3).unwrap_or_default(),
-                ref_table: r.get::<String>(2).unwrap_or_default(),
-                ref_column: r.get::<String>(4).unwrap_or_default(),
-            });
-        }
-
-        result.push(ErTableInfo {
-            name: table_name.clone(),
-            columns,
-            foreign_keys,
-        });
-    }
-
-    Ok(result)
+    let op = state.begin(&pool_id, None)?;
+    op.run(er_schema(&op, database.as_deref())).await.map_err(|e| report(&app, &op, e))
 }
