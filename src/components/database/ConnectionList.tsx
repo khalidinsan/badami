@@ -126,13 +126,19 @@ export function ConnectionList({
     }
 
     // Try to get saved keychain password
-    try {
-      const savedPassword = await invoke<string>("get_db_password", { connectionId: conn.id });
-      await connect(conn, savedPassword);
-    } catch {
-      // No saved password → show prompt
-      setPasswordPrompt({ conn, password: "", showPassword: false, saveToKeychain: false });
+    const savedPassword = await invoke<string>("get_db_password", {
+      connectionId: conn.id,
+    }).catch(() => null);
+    if (savedPassword !== null) {
+      try {
+        await connect(conn, savedPassword);
+        return;
+      } catch (err) {
+        toast.error(String(err));
+      }
     }
+    // No saved password, or it didn't work → show prompt
+    setPasswordPrompt({ conn, password: "", showPassword: false, saveToKeychain: false });
   };
 
   const handlePasswordPromptConnect = async () => {

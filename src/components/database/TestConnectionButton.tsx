@@ -2,6 +2,7 @@ import { useState, useCallback } from "react";
 import { Zap, CheckCircle2, XCircle, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { invoke } from "@tauri-apps/api/core";
+import { resolveSshTunnel } from "@/lib/sshTunnel";
 import { cn } from "@/lib/utils";
 
 interface TestResult {
@@ -25,7 +26,10 @@ interface TestConnectionButtonProps {
     use_ssl?: boolean;
     ssl_mode?: string;
     ssl_ca_path?: string;
-    tunnel_local_port?: number;
+    ssl_cert_path?: string;
+    ssl_key_path?: string;
+    _use_ssh_tunnel?: boolean;
+    _ssh_server_id?: string | null;
     _has_saved_password?: boolean;
   };
   onResult?: (result: TestResult | null) => void;
@@ -46,15 +50,24 @@ export function TestConnectionButton({ params, onResult }: TestConnectionButtonP
           connectionId: params.connection_id,
         }).catch(() => null);
       }
-      const { _has_saved_password: _, ...testParams } = params;
+      const {
+        _has_saved_password: _,
+        _use_ssh_tunnel: useSshTunnel,
+        _ssh_server_id: sshServerId,
+        ...testParams
+      } = params;
+      // No preferred port: the saved connection may already be using it.
+      const sshTunnel = useSshTunnel
+        ? await resolveSshTunnel(sshServerId ?? null, null)
+        : null;
       const r = await invoke<TestResult>("dbc_test_connection", {
-        params: { ...testParams, password: effectivePassword },
+        params: { ...testParams, password: effectivePassword, ssh_tunnel: sshTunnel },
       });
       onResult?.(r);
     } catch (err) {
       onResult?.({
         success: false,
-        message: String(err),
+        message: err instanceof Error ? err.message : String(err),
         latency_ms: 0,
       });
     } finally {

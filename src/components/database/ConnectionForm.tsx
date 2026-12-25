@@ -108,7 +108,10 @@ export function ConnectionForm({
 
   useEffect(() => {
     projectQueries.getProjects("active").then(setProjects).catch(console.error);
-    serverQueries.getAllServers().then(setServers).catch(console.error);
+    serverQueries
+      .getAllServers()
+      .then((all) => setServers(all.filter((s) => s.protocol === "ssh")))
+      .catch(console.error);
   }, []);
 
   // Check if a password is saved in keychain for this connection
@@ -231,7 +234,10 @@ export function ConnectionForm({
     use_ssl: useSsl,
     ssl_mode: useSsl ? sslMode : undefined,
     ssl_ca_path: useSsl ? sslCaPath : undefined,
-    tunnel_local_port: useSshTunnel ? sshLocalPort : undefined,
+    ssl_cert_path: useSsl ? sslCertPath : undefined,
+    ssl_key_path: useSsl ? sslKeyPath : undefined,
+    _use_ssh_tunnel: !isSqlite && useSshTunnel,
+    _ssh_server_id: sshServerId === "__none__" ? null : sshServerId,
     // signal TestConnectionButton to fetch from keychain if no explicit password
     _has_saved_password: !password && !credentialId && hasSavedPassword,
   };
@@ -490,6 +496,9 @@ export function ConnectionForm({
                       value={sshLocalPort}
                       onChange={(e) => setSshLocalPort(Number(e.target.value))}
                     />
+                    <p className="text-[11px] text-muted-foreground">
+                      If this port is in use, a free one is picked automatically.
+                    </p>
                   </div>
                 </div>
               )}
@@ -517,6 +526,9 @@ export function ConnectionForm({
                         <SelectItem value="verify-full">Verify Full</SelectItem>
                       </SelectContent>
                     </Select>
+                    <p className="text-[11px] text-muted-foreground">
+                      Prefer and Require don't verify the server certificate. Verify Full can't be used with an SSH tunnel.
+                    </p>
                   </div>
                   <div className="space-y-1.5">
                     <Label>CA Certificate</Label>

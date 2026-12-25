@@ -68,7 +68,6 @@ export async function testMariaDbConnection(password = ""): Promise<TestResult> 
       use_ssl: false,
       ssl_mode: "prefer",
       ssl_ca_path: null,
-      tunnel_local_port: null,
     },
   });
 }

@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useDbStore } from "@/stores/dbStore";
+import { resolveSshTunnel, type SshTunnelParams } from "@/lib/sshTunnel";
 import type { DbConnectionRow } from "@/types/db";
 
 interface ConnectParams {
@@ -15,7 +16,9 @@ interface ConnectParams {
   use_ssl?: boolean;
   ssl_mode?: string;
   ssl_ca_path?: string | null;
-  tunnel_local_port?: number | null;
+  ssl_cert_path?: string | null;
+  ssl_key_path?: string | null;
+  ssh_tunnel?: SshTunnelParams | null;
 }
 
 interface TestResult {
@@ -62,7 +65,12 @@ export function useDbConnection() {
           use_ssl: conn.use_ssl === 1,
           ssl_mode: conn.ssl_mode,
           ssl_ca_path: conn.ssl_ca_path,
-          tunnel_local_port: conn.use_ssh_tunnel === 1 ? conn.ssh_local_port : null,
+          ssl_cert_path: conn.ssl_cert_path,
+          ssl_key_path: conn.ssl_key_path,
+          ssh_tunnel:
+            conn.engine !== "sqlite" && conn.use_ssh_tunnel === 1
+              ? await resolveSshTunnel(conn.ssh_server_id, conn.ssh_local_port)
+              : null,
         };
 
         const poolId = await invoke<string>("dbc_connect", { params });

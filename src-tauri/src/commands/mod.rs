@@ -14,5 +14,6 @@ pub mod session_manager;
 pub mod sftp;
 pub mod ssh;
 pub mod ssh_auth;
+pub mod ssh_tunnel;
 pub mod totp;
 pub mod vault;
