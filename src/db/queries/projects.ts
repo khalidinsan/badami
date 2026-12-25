@@ -67,6 +67,7 @@ export async function createProject(data: {
   return (await getProjectById(id))!;
 }
 
+/** Rejects when the project no longer exists. */
 export async function updateProject(
   id: string,
   data: {
@@ -79,27 +80,46 @@ export async function updateProject(
     status?: string;
     sort_order?: number;
   },
-): Promise<ProjectRow | undefined> {
-  await db
+): Promise<void> {
+  const result = await db
     .updateTable("projects")
     .set({
       ...data,
       updated_at: now(),
     })
     .where("id", "=", id)
-    .execute();
-
-  return await getProjectById(id);
+    .executeTakeFirst();
+  if (!result.numUpdatedRows) throw new Error("This project no longer exists.");
 }
 
-export async function archiveProject(id: string): Promise<void> {
-  await db
-    .updateTable("projects")
-    .set({ status: "archived", updated_at: now() })
-    .where("id", "=", id)
-    .execute();
-}
-
+/** Pages are deleted with the project. Everything else is kept and unlinked. */
 export async function deleteProject(id: string): Promise<void> {
   await db.deleteFrom("projects").where("id", "=", id).execute();
+}
+
+const LINKED_TABLES = {
+  pages: "pages",
+  tasks: "tasks",
+  servers: "server_credentials",
+  credentials: "credentials",
+  connections: "db_connections",
+  collections: "api_collections",
+  sites: "local_dev_sites",
+} as const;
+
+export type ProjectUsage = Record<keyof typeof LINKED_TABLES, number>;
+
+/** How many records belong to a project. */
+export async function getProjectUsage(id: string): Promise<ProjectUsage> {
+  const counts = await Promise.all(
+    Object.entries(LINKED_TABLES).map(async ([name, table]) => {
+      const row = await db
+        .selectFrom(table)
+        .select(db.fn.countAll<number>().as("count"))
+        .where("project_id", "=", id)
+        .executeTakeFirst();
+      return [name, Number(row?.count ?? 0)];
+    }),
+  );
+  return Object.fromEntries(counts);
 }

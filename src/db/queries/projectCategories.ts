@@ -35,4 +35,9 @@ export async function createProjectCategory(data: {
 
 export async function deleteProjectCategory(id: string): Promise<void> {
   await db.deleteFrom("project_categories").where("id", "=", id).execute();
+  await db
+    .updateTable("projects")
+    .set({ category: null })
+    .where("category", "=", id)
+    .execute();
 }

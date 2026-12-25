@@ -1,5 +1,6 @@
 import { createReactInlineContentSpec } from "@blocknote/react";
 import { File, Folder } from "lucide-react";
+import { toastError } from "@/lib/errors";
 import { openInOS } from "@/lib/osOpen";
 
 export const FileMention = createReactInlineContentSpec(
@@ -21,7 +22,7 @@ export const FileMention = createReactInlineContentSpec(
         <span
           className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-primary/10 px-1.5 py-0.5 text-xs font-medium text-primary hover:bg-primary/20"
           onClick={() => {
-            if (path) openInOS(path);
+            if (path) openInOS(path).catch((err) => toastError(`Couldn't open ${name || path}`, err));
           }}
           title={path}
         >

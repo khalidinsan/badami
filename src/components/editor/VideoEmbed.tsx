@@ -79,7 +79,7 @@ export const VideoEmbed = createReactBlockSpec(
         const resolved = getEmbedUrl(trimmed);
         if (!resolved) {
           setError(
-            "URL tidak dikenali. Masukkan link YouTube, Vimeo, atau Dailymotion.",
+            "This link isn't supported. Paste a YouTube, Vimeo, or Dailymotion link.",
           );
           return;
         }
@@ -112,7 +112,7 @@ export const VideoEmbed = createReactBlockSpec(
             </div>
 
             {/* hover controls */}
-            <div className="absolute right-2 top-2 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+            <div className="absolute right-2 top-2 flex gap-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
               <button
                 type="button"
                 onClick={() => {
@@ -127,6 +127,7 @@ export const VideoEmbed = createReactBlockSpec(
                 href={savedUrl}
                 target="_blank"
                 rel="noopener noreferrer"
+                aria-label="Open video in browser"
                 className="flex items-center gap-1 rounded-md bg-black/60 px-2 py-1 text-xs text-white backdrop-blur-sm hover:bg-black/80"
                 onClick={(e) => e.stopPropagation()}
               >
@@ -147,7 +148,7 @@ export const VideoEmbed = createReactBlockSpec(
         <div className="my-1 w-full rounded-xl border border-dashed border-border bg-muted/30 p-4">
           <div className="mb-2 flex items-center gap-2 text-muted-foreground">
             <Video className="h-4 w-4" />
-            <span className="text-sm font-medium">Embed Video</span>
+            <span className="text-sm font-medium">Embed video</span>
           </div>
 
           <form onSubmit={handleSubmit} className="flex gap-2">
@@ -158,7 +159,7 @@ export const VideoEmbed = createReactBlockSpec(
                 setInputValue(e.target.value);
                 setError("");
               }}
-              placeholder="Tempel link YouTube, Vimeo, atau Dailymotion…"
+              placeholder="Paste a YouTube, Vimeo, or Dailymotion link…"
               type="url"
               autoFocus
             />
@@ -174,7 +175,7 @@ export const VideoEmbed = createReactBlockSpec(
                 onClick={handleCancel}
                 className="rounded-lg border border-input px-3 py-1.5 text-sm transition-colors hover:bg-muted"
               >
-                Batal
+                Cancel
               </button>
             )}
           </form>
@@ -184,7 +185,7 @@ export const VideoEmbed = createReactBlockSpec(
           )}
 
           <p className="mt-2 text-xs text-muted-foreground">
-            Mendukung: YouTube, Vimeo, Dailymotion
+            Supports YouTube, Vimeo, and Dailymotion
           </p>
         </div>
       );

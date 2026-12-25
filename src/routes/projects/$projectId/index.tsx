@@ -1,8 +1,12 @@
 import { createFileRoute, useParams } from "@tanstack/react-router";
-import { useState, useEffect, useCallback } from "react";
 import { BlockNoteEditor } from "@/components/editor/BlockNoteEditor";
+import { SaveStatus } from "@/components/projects/SaveStatus";
+import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state";
 import * as projectQueries from "@/db/queries/projects";
-import type { ProjectRow } from "@/types/db";
+import { useSavedContent } from "@/hooks/useSavedContent";
+import { projectContentKey } from "@/lib/contentDrafts";
+import { emitDataChanged } from "@/lib/dataEvents";
+import { useSavedScroll } from "@/stores/projectViewStore";
 
 export const Route = createFileRoute("/projects/$projectId/")({
   component: ProjectOverview,
@@ -13,32 +17,42 @@ function ProjectOverview() {
     from: "/projects/$projectId/",
     shouldThrow: false,
   });
-  const projectId = params?.projectId ?? "";
-  const [project, setProject] = useState<ProjectRow | null>(null);
+  if (!params) return null;
+  return <OverviewEditor key={params.projectId} projectId={params.projectId} />;
+}
 
-  useEffect(() => {
-    if (!projectId) return;
-    projectQueries.getProjectById(projectId).then((p) => {
-      if (p) setProject(p);
-    });
-  }, [projectId]);
-
-  const handleContentChange = useCallback(
-    async (content: string) => {
-      if (!projectId) return;
+function OverviewEditor({ projectId }: { projectId: string }) {
+  const { state, autosave, reload } = useSavedContent({
+    autosaveKey: projectContentKey(projectId),
+    what: "the project notes",
+    kind: "projects",
+    fetch: () => projectQueries.getProjectById(projectId),
+    save: async (content) => {
       await projectQueries.updateProject(projectId, { content });
+      emitDataChanged("projects", projectId);
     },
-    [projectId],
-  );
+  });
+  const scroll = useSavedScroll(`project:${projectId}`, state.status === "ready");
 
-  if (!projectId || !project) return null;
+  if (state.status === "loading") return <LoadingState label="Loading notes..." />;
+  if (state.status === "error") {
+    return <ErrorState title="Couldn't load the project notes" error={state.error} onRetry={reload} />;
+  }
+  if (state.status === "missing") return <EmptyState title="This project no longer exists" />;
 
   return (
-    <div className="py-2">
-      <BlockNoteEditor
-        initialContent={project.content ?? undefined}
-        onChange={handleContentChange}
+    <div {...scroll} className="h-full overflow-auto">
+      <SaveStatus
+        autosaves={[autosave]}
+        className="sticky top-0 z-10 h-7 justify-end bg-background/80 px-8 backdrop-blur-sm"
       />
+      <div className="pb-2">
+        <BlockNoteEditor
+          key={state.revision}
+          initialContent={state.content}
+          onChange={autosave.schedule}
+        />
+      </div>
     </div>
   );
 }

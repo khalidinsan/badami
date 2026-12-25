@@ -1,159 +1,175 @@
 import {
-  useCreateBlockNote,
   SuggestionMenuController,
   getDefaultReactSlashMenuItems,
 } from "@blocknote/react";
 import { BlockNoteView } from "@blocknote/mantine";
 import {
-  BlockNoteSchema,
-  defaultBlockSpecs,
-  defaultInlineContentSpecs,
+  BlockNoteEditor as Editor,
   filterSuggestionItems,
 } from "@blocknote/core";
-import type { Block } from "@blocknote/core";
 import "@blocknote/core/fonts/inter.css";
 import "@blocknote/mantine/style.css";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { readFile } from "@tauri-apps/plugin-fs";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { toast } from "sonner";
+import { toastError } from "@/lib/errors";
 import { getFileName } from "@/lib/fileSystem";
-import { FileMention } from "./FileMention";
-import { VideoEmbed } from "./VideoEmbed";
+import { detectClientPlatform } from "@/lib/platform";
+import { useResolvedTheme } from "@/lib/theme";
+import { editorSchema, parseEditorContent } from "./schema";
 
-const schema = BlockNoteSchema.create({
-  blockSpecs: {
-    ...defaultBlockSpecs,
-    videoEmbed: VideoEmbed(),
-  },
-  inlineContentSpecs: {
-    ...defaultInlineContentSpecs,
-    fileMention: FileMention,
-  },
-});
+type NotesEditor = typeof editorSchema.BlockNoteEditor;
 
 const IMAGE_EXTS = new Set([
   "jpg", "jpeg", "png", "gif", "webp", "svg", "bmp", "avif", "tiff", "ico",
 ]);
 
-function isImagePath(path: string): boolean {
-  const ext = path.split(".").pop()?.toLowerCase() ?? "";
-  return IMAGE_EXTS.has(ext);
-}
+const extensionOf = (path: string) => path.split(".").pop()?.toLowerCase() ?? "";
+const isImagePath = (path: string) => IMAGE_EXTS.has(extensionOf(path));
 
-async function filePathToDataUrl(path: string): Promise<string> {
-  const bytes = await readFile(path);
-  const ext = path.split(".").pop()?.toLowerCase() ?? "png";
-  const mime = ext === "svg" ? "image/svg+xml" : `image/${ext === "jpg" ? "jpeg" : ext}`;
-  const b64 = btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(""));
-  return `data:${mime};base64,${b64}`;
-}
-
-async function uploadFile(file: File): Promise<string> {
+function toDataUrl(blob: Blob): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result as string);
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
   });
+}
+
+async function filePathToDataUrl(path: string): Promise<string> {
+  const ext = extensionOf(path);
+  const type = ext === "svg" ? "image/svg+xml" : `image/${ext === "jpg" ? "jpeg" : ext}`;
+  return toDataUrl(new Blob([await readFile(path)], { type }));
+}
+
+function insertImage(editor: NotesEditor, url: string, name: string) {
+  editor.insertBlocks(
+    [{ type: "image", props: { url, name } }],
+    editor.getTextCursorPosition().block,
+    "after",
+  );
 }
 
 function handleImagePaste(
   event: ClipboardEvent,
-  editor: typeof schema.BlockNoteEditor,
+  editor: NotesEditor,
   defaultPasteHandler: () => boolean,
 ): boolean {
-  const items = event.clipboardData?.items;
-  if (!items) return defaultPasteHandler();
+  const files = Array.from(event.clipboardData?.items ?? [])
+    .filter((item) => item.type.startsWith("image/"))
+    .map((item) => item.getAsFile())
+    .filter((file) => file !== null);
+  if (files.length === 0) return defaultPasteHandler();
 
-  const imageItems = Array.from(items).filter((item) =>
-    item.type.startsWith("image/"),
-  );
-  if (imageItems.length === 0) return defaultPasteHandler();
-
-  for (const item of imageItems) {
-    const file = item.getAsFile();
-    if (!file) continue;
-    uploadFile(file).then((url) => {
-      editor.insertBlocks(
-        [{ type: "image", props: { url, name: file.name } } as any],
-        editor.getTextCursorPosition().block,
-        "after",
-      );
-    });
+  for (const file of files) {
+    toDataUrl(file)
+      .then((url) => insertImage(editor, url, file.name))
+      .catch((err) => toastError("Couldn't paste the image", err));
   }
-
   return true;
 }
 
+function createEditor(content: string | null | undefined): NotesEditor {
+  const create = (initialContent: unknown) =>
+    Editor.create({
+      schema: editorSchema,
+      initialContent: initialContent as any,
+      uploadFile: toDataUrl,
+      pasteHandler: ({ event, editor, defaultPasteHandler }) =>
+        handleImagePaste(event, editor as NotesEditor, () => defaultPasteHandler() ?? false),
+    }) as NotesEditor;
+  try {
+    return create(parseEditorContent(content));
+  } catch (err) {
+    // JSON, but not blocks this editor knows. Show it rather than lose it.
+    console.error("Unreadable editor content", err);
+    return create([{ type: "paragraph", content }]);
+  }
+}
+
 interface BlockNoteEditorProps {
+  /** Read once. Give the editor a new `key` to show other content. */
   initialContent?: string | null;
-  onChange?: (content: string) => void;
+  /** Call `getContent` when saving: building the JSON is slow with images in it. */
+  onChange?: (getContent: () => string) => void;
   editable?: boolean;
 }
 
-export function BlockNoteEditor({
+export const BlockNoteEditor = memo(function BlockNoteEditor({
   initialContent,
   onChange,
   editable = true,
 }: BlockNoteEditorProps) {
-  const parsedContent = initialContent
-    ? (JSON.parse(initialContent) as Block[])
-    : undefined;
-
-  const editor = useCreateBlockNote({
-    schema,
-    initialContent: parsedContent as any,
-    uploadFile,
-    pasteHandler: ({ event, editor: ed, defaultPasteHandler }) =>
-      handleImagePaste(event, ed, () => defaultPasteHandler() ?? false),
-  });
-
-  const onChangeRef = useRef(onChange);
-  onChangeRef.current = onChange;
-
-  const [isDragOver, setIsDragOver] = useState(false);
+  const [editor] = useState(() => createEditor(initialContent));
+  const theme = useResolvedTheme();
+  const rootRef = useRef<HTMLDivElement>(null);
+  /** What a file dragged over this editor would do */
+  const [dropHint, setDropHint] = useState<string | null>(null);
 
   // Handle file drops from Finder/OS via Tauri's native drag-drop interceptor
   useEffect(() => {
+    if (!editable) return;
+    let cancelled = false;
     let unlisten: (() => void) | undefined;
+    let hint = "";
+
+    // The event is for the whole window, and other editors listen to it too.
+    const isOverEditor = ({ x, y }: { x: number; y: number }) => {
+      // Tauri calls it physical, but only Windows reports physical pixels.
+      const scale = detectClientPlatform() === "windows" ? window.devicePixelRatio : 1;
+      return !!rootRef.current?.contains(document.elementFromPoint(x / scale, y / scale));
+    };
+
+    const insertFiles = async (paths: string[]) => {
+      const images = paths.filter(isImagePath);
+      if (images.length < paths.length) toast.error("Only images can be dropped here");
+      for (const path of images) {
+        const name = path.split(/[\\/]/).pop() ?? "image";
+        try {
+          const url = await filePathToDataUrl(path);
+          if (cancelled) return;
+          insertImage(editor, url, name);
+        } catch (err) {
+          toastError(`Couldn't read ${name}`, err);
+        }
+      }
+    };
 
     getCurrentWebview()
-      .onDragDropEvent((event) => {
-        const payload = event.payload;
-
-        if (payload.type === "over") {
-          setIsDragOver(true);
-        } else if (payload.type === "drop") {
-          setIsDragOver(false);
-          const imagePaths = (payload.paths ?? []).filter(isImagePath);
-          for (const path of imagePaths) {
-            filePathToDataUrl(path).then((url) => {
-              const name = path.split("/").pop() ?? "image";
-              editor.insertBlocks(
-                [{ type: "image", props: { url, name } } as any],
-                editor.getTextCursorPosition().block,
-                "after",
-              );
-            });
-          }
-        } else {
-          setIsDragOver(false);
+      .onDragDropEvent(({ payload }) => {
+        if (payload.type === "leave") {
+          setDropHint(null);
+          return;
         }
+        if (payload.type === "drop") {
+          setDropHint(null);
+          if (isOverEditor(payload.position)) void insertFiles(payload.paths);
+          return;
+        }
+        if (payload.type === "enter") {
+          hint = payload.paths.some(isImagePath) ? "Drop image here" : "Only images can be dropped here";
+        }
+        setDropHint(isOverEditor(payload.position) ? hint : null);
       })
       .then((fn) => {
-        unlisten = fn;
-      });
+        if (cancelled) fn();
+        else unlisten = fn;
+      })
+      .catch((err) => console.error("Couldn't listen for dropped files", err));
 
-    return () => unlisten?.();
-  }, [editor]);
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, [editor, editable]);
 
   const handleChange = useCallback(() => {
-    if (onChangeRef.current) {
-      const content = JSON.stringify(editor.document);
-      onChangeRef.current(content);
-    }
-  }, [editor]);
+    // Taken now, because the editor may be gone by the time this is saved.
+    const blocks = editor.document;
+    onChange?.(() => JSON.stringify(blocks));
+  }, [editor, onChange]);
 
   const getSlashMenuItems = useCallback(
     async (query: string) =>
@@ -162,7 +178,7 @@ export function BlockNoteEditor({
           ...getDefaultReactSlashMenuItems(editor),
           {
             title: "Video Embed",
-            subtext: "Embed YouTube, Vimeo, atau Dailymotion",
+            subtext: "Embed YouTube, Vimeo, or Dailymotion",
             group: "Media",
             aliases: ["video", "embed", "youtube", "vimeo", "dailymotion"],
             onItemClick: () => {
@@ -226,17 +242,17 @@ export function BlockNoteEditor({
   );
 
   return (
-    <div className="relative h-full w-full">
-      {isDragOver && (
+    <div ref={rootRef} className="relative h-full w-full">
+      {dropHint && (
         <div className="pointer-events-none absolute inset-0 z-50 flex items-center justify-center rounded-xl border-2 border-dashed border-primary bg-primary/5 backdrop-blur-sm">
-          <p className="text-sm font-medium text-primary">Drop image here</p>
+          <p className="text-sm font-medium text-primary">{dropHint}</p>
         </div>
       )}
       <BlockNoteView
         editor={editor}
         editable={editable}
         onChange={handleChange}
-        theme="light"
+        theme={theme}
         slashMenu={false}
       >
         <SuggestionMenuController
@@ -246,4 +262,4 @@ export function BlockNoteEditor({
       </BlockNoteView>
     </div>
   );
-}
+});

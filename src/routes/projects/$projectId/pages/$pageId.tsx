@@ -1,6 +1,6 @@
-import { createFileRoute, useNavigate, useParams } from "@tanstack/react-router";
-import { useState, useEffect, useCallback, useRef } from "react";
-import { Trash2 } from "lucide-react";
+import { createFileRoute, Link, useParams } from "@tanstack/react-router";
+import { useState } from "react";
+import { FileText, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -10,19 +10,16 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state";
 import { BlockNoteEditor } from "@/components/editor/BlockNoteEditor";
+import { PAGE_CATEGORIES, useProjectPages } from "@/components/projects/ProjectPagesContext";
+import { SaveStatus } from "@/components/projects/SaveStatus";
 import * as pageQueries from "@/db/queries/pages";
-import type { PageRow } from "@/types/db";
+import { useSavedContent } from "@/hooks/useSavedContent";
+import { pageContentKey, pageTitleKey, useDraftAutosave } from "@/lib/contentDrafts";
+import { emitDataChanged } from "@/lib/dataEvents";
+import { toastError } from "@/lib/errors";
+import { useSavedScroll } from "@/stores/projectViewStore";
 
 export const Route = createFileRoute(
   "/projects/$projectId/pages/$pageId",
@@ -30,83 +27,103 @@ export const Route = createFileRoute(
   component: PageDetail,
 });
 
-const CATEGORIES = [
-  { value: "brief", label: "Brief" },
-  { value: "feature", label: "Feature" },
-  { value: "screenshot", label: "Screenshot" },
-  { value: "notes", label: "Notes" },
-  { value: "custom", label: "Custom" },
-];
-
 function PageDetail() {
   const params = useParams({
     from: "/projects/$projectId/pages/$pageId",
     shouldThrow: false,
   });
-  const projectId = params?.projectId ?? "";
-  const pageId = params?.pageId ?? "";
-  const navigate = useNavigate();
-  const [page, setPage] = useState<PageRow | null>(null);
-  const [title, setTitle] = useState("");
-  const [deleteOpen, setDeleteOpen] = useState(false);
-  const titleTimeout = useRef<ReturnType<typeof setTimeout>>(undefined);
+  if (!params) return null;
+  // One editor per page: nothing of page A can reach page B.
+  return <PageEditor key={params.pageId} pageId={params.pageId} projectId={params.projectId} />;
+}
 
-  useEffect(() => {
-    if (!pageId) return;
-    pageQueries.getPageById(pageId).then((p) => {
-      if (p) {
-        setPage(p);
-        setTitle(p.title);
-      }
-    });
-  }, [pageId]);
+function PageEditor({ projectId, pageId }: { projectId: string; pageId: string }) {
+  const { pages, patchPage, deletePage } = useProjectPages();
+  const [deleting, setDeleting] = useState(false);
 
-  const handleTitleChange = (value: string) => {
-    setTitle(value);
-    if (titleTimeout.current) clearTimeout(titleTimeout.current);
-    titleTimeout.current = setTimeout(() => {
-      pageQueries.updatePage(pageId, { title: value });
-    }, 500);
-  };
+  const { state, autosave, reload } = useSavedContent({
+    autosaveKey: pageContentKey(pageId),
+    what: "the page",
+    kind: "pages",
+    fetch: () => pageQueries.getPageById(pageId),
+    save: async (content) => {
+      await pageQueries.updatePage(pageId, { content });
+      emitDataChanged("pages", pageId);
+    },
+  });
+  const titleAutosave = useDraftAutosave(pageTitleKey(pageId), "the page title", async (title) => {
+    await pageQueries.updatePage(pageId, { title: title.trim() || "Untitled Page" });
+    emitDataChanged("pages", pageId);
+  });
+  const scroll = useSavedScroll(`page:${pageId}`, state.status === "ready");
+
+  if (state.status === "loading") return <LoadingState label="Loading page..." />;
+  if (state.status === "error") {
+    return <ErrorState title="Couldn't load this page" error={state.error} onRetry={reload} />;
+  }
+  if (state.status === "missing") {
+    return (
+      <EmptyState
+        icon={FileText}
+        title="Page not found"
+        description="It may have been deleted."
+        action={
+          <Button size="sm" variant="outline" asChild>
+            <Link to="/projects/$projectId" params={{ projectId }}>
+              Back to overview
+            </Link>
+          </Button>
+        }
+      />
+    );
+  }
+
+  const page = pages.find((p) => p.id === pageId) ?? state.row;
 
   const handleCategoryChange = async (category: string) => {
-    const updated = await pageQueries.updatePage(pageId, { category });
-    if (updated) setPage(updated);
+    patchPage(pageId, { category });
+    try {
+      await pageQueries.updatePage(pageId, { category });
+      emitDataChanged("pages", pageId);
+    } catch (err) {
+      patchPage(pageId, { category: page.category });
+      toastError("Couldn't change the category", err);
+    }
   };
-
-  const handleContentChange = useCallback(
-    async (content: string) => {
-      await pageQueries.updatePage(pageId, { content });
-    },
-    [pageId],
-  );
 
   const handleDelete = async () => {
-    await pageQueries.deletePage(pageId);
-    navigate({
-      to: "/projects/$projectId",
-      params: { projectId },
-    });
+    setDeleting(true);
+    await deletePage(pageId);
+    setDeleting(false);
   };
 
-  if (!page) return null;
-
   return (
-    <div className="flex min-h-full flex-col">
+    <div {...scroll} className="h-full overflow-auto">
       {/* Sticky header */}
       <div className="sticky top-0 z-10 flex items-center gap-3 border-b border-border/50 bg-background/80 px-8 py-3 backdrop-blur-sm">
         <Input
-          value={title}
-          onChange={(e) => handleTitleChange(e.target.value)}
+          value={page.title}
+          onChange={(e) => {
+            patchPage(pageId, { title: e.target.value });
+            titleAutosave.schedule(e.target.value);
+          }}
+          onBlur={() => {
+            if (!page.title.trim()) patchPage(pageId, { title: "Untitled Page" });
+          }}
+          aria-label="Page title"
           className="min-w-0 flex-1 border-none bg-transparent px-0 text-xl font-bold tracking-tight shadow-none placeholder:text-muted-foreground/40 focus-visible:ring-0"
-          placeholder="Untitled"
+          placeholder="Untitled Page"
         />
+        <SaveStatus autosaves={[titleAutosave, autosave]} />
         <Select value={page.category ?? "notes"} onValueChange={handleCategoryChange}>
-          <SelectTrigger className="h-7 w-28 shrink-0 rounded-full border-border/50 text-[11px] font-medium">
+          <SelectTrigger
+            aria-label="Page category"
+            className="h-7 w-28 shrink-0 rounded-full border-border/50 text-[11px] font-medium"
+          >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {CATEGORIES.map((cat) => (
+            {PAGE_CATEGORIES.map((cat) => (
               <SelectItem key={cat.value} value={cat.value}>
                 {cat.label}
               </SelectItem>
@@ -116,40 +133,23 @@ function PageDetail() {
         <Button
           variant="ghost"
           size="icon"
+          aria-label="Delete page"
           className="h-7 w-7 shrink-0 text-muted-foreground/50 hover:text-destructive"
-          onClick={() => setDeleteOpen(true)}
+          onClick={handleDelete}
+          disabled={deleting}
         >
           <Trash2 className="h-3.5 w-3.5" />
         </Button>
       </div>
 
       {/* Full-width editor */}
-      <div className="flex-1 py-2">
+      <div className="py-2">
         <BlockNoteEditor
-          initialContent={page.content ?? undefined}
-          onChange={handleContentChange}
+          key={state.revision}
+          initialContent={state.content}
+          onChange={autosave.schedule}
         />
       </div>
-
-      <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete Page</AlertDialogTitle>
-            <AlertDialogDescription>
-              This will permanently delete this page and its content.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={handleDelete}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </div>
   );
 }
