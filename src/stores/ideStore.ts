@@ -1,105 +1,152 @@
-import { create } from "zustand";
+import { createStore } from "zustand/vanilla";
+import type { SshConnectionStatus } from "@/hooks/useSshSession";
+import { detectLanguage } from "@/lib/editorLanguage";
+import type { RemoteFile } from "@/lib/remoteFiles";
 
 export interface IdeTab {
   path: string;
   name: string;
+  /** Text in the editor */
   content: string;
+  /** Text last read from or written to the server */
   originalContent: string;
+  /** The server's modified time for `originalContent` */
+  mtime: number;
   language: string;
   isDirty: boolean;
   isPreview: boolean;
+  saving: boolean;
 }
 
-interface IdeState {
+export interface IdeState {
+  status: SshConnectionStatus;
+  connectionError: unknown;
+  /** Stays true after the first connection, so losing it keeps the files on screen */
+  connectedOnce: boolean;
+
+  workingDir: string | null;
   tabs: IdeTab[];
   activeFile: string | null;
+  /** File being read before its tab opens */
+  openingPath: string | null;
   sidebarOpen: boolean;
   aiSidebarOpen: boolean;
+  /** Goes up when files on the server may have changed, so the tree reads them again */
+  treeVersion: number;
 
-  openFile: (path: string, name: string, content: string, language: string, preview?: boolean) => void;
-  closeTab: (path: string) => void;
-  closeOtherTabs: (path: string) => void;
-  closeAllTabs: () => void;
+  openFile: (path: string, file: RemoteFile, preview?: boolean) => void;
+  closeTabs: (paths: string[]) => void;
   setActiveFile: (path: string) => void;
   updateContent: (path: string, content: string) => void;
-  markSaved: (path: string, content: string) => void;
+  markSaved: (path: string, content: string, mtime: number) => void;
+  setSaving: (path: string, saving: boolean) => void;
   promoteTab: (path: string) => void;
+  /** Follow a renamed file or folder */
+  renamePath: (from: string, to: string) => void;
+  refreshTree: () => void;
   toggleSidebar: () => void;
   toggleAiSidebar: () => void;
-  reset: () => void;
 }
 
-export const useIdeStore = create<IdeState>((set, get) => ({
-  tabs: [],
-  activeFile: null,
-  sidebarOpen: true,
-  aiSidebarOpen: false,
+export const baseName = (path: string) => path.split("/").pop() || path;
 
-  openFile: (path, name, content, language, preview = false) => {
-    const { tabs } = get();
-    const existing = tabs.find((t) => t.path === path);
-    if (existing) {
-      if (!preview) set({ tabs: tabs.map((t) => t.path === path ? { ...t, isPreview: false } : t), activeFile: path });
-      else set({ activeFile: path });
-      return;
-    }
-    if (preview) {
-      const previewIdx = tabs.findIndex((t) => t.isPreview);
-      if (previewIdx !== -1) {
-        const newTabs = [...tabs];
-        newTabs[previewIdx] = { path, name, content, originalContent: content, language, isDirty: false, isPreview: true };
-        set({ tabs: newTabs, activeFile: path });
-        return;
-      }
-    }
-    set({
-      tabs: [...tabs, { path, name, content, originalContent: content, language, isDirty: false, isPreview: preview }],
-      activeFile: path,
-    });
-  },
+/** Whether `path` is `root` or something inside it. */
+export const isWithin = (path: string, root: string) =>
+  path === root || path.startsWith(`${root.replace(/\/$/, "")}/`);
 
-  closeTab: (path) => {
-    const { tabs, activeFile } = get();
-    const newTabs = tabs.filter((t) => t.path !== path);
-    let newActive = activeFile;
-    if (activeFile === path) {
-      const idx = tabs.findIndex((t) => t.path === path);
-      newActive = newTabs[Math.min(idx, newTabs.length - 1)]?.path ?? null;
-    }
-    set({ tabs: newTabs, activeFile: newActive });
-  },
+/** State of one IDE session. Every session has its own store, so servers never mix. */
+export function createIdeStore() {
+  return createStore<IdeState>((set, get) => {
+    const updateTab = (path: string, update: (tab: IdeTab) => Partial<IdeTab>) =>
+      set((s) => ({ tabs: s.tabs.map((t) => (t.path === path ? { ...t, ...update(t) } : t)) }));
 
-  closeOtherTabs: (path) => {
-    set({ tabs: get().tabs.filter((t) => t.path === path), activeFile: path });
-  },
+    return {
+      status: "idle",
+      connectionError: null,
+      connectedOnce: false,
+      workingDir: null,
+      tabs: [],
+      activeFile: null,
+      openingPath: null,
+      sidebarOpen: true,
+      aiSidebarOpen: false,
+      treeVersion: 0,
 
-  closeAllTabs: () => {
-    set({ tabs: [], activeFile: null });
-  },
+      openFile: (path, { content, mtime }, preview = false) => {
+        const { tabs, promoteTab } = get();
+        if (tabs.some((t) => t.path === path)) {
+          if (!preview) promoteTab(path);
+          set({ activeFile: path });
+          return;
+        }
+        const name = baseName(path);
+        const tab: IdeTab = {
+          path,
+          name,
+          content,
+          originalContent: content,
+          mtime,
+          language: detectLanguage(name),
+          isDirty: false,
+          isPreview: preview,
+          saving: false,
+        };
+        // A preview takes the place of the previous one. Editing ends the preview.
+        const replaced = preview ? tabs.findIndex((t) => t.isPreview) : -1;
+        set({
+          tabs: replaced === -1 ? [...tabs, tab] : tabs.map((t, i) => (i === replaced ? tab : t)),
+          activeFile: path,
+        });
+      },
 
-  setActiveFile: (path) => set({ activeFile: path }),
+      closeTabs: (paths) => {
+        const { tabs, activeFile } = get();
+        const left = tabs.filter((t) => !paths.includes(t.path));
+        const index = tabs.findIndex((t) => t.path === activeFile);
+        set({
+          tabs: left,
+          activeFile: left.some((t) => t.path === activeFile)
+            ? activeFile
+            : (left[Math.min(index, left.length - 1)]?.path ?? null),
+        });
+      },
 
-  updateContent: (path, content) => {
-    set({
-      tabs: get().tabs.map((t) =>
-        t.path === path ? { ...t, content, isDirty: content !== t.originalContent, isPreview: false } : t
-      ),
-    });
-  },
+      setActiveFile: (path) => set({ activeFile: path }),
 
-  markSaved: (path, content) => {
-    set({
-      tabs: get().tabs.map((t) =>
-        t.path === path ? { ...t, content, originalContent: content, isDirty: false } : t
-      ),
-    });
-  },
+      updateContent: (path, content) =>
+        updateTab(path, (t) => ({
+          content,
+          isDirty: content !== t.originalContent,
+          isPreview: false,
+        })),
 
-  promoteTab: (path) => {
-    set({ tabs: get().tabs.map((t) => t.path === path ? { ...t, isPreview: false } : t) });
-  },
+      // The text may have changed while it was being saved, so only the baseline moves.
+      markSaved: (path, content, mtime) =>
+        updateTab(path, (t) => ({
+          originalContent: content,
+          mtime,
+          isDirty: t.content !== content,
+        })),
 
-  toggleSidebar: () => set({ sidebarOpen: !get().sidebarOpen }),
-  toggleAiSidebar: () => set({ aiSidebarOpen: !get().aiSidebarOpen }),
-  reset: () => set({ tabs: [], activeFile: null, sidebarOpen: true, aiSidebarOpen: false }),
-}));
+      setSaving: (path, saving) => updateTab(path, () => ({ saving })),
+      promoteTab: (path) => updateTab(path, () => ({ isPreview: false })),
+
+      renamePath: (from, to) => {
+        const moved = (path: string) => (isWithin(path, from) ? to + path.slice(from.length) : path);
+        set((s) => ({
+          tabs: s.tabs.map((t) => {
+            const path = moved(t.path);
+            if (path === t.path) return t;
+            const name = baseName(path);
+            return { ...t, path, name, language: detectLanguage(name) };
+          }),
+          activeFile: s.activeFile && moved(s.activeFile),
+        }));
+      },
+
+      refreshTree: () => set((s) => ({ treeVersion: s.treeVersion + 1 })),
+      toggleSidebar: () => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
+      toggleAiSidebar: () => set((s) => ({ aiSidebarOpen: !s.aiSidebarOpen })),
+    };
+  });
+}

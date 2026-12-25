@@ -1,125 +1,132 @@
-import { useRef, useState, useEffect } from 'react';
-import Editor, { type OnMount } from '@monaco-editor/react';
-import { X } from 'lucide-react';
-import { useIdeStore } from '@/stores/ideStore';
-import { cn } from '@/lib/utils';
+import { useEffect, useState } from "react";
+import type { OnMount } from "@monaco-editor/react";
+import { X } from "lucide-react";
+import Editor from "@/lib/monaco";
+import { cn } from "@/lib/utils";
+import { IdeMenu } from "./IdeMenu";
+import { modelUri, useIdeSession, useIdeStore } from "./ideSession";
 
 interface IdeEditorProps {
-  onSave: (path: string, content: string) => void;
-  onCursorChange?: (line: number, col: number) => void;
+  onCursorChange: (line: number, col: number) => void;
 }
 
-export function IdeEditor({ onSave, onCursorChange }: IdeEditorProps) {
-  const { tabs, activeFile, setActiveFile, closeTab, closeOtherTabs, closeAllTabs, updateContent, promoteTab } = useIdeStore();
-  const editorRef = useRef<any>(null);
-  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; path: string } | null>(null);
-
-  useEffect(() => {
-    if (!contextMenu) return;
-    const close = () => setContextMenu(null);
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
-    document.addEventListener('click', close);
-    document.addEventListener('keydown', onKey);
-    return () => { document.removeEventListener('click', close); document.removeEventListener('keydown', onKey); };
-  }, [contextMenu]);
+export function IdeEditor({ onCursorChange }: IdeEditorProps) {
+  const session = useIdeSession();
+  const tabs = useIdeStore((s) => s.tabs);
+  const activeFile = useIdeStore((s) => s.activeFile);
+  const { setActiveFile, promoteTab } = session.store.getState();
+  const [menu, setMenu] = useState<{ x: number; y: number; path: string } | null>(null);
+  const [editor, setEditor] = useState<Parameters<OnMount>[0] | null>(null);
 
   const activeTab = tabs.find((t) => t.path === activeFile);
 
-  const handleMount: OnMount = (editor, monaco) => {
-    editorRef.current = editor;
+  // Saving is a shortcut of the whole IDE, not of the editor: Monaco sends
+  // editor commands to the newest editor, which can belong to another session.
+  useEffect(() => {
+    if (!editor) return;
+    const listener = editor.onDidChangeCursorPosition((e) =>
+      onCursorChange(e.position.lineNumber, e.position.column),
+    );
+    return () => listener.dispose();
+  }, [editor, onCursorChange]);
 
-    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
-      if (activeFile) {
-        onSave(activeFile, editor.getValue());
-      }
-    });
-
-    editor.onDidChangeCursorPosition((e) => {
-      onCursorChange?.(e.position.lineNumber, e.position.column);
-    });
-  };
-
-  if (!tabs.length) {
+  if (!activeTab) {
     return (
-      <div className="flex-1 flex items-center justify-center bg-[#1e1e1e] text-zinc-500 text-sm">
+      <div className="flex flex-1 items-center justify-center bg-[#1e1e1e] text-sm text-zinc-500">
         No files open
       </div>
     );
   }
 
   return (
-    <div className="flex-1 flex flex-col min-h-0">
-      <div className="flex shrink-0 overflow-x-auto bg-[#252526] border-b border-[#1e1e1e]">
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex shrink-0 overflow-x-auto border-b border-[#1e1e1e] bg-[#252526]">
         {tabs.map((tab) => (
-          <button
+          <div
             key={tab.path}
-            onClick={() => setActiveFile(tab.path)}
-            onDoubleClick={() => promoteTab(tab.path)}
-            onContextMenu={(e) => { e.preventDefault(); setContextMenu({ x: e.clientX, y: e.clientY, path: tab.path }); }}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              setMenu({ x: e.clientX, y: e.clientY, path: tab.path });
+            }}
             className={cn(
-              'flex items-center gap-1.5 px-3 py-1.5 text-xs shrink-0 border-r border-[#1e1e1e]',
+              "group flex shrink-0 items-center border-r border-[#1e1e1e] pr-1.5 text-xs",
               tab.path === activeFile
-                ? 'bg-[#1e1e1e] text-white'
-                : 'text-zinc-400 hover:bg-[#2d2d2d]',
-              tab.isPreview && 'italic'
+                ? "bg-[#1e1e1e] text-white"
+                : "text-zinc-400 hover:bg-[#2d2d2d]",
             )}
           >
-            {tab.isDirty && <span className="w-2 h-2 rounded-full bg-white" />}
-            <span>{tab.name}</span>
-            <X
-              className="w-3.5 h-3.5 ml-1 opacity-60 hover:opacity-100"
-              onClick={(e) => {
-                e.stopPropagation();
-                if (tab.isDirty && !confirm('Discard unsaved changes to ' + tab.name + '?')) return;
-                closeTab(tab.path);
-              }}
-            />
-          </button>
+            <button
+              onClick={() => setActiveFile(tab.path)}
+              onDoubleClick={() => promoteTab(tab.path)}
+              title={tab.path}
+              className={cn("flex items-center gap-1.5 py-1.5 pl-3 pr-1", tab.isPreview && "italic")}
+            >
+              {tab.isDirty && (
+                <span className="h-2 w-2 rounded-full bg-white" aria-label="Unsaved changes" />
+              )}
+              {tab.name}
+            </button>
+            <button
+              aria-label={`Close ${tab.name}`}
+              onClick={() => void session.closeFiles([tab.path])}
+              className="rounded p-0.5 opacity-60 hover:bg-white/10 hover:opacity-100"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
         ))}
       </div>
 
-      {contextMenu && (
-        <div
-          className="fixed z-[300] bg-[#252526] border border-[#454545] rounded shadow-lg py-1"
-          style={{ left: contextMenu.x, top: contextMenu.y }}
-        >
-          <button className="w-full text-left px-3 py-1 text-xs text-[#ccc] hover:bg-[#37373d]" onClick={() => { closeTab(contextMenu.path); setContextMenu(null); }}>Close</button>
-          <button className="w-full text-left px-3 py-1 text-xs text-[#ccc] hover:bg-[#37373d]" onClick={() => { closeOtherTabs(contextMenu.path); setContextMenu(null); }}>Close Others</button>
-          <button className="w-full text-left px-3 py-1 text-xs text-[#ccc] hover:bg-[#37373d]" onClick={() => { closeAllTabs(); setContextMenu(null); }}>Close All</button>
-          <button className="w-full text-left px-3 py-1 text-xs text-[#ccc] hover:bg-[#37373d]" onClick={() => { navigator.clipboard.writeText(contextMenu.path); setContextMenu(null); }}>Copy Path</button>
-        </div>
-      )}
-
-      {activeTab && (
-        <div className="shrink-0 h-6 bg-[#1e1e1e] px-3 flex items-center gap-1 text-[11px] text-[#888]">
-          {activeTab.path.split('/').map((segment, i, arr) => (
-            <span key={i} className="flex items-center gap-1">
-              {i > 0 && <span>/</span>}
-              <span className={i === arr.length - 1 ? 'text-[#ccc]' : ''}>{segment}</span>
-            </span>
-          ))}
-        </div>
-      )}
-
-      {activeTab && (
-        <Editor
-          height="100%"
-          path={activeTab.path}
-          defaultValue={activeTab.content}
-          theme="vs-dark"
-          saveViewState={true}
-          onChange={(value) => updateContent(activeFile!, value ?? '')}
-          onMount={handleMount}
-          options={{
-            fontSize: 13,
-            minimap: { enabled: true },
-            automaticLayout: true,
-            wordWrap: 'on',
-            tabSize: 2,
-            scrollBeyondLastLine: false,
-          }}
+      {menu && (
+        <IdeMenu
+          x={menu.x}
+          y={menu.y}
+          onClose={() => setMenu(null)}
+          items={[
+            { label: "Close", onSelect: () => void session.closeFiles([menu.path]) },
+            {
+              label: "Close others",
+              onSelect: () =>
+                void session.closeFiles(tabs.map((t) => t.path).filter((p) => p !== menu.path)),
+            },
+            {
+              label: "Close all",
+              onSelect: () => void session.closeFiles(tabs.map((t) => t.path)),
+            },
+            "separator",
+            { label: "Copy path", onSelect: () => void session.copyPath(menu.path) },
+          ]}
         />
       )}
+
+      <div className="flex h-6 shrink-0 items-center gap-1 overflow-hidden whitespace-nowrap bg-[#1e1e1e] px-3 text-[11px] text-[#888]">
+        {activeTab.path.split("/").map((segment, i, all) => (
+          <span key={i} className="flex items-center gap-1">
+            {i > 0 && <span>/</span>}
+            <span className={i === all.length - 1 ? "text-[#ccc]" : ""}>{segment}</span>
+          </span>
+        ))}
+      </div>
+
+      <Editor
+        height="100%"
+        path={modelUri(session.id, activeTab.path)}
+        defaultValue={activeTab.content}
+        language={activeTab.language}
+        theme="vs-dark"
+        // The session disposes a model when its tab closes.
+        keepCurrentModel
+        beforeMount={session.attachMonaco}
+        onMount={setEditor}
+        options={{
+          fontSize: 13,
+          minimap: { enabled: true },
+          automaticLayout: true,
+          wordWrap: "on",
+          tabSize: 2,
+          scrollBeyondLastLine: false,
+        }}
+      />
     </div>
   );
 }
