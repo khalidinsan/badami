@@ -2,9 +2,12 @@ import * as projectQueries from "@/db/queries/projects";
 import * as serverQueries from "@/db/queries/servers";
 import * as credentialQueries from "@/db/queries/credentials";
 import * as dbClientQueries from "@/db/queries/dbClient";
+import * as taskQueries from "@/db/queries/tasks";
 import { db } from "@/db/client";
-import { v4 as uuidv4 } from "uuid";
-import { now } from "@/lib/dateUtils";
+import { emitDataChanged } from "@/lib/dataEvents";
+import { today } from "@/lib/dateUtils";
+import { setTaskStatus } from "@/lib/taskActions";
+import type { TaskStatus } from "@/types/task";
 
 // ── Tool Definitions (sent to the model) ────────────────────────────
 
@@ -167,6 +170,13 @@ export const AI_TOOLS = [
 
 // ── Tool Execution ──────────────────────────────────────────────────
 
+/** Models sometimes send "tomorrow", which no task list could show. */
+function checkDate(date: unknown) {
+  if (date && !/^\d{4}-\d{2}-\d{2}$/.test(String(date))) {
+    throw new Error("due_date must be in YYYY-MM-DD format");
+  }
+}
+
 export async function executeTool(name: string, args: Record<string, unknown>): Promise<string> {
   try {
     switch (name) {
@@ -190,8 +200,7 @@ export async function executeTool(name: string, args: Record<string, unknown>): 
         if (args.priority) query = query.where("priority", "=", args.priority as string);
         if (args.project_id) query = query.where("project_id", "=", args.project_id as string);
         if (args.overdue) {
-          const today = new Date().toISOString().split("T")[0];
-          query = query.where("due_date", "<", today).where("status", "!=", "done").where("status", "!=", "cancelled");
+          query = query.where("due_date", "<", today()).where("status", "!=", "done").where("status", "!=", "cancelled");
         }
         const limit = (args.limit as number) || 20;
         const tasks = await query.orderBy("created_at", "desc").limit(limit).execute();
@@ -199,33 +208,38 @@ export async function executeTool(name: string, args: Record<string, unknown>): 
       }
 
       case "create_task": {
-        const id = uuidv4();
-        const ts = now();
-        await db.insertInto("tasks").values({
-          id,
+        if (!args.title) return JSON.stringify({ error: "title is required" });
+        checkDate(args.due_date);
+        const task = await taskQueries.createTask({
           title: args.title as string,
-          project_id: (args.project_id as string) ?? null,
-          priority: (args.priority as string) ?? "medium",
-          status: (args.status as string) ?? "todo",
-          due_date: (args.due_date as string) ?? null,
-          sort_order: 0,
-          depth: 0,
-          is_starred: 0,
-          created_at: ts,
-          updated_at: ts,
-        }).execute();
-        return JSON.stringify({ success: true, task_id: id, title: args.title });
+          project_id: (args.project_id as string) || null,
+          priority: (args.priority as string) || "medium",
+          status: (args.status as string) || "todo",
+          due_date: (args.due_date as string) || null,
+        });
+        emitDataChanged("tasks", task.id);
+        return JSON.stringify({ success: true, task_id: task.id, title: task.title });
       }
 
       case "update_task": {
-        const updates: Record<string, unknown> = { updated_at: now() };
-        if (args.status) updates.status = args.status;
-        if (args.priority) updates.priority = args.priority;
-        if (args.due_date) updates.due_date = args.due_date;
-        if (args.title) updates.title = args.title;
-        if (args.status === "done") updates.completed_at = now();
-        await db.updateTable("tasks").set(updates).where("id", "=", args.task_id as string).execute();
-        return JSON.stringify({ success: true, task_id: args.task_id });
+        const id = args.task_id as string;
+        checkDate(args.due_date);
+        const task = await db.selectFrom("tasks").select("status").where("id", "=", id).executeTakeFirst();
+        if (!task) return JSON.stringify({ error: "Task not found" });
+
+        const updates: { title?: string; priority?: string; due_date?: string } = {};
+        if (args.title) updates.title = args.title as string;
+        if (args.priority) updates.priority = args.priority as string;
+        if (args.due_date) updates.due_date = args.due_date as string;
+        if (Object.keys(updates).length > 0) {
+          await taskQueries.updateTask(id, updates);
+          emitDataChanged("tasks", id);
+        }
+        // Last, because the next recurring task is based on the due date.
+        if (args.status && args.status !== task.status) {
+          await setTaskStatus(id, args.status as TaskStatus);
+        }
+        return JSON.stringify({ success: true, task_id: id });
       }
 
       case "search_all": {
@@ -254,8 +268,7 @@ export async function executeTool(name: string, args: Record<string, unknown>): 
       }
 
       case "get_today_planning": {
-        const today = new Date().toISOString().split("T")[0];
-        const tasks = await db.selectFrom("tasks").selectAll().where("due_date", "=", today).where("status", "!=", "cancelled").execute();
+        const tasks = await db.selectFrom("tasks").selectAll().where("due_date", "=", today()).where("status", "!=", "cancelled").execute();
         return JSON.stringify(tasks.map((t) => ({ id: t.id, title: t.title, status: t.status, priority: t.priority })));
       }
 

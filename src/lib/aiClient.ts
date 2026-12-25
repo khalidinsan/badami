@@ -6,7 +6,7 @@ import {
   modelProblem,
   parseModelRef,
 } from "@/lib/aiProviders";
-import { requestAi } from "@/lib/aiTransport";
+import { AiError, requestAi } from "@/lib/aiTransport";
 import { useSettingsStore } from "@/stores/settingsStore";
 
 export interface AiToolCall {
@@ -57,7 +57,9 @@ export async function streamChat(options: ChatOptions): Promise<AiReply> {
   const config = getAiConfig(useSettingsStore.getState().getSetting);
   const provider = findProvider(config, options.model);
   const problem = modelProblem(config, options.model);
-  if (!provider || problem) throw new Error(`${problem}. Go to Settings → AI Assistant.`);
+  if (!provider || problem) {
+    throw new AiError(`${problem}. Go to Settings → AI Assistant.`, { code: "config" });
+  }
 
   const { model } = parseModelRef(options.model);
   const { protocol, baseUrl, headers } = getConnection(provider);
@@ -76,8 +78,7 @@ export async function streamChat(options: ChatOptions): Promise<AiReply> {
     onEvent: (event) => {
       events++;
       if (event.error || event.type === "error") {
-        const error = event.error ?? event;
-        throw new Error(error.message ?? JSON.stringify(error));
+        throw AiError.from(event.error ?? event, JSON.stringify(event));
       }
       read.event(event);
     },
@@ -191,7 +192,7 @@ function openAiResponses(options: ChatOptions): Protocol {
             output.push(event.item);
             break;
           case "response.failed":
-            throw new Error(event.response?.error?.message ?? "The model failed to reply");
+            throw AiError.from(event.response?.error, "The model failed to reply");
           case "response.completed":
           case "response.incomplete": {
             const tokens = event.response?.usage;

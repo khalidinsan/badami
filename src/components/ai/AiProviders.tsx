@@ -1,15 +1,5 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Loader2, Pencil, Plus, Trash2 } from "lucide-react";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -40,6 +30,8 @@ import {
   type AiProvider,
   type AiProviderType,
 } from "@/lib/aiProviders";
+import { confirmAction } from "@/lib/confirm";
+import { errorText, toastError } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 import { useSettingsStore } from "@/stores/settingsStore";
 
@@ -48,9 +40,28 @@ export function AiProviders() {
   const { getSetting } = useSettingsStore();
   const { providers, activeModels } = getAiConfig(getSetting);
   const [editing, setEditing] = useState<AiProvider | "new" | null>(null);
-  const [deleting, setDeleting] = useState<AiProvider | null>(null);
   const activeCount = (id: string) =>
     activeModels.filter((ref) => parseModelRef(ref).providerId === id).length;
+
+  // The provider leaves the list at once, and comes back if deleting fails.
+  const remove = async (provider: AiProvider) => {
+    try {
+      await deleteProvider(provider.id);
+    } catch (err) {
+      toastError(`Couldn't delete ${provider.name}`, err, () => void remove(provider));
+    }
+  };
+
+  const handleDelete = async (provider: AiProvider) => {
+    const confirmed = await confirmAction({
+      title: `Delete ${provider.name}?`,
+      description:
+        "This removes its API key and takes its models out of the model picker. Your chats are kept.",
+      confirmLabel: "Delete provider",
+      destructive: true,
+    });
+    if (confirmed) await remove(provider);
+  };
 
   return (
     <>
@@ -105,7 +116,7 @@ export function AiProviders() {
                   variant="ghost"
                   size="icon"
                   className="h-7 w-7 hover:text-destructive"
-                  onClick={() => setDeleting(provider)}
+                  onClick={() => handleDelete(provider)}
                   aria-label={`Delete ${provider.name}`}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
@@ -122,27 +133,6 @@ export function AiProviders() {
           onClose={() => setEditing(null)}
         />
       )}
-
-      <AlertDialog open={!!deleting} onOpenChange={(open) => !open && setDeleting(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete {deleting?.name}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              This removes its API key and takes its models out of the model picker. Your chats are
-              kept.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              className="bg-destructive text-white hover:bg-destructive/90"
-              onClick={() => deleting && deleteProvider(deleting.id)}
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </>
   );
 }
@@ -156,6 +146,9 @@ function ProviderDialog({ provider, onClose }: { provider: AiProvider | null; on
     provider?.compatibility ?? "openai",
   );
   const [testing, setTesting] = useState(false);
+  const [saving, setSaving] = useState(false);
+  // Changes with every edit, so a test never reports on values that are gone.
+  const version = useRef(0);
   const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null);
 
   const { label, keyPlaceholder, keyUrl } = AI_PROVIDER_TYPES[type];
@@ -168,40 +161,56 @@ function ProviderDialog({ provider, onClose }: { provider: AiProvider | null; on
   };
   const problem = providerProblem(draft);
 
+  const handleEdit = () => {
+    version.current++;
+    setTesting(false);
+    setResult(null);
+  };
+
   const handleTest = async () => {
+    const tested = ++version.current;
     setTesting(true);
     setResult(null);
     try {
       const { length } = await requestModels(draft);
+      if (tested !== version.current) return;
       setResult({ ok: true, message: `Connected. ${length} model${length !== 1 ? "s" : ""} found.` });
     } catch (err) {
-      setResult({ ok: false, message: err instanceof Error ? err.message : String(err) });
+      if (tested !== version.current) return;
+      setResult({ ok: false, message: errorText(err) });
     } finally {
-      setTesting(false);
+      if (tested === version.current) setTesting(false);
     }
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (problem) return;
-    await saveProvider({ ...draft, id: provider?.id });
-    onClose();
+    if (problem || saving) return;
+    handleEdit(); // a running test no longer matters
+    setSaving(true);
+    try {
+      await saveProvider({ ...draft, id: provider?.id });
+      onClose();
+    } catch (err) {
+      setResult({ ok: false, message: `Couldn't save the provider: ${errorText(err)}` });
+      setSaving(false);
+    }
   };
 
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
+    <Dialog open onOpenChange={(open) => !open && !saving && onClose()}>
       <DialogContent className="sm:max-w-md" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>{provider ? "Edit Provider" : "Add Provider"}</DialogTitle>
         </DialogHeader>
-        <form onSubmit={handleSave} onChange={() => setResult(null)} className="space-y-4">
+        <form onSubmit={handleSave} onChange={handleEdit} className="space-y-4">
           <div className="space-y-1.5">
             <Label htmlFor="ai-type">Provider</Label>
             <Select
               value={type}
               onValueChange={(v) => {
                 setType(v as AiProviderType);
-                setResult(null);
+                handleEdit();
               }}
             >
               <SelectTrigger id="ai-type" className="w-full">
@@ -254,7 +263,7 @@ function ProviderDialog({ provider, onClose }: { provider: AiProvider | null; on
                   value={compatibility}
                   onValueChange={(v) => {
                     setCompatibility(v as AiCompatibility);
-                    setResult(null);
+                    handleEdit();
                   }}
                 >
                   <SelectTrigger id="ai-compatibility" className="w-full">
@@ -307,17 +316,18 @@ function ProviderDialog({ provider, onClose }: { provider: AiProvider | null; on
               type="button"
               variant="outline"
               onClick={handleTest}
-              disabled={testing || !!problem}
+              disabled={testing || saving || !!problem}
               title={problem ?? undefined}
             >
               {testing && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               Test Connection
             </Button>
             <div className="flex justify-end gap-2">
-              <Button type="button" variant="ghost" onClick={onClose}>
+              <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={!!problem} title={problem ?? undefined}>
+              <Button type="submit" disabled={saving || !!problem} title={problem ?? undefined}>
+                {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 {provider ? "Save" : "Add Provider"}
               </Button>
             </div>

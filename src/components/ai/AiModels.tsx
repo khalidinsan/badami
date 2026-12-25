@@ -21,6 +21,7 @@ import {
   type AiModel,
   type AiProvider,
 } from "@/lib/aiProviders";
+import { errorText, toastError } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 import { useSettingsStore } from "@/stores/settingsStore";
 
@@ -33,6 +34,18 @@ interface ProviderModels {
   loading: boolean;
   models: AiModel[];
   error?: string;
+}
+
+function activateModel(ref: string, active: boolean): Promise<void> {
+  return setModelActive(ref, active).catch((err) =>
+    toastError("Couldn't update the active models", err, () => void activateModel(ref, active)),
+  );
+}
+
+function makeDefault(ref: string): Promise<void> {
+  return setDefaultModel(ref).catch((err) =>
+    toastError("Couldn't change the default model", err, () => void makeDefault(ref)),
+  );
 }
 
 /** Models of every provider together: tick to offer them in the pickers, choose a default. */
@@ -51,11 +64,14 @@ export function AiModels() {
         if (!next.loading && prev[provider.id]?.source !== source) return prev;
         return { ...prev, [provider.id]: { source, ...next } };
       });
-    update({ loading: true, models: lists[provider.id]?.models ?? [] });
+    // A refresh keeps showing the current list, also when it fails.
+    const current = lists[provider.id];
+    const models = current?.source === source ? current.models : [];
+    update({ loading: true, models });
     try {
       update({ loading: false, models: await fetchModels(provider, force) });
     } catch (err) {
-      update({ loading: false, models: [], error: err instanceof Error ? err.message : String(err) });
+      update({ loading: false, models, error: errorText(err) });
     }
   };
 
@@ -178,8 +194,8 @@ export function AiModels() {
               )}
               {canAdd && (
                 <button
-                  onClick={async () => {
-                    await setModelActive(modelRef(provider.id, query), true);
+                  onClick={() => {
+                    void activateModel(modelRef(provider.id, query), true);
                     setSearch("");
                   }}
                   className="flex w-full items-center gap-1.5 px-3 py-2 text-left text-xs text-primary hover:bg-muted/40"
@@ -235,7 +251,7 @@ function ModelRow({
       <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5">
         <Checkbox
           checked={isActive}
-          onCheckedChange={(checked) => setModelActive(ref, checked === true)}
+          onCheckedChange={(checked) => activateModel(ref, checked === true)}
         />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-xs font-medium">{model.name}</span>
@@ -256,7 +272,7 @@ function ModelRow({
             "h-6 text-[11px] text-muted-foreground",
             !isActive && "opacity-0 focus-visible:opacity-100 group-hover:opacity-100",
           )}
-          onClick={() => setDefaultModel(ref)}
+          onClick={() => makeDefault(ref)}
         >
           Set default
         </Button>
