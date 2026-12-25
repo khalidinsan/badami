@@ -1,8 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { readTextFile } from "@tauri-apps/plugin-fs";
-import * as credentialQueries from "@/db/queries/credentials";
 import * as serverQueries from "@/db/queries/servers";
 import { toByteArray } from "@/hooks/useCredentials";
+import { resolveCredentialField } from "@/lib/credentialSecret";
 
 /** Mirrors `SshTunnelParams` in `ssh_tunnel.rs`. */
 export interface SshTunnelParams {
@@ -47,20 +47,10 @@ export async function resolveSshTunnel(
         throw new Error(`No saved password for ${server.name}. Edit the server and save one.`);
       });
       break;
-    case "credential": {
-      const fields = server.credential_id
-        ? await credentialQueries.getFieldsByCredential(server.credential_id)
-        : [];
-      const field = fields.find((f) => f.field_key === "password");
-      if (!field?.encrypted_value || !field.iv) {
-        throw new Error(`The credential linked to ${server.name} has no password.`);
-      }
-      tunnel.password = await invoke<string>("credential_decrypt_field", {
-        encryptedValue: toByteArray(field.encrypted_value),
-        iv: toByteArray(field.iv),
-      });
+    case "credential":
+      if (!server.credential_id) throw new Error(`${server.name} has no linked credential.`);
+      tunnel.password = await resolveCredentialField(server.credential_id, "password");
       break;
-    }
     case "pem_saved": {
       const key = server.pem_key_id
         ? await serverQueries.getPemKeyById(server.pem_key_id)

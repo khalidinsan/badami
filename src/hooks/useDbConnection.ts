@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useDbStore } from "@/stores/dbStore";
+import { resolveCredentialField } from "@/lib/credentialSecret";
 import { resolveSshTunnel, type SshTunnelParams } from "@/lib/sshTunnel";
 import type { DbConnectionRow } from "@/types/db";
 
@@ -53,6 +54,13 @@ export function useDbConnection() {
     async (conn: DbConnectionRow, password?: string) => {
       setConnecting(conn.id);
       try {
+        const linkedPassword =
+          conn.engine !== "sqlite" && conn.credential_id
+            ? await resolveCredentialField(
+                conn.credential_id,
+                conn.credential_field ?? "password",
+              )
+            : null;
         const params: ConnectParams = {
           connection_id: conn.id,
           engine: conn.engine,
@@ -60,7 +68,7 @@ export function useDbConnection() {
           port: conn.port,
           database_name: conn.database_name,
           username: conn.username,
-          password: password ?? null,
+          password: password ?? linkedPassword,
           sqlite_file_path: conn.sqlite_file_path,
           use_ssl: conn.use_ssl === 1,
           ssl_mode: conn.ssl_mode,

@@ -2,6 +2,7 @@ import { useState, useCallback } from "react";
 import { Zap, CheckCircle2, XCircle, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { invoke } from "@tauri-apps/api/core";
+import { resolveCredentialField } from "@/lib/credentialSecret";
 import { resolveSshTunnel } from "@/lib/sshTunnel";
 import { cn } from "@/lib/utils";
 
@@ -49,6 +50,12 @@ export function TestConnectionButton({ params, onResult }: TestConnectionButtonP
         effectivePassword = await invoke<string>("get_db_password", {
           connectionId: params.connection_id,
         }).catch(() => null);
+      }
+      if (params.engine !== "sqlite" && params.credential_id) {
+        effectivePassword = await resolveCredentialField(
+          params.credential_id,
+          params.credential_field ?? "password",
+        );
       }
       const {
         _has_saved_password: _,
