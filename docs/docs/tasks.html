@@ -145,7 +145,7 @@
               <tbody>
                 <tr>
                   <td><strong>Inbox</strong></td>
-                  <td>Tasks with no project.</td>
+                  <td>Tasks with no project and no due date.</td>
                 </tr>
                 <tr>
                   <td><strong>Starred</strong></td>
@@ -223,7 +223,10 @@
                 </tr>
                 <tr>
                   <td>Right-click a row</td>
-                  <td>Mark done or reopen, star, move to a project, add a subtask, or delete.</td>
+                  <td>
+                    Mark done or reopen, star, select, move to a project, add a subtask,
+                    or delete. Deleting asks first and includes the subtasks.
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -233,6 +236,11 @@
           <p>
             Clicking a task opens a panel on the right with everything about it: an
             editable title, a notes editor, and a properties section you can show or hide.
+          </p>
+          <p>
+            Changes save themselves. The top of the panel shows whether they are being
+            saved, are saved, or could not be saved. If the notes were changed in another
+            window in the meantime, you choose which version to keep.
           </p>
           <div class="table-scroll">
             <table>
@@ -293,16 +301,23 @@
             longer offered.
           </p>
           <p>
-            Completing a task marks every task underneath it as done at the same time.
-            Reopening a parent brings back only the parent; the children stay done.
+            Completing a task also completes the open subtasks underneath it. Cancelled
+            ones stay cancelled. Reopening a parent brings back only the parent; the
+            children stay done.
           </p>
 
           <h2 id="repeating-tasks">Repeating tasks</h2>
           <p>
-            Give a task a recurrence rule and a due date, and completing it creates the
-            next occurrence on the following date the rule produces. The new task carries
-            over the title, notes, priority, project, due time, estimate, and nesting, and
-            it is linked back to the task it came from.
+            Give a task a recurrence rule, and completing it creates the next one. Its
+            date is the first one the rule produces after both the due date and today, so
+            a task you finish late does not come back in the past. Without a due date, the
+            rule counts from today.
+          </p>
+          <p>
+            The new task carries over the title, notes, priority, project, due time,
+            estimate, and nesting, and it is linked back to the task it came from. Labels,
+            subtasks, and reminders are not copied. A monthly task on the 31st falls on
+            the last day of a shorter month.
           </p>
           <p>
             The presets cover daily, weekly, weekdays, and monthly. The rule is stored as
@@ -315,6 +330,12 @@
             once a minute and raises an operating system notification, so it works whether
             or not the window is in front. A reminder is marked as sent once it fires, and
             the panel shows that next to it.
+          </p>
+          <p>
+            Badami has to be running, but its window can be closed to the system tray.
+            Reminders that came due while it was not running appear when you start it. If
+            Badami is not allowed to send notifications, they appear inside the app. Tasks
+            that are done or cancelled do not remind you.
           </p>
           <p>
             Reminders are separate from due dates. A task can be due on Friday and remind
@@ -397,7 +418,7 @@
                 <tr><td><code>↓</code> / <code>↑</code></td><td>Move the selection between tasks.</td></tr>
                 <tr><td><code>d</code></td><td>Cycle the selected task's status.</td></tr>
                 <tr><td><code>s</code></td><td>Star or unstar the selected task.</td></tr>
-                <tr><td><code>Delete</code></td><td>Delete the selected task.</td></tr>
+                <tr><td><code>Delete</code></td><td>Delete the selected task, after asking.</td></tr>
                 <tr><td><code>n</code></td><td>Focus the add task input.</td></tr>
                 <tr><td>Any letter</td><td>Also focuses the add task input.</td></tr>
                 <tr><td><code>Escape</code></td><td>Close the detail panel.</td></tr>
@@ -408,12 +429,12 @@
 
           <div class="note">
             <div>
-              <strong>Multi-select is not exposed</strong>
+              <strong>Changing several tasks at once</strong>
               <p>
-                The code contains a bulk action bar with Complete, Move, Priority, and
-                Delete for many tasks at once, but nothing in the interface can select
-                more than one task, so the bar never appears. Treat bulk editing as
-                unavailable.
+                In the list view, hold <code>Cmd</code> and click tasks, or right-click
+                one and choose <strong>Select</strong>. A bar appears with Complete, Move,
+                Priority, and Delete for all of them. It works on top-level tasks, not on
+                subtasks.
               </p>
             </div>
           </div>

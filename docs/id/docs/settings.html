@@ -190,19 +190,11 @@
                   <td>Selalu di atas secara default</td>
                   <td>Aktif</td>
                   <td>
-                    Dimaksudkan untuk mengatur apakah jendela Hari Ini yang mengambang tetap di atas jendela lain. Lihat catatan di bawah.
+                    Apakah jendela Hari Ini yang mengambang dibuka di atas jendela lain. Perubahan berlaku saat jendela dibuka berikutnya. Tombol pin di jendela itu hanya mengubah jendela yang sedang terbuka.
                   </td>
                 </tr>
               </tbody>
             </table>
-          </div>
-          <div class="note warn">
-            <div>
-              <strong>Tombol ini saat ini tidak melakukan apa pun</strong>
-              <p>
-                Jendela Hari Ini selalu dibuat di atas terlepas dari pengaturan ini, dan tombol pin-nya sendiri hanya mengubah jendela yang sedang berjalan tanpa menyimpan perubahan. Untuk sekarang, anggap jendela ini selalu di atas.
-              </p>
-            </div>
           </div>
 
           <h2 id="system">Sistem</h2>
@@ -231,7 +223,9 @@
                 <tr>
                   <td>Tampilkan aplikasi di Dock</td>
                   <td>Aktif</td>
-                  <td>Apakah Badami muncul di Dock macOS.</td>
+                  <td>
+                    Apakah Badami muncul di Dock macOS. Jika nonaktif, buka Badami dari ikon di bilah menu.
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -239,7 +233,7 @@
 
           <h2 id="updates">Pembaruan</h2>
           <p>
-            Menampilkan versi saat ini dan memeriksa GitHub Releases untuk build yang ditandatangani. Jika tersedia, unduh dan pasang, lalu aplikasi dimulai ulang. Pembaruan diverifikasi terhadap kunci penandatangan yang tertanam di aplikasi, sehingga build yang tidak cocok ditolak.
+            Menampilkan versi saat ini dan memeriksa GitHub Releases untuk build yang ditandatangani. Jika tersedia, Anda mengunduhnya dan memulai ulang Badami saat Anda siap. Pembaruan diverifikasi terhadap kunci penandatanganan yang tertanam di aplikasi, sehingga build yang tidak cocok ditolak.
           </p>
 
           <h2 id="cross-device-sync">Sinkronisasi Lintas Perangkat</h2>
@@ -260,7 +254,7 @@
                 <tr>
                   <td>Aktifkan sinkronisasi</td>
                   <td>Nonaktif</td>
-                  <td>Mengaktifkan replikasi dan membuat replika lokal saat pertama kali dijalankan.</td>
+                  <td>Mengunggah data di komputer ini dan membuat replikanya.</td>
                 </tr>
                 <tr>
                   <td>URL database</td>
@@ -270,7 +264,9 @@
                 <tr>
                   <td>Interval sinkronisasi</td>
                   <td>5 menit</td>
-                  <td>Seberapa sering aplikasi mendorong dan menarik data di latar belakang.</td>
+                  <td>
+                    Seberapa sering aplikasi mengambil perubahan dari komputer Anda yang lain. Perubahan Anda sendiri langsung dikirim.
+                  </td>
                 </tr>
                 <tr>
                   <td>Sinkronkan saat dijalankan</td>
@@ -280,7 +276,7 @@
                 <tr>
                   <td>Sinkronkan saat ditutup</td>
                   <td>Aktif</td>
-                  <td>Menjalankan sinkronisasi saat aplikasi ditutup, agar perubahan terakhir tidak tertinggal.</td>
+                  <td>Mengambil perubahan terbaru saat aplikasi ditutup.</td>
                 </tr>
                 <tr>
                   <td>Tampilkan status sinkronisasi</td>
@@ -326,7 +322,9 @@
                 <tr>
                   <td>Percobaan sambung ulang maksimum</td>
                   <td>5</td>
-                  <td>Berapa kali mencoba ulang sebelum menyerah dan memberitahumu.</td>
+                  <td>
+                    Berapa kali mencoba ulang sebelum berhenti. Percobaan dimulai lagi saat jaringan kembali atau Anda kembali ke Badami.
+                  </td>
                 </tr>
                 <tr>
                   <td>Interval keepalive</td>
@@ -354,11 +352,6 @@
                   <td>Tampilkan berkas tersembunyi</td>
                   <td>Nonaktif</td>
                   <td>Menampilkan dotfile saat menjelajahi server.</td>
-                </tr>
-                <tr>
-                  <td>Path lokal default</td>
-                  <td><code>~/Downloads</code></td>
-                  <td>Tempat berkas yang diunduh disimpan dan tempat panel lokal dimulai.</td>
                 </tr>
               </tbody>
             </table>
@@ -410,15 +403,24 @@
               </thead>
               <tbody>
                 <tr>
-                  <td>Batas waktu kunci otomatis</td>
+                  <td>Kata sandi utama</td>
+                  <td>Nonaktif</td>
+                  <td>
+                    Mengunci brankas dengan kata sandi. Anda mengatur, mengubah, dan menghapusnya di sini. Kata sandi ini tidak bisa dihapus selama sinkronisasi aktif.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Kunci otomatis</td>
                   <td>15 menit</td>
-                  <td>Mengunci brankas setelah tidak ada aktivitas selama ini, sehingga meninggalkan meja tidak membuatnya tetap terbuka.</td>
+                  <td>
+                    Mengunci brankas setelah selama ini tidak ada aktivitas di seluruh aplikasi. Hanya ditampilkan jika ada kata sandi utama.
+                  </td>
                 </tr>
                 <tr>
                   <td>Petunjuk kata sandi</td>
                   <td>Kosong</td>
                   <td>
-                    Pengingat yang ditampilkan di layar buka kunci. Disimpan sebagai teks biasa, jadi jangan menaruh kata sandinya sendiri di sana.
+                    Pengingat yang ditampilkan di layar kunci. Anda mengisinya saat mengatur atau mengubah kata sandi utama. Disimpan sebagai teks biasa, jadi jangan menaruh kata sandinya sendiri di sana.
                   </td>
                 </tr>
               </tbody>
@@ -427,7 +429,7 @@
 
           <h2 id="pem-keys">Kunci PEM</h2>
           <p>
-            Kelola kunci privat yang dipakai untuk autentikasi SSH: impor kunci, beri nama, dan secara opsional simpan passphrase. Kunci yang diimpor dienkripsi saat disimpan. Kunci yang tersimpan kemudian dapat dipilih sebagai metode autentikasi pada sebuah server.
+            Kelola kunci privat yang dipakai untuk autentikasi SSH: impor kunci, beri nama, dan secara opsional tambahkan komentar. Kunci yang tersimpan kemudian dapat dipilih sebagai metode autentikasi pada server. Kunci yang diimpor dienkripsi dengan kunci yang hanya dimiliki komputer ini, jadi impor lagi di komputer Anda yang lain.
           </p>
 
           <h2 id="local-dev">Local Dev</h2>
@@ -460,19 +462,14 @@
                 <tr>
                   <td>TLD</td>
                   <td><code>test</code></td>
-                  <td>Sufiks domain untuk setiap situs lokal.</td>
+                  <td>
+                    Sufiks domain untuk setiap situs lokal. Setelah mengubahnya, jalankan lagi penyiapan DNS.
+                  </td>
                 </tr>
                 <tr>
                   <td>Alamat loopback</td>
                   <td><code>127.0.0.1</code></td>
                   <td>Alamat yang di-resolve oleh situs dan DNS.</td>
-                </tr>
-                <tr>
-                  <td>Aktifkan Local Dev</td>
-                  <td>Aktif</td>
-                  <td>
-                    Menyembunyikan modul ini dari sidebar dan command palette saat dinonaktifkan. Hanya macOS.
-                  </td>
                 </tr>
               </tbody>
             </table>
@@ -480,7 +477,10 @@
 
           <h2 id="where-settings-are-stored">Di mana pengaturan disimpan</h2>
           <p>
-            Semua yang ada di halaman ini adalah baris di tabel <code>settings</code> di dalam database lokal Anda, kecuali nilai yang menjadi milik sistem operasi: pendaftaran item login, serta kata sandi server dan passphrase PEM, yang berada di keychain. Pengaturan yang mendeskripsikan mesin ini, seperti path dan port Local Dev, dikecualikan dari sinkronisasi cloud agar komputer kedua tidak mewarisi path yang tidak ada di sana.
+            Sebagian besar setelan ini adalah baris di tabel <code>settings</code> di database Badami Anda. Saat sinkronisasi aktif, setelan itu dibagikan ke komputer Anda yang lain.
+          </p>
+          <p>
+            Sebagian tetap di komputer ini: penyiapan sinkronisasi, penyedia AI Anda dan kuncinya, serta pengaturan Local Dev. Item login dikelola sistem operasi. Kata sandi server, passphrase PEM, dan token akses untuk sinkronisasi berada di keychain.
           </p>
         </div>
       </div>

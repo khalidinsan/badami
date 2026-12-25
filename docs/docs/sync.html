@@ -131,9 +131,10 @@
           <h2 id="how-it-works">How it works</h2>
           <p>
             Badami keeps a local database on each machine and an embedded replica of your
-            remote Turso database beside it. Writes go to the local file first and replicate
-            in the background, which is why the app stays fast and keeps working with no
-            network.
+            remote Turso database beside it. Reads come from the replica, so the app stays
+            fast and you can look at everything with no network. Changes are saved to the
+            Turso database first and then copied to the replica, so saving needs a
+            connection while sync is on. Badami tells you when a change was not saved.
           </p>
           <div class="table-scroll">
             <table>
@@ -151,8 +152,9 @@
                 <tr>
                   <td>Sync on, no replica yet</td>
                   <td>
-                    The local database while the replica is built in the background, so the
-                    app is usable during the first sync.
+                    The replica, as soon as it has been downloaded. If the server can't be
+                    reached, you can view the local copy from before sync was turned on. It
+                    is read-only until the download works.
                   </td>
                 </tr>
                 <tr>
@@ -167,14 +169,26 @@
           <ol class="steps">
             <li>Create a database at <a href="https://turso.tech/">turso.tech</a>.</li>
             <li>
-              Open <strong>Settings → Cross-Device Sync</strong>, turn sync on, and paste the
-              database URL.
+              Open <strong>Settings → Cross-Device Sync</strong>, enter the database URL
+              and an access token, and press <strong>Turn on sync</strong>. The data on
+              this computer is uploaded, and the app can't be used until that is done.
             </li>
             <li>
-              On the second computer, use the same URL. Its replica is created from the
-              remote copy on first run.
+              On the second computer, use the same URL and an access token. What is
+              already on it is added to the synced data. When both have the same item, the
+              newer version stays.
             </li>
           </ol>
+          <p>
+            Set a vault master password before you turn sync on. Without one, your other
+            computers can't read the secrets in your credentials. If the second computer
+            already has credentials under a different master password, sync does not turn
+            on there.
+          </p>
+          <p>
+            When you turn sync off, your data is first copied back to the local database. The
+            Turso database is not deleted.
+          </p>
 
           <h2 id="what-syncs-and-what-does-not">What syncs, and what does not</h2>
           <p>
@@ -200,8 +214,15 @@
                   </td>
                 </tr>
                 <tr>
-                  <td>Your AI provider key</td>
-                  <td>Kept local so a shared database does not hand your key to another machine.</td>
+                  <td>Saved PEM keys</td>
+                  <td>
+                    Their names are synced, but each key is encrypted for the computer
+                    that imported it. Import them again on each machine.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Your AI providers and their keys</td>
+                  <td>Kept local so a shared database does not hand your key to another machine. Add them on each machine.</td>
                 </tr>
                 <tr>
                   <td>Local Dev tables</td>
@@ -232,11 +253,11 @@
                 </tr>
               </thead>
               <tbody>
-                <tr><td>Enable sync</td><td>Off</td><td>Turns replication on and creates the replica on first run.</td></tr>
+                <tr><td>Enable sync</td><td>Off</td><td>Uploads the data on this computer and creates the replica.</td></tr>
                 <tr><td>Database URL</td><td>Empty</td><td>The Turso endpoint.</td></tr>
                 <tr><td>Sync interval</td><td>5 minutes</td><td>How often the background sync runs.</td></tr>
                 <tr><td>Sync on launch</td><td>On</td><td>Syncs when the app starts.</td></tr>
-                <tr><td>Sync on close</td><td>On</td><td>Syncs when the app closes.</td></tr>
+                <tr><td>Sync on close</td><td>On</td><td>Gets the latest changes when the app closes.</td></tr>
                 <tr><td>Show sync status</td><td>On</td><td>Shows the sync indicator.</td></tr>
               </tbody>
             </table>
@@ -258,9 +279,9 @@
             <div>
               <strong>Sync is not a backup</strong>
               <p>
-                It keeps two machines in step. It does not keep history, so a deletion on one
-                machine becomes a deletion on the other. For a copy you can go back to, export
-                or copy the local database file yourself.
+                It keeps two machines in step. It does not keep history, so a deletion on
+                one machine becomes a deletion on the other. For a copy you can go back
+                to, copy the database files yourself while Badami is closed.
               </p>
             </div>
           </div>

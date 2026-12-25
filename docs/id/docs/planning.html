@@ -166,8 +166,10 @@
                   <td>Dari menu konteks baris.</td>
                 </tr>
                 <tr>
-                  <td>Hapus dari hari ini</td>
-                  <td>Dari menu konteks baris. Ini menghapus tanggal jatuh tempo tugas tersebut.</td>
+                  <td>Hapus dari hari tersebut</td>
+                  <td>
+                    Dari menu konteks baris, atau tanda x pada baris. Ini menghapus tanggal jatuh tempo tugas tersebut.
+                  </td>
                 </tr>
                 <tr>
                   <td>Jadwalkan ulang</td>
@@ -183,7 +185,10 @@
 
           <h3 id="what-import-from-project-does">Apa yang dilakukan "Impor dari proyek"</h3>
           <p>
-            Memilih proyek menetapkan tanggal jatuh tempo ke hari yang dipilih pada setiap tugas akar yang belum selesai dari proyek itu yang tanggal jatuh temponya kosong atau berbeda. Tindakan ini memindahkan tugas-tugas itu; bukan menyalinnya. Subtugas dan pekerjaan yang sudah selesai dilewati.
+            Setelah Anda memilih proyek, Badami menampilkan berapa banyak tugasnya yang akan dipindahkan. Tugas akar yang belum selesai dan tanpa tanggal jatuh tempo mendapat hari yang dipilih. Tugas yang sudah direncanakan untuk hari lain hanya dipindahkan jika Anda mencentang kotaknya. Subtugas dan pekerjaan yang sudah selesai dilewati.
+          </p>
+          <p>
+            Tugasnya dipindahkan, bukan disalin. <strong>Urungkan</strong> di pesan yang muncul sesudahnya mengembalikan tanggal lamanya.
           </p>
 
           <h3 id="the-unscheduled-pool">Kumpulan yang belum terjadwal</h3>
@@ -196,7 +201,7 @@
 
           <h2 id="the-today-window">Jendela Hari Ini</h2>
           <p>
-            Tombol <strong>Hari Ini</strong> di bilah samping membuka jendela kecil terpisah, secara bawaan 300x480 dan minimal 260x360. Jendela ini tanpa bilah judul, selalu berada di atas jendela lain, dan mengingat posisi serta ukurannya di antara peluncuran.
+            Tombol <strong>Hari Ini</strong> di bilah samping membuka jendela kecil terpisah, secara bawaan 300x480 dan minimal 260x360. Jendela ini tanpa bilah judul, tetap di atas jendela lain kecuali Anda mengubahnya di Pengaturan, dan mengingat posisi serta ukurannya di antara peluncuran.
           </p>
           <p>
             Headernya menampilkan <strong>Hari Ini</strong> dengan penghitung selesai dari total dan bilah kemajuan. Saat sebuah tugas sedang difokuskan, lencana <strong>Sedang fokus</strong> muncul di sebelahnya.
@@ -226,7 +231,9 @@
                 </tr>
                 <tr>
                   <td>Sematkan</td>
-                  <td>Menyematkan atau melepas jendela dari posisi teratas.</td>
+                  <td>
+                    Menyematkan atau melepas jendela dari posisi teratas. Saat dibuka lagi, jendela kembali mengikuti pengaturan.
+                  </td>
                 </tr>
                 <tr>
                   <td>Muat ulang</td>
@@ -246,10 +253,13 @@
             <strong>Hari Ini</strong>. Mengarahkan kursor ke baris memunculkan aksinya: atur prioritas (Urgent, High, Medium, Low, atau None), tetapkan proyek, Focus, dan Delete.
           </p>
           <p>
-            Mengklik judul baris akan mengembangkannya. Baris yang diperluas memuat editor catatan, subtugas (Enter menambah, Escape membatalkan), pemilih tanggal jatuh tempo, kolom waktu jatuh tempo, dan tombol <strong>Buka di Tugas</strong>.
+            Mengklik judul baris akan mengembangkannya. Baris yang diperluas memuat editor catatan, subtugas (Enter menambah, Escape membatalkan), pemilih tanggal jatuh tempo, kolom waktu jatuh tempo, dan tombol <strong>Buka di Tugas</strong>, yang membuka tugas itu di jendela utama.
           </p>
           <p>
-            <strong>Tambah catatan</strong> memunculkan kolom tambah cepat yang mendukung penyebutan
+            Catatan tersimpan sendiri, juga saat Anda menutup jendela. Jika sementara itu catatan diubah di jendela lain, Anda memilih versi mana yang disimpan.
+          </p>
+          <p>
+            <strong>Tambah tugas</strong> memunculkan kolom tambah cepat yang mendukung penyebutan
             <code>@</code> Mengetik <code>@</code> menampilkan hingga lima proyek yang cocok; tombol panah memindahkan sorotan, Enter memilih, dan Escape menghapus penyebutannya.
           </p>
 
@@ -259,8 +269,10 @@
             <code>N sessions today</code>, dan tombol kembali.
           </p>
           <p>
-            Memfokuskan tugas akan memulai pomodoro secara otomatis saat sedang menganggur. Saat sesinya berakhir, muncul bilah dengan tombol <strong>Tandai Selesai</strong> dan
-            <strong>Lanjutkan</strong>.
+            Memfokuskan tugas akan memulai pomodoro secara otomatis saat sedang menganggur. Saat sesinya berakhir, muncul bilah dengan tombol <strong>Tandai selesai</strong> dan <strong>Lanjutkan</strong>. Hanya sesi yang berjalan sampai selesai yang dihitung, jadi Reset dan Skip tidak dihitung sebagai sesi.
+          </p>
+          <p>
+            Pengatur waktu tetap berjalan saat Anda menutup jendela atau komputer tidur, dan menampilkan waktu yang benar saat jendela dibuka lagi. Notifikasi di akhir sesi hanya muncul selama jendela terbuka.
           </p>
 
           <h3 id="keyboard">Papan tik</h3>
@@ -277,27 +289,18 @@
               </thead>
               <tbody>
                 <tr><td><code>n</code></td><td>Buka tambah cepat.</td></tr>
-                <tr><td><code>Escape</code></td><td>Lipat baris yang diperluas, lalu kosongkan pilihan.</td></tr>
+                <tr><td><code>Escape</code></td><td>Tutup pengatur waktu, lipat baris yang diperluas, atau kosongkan pilihan.</td></tr>
                 <tr><td><code>↑</code> / <code>↓</code></td><td>Pindahkan pilihan.</td></tr>
                 <tr><td><code>Space</code></td><td>Ganti status tugas yang dipilih.</td></tr>
                 <tr><td><code>e</code></td><td>Perluas atau lipat baris yang dipilih.</td></tr>
-                <tr><td><code>f</code></td><td>Fokuskan tugas yang dipilih, dan mulai pomodoro.</td></tr>
-                <tr><td><code>p</code></td><td>Perluas baris yang dipilih.</td></tr>
-                <tr><td><code>Delete</code> / <code>Backspace</code></td><td>Hapus tugas yang dipilih.</td></tr>
+                <tr><td><code>f</code></td><td>Fokuskan tugas yang dipilih, dan mulai pomodoro. Tekan lagi untuk berhenti fokus.</td></tr>
+                <tr><td><code>p</code></td><td>Perluas atau lipat baris yang dipilih.</td></tr>
+                <tr><td><code>Delete</code> / <code>Backspace</code></td><td>Hapus tugas yang dipilih, setelah konfirmasi.</td></tr>
               </tbody>
             </table>
           </div>
 
           <h2 id="limits">Batasan</h2>
-          <div class="note warn">
-            <div>
-              <strong>Jendela Hari Ini mengabaikan sebagian pengaturannya sendiri</strong>
-              <p>
-                Jendela selalu dibuat di posisi teratas apa pun pengaturan di Settings, jadi pengaturan itu untuk sekarang tidak berpengaruh. Tombol semat mengubah jendela yang sedang hidup, tetapi pilihannya tidak diingat. <strong>Buka di Tugas</strong>
-                menampilkan dan memfokuskan jendela utama, tetapi tidak memilih tugas di sana.
-              </p>
-            </div>
-          </div>
           <div class="note warn">
             <div>
               <strong>Sebuah "catatan" adalah tugas</strong>
@@ -308,16 +311,10 @@
           </div>
           <ul>
             <li>
-              Pengurutan ulang di dalam daftar harian tidak disimpan. Urutan yang Anda tetapkan hilang saat dimuat ulang.
-            </li>
-            <li>
               Kalender tidak punya pengubahan ukuran acara dan tidak punya pemilihan rentang dengan seret.
             </li>
             <li>
               Panel rencana harian berlebar tetap tanpa kontrol pengubahan ukuran.
-            </li>
-            <li>
-              Agenda mengambil data sekali saat dipasang, jadi tidak menangkap perubahan yang dibuat di tempat lain selama agenda terbuka.
             </li>
             <li>
               Tugas yang terlambat tidak muncul di panel rencana harian.
@@ -325,15 +322,7 @@
             <li>
               Jendela memuat semua tugas hari ini dan yang terlambat tanpa penomoran halaman.
             </li>
-            <li>
-              Pengatur waktu pomodoro di jendela Hari Ini terpisah dari yang ada di jendela utama. Menjalankan keduanya berarti ada dua pengatur waktu berbeda.
-            </li>
-            <li>
-              Penyuntingan catatan di jendela ditunda 600ms, jadi menutupnya langsung setelah mengetik bisa menghilangkan editan terakhir.
-            </li>
-            <li>
-              Popover prioritas tidak dapat dibuka dari papan tik.
-            </li>
+            <li>Tidak ada tombol pintasan untuk popover prioritas.</li>
           </ul>
         </div>
       </div>

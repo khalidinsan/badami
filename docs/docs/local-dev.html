@@ -424,8 +424,8 @@
           <p>
             <strong>Local Dev → Settings → LaunchDaemon</strong> reverses what Badami
             installed: it removes only Badami-owned units and the staged config folder.
-            The resolver file is removed only when you confirm and only when it carries
-            Badami's marker, so a resolver file written by something else is left alone.
+            The resolver file is removed when it carries Badami's marker. If something
+            else wrote it, it is kept unless you confirm that it may go.
           </p>
           <p>
             To remove the whole stack afterwards, delete the folder shown at the top of

@@ -129,7 +129,7 @@
 
           <h2 id="the-server-list">Daftar server</h2>
           <p>
-            Halaman Servers menampilkan jumlah server Anda dan tombol <strong>Tambah Server</strong>. Setiap server berupa kartu. Mengklik kartu akan membukanya di tab aplikasi tersendiri.
+            Halaman Servers menampilkan jumlah server Anda dan tombol <strong>Tambah Server</strong>. Setiap server berupa kartu, dengan tombol untuk membuka sesi.
           </p>
           <div class="table-scroll">
             <table>
@@ -179,11 +179,11 @@
               <tbody>
                 <tr>
                   <td>Terminal</td>
-                  <td>Hanya SSH. Pada FTP atau FTPS, yang muncul hanya toast.</td>
+                  <td>Hanya SSH. Dinonaktifkan untuk FTP dan FTPS.</td>
                 </tr>
                 <tr>
                   <td>Editor</td>
-                  <td>Hanya SSH. Pada FTP atau FTPS, yang muncul hanya toast.</td>
+                  <td>Hanya SSH. Dinonaktifkan untuk FTP dan FTPS.</td>
                 </tr>
                 <tr>
                   <td>Berkas</td>
@@ -248,7 +248,7 @@
             </table>
           </div>
           <p style="margin-top: 14px">
-            Mengubah protokol akan mengatur ulang port ke default protokol tersebut dan memaksa autentikasi password untuk protokol selain SSH. Default: SSH 22, FTP 21, FTPS 21.
+            Mengubah protokol akan mengatur port ke default protokol tersebut, kecuali Anda sudah mengisi port sendiri, dan memaksa autentikasi password untuk protokol selain SSH. Default: SSH 22, FTP 21, FTPS 21.
           </p>
 
           <div class="note">
@@ -267,7 +267,9 @@
             <li>Path file PEM yang dipakai langsung.</li>
             <li>PEM key tersimpan yang didekripsi dari penyimpanan.</li>
             <li>File PEM ditambah passphrase yang dibaca dari keychain.</li>
-            <li>Kredensial tertaut yang field password-nya didekripsi dari brankas.</li>
+            <li>
+              Kredensial tertaut yang field password-nya didekripsi dari brankas, yang harus dalam keadaan terbuka.
+            </li>
           </ul>
 
           <h3 id="host-key-verification">Verifikasi host key</h3>
@@ -282,7 +284,7 @@
             tombol. Menutup tab terakhir akan mengembalikan Anda ke daftar.
           </p>
           <p>
-            Sesi tetap terhubung saat Anda kembali ke daftar server atau membuka halaman lain. Angka di samping Servers pada sidebar menunjukkan jumlah sesi yang terbuka. Sesi berakhir saat Anda menutup tabnya atau keluar dari Badami.
+            Sesi tetap terhubung saat Anda kembali ke daftar server atau membuka halaman lain. Angka di samping Servers pada sidebar menunjukkan jumlah sesi yang terbuka. Sesi berakhir saat Anda menutup tabnya atau keluar dari Badami. Saat menutupnya, Badami meminta konfirmasi dulu jika ada file yang belum disimpan atau transfer yang masih berjalan.
           </p>
 
           <h3 id="ssh-terminal">Terminal SSH</h3>
@@ -326,7 +328,10 @@
             <li>Folder baru dan Unggah file.</li>
           </ul>
           <p>
-            Anda juga bisa menjatuhkan file ke jendela. Dialog konfirmasi menampilkan daftar file yang dijatuhkan sebelum unggahan dimulai.
+            Anda juga bisa menjatuhkan file ke jendela. Dialog konfirmasi menampilkan daftar file yang dijatuhkan sebelum unggahan dimulai. Folder tidak bisa diunggah.
+          </p>
+          <p>
+            Jika file dengan nama yang sama sudah ada di server, Badami menanyakan apakah file itu diganti atau dilewati. Transfer yang sedang berjalan bisa dibatalkan, dan yang gagal bisa dicoba lagi.
           </p>
 
           <h3 id="per-file-actions">Aksi per file</h3>
@@ -341,7 +346,7 @@
               <tbody>
                 <tr>
                   <td>Pratinjau</td>
-                  <td>File teks hingga 1 MB.</td>
+                  <td>File teks hingga 1 MB. Hanya SSH.</td>
                 </tr>
                 <tr>
                   <td>Unduh</td>
@@ -349,12 +354,12 @@
                 </tr>
                 <tr>
                   <td>Edit</td>
-                  <td>File teks hingga 5 MB.</td>
+                  <td>File teks hingga 10 MB. Hanya SSH.</td>
                 </tr>
                 <tr>
                   <td>Buka di Code Editor</td>
                   <td>
-                    Mengunduh file ke folder sementara, membukanya di editor Anda, lalu memantau dan mengunggah perubahan secara otomatis setelah jeda singkat.
+                    Mengunduh file ke folder sementara, membukanya di editor Anda, lalu memantau dan mengunggah perubahan secara otomatis setelah jeda singkat, sampai Anda menutup sesi Berkas.
                   </td>
                 </tr>
                 <tr>
@@ -363,7 +368,7 @@
                 </tr>
                 <tr>
                   <td>Hapus</td>
-                  <td>Menghapus file di server.</td>
+                  <td>Meminta konfirmasi dulu, lalu menghapus file atau folder kosong di server.</td>
                 </tr>
               </tbody>
             </table>
@@ -373,10 +378,35 @@
             <div>
               <strong>Batasan protokol</strong>
               <p>
-                Terminal dan Editor hanya tersedia untuk SSH. Pada server FTP atau FTPS keduanya hanya menampilkan toast, jadi gunakan Berkas untuk protokol tersebut.
+                Terminal dan Editor hanya tersedia untuk SSH. Keduanya dinonaktifkan untuk server FTP dan FTPS, jadi gunakan Berkas untuk protokol tersebut.
               </p>
             </div>
           </div>
+
+          <h3 id="saving-remote-files">Menyimpan file di server</h3>
+          <p>
+            Lewat SSH, penyimpanan lebih dulu mengunggah versi baru di samping versi lama, dan baru mengganti file setelah semuanya sampai. Jika koneksi terputus selama unggahan, file di server tetap seperti semula.
+          </p>
+          <p>
+            Jika file di server berubah setelah Anda membukanya, Badami tidak menimpanya tanpa bertanya. <strong>Timpa</strong> mempertahankan versi Anda, sedangkan
+            <strong>Muat ulang</strong> membuang perubahan Anda dan menampilkan versi di server. Untuk file di code editor Anda sendiri, Anda memilih apakah file itu ditimpa.
+          </p>
+
+          <h2 id="ai-agent-in-the-ide">Agen AI di IDE</h2>
+          <p>
+            IDE punya agen AI yang bisa membaca dan mencari file di server. Apa yang dibacanya dikirim ke penyedia AI Anda.
+          </p>
+          <ul>
+            <li>
+              Agen bertanya sebelum menjalankan perintah atau membuat file. Anda bisa mengizinkan semua perintah sampai sesi ditutup, dan menonaktifkannya lagi.
+            </li>
+            <li>
+              Agen menampilkan editan sebagai perbandingan dengan file saat ini. Editan yang Anda terapkan masuk ke editor, dan Anda sendiri yang menyimpan filenya.
+            </li>
+            <li>
+              Anda bisa menghentikannya kapan saja. Perintah yang sudah berjalan mungkin tetap selesai di server.
+            </li>
+          </ul>
         </div>
       </div>
     </main>

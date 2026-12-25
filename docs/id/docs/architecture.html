@@ -195,7 +195,7 @@
               Kysely membangun SQL melalui dialect khusus yang driver-nya adalah pemanggilan invoke itu, sehingga kueri tetap type safe di frontend.
             </li>
             <li>
-              Rust menjalankannya terhadap <code>badami.db</code>, atau terhadap replika sinkronisasi saat cloud sync aktif.
+              Rust menjalankannya terhadap <code>badami.db</code>, atau terhadap replika sinkronisasi saat cloud sync aktif. Saat sinkronisasi aktif, penulisan masuk ke database Turso lebih dulu.
             </li>
           </ol>
           <p>
@@ -221,7 +221,7 @@
                 </tr>
                 <tr>
                   <td>Sinkronisasi aktif, replika belum ada</td>
-                  <td><code>badami.db</code> selagi replika dibangun di latar belakang.</td>
+                  <td>Replika setelah selesai diunduh. Saat luring, <code>badami.db</code> dibuka dalam mode hanya baca.</td>
                 </tr>
                 <tr>
                   <td>Sinkronisasi nonaktif</td>
@@ -298,7 +298,8 @@
 
           <h2 id="sync-and-machine-specific-data">Sinkronisasi dan data khusus mesin</h2>
           <p>
-            Cloud sync mereplikasi database, tetapi beberapa baris hanya mendeskripsikan mesin ini: path biner, socket, dan pengaturan Local Dev. Tabel-tabel itu dikecualikan dari sinkronisasi agar mesin kedua tidak mewarisi path yang tidak ada di sana.
+            Cloud sync mereplikasi database, tetapi beberapa baris hanya mendeskripsikan mesin ini: path biner, socket, pengaturan Local Dev, dan kunci penyedia AI. Tabel yang namanya diawali <code>local_dev_</code> atau <code>device_</code> selalu berada di
+            <code>badami.db</code> dan dikecualikan dari sinkronisasi, sehingga mesin kedua tidak mewarisi path yang tidak ada di sana, dan kunci tidak pernah meninggalkan perangkat.
           </p>
         </div>
       </div>

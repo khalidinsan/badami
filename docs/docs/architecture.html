@@ -197,8 +197,8 @@
               call, so queries stay type safe on the frontend.
             </li>
             <li>
-              Rust runs it against <code>badami.db</code>, or against the sync replica when
-              cloud sync is on.
+              Rust runs it against <code>badami.db</code>, or against the sync replica
+              when cloud sync is on. With sync on, writes go to the Turso database first.
             </li>
           </ol>
           <p>
@@ -227,7 +227,7 @@
                 </tr>
                 <tr>
                   <td>Sync on, no replica yet</td>
-                  <td><code>badami.db</code> while the replica is built in the background.</td>
+                  <td>The replica once it is downloaded. Offline, <code>badami.db</code> opens read-only.</td>
                 </tr>
                 <tr>
                   <td>Sync off</td>
@@ -305,8 +305,10 @@
           <h2 id="sync-and-machine-specific-data">Sync and machine-specific data</h2>
           <p>
             Cloud sync replicates the database, but some rows describe this machine only:
-            binary paths, sockets, and Local Dev settings. Those tables are excluded from
-            sync so a second machine does not inherit paths that do not exist on it.
+            binary paths, sockets, Local Dev settings, and AI provider keys. Tables whose
+            names start with <code>local_dev_</code> or <code>device_</code> always live in
+            <code>badami.db</code> and are excluded from sync, so a second machine does not
+            inherit paths that do not exist on it, and keys never leave the device.
           </p>
         </div>
       </div>

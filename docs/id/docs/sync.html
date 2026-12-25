@@ -129,7 +129,7 @@
 
           <h2 id="how-it-works">Cara kerjanya</h2>
           <p>
-            Badami menyimpan database lokal di setiap mesin dan replika embedded dari database Turso jarak jauh Anda di sampingnya. Penulisan masuk ke berkas lokal lebih dulu dan direplikasi di latar belakang, itulah sebabnya aplikasi tetap cepat dan terus bekerja tanpa jaringan.
+            Badami menyimpan database lokal di setiap mesin dan replika embedded dari database Turso jarak jauh Anda di sampingnya. Pembacaan dilakukan dari replika, sehingga aplikasi tetap cepat dan Anda bisa melihat semuanya tanpa jaringan. Perubahan disimpan ke database Turso lebih dulu lalu disalin ke replika, sehingga menyimpan membutuhkan koneksi selama sinkronisasi aktif. Badami memberi tahu Anda jika sebuah perubahan tidak tersimpan.
           </p>
           <div class="table-scroll">
             <table>
@@ -147,7 +147,7 @@
                 <tr>
                   <td>Sinkronisasi aktif, replika belum ada</td>
                   <td>
-                    Database lokal selagi replika dibangun di latar belakang, sehingga aplikasi tetap bisa dipakai selama sinkronisasi pertama.
+                    Replika, segera setelah selesai diunduh. Jika server tidak bisa dijangkau, Anda bisa melihat salinan lokal dari sebelum sinkronisasi diaktifkan. Salinan itu hanya bisa dibaca sampai unduhannya berhasil.
                   </td>
                 </tr>
                 <tr>
@@ -162,12 +162,18 @@
           <ol class="steps">
             <li>Buat database di <a href="https://turso.tech/">turso.tech</a>.</li>
             <li>
-              Buka <strong>Pengaturan → Sinkronisasi Lintas Perangkat</strong>, aktifkan sinkronisasi, lalu tempel URL database.
+              Buka <strong>Pengaturan → Sinkronisasi Lintas Perangkat</strong>, masukkan URL database dan token akses, lalu tekan <strong>Aktifkan sinkronisasi</strong>. Data di komputer ini diunggah, dan aplikasi tidak bisa dipakai sampai proses itu selesai.
             </li>
             <li>
-              Di komputer kedua, gunakan URL yang sama. Replikanya dibuat dari salinan jarak jauh saat pertama kali dijalankan.
+              Di komputer kedua, gunakan URL yang sama dan token akses. Data yang sudah ada di sana ditambahkan ke data yang disinkronkan. Jika keduanya punya item yang sama, versi yang lebih baru yang dipertahankan.
             </li>
           </ol>
+          <p>
+            Atur kata sandi utama brankas sebelum mengaktifkan sinkronisasi. Tanpa itu, komputer Anda yang lain tidak bisa membaca rahasia di kredensial Anda. Jika komputer kedua sudah punya kredensial dengan kata sandi utama yang berbeda, sinkronisasi tidak aktif di sana.
+          </p>
+          <p>
+            Saat Anda menonaktifkan sinkronisasi, data Anda disalin kembali dulu ke database lokal. Database Turso tidak dihapus.
+          </p>
 
           <h2 id="what-syncs-and-what-does-not">Apa yang disinkronkan, dan apa yang tidak</h2>
           <p>
@@ -190,8 +196,14 @@
                   </td>
                 </tr>
                 <tr>
-                  <td>Kunci penyedia AI Anda</td>
-                  <td>Disimpan lokal agar database yang dibagikan tidak menyerahkan kunci Anda ke mesin lain.</td>
+                  <td>Kunci PEM tersimpan</td>
+                  <td>
+                    Namanya disinkronkan, tetapi setiap kunci dienkripsi untuk komputer yang mengimpornya. Impor lagi di setiap mesin.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Penyedia AI Anda dan kuncinya</td>
+                  <td>Disimpan lokal agar database yang dibagikan tidak menyerahkan kunci Anda ke mesin lain. Tambahkan di setiap mesin.</td>
                 </tr>
                 <tr>
                   <td>Tabel Local Dev</td>
@@ -220,11 +232,11 @@
                 </tr>
               </thead>
               <tbody>
-                <tr><td>Aktifkan sinkronisasi</td><td>Nonaktif</td><td>Mengaktifkan replikasi dan membuat replika saat pertama kali dijalankan.</td></tr>
+                <tr><td>Aktifkan sinkronisasi</td><td>Nonaktif</td><td>Mengunggah data di komputer ini dan membuat replikanya.</td></tr>
                 <tr><td>URL database</td><td>Kosong</td><td>Endpoint Turso.</td></tr>
                 <tr><td>Interval sinkronisasi</td><td>5 menit</td><td>Seberapa sering sinkronisasi latar belakang berjalan.</td></tr>
                 <tr><td>Sinkronkan saat dijalankan</td><td>Aktif</td><td>Menyinkronkan saat aplikasi dimulai.</td></tr>
-                <tr><td>Sinkronkan saat ditutup</td><td>Aktif</td><td>Menyinkronkan saat aplikasi ditutup.</td></tr>
+                <tr><td>Sinkronkan saat ditutup</td><td>Aktif</td><td>Mengambil perubahan terbaru saat aplikasi ditutup.</td></tr>
                 <tr><td>Tampilkan status sinkronisasi</td><td>Aktif</td><td>Menampilkan indikator sinkronisasi.</td></tr>
               </tbody>
             </table>
@@ -243,7 +255,7 @@
             <div>
               <strong>Sinkronisasi bukan cadangan</strong>
               <p>
-                Ia menjaga dua mesin tetap selaras. Ia tidak menyimpan riwayat, sehingga penghapusan di satu mesin menjadi penghapusan di mesin lain. Untuk salinan yang bisa Anda kembalikan, ekspor atau salin sendiri berkas database lokalnya.
+                Ia menjaga dua mesin tetap selaras. Ia tidak menyimpan riwayat, sehingga penghapusan di satu mesin menjadi penghapusan di mesin lain. Untuk salinan yang bisa Anda kembalikan, salin sendiri berkas databasenya saat Badami ditutup.
               </p>
             </div>
           </div>

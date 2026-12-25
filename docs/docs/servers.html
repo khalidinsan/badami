@@ -130,8 +130,9 @@
 
           <h2 id="the-server-list">The server list</h2>
           <p>
-            The Servers page shows a count of your servers and an <strong>Add Server</strong>
-            button. Each server is a card. Clicking a card opens it in its own app tab.
+            The Servers page shows a count of your servers and an <strong>Add
+            Server</strong> button. Each server is a card, with buttons that open a
+            session.
           </p>
           <div class="table-scroll">
             <table>
@@ -182,11 +183,11 @@
               <tbody>
                 <tr>
                   <td>Terminal</td>
-                  <td>SSH only. On FTP or FTPS it shows a toast instead.</td>
+                  <td>SSH only. Disabled for FTP and FTPS.</td>
                 </tr>
                 <tr>
                   <td>Editor</td>
-                  <td>SSH only. On FTP or FTPS it shows a toast instead.</td>
+                  <td>SSH only. Disabled for FTP and FTPS.</td>
                 </tr>
                 <tr>
                   <td>Files</td>
@@ -253,9 +254,9 @@
             </table>
           </div>
           <p style="margin-top: 14px">
-            Changing the protocol resets the port to that protocol's default and forces
-            password authentication for non-SSH protocols. Defaults: SSH 22, FTP 21,
-            FTPS 21.
+            Changing the protocol sets the port to that protocol's default, unless you
+            entered a port of your own, and forces password authentication for non-SSH
+            protocols. Defaults: SSH 22, FTP 21, FTPS 21.
           </p>
 
           <div class="note">
@@ -276,7 +277,10 @@
             <li>A PEM file path used directly.</li>
             <li>A saved PEM key decrypted from storage.</li>
             <li>A PEM file plus a passphrase read from the keychain.</li>
-            <li>A linked credential whose password field is decrypted from the vault.</li>
+            <li>
+              A linked credential whose password field is decrypted from the vault, which
+              has to be unlocked.
+            </li>
           </ul>
 
           <h3 id="host-key-verification">Host key verification</h3>
@@ -297,7 +301,8 @@
           <p>
             Sessions stay connected when you go back to the server list or open another
             page. The number next to Servers in the sidebar shows how many are open. A
-            session ends when you close its tab or quit Badami.
+            session ends when you close its tab or quit Badami. Closing it asks first if a
+            file is not saved or a transfer is still running.
           </p>
 
           <h3 id="ssh-terminal">SSH terminal</h3>
@@ -349,7 +354,12 @@
           </ul>
           <p>
             You can also drop files onto the window. A confirmation dialog lists the
-            dropped files before the upload starts.
+            dropped files before the upload starts. Folders can't be uploaded.
+          </p>
+          <p>
+            If a file with the same name is already on the server, Badami asks whether to
+            replace it or skip it. A running transfer can be cancelled, and a failed one
+            can be tried again.
           </p>
 
           <h3 id="per-file-actions">Per-file actions</h3>
@@ -364,7 +374,7 @@
               <tbody>
                 <tr>
                   <td>Preview</td>
-                  <td>Text files up to 1 MB.</td>
+                  <td>Text files up to 1 MB. SSH only.</td>
                 </tr>
                 <tr>
                   <td>Download</td>
@@ -372,13 +382,14 @@
                 </tr>
                 <tr>
                   <td>Edit</td>
-                  <td>Text files up to 5 MB.</td>
+                  <td>Text files up to 10 MB. SSH only.</td>
                 </tr>
                 <tr>
                   <td>Open in Code Editor</td>
                   <td>
                     Downloads the file to a temp folder, opens it in your editor, then
-                    watches it and uploads changes automatically after a short delay.
+                    watches it and uploads changes automatically after a short delay,
+                    until you close the Files session.
                   </td>
                 </tr>
                 <tr>
@@ -387,7 +398,7 @@
                 </tr>
                 <tr>
                   <td>Delete</td>
-                  <td>Removes the remote file.</td>
+                  <td>Asks first, then removes the remote file or the empty folder.</td>
                 </tr>
               </tbody>
             </table>
@@ -397,11 +408,45 @@
             <div>
               <strong>Protocol limits</strong>
               <p>
-                Terminal and Editor are SSH-only features. On an FTP or FTPS server they
-                only show a toast, so plan on using Files for those protocols.
+                Terminal and Editor are SSH-only features. They are disabled for FTP and
+                FTPS servers, so plan on using Files for those protocols.
               </p>
             </div>
           </div>
+
+          <h3 id="saving-remote-files">Saving remote files</h3>
+          <p>
+            Over SSH, a save first uploads the new version next to the old one and
+            replaces the file only when all of it has arrived. If the connection drops
+            during the upload, the file on the server stays as it was.
+          </p>
+          <p>
+            If the file changed on the server after you opened it, Badami does not save
+            over it without asking. <strong>Overwrite</strong> keeps your version, and
+            <strong>Reload</strong> discards your changes and shows the version on the
+            server. For a file in your own code editor, you choose whether to overwrite
+            it.
+          </p>
+
+          <h2 id="ai-agent-in-the-ide">AI agent in the IDE</h2>
+          <p>
+            The IDE has an AI agent that can read and search files on the server. What it
+            reads is sent to your AI provider.
+          </p>
+          <ul>
+            <li>
+              It asks before it runs a command or creates a file. You can allow all
+              commands until the session closes, and turn that off again.
+            </li>
+            <li>
+              It shows an edit as a comparison with the current file. An edit that you
+              apply goes into the editor, and you save the file yourself.
+            </li>
+            <li>
+              You can stop it at any time. A command that is already running may still
+              finish on the server.
+            </li>
+          </ul>
         </div>
       </div>
     </main>

@@ -169,7 +169,14 @@
           <h3 id="passwords">Passwords</h3>
           <p>
             Database passwords go to the operating system keychain, not into the app
-            database. The connection row records everything except the secret.
+            database. The connection row records everything except the secret. If no
+            password is saved, Badami asks for it when you connect.
+          </p>
+
+          <h3 id="lost-connections">Lost connections</h3>
+          <p>
+            When a connection drops, your tabs, your SQL, and changes you have not applied
+            stay open. Press <strong>Reconnect</strong> to go on.
           </p>
 
           <div class="note">
@@ -211,15 +218,30 @@
                 </tr>
                 <tr>
                   <td>Edit a cell in place</td>
-                  <td>Double-click a cell in the data view.</td>
+                  <td>Double-click a cell in the data view, then apply the change.</td>
                 </tr>
                 <tr>
-                  <td>Insert or delete a row</td>
-                  <td>The row controls in the data view.</td>
+                  <td>Add, clone, or delete a row</td>
+                  <td>The row controls and the right-click menu in the data view.</td>
                 </tr>
               </tbody>
             </table>
           </div>
+          <p style="margin-top: 14px">
+            Edited cells and new rows wait until you press <strong>Apply</strong>. It
+            saves all of them or none: if one fails, nothing is saved and Badami shows
+            which one it was. <strong>Discard</strong> drops them. MySQL tables without
+            transactions, such as MyISAM, are the exception and keep the changes made
+            before the error.
+          </p>
+          <p>
+            Deleting rows does not wait for Apply. It asks first and then happens right
+            away.
+          </p>
+          <p>
+            Rows of a table without a primary key can't be told apart, so you can't edit
+            or delete them here. You can still add rows, or change the table with a query.
+          </p>
 
           <h2 id="query-editor">Query editor</h2>
           <p>
@@ -237,8 +259,18 @@
               </thead>
               <tbody>
                 <tr>
-                  <td>Run the statement</td>
-                  <td>The run button, or the usual keyboard shortcut for your platform.</td>
+                  <td>Run the script</td>
+                  <td>
+                    The run button, or the usual keyboard shortcut for your platform. It
+                    stops at the first statement that fails.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Stop a running query</td>
+                  <td>
+                    The <strong>Stop</strong> button. The query is cancelled on the server
+                    too.
+                  </td>
                 </tr>
                 <tr>
                   <td>New query tab</td>
@@ -249,12 +281,20 @@
                   <td><code>Cmd+W</code>.</td>
                 </tr>
                 <tr>
+                  <td>Get back a query tab you closed</td>
+                  <td><code>Cmd+Shift+T</code>.</td>
+                </tr>
+                <tr>
                   <td>See what you ran before</td>
                   <td>The query history panel.</td>
                 </tr>
               </tbody>
             </table>
           </div>
+          <p style="margin-top: 14px">
+            The results show up to 1,000 rows per statement. Export the result to get all
+            of them.
+          </p>
 
           <h2 id="schema-changes">Schema changes</h2>
           <p>
@@ -262,11 +302,29 @@
             statement the app is about to run is shown before it executes, so a change is
             never applied silently.
           </p>
+          <p>
+            Dropping a table or deleting all its rows asks first and names the connection
+            and the table.
+          </p>
 
           <h2 id="export-and-import">Export and import</h2>
           <p>
-            Query results and whole tables can be written out, and data can be read back in.
-            The format is chosen when you start the export.
+            You can export a table or the result of a query as CSV or JSON, and one or
+            more tables as SQL. SQL can be exported with or without the data, and
+            compressed. Exporting a query runs it again, so the file has all rows and not
+            only the ones on screen.
+          </p>
+          <p>
+            You can import a CSV file into a table, or run an SQL file. For CSV, you
+            choose the delimiter and which column goes where. Before an SQL file runs,
+            Badami shows how many statements it has and which tables it deletes or
+            empties.
+          </p>
+          <p>
+            You also choose what happens when something fails: stop, or skip it and
+            continue. When a CSV import stops, all of it is undone. When an SQL import
+            stops, it is undone on PostgreSQL and SQLite, but on MySQL and MariaDB the
+            statements that already ran stay.
           </p>
 
           <h2 id="project-scoping">Project scoping</h2>

@@ -132,8 +132,8 @@
           <h2 id="the-project-list">The project list</h2>
           <p>
             <code>/projects</code> lists every project you have. The toolbar holds a
-            <strong>New Project</strong> button, a <code>Search projects...</code> box that
-            matches on project name, a status filter, and a category filter. Once any
+            <strong>New project</strong> button, a <code>Search projects...</code> box
+            that matches on project name, a status filter, and a category filter. Once any
             filter is active, a <strong>Clear</strong> button appears next to them.
           </p>
           <div class="table-scroll">
@@ -182,11 +182,18 @@
                 </tr>
                 <tr>
                   <td>Archive</td>
-                  <td>Moves the project to Archived immediately. There is no confirmation step.</td>
+                  <td>
+                    Moves the project to Archived. <strong>Undo</strong> in the message
+                    brings it back, and so does <strong>Restore</strong> in the menu
+                    later.
+                  </td>
                 </tr>
                 <tr>
                   <td>Delete</td>
-                  <td>Asks for confirmation first, warning that the project and all of its pages are removed permanently.</td>
+                  <td>
+                    Asks for confirmation first, and says what is deleted and what you
+                    keep. It can't be undone.
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -194,10 +201,10 @@
 
           <h2 id="empty-states">Empty states</h2>
           <p>
-            When filters are active and nothing matches, the list shows
-            <strong>No projects match your filters</strong> with a Clear filters link. With
-            no filters set and no projects at all, it shows <strong>No projects yet</strong>
-            with a <strong>Create your first project</strong> action.
+            When filters are active and nothing matches, the list shows <strong>No
+            projects match</strong> with a <strong>Show all projects</strong> button. With
+            no projects at all, it shows <strong>No projects yet</strong> with a
+            <strong>Create your first project</strong> action.
           </p>
 
           <h2 id="creating-and-editing-a-project">Creating and editing a project</h2>
@@ -228,11 +235,18 @@
                   <td>A picker with 8 colors.</td>
                 </tr>
                 <tr>
+                  <td>Status</td>
+                  <td>
+                    Active, On hold, Completed, or Archived. Only shown when you edit a
+                    project.
+                  </td>
+                </tr>
+                <tr>
                   <td>Category</td>
                   <td>
-                    A select of existing categories, with inline creation. Type a new name
-                    and press Enter to add it, Escape to cancel. Each category in the list
-                    has its own delete control.
+                    A select of existing categories. <strong>New category</strong> adds
+                    one: type a name and press Enter, or Escape to cancel. <strong>Manage
+                    categories</strong> lets you delete them.
                   </td>
                 </tr>
               </tbody>
@@ -241,9 +255,9 @@
 
           <h2 id="inside-a-project">Inside a project</h2>
           <p>
-            A project opens with <strong>All Projects</strong> to go back, a
-            <code>...</code> menu holding the same Edit, Archive, and Delete actions as the
-            card menu, and a <code>Search pages...</code> box that filters the page
+            A project opens with <strong>All projects</strong> to go back, a
+            <code>...</code> menu holding the same Edit, Archive, and Delete actions as
+            the card menu, and a <code>Search pages...</code> box that filters the page
             sidebar.
           </p>
           <p>
@@ -318,18 +332,24 @@
           <h3 id="a-page">A page</h3>
           <p>
             A page is a title, a category, and a full-width block editor. The title is
-            editable in place and saved 500ms after you stop typing. The category select
-            offers <strong>Brief</strong>, <strong>Feature</strong>,
-            <strong>Screenshot</strong>, <strong>Notes</strong>, and
-            <strong>Custom</strong>. Deleting a page asks for confirmation.
+            editable in place. The category select offers <strong>Brief</strong>,
+            <strong>Feature</strong>, <strong>Screenshot</strong>, <strong>Notes</strong>,
+            and <strong>Custom</strong>. Deleting a page asks for confirmation.
+          </p>
+          <p>
+            The title and the text save themselves shortly after you stop typing. The top
+            of the page shows <strong>Saving…</strong> and then <strong>Saved</strong>. If
+            a change could not be saved, it says so, with a <strong>Retry</strong> button.
+            The project's own text works the same way.
           </p>
 
           <h2 id="data-and-cascades">Data and cascades</h2>
           <p>
             Projects, pages, and project categories live in three tables:
-            <code>projects</code>, <code>pages</code>, and <code>project_categories</code>.
-            Deleting a project removes its pages with it, and clears the project from its
-            tasks. The tasks themselves survive.
+            <code>projects</code>, <code>pages</code>, and
+            <code>project_categories</code>. Deleting a project removes its pages with it.
+            Its tasks, servers, credentials, database connections, API collections, and
+            local sites stay, but no longer belong to a project.
           </p>
 
           <h2 id="limits">Limits</h2>
@@ -339,8 +359,7 @@
               <p>
                 The project list opens on the <strong>Active</strong> status filter, so
                 archived and on-hold projects stay hidden until you change the filter. The
-                active header tab is not remembered between visits; you return to the
-                first tab each time.
+                active header tab is only remembered until you quit Badami.
               </p>
             </div>
           </div>
@@ -348,10 +367,6 @@
             <li>
               Page categories are free text in the database, but the interface only offers
               the five fixed values listed above.
-            </li>
-            <li>
-              Page title edits are debounced, so closing the page immediately after typing
-              can lose the last edit.
             </li>
           </ul>
         </div>

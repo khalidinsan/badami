@@ -130,8 +130,8 @@
 
           <h2 id="statistics">Statistics</h2>
           <p>
-            The Statistics page summarises the last 30 days. There is no range selector; the
-            window is fixed.
+            The Statistics page shows totals of all your sessions, and charts of the last
+            30 days. There is no range selector.
           </p>
           <div class="table-scroll">
             <table>
@@ -157,15 +157,14 @@
                 <tr>
                   <td><strong>Day Streak</strong></td>
                   <td>
-                    Consecutive days ending today with at least one completed session. It
-                    reads zero until today has one, so a streak can look broken in the
-                    morning.
+                    Consecutive days with at least one completed session. While today has
+                    none yet, it counts up to yesterday.
                   </td>
                 </tr>
               </tbody>
             </table>
           </div>
-          <p style="margin-top: 14px">Two charts cover the same window:</p>
+          <p style="margin-top: 14px">Two charts cover the last 30 days:</p>
           <div class="table-scroll">
             <table>
               <thead>
@@ -176,11 +175,11 @@
               </thead>
               <tbody>
                 <tr>
-                  <td>Pomodoro Sessions (30 days)</td>
+                  <td>Sessions and completed tasks</td>
                   <td>Sessions per day, and tasks completed per day.</td>
                 </tr>
                 <tr>
-                  <td>Focus Minutes (30 days)</td>
+                  <td>Focus minutes</td>
                   <td>Minutes of focus per day.</td>
                 </tr>
               </tbody>
@@ -247,15 +246,14 @@
           </div>
           <p style="margin-top: 14px">
             There are also tabs across the top for the same filtering, and clicking one
-            clears whatever you typed.
+            keeps what you typed.
           </p>
 
           <h3 id="commands">Commands</h3>
           <p>
             Beyond opening things, the palette can act. Alongside navigation entries there
             are commands to create a project or a task, and, on macOS, to open Local Dev,
-            start or stop the local stack, and open the Doctor. Those Local Dev commands
-            disappear when the module is turned off.
+            start or stop the local stack, and open the Doctor.
           </p>
 
           <h3 id="recents">Recents</h3>
@@ -274,9 +272,6 @@
             <li>
               The index is built when the palette opens, so something you created while it
               was already open appears the next time you open it.
-            </li>
-            <li>
-              Selecting a task opens the Tasks view but does not select that task.
             </li>
           </ul>
         </div>

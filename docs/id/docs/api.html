@@ -155,6 +155,9 @@
               </tbody>
             </table>
           </div>
+          <p style="margin-top: 14px">
+            Perubahan pada request tersimpan sendiri. Request menunjukkan apakah perubahan sedang disimpan, sudah tersimpan, atau gagal disimpan, dengan tombol untuk mencoba lagi.
+          </p>
 
           <h2 id="collections-and-folders">Collection dan folder</h2>
           <p>
@@ -165,6 +168,9 @@
           <p>
             Environment adalah kumpulan variabel bernama. Anda menyimpan satu untuk setiap target (local, staging, production) dan berpindah di antaranya dengan pemilih environment di tampilan request. Request diselesaikan terhadap variabel di environment yang aktif.
           </p>
+          <p>
+            Jika sebuah variabel tidak punya nilai, request tidak dikirim dan Badami menyebutkan variabelnya. Anda bisa mengisinya, atau mengirim request apa adanya.
+          </p>
 
           <h2 id="authentication">Autentikasi</h2>
           <p>Badami punya helper bawaan untuk skema yang umum:</p>
@@ -174,17 +180,23 @@
             <li>API key.</li>
           </ul>
           <p>
-            Anda juga dapat menautkan kredensial dari brankas, sehingga token tidak pernah diketik ke dalam request. Kredensial dibaca saat pengiriman dan rahasianya tetap di brankas.
+            Anda juga dapat menautkan kredensial dari brankas, sehingga token tidak pernah diketik ke dalam request. Kredensial dibaca saat pengiriman dan rahasianya tetap di brankas. Jika brankas terkunci, buka dulu.
           </p>
 
           <h2 id="sending-and-reading-the-response">Mengirim dan membaca respons</h2>
           <p>
             Request dijalankan melalui backend Rust, bukan browser, sehingga tidak terkena aturan CORS browser. Penampil respons menampilkan status, header, dan body, lengkap dengan tampilan kode untuk body saat Anda ingin bentuk mentahnya.
           </p>
+          <p>
+            Saat request sedang berjalan, <strong>Batal</strong> menghentikannya. Server mungkin sudah memprosesnya saat itu.
+          </p>
 
           <h2 id="history">Riwayat</h2>
           <p>
-            Panel riwayat menyimpan request yang pernah Anda kirim, sehingga Anda dapat kembali ke salah satunya lalu mengirim ulang atau mengeditnya tanpa menyusunnya dari awal.
+            Panel riwayat menyimpan request yang pernah Anda kirim. Membuka sebuah entri menampilkan apa yang dikirim dan apa yang diterima, dan tidak mengubah request tersimpan Anda.
+          </p>
+          <p>
+            <strong>Pulihkan sebagai request baru</strong> menambahkan salinan yang bisa Anda edit dan kirim. Riwayat tidak menyimpan pengaturan autentikasi, dan hanya menyimpan bagian awal dari respons yang besar.
           </p>
 
           <h2 id="import-and-export">Impor dan ekspor</h2>
@@ -203,7 +215,7 @@
                 </tr>
                 <tr>
                   <td>Ekspor</td>
-                  <td>cURL.</td>
+                  <td>Collection sebagai file Postman, atau satu request sebagai cURL.</td>
                 </tr>
               </tbody>
             </table>

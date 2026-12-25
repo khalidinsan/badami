@@ -175,8 +175,11 @@
                   <td>From the row context menu.</td>
                 </tr>
                 <tr>
-                  <td>Remove from today</td>
-                  <td>From the row context menu. This clears the task's due date.</td>
+                  <td>Remove from this day</td>
+                  <td>
+                    From the row context menu, or the x on the row. This clears the task's
+                    due date.
+                  </td>
                 </tr>
                 <tr>
                   <td>Reschedule</td>
@@ -192,9 +195,14 @@
 
           <h3 id="what-import-from-project-does">What "Import from project" does</h3>
           <p>
-            Choosing a project sets the due date to the selected day on every unfinished
-            root task of that project whose due date is empty or different. It moves those
-            tasks; it does not copy them. Subtasks and finished work are skipped.
+            After you choose a project, Badami shows how many of its tasks it will move.
+            Unfinished root tasks without a due date get the selected day. Tasks that are
+            already planned for another day only move if you tick the box for them.
+            Subtasks and finished work are skipped.
+          </p>
+          <p>
+            The tasks are moved, not copied. <strong>Undo</strong> in the message that
+            follows gives them their old dates back.
           </p>
 
           <h3 id="the-unscheduled-pool">The Unscheduled pool</h3>
@@ -212,7 +220,8 @@
           <p>
             The <strong>Today</strong> button in the sidebar opens a separate small window,
             300x480 by default and 260x360 at minimum. It has no title bar, it stays above
-            other windows, and it remembers its position and size between launches.
+            other windows unless you change that in Settings, and it remembers its
+            position and size between launches.
           </p>
           <p>
             The header shows <strong>Today</strong> with a completed over total counter and
@@ -244,7 +253,10 @@
                 </tr>
                 <tr>
                   <td>Pin</td>
-                  <td>Pins or unpins the window on top.</td>
+                  <td>
+                    Pins or unpins the window on top. The next time you open it, it
+                    follows the setting again.
+                  </td>
                 </tr>
                 <tr>
                   <td>Refresh</td>
@@ -266,11 +278,16 @@
           </p>
           <p>
             Clicking a row title expands it. The expanded row contains a notes editor,
-            subtasks (Enter adds one, Escape cancels), a due date picker, a due time input,
-            and an <strong>Open in Tasks</strong> button.
+            subtasks (Enter adds one, Escape cancels), a due date picker, a due time
+            input, and an <strong>Open in Tasks</strong> button, which opens the task in
+            the main window.
           </p>
           <p>
-            <strong>Add note</strong> reveals a quick-add input that supports an
+            Notes save themselves, also when you close the window. If the notes were
+            changed in another window in the meantime, you choose which version to keep.
+          </p>
+          <p>
+            <strong>Add task</strong> reveals a quick-add input that supports an
             <code>@</code> mention. Typing <code>@</code> lists up to five matching
             projects; the arrow keys move the highlight, Enter selects, and Escape clears
             the mention.
@@ -285,8 +302,14 @@
           </p>
           <p>
             Focusing a task starts the pomodoro automatically when it is idle. When the
-            session ends, a bar appears with <strong>Mark Done</strong> and
-            <strong>Keep Going</strong>.
+            session ends, a bar appears with <strong>Mark done</strong> and <strong>Keep
+            going</strong>. Only sessions that run to the end are counted, so Reset and
+            Skip do not count one.
+          </p>
+          <p>
+            The timer goes on when you close the window or the computer sleeps, and shows
+            the right time when you open the window again. The notification at the end
+            only appears while the window is open.
           </p>
 
           <h3 id="keyboard">Keyboard</h3>
@@ -304,29 +327,18 @@
               </thead>
               <tbody>
                 <tr><td><code>n</code></td><td>Open quick add.</td></tr>
-                <tr><td><code>Escape</code></td><td>Collapse the expanded row, then clear the selection.</td></tr>
+                <tr><td><code>Escape</code></td><td>Close the timer, collapse the expanded row, or clear the selection.</td></tr>
                 <tr><td><code>↑</code> / <code>↓</code></td><td>Move the selection.</td></tr>
                 <tr><td><code>Space</code></td><td>Toggle the selected task's status.</td></tr>
                 <tr><td><code>e</code></td><td>Expand or collapse the selected row.</td></tr>
-                <tr><td><code>f</code></td><td>Focus the selected task, and start the pomodoro.</td></tr>
-                <tr><td><code>p</code></td><td>Expand the selected row.</td></tr>
-                <tr><td><code>Delete</code> / <code>Backspace</code></td><td>Delete the selected task.</td></tr>
+                <tr><td><code>f</code></td><td>Focus the selected task, and start the pomodoro. Press it again to stop focusing.</td></tr>
+                <tr><td><code>p</code></td><td>Expand or collapse the selected row.</td></tr>
+                <tr><td><code>Delete</code> / <code>Backspace</code></td><td>Delete the selected task, after asking.</td></tr>
               </tbody>
             </table>
           </div>
 
           <h2 id="limits">Limits</h2>
-          <div class="note warn">
-            <div>
-              <strong>The Today window ignores some of its own settings</strong>
-              <p>
-                The window is always created on top regardless of the Settings toggle, so
-                that setting currently has no effect. The pin button changes the live
-                window, but the choice is not remembered. <strong>Open in Tasks</strong>
-                shows and focuses the main window, but it does not select the task there.
-              </p>
-            </div>
-          </div>
           <div class="note warn">
             <div>
               <strong>A "note" is a task</strong>
@@ -339,18 +351,10 @@
           </div>
           <ul>
             <li>
-              Reordering inside the daily list is not saved. The order you set is lost on
-              reload.
-            </li>
-            <li>
               The calendar has no event resize and no drag range selection.
             </li>
             <li>
               The daily plan panel is a fixed width with no resize control.
-            </li>
-            <li>
-              The agenda fetches once when it mounts, so it does not pick up changes made
-              elsewhere while it is open.
             </li>
             <li>
               Overdue tasks do not appear in the daily plan panel.
@@ -358,17 +362,7 @@
             <li>
               The window loads all of today's and overdue tasks with no pagination.
             </li>
-            <li>
-              The pomodoro timer in the Today window is independent of the one in the main
-              window. Running both means two separate timers.
-            </li>
-            <li>
-              Note edits in the window are debounced 600ms, so closing it immediately after
-              typing can lose the last edit.
-            </li>
-            <li>
-              The priority popover cannot be opened from the keyboard.
-            </li>
+            <li>There is no shortcut key for the priority popover.</li>
           </ul>
         </div>
       </div>

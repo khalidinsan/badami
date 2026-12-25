@@ -143,7 +143,7 @@
               <tbody>
                 <tr>
                   <td><strong>Kotak masuk</strong></td>
-                  <td>Tugas tanpa proyek.</td>
+                  <td>Tugas tanpa proyek dan tanpa tanggal jatuh tempo.</td>
                 </tr>
                 <tr>
                   <td><strong>Berbintang</strong></td>
@@ -218,7 +218,9 @@
                 </tr>
                 <tr>
                   <td>Klik kanan pada baris</td>
-                  <td>Tandai selesai atau buka kembali, beri bintang, pindahkan ke proyek, tambah subtugas, atau hapus.</td>
+                  <td>
+                    Tandai selesai atau buka kembali, beri bintang, pilih, pindahkan ke proyek, tambah subtugas, atau hapus. Penghapusan meminta konfirmasi dulu dan mencakup subtugasnya.
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -227,6 +229,9 @@
           <h3 id="the-detail-panel">Panel detail</h3>
           <p>
             Mengklik tugas membuka panel di sisi kanan berisi semua tentang tugas itu: judul yang bisa diedit, editor catatan, dan bagian properti yang bisa Anda tampilkan atau sembunyikan.
+          </p>
+          <p>
+            Perubahan tersimpan sendiri. Bagian atas panel menunjukkan apakah perubahan sedang disimpan, sudah tersimpan, atau gagal disimpan. Jika sementara itu catatan diubah di jendela lain, Anda memilih versi mana yang disimpan.
           </p>
           <div class="table-scroll">
             <table>
@@ -284,12 +289,15 @@
             Subtugas bersarang di dalam induknya dan bisa dilipat. Penyarangan berhenti di tiga tingkat: setelah tugas berada dua tingkat di bawah, opsi untuk menambah anak lagi tidak ditawarkan.
           </p>
           <p>
-            Menandai sebuah tugas selesai sekaligus menandai semua tugas di bawahnya sebagai selesai. Membuka kembali induk hanya mengembalikan induknya; anak-anaknya tetap selesai.
+            Menandai sebuah tugas selesai juga menyelesaikan subtugas di bawahnya yang masih terbuka. Yang dibatalkan tetap dibatalkan. Membuka kembali induk hanya mengembalikan induknya; anak-anaknya tetap selesai.
           </p>
 
           <h2 id="repeating-tasks">Tugas berulang</h2>
           <p>
-            Beri tugas aturan pengulangan dan tanggal jatuh tempo, lalu menandainya selesai akan membuat kemunculan berikutnya pada tanggal berikutnya yang dihasilkan aturan itu. Tugas baru membawa judul, catatan, prioritas, proyek, waktu jatuh tempo, perkiraan, dan penyarangan, serta ditautkan kembali ke tugas asalnya.
+            Beri tugas aturan pengulangan, lalu menandainya selesai akan membuat tugas berikutnya. Tanggalnya adalah tanggal pertama dari aturan itu setelah tanggal jatuh tempo dan setelah hari ini, jadi tugas yang terlambat Anda selesaikan tidak muncul lagi di masa lalu. Tanpa tanggal jatuh tempo, aturan dihitung dari hari ini.
+          </p>
+          <p>
+            Tugas baru membawa judul, catatan, prioritas, proyek, waktu jatuh tempo, perkiraan, dan posisi bersarangnya, serta ditautkan kembali ke tugas asalnya. Label, subtugas, dan pengingat tidak disalin. Tugas bulanan pada tanggal 31 jatuh pada hari terakhir di bulan yang lebih pendek.
           </p>
           <p>
             Presetnya mencakup harian, mingguan, hari kerja, dan bulanan. Aturan disimpan sebagai string kalender standar, jadi tetap utuh setelah bolak-balik melalui sinkronisasi.
@@ -298,6 +306,9 @@
           <h2 id="reminders">Pengingat</h2>
           <p>
             Tambahkan satu atau beberapa pasangan tanggal dan waktu ke sebuah tugas. Badami memeriksa pengingat yang jatuh tempo sekali setiap menit dan memunculkan notifikasi sistem operasi, jadi tetap berfungsi entah jendelanya di depan atau tidak. Pengingat ditandai sudah dikirim setelah menyala, dan panel menampilkannya di sebelah pengingat itu.
+          </p>
+          <p>
+            Badami harus berjalan, tetapi jendelanya boleh ditutup ke system tray. Pengingat yang jatuh tempo saat Badami tidak berjalan muncul ketika Anda memulainya. Jika Badami tidak diizinkan mengirim notifikasi, pengingat muncul di dalam aplikasi. Tugas yang selesai atau dibatalkan tidak mengingatkan Anda.
           </p>
           <p>
             Pengingat terpisah dari tanggal jatuh tempo. Sebuah tugas bisa jatuh tempo hari Jumat dan mengingatkan Anda Kamis malam.
@@ -373,7 +384,7 @@
                 <tr><td><code>↓</code> / <code>↑</code></td><td>Pindahkan pilihan antar tugas.</td></tr>
                 <tr><td><code>d</code></td><td>Putar status tugas yang dipilih.</td></tr>
                 <tr><td><code>s</code></td><td>Beri atau lepas bintang tugas yang dipilih.</td></tr>
-                <tr><td><code>Delete</code></td><td>Hapus tugas yang dipilih.</td></tr>
+                <tr><td><code>Delete</code></td><td>Hapus tugas yang dipilih, setelah konfirmasi.</td></tr>
                 <tr><td><code>n</code></td><td>Fokuskan kolom tambah tugas.</td></tr>
                 <tr><td>Huruf apa pun</td><td>Juga memfokuskan kolom tambah tugas.</td></tr>
                 <tr><td><code>Escape</code></td><td>Tutup panel detail.</td></tr>
@@ -384,9 +395,9 @@
 
           <div class="note">
             <div>
-              <strong>Pilih banyak tidak tersedia</strong>
+              <strong>Mengubah beberapa tugas sekaligus</strong>
               <p>
-                Kode memuat bilah aksi massal dengan Complete, Move, Priority, dan Delete untuk banyak tugas sekaligus, tetapi tidak ada apa pun di antarmuka yang bisa memilih lebih dari satu tugas, sehingga bilah itu tidak pernah muncul. Anggap pengeditan massal tidak tersedia.
+                Di tampilan daftar, tahan <code>Cmd</code> dan klik tugas-tugasnya, atau klik kanan salah satunya lalu pilih <strong>Pilih</strong>. Sebuah bilah muncul dengan Complete, Move, Priority, dan Delete untuk semuanya. Ini berlaku untuk tugas tingkat atas, bukan subtugas.
               </p>
             </div>
           </div>

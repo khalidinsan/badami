@@ -130,7 +130,7 @@
           <h2 id="the-project-list">Daftar proyek</h2>
           <p>
             <code>/projects</code> menampilkan semua proyek yang Anda miliki. Bilah alatnya memuat tombol
-            <strong>Proyek Baru</strong>, sebuah kolom <code>Search projects...</code> yang mencocokkan nama proyek, filter status, dan filter kategori. Begitu ada filter aktif, tombol <strong>Bersihkan</strong> muncul di sebelahnya.
+            <strong>Proyek baru</strong>, sebuah kolom <code>Search projects...</code> yang mencocokkan nama proyek, filter status, dan filter kategori. Begitu ada filter aktif, tombol <strong>Bersihkan</strong> muncul di sebelahnya.
           </p>
           <div class="table-scroll">
             <table>
@@ -177,11 +177,15 @@
                 </tr>
                 <tr>
                   <td>Arsipkan</td>
-                  <td>Langsung memindahkan proyek ke Archived. Tidak ada langkah konfirmasi.</td>
+                  <td>
+                    Memindahkan proyek ke Archived. <strong>Urungkan</strong> di pesan yang muncul mengembalikannya, begitu juga <strong>Pulihkan</strong> di menu nanti.
+                  </td>
                 </tr>
                 <tr>
                   <td>Hapus</td>
-                  <td>Meminta konfirmasi lebih dulu, dengan peringatan bahwa proyek beserta semua halamannya dihapus secara permanen.</td>
+                  <td>
+                    Meminta konfirmasi lebih dulu, dan menyebutkan apa yang dihapus dan apa yang tetap Anda miliki. Tindakan ini tidak bisa dibatalkan.
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -189,9 +193,8 @@
 
           <h2 id="empty-states">Keadaan kosong</h2>
           <p>
-            Saat filter aktif dan tidak ada yang cocok, daftar menampilkan
-            <strong>Tidak ada proyek yang cocok dengan filter Anda</strong> beserta tautan Clear filters. Tanpa filter dan tanpa proyek sama sekali, daftar menampilkan <strong>Belum ada proyek</strong>
-            beserta aksi <strong>Buat proyek pertama Anda</strong>.
+            Saat filter aktif dan tidak ada yang cocok, daftar menampilkan <strong>Tidak ada proyek yang cocok</strong> beserta aksi <strong>Tampilkan semua proyek</strong>. Tanpa proyek sama sekali, daftar menampilkan <strong>Belum ada proyek</strong> beserta aksi
+            <strong>Buat proyek pertama Anda</strong>.
           </p>
 
           <h2 id="creating-and-editing-a-project">Membuat dan mengedit proyek</h2>
@@ -222,9 +225,15 @@
                   <td>Pemilih dengan 8 warna.</td>
                 </tr>
                 <tr>
+                  <td>Status</td>
+                  <td>
+                    Active, On hold, Completed, atau Archived. Hanya ditampilkan saat Anda mengedit proyek.
+                  </td>
+                </tr>
+                <tr>
                   <td>Kategori</td>
                   <td>
-                    Pilihan kategori yang sudah ada, dengan pembuatan langsung di tempat. Ketik nama baru lalu tekan Enter untuk menambahkannya, Escape untuk membatalkan. Setiap kategori di daftar punya kontrol hapusnya sendiri.
+                    Pilihan kategori yang sudah ada. <strong>Kategori baru</strong> menambahkan satu: ketik nama lalu tekan Enter, atau Escape untuk membatalkan. <strong>Kelola kategori</strong> memungkinkan Anda menghapusnya.
                   </td>
                 </tr>
               </tbody>
@@ -233,7 +242,7 @@
 
           <h2 id="inside-a-project">Di dalam proyek</h2>
           <p>
-            Sebuah proyek terbuka dengan tombol <strong>Semua Proyek</strong> untuk kembali, menu
+            Sebuah proyek terbuka dengan tombol <strong>Semua proyek</strong> untuk kembali, menu
             <code>...</code> yang memuat aksi Edit, Archive, dan Delete yang sama seperti menu kartu, serta kolom <code>Search pages...</code> yang memfilter bilah samping halaman.
           </p>
           <p>
@@ -301,15 +310,18 @@
 
           <h3 id="a-page">Sebuah halaman</h3>
           <p>
-            Sebuah halaman terdiri atas judul, kategori, dan editor blok selebar penuh. Judulnya bisa diedit langsung di tempat dan disimpan 500ms setelah Anda berhenti mengetik. Pilihan kategorinya menyediakan <strong>Brief</strong>, <strong>Feature</strong>,
-            <strong>Screenshot</strong>, <strong>Notes</strong>, dan
-            <strong>Custom</strong>. Menghapus halaman meminta konfirmasi.
+            Sebuah halaman terdiri atas judul, kategori, dan editor blok selebar penuh. Judulnya bisa diedit langsung di tempat. Pilihan kategorinya menyediakan <strong>Brief</strong>,
+            <strong>Feature</strong>, <strong>Screenshot</strong>, <strong>Notes</strong>, dan <strong>Custom</strong>. Menghapus halaman meminta konfirmasi.
+          </p>
+          <p>
+            Judul dan teks tersimpan sendiri sesaat setelah Anda berhenti mengetik. Bagian atas halaman menampilkan <strong>Menyimpan…</strong> lalu <strong>Tersimpan</strong>. Jika perubahan tidak bisa disimpan, halaman memberi tahu Anda dan menampilkan tombol <strong>Coba lagi</strong>. Teks milik proyek itu sendiri bekerja dengan cara yang sama.
           </p>
 
           <h2 id="data-and-cascades">Data dan kaskade</h2>
           <p>
             Proyek, halaman, dan kategori proyek tersimpan di tiga tabel:
-            <code>projects</code>, <code>pages</code>, dan <code>project_categories</code>. Menghapus proyek sekaligus menghapus halaman-halamannya, dan melepas proyek dari tugas-tugasnya. Tugasnya sendiri tetap ada.
+            <code>projects</code>, <code>pages</code>, dan
+            <code>project_categories</code>. Menghapus proyek sekaligus menghapus halaman-halamannya. Tugas, server, kredensial, koneksi database, koleksi API, dan situs lokalnya tetap ada, tetapi tidak lagi menjadi bagian dari sebuah proyek.
           </p>
 
           <h2 id="limits">Batasan</h2>
@@ -317,16 +329,13 @@
             <div>
               <strong>Ketahui apa yang tidak diingat antarmuka</strong>
               <p>
-                Daftar proyek terbuka pada filter status <strong>Active</strong>, jadi proyek yang diarsipkan dan ditahan tetap tersembunyi sampai Anda mengubah filternya. Tab header yang aktif tidak diingat antar kunjungan; setiap kali Anda kembali ke tab pertama.
+                Daftar proyek terbuka pada filter status <strong>Active</strong>, jadi proyek yang diarsipkan dan ditahan tetap tersembunyi sampai Anda mengubah filternya. Tab header yang aktif hanya diingat sampai Anda keluar dari Badami.
               </p>
             </div>
           </div>
           <ul>
             <li>
               Kategori halaman berupa teks bebas di database, tetapi antarmuka hanya menyediakan lima nilai tetap yang disebut di atas.
-            </li>
-            <li>
-              Pengeditan judul halaman ditunda, jadi menutup halaman langsung setelah mengetik bisa menghilangkan editan terakhir.
             </li>
           </ul>
         </div>

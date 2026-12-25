@@ -156,15 +156,18 @@
                 </tr>
                 <tr>
                   <td><code>Cmd+W</code></td>
-                  <td>Close the active tab, unless it is pinned.</td>
+                  <td>
+                    Close what is open in the page first, such as a query tab or a remote
+                    file, then the active tab. Pinned tabs stay open.
+                  </td>
                 </tr>
               </tbody>
             </table>
           </div>
           <p style="margin-top: 14px">
-            In the sidebar, a plain click navigates in the current tab. Holding
-            <code>Cmd</code> while clicking, or middle-clicking, opens the destination in a
-            new tab.
+            In the sidebar, a plain click shows the tab of that page, or opens one if
+            there is none. Your other tabs stay as they are. Holding <code>Cmd</code>
+            while clicking, or middle-clicking, always opens a new tab.
           </p>
 
           <h2 id="search-palette">Search palette</h2>
@@ -203,7 +206,7 @@
                 <tr><td><code>↓</code> / <code>↑</code></td><td>Move the selection between tasks.</td></tr>
                 <tr><td><code>d</code></td><td>Cycle the selected task's status.</td></tr>
                 <tr><td><code>s</code></td><td>Star or unstar the selected task.</td></tr>
-                <tr><td><code>Delete</code></td><td>Delete the selected task.</td></tr>
+                <tr><td><code>Delete</code></td><td>Delete the selected task, after asking.</td></tr>
                 <tr><td><code>n</code></td><td>Focus the add task input.</td></tr>
                 <tr><td>Any letter</td><td>Also focuses the add task input.</td></tr>
                 <tr><td><code>Escape</code></td><td>Close the task detail panel.</td></tr>
@@ -227,10 +230,10 @@
                 <tr><td><code>↓</code> / <code>↑</code></td><td>Move the selection.</td></tr>
                 <tr><td><code>Space</code></td><td>Toggle the selected task's status.</td></tr>
                 <tr><td><code>e</code></td><td>Expand or collapse the selected task.</td></tr>
-                <tr><td><code>f</code></td><td>Focus the task and start the Pomodoro timer.</td></tr>
-                <tr><td><code>p</code></td><td>Expand the selected task. It does not open the priority menu.</td></tr>
-                <tr><td><code>Delete</code> or <code>Backspace</code></td><td>Delete the selected task and move the selection.</td></tr>
-                <tr><td><code>Escape</code></td><td>Collapse the expanded task, then clear the selection.</td></tr>
+                <tr><td><code>f</code></td><td>Focus the task and start the Pomodoro timer. Press it again to stop focusing.</td></tr>
+                <tr><td><code>p</code></td><td>Expand or collapse the selected task.</td></tr>
+                <tr><td><code>Delete</code> or <code>Backspace</code></td><td>Delete the selected task, after asking, and move the selection.</td></tr>
+                <tr><td><code>Escape</code></td><td>Close the timer, collapse the expanded task, or clear the selection.</td></tr>
               </tbody>
             </table>
           </div>
@@ -270,7 +273,7 @@
                 <tr><td><code>Escape</code></td><td>Close terminal search.</td></tr>
                 <tr><td><code>Enter</code></td><td>In the file manager breadcrumb, navigate to the typed path.</td></tr>
                 <tr><td><code>Escape</code></td><td>Cancel editing the breadcrumb.</td></tr>
-                <tr><td><code>Cmd+F</code></td><td>Focus the file search box.</td></tr>
+                <tr><td><code>Cmd+F</code></td><td>Open or close the file search. SSH only.</td></tr>
               </tbody>
             </table>
           </div>

@@ -193,22 +193,13 @@
                   <td>Always on top by default</td>
                   <td>On</td>
                   <td>
-                    Intended to control whether the floating Today window stays above other
-                    windows. See the note below.
+                    Whether the floating Today window opens above other windows. A change
+                    applies the next time you open it. The pin button in the window only
+                    changes the open window.
                   </td>
                 </tr>
               </tbody>
             </table>
-          </div>
-          <div class="note warn">
-            <div>
-              <strong>This toggle does not currently do anything</strong>
-              <p>
-                The Today window is created always on top regardless of this setting, and
-                its own pin button changes only the live window without saving the change.
-                Treat the window as always on top for now.
-              </p>
-            </div>
           </div>
 
           <h2 id="system">System</h2>
@@ -238,7 +229,10 @@
                 <tr>
                   <td>Show app in Dock</td>
                   <td>On</td>
-                  <td>Whether Badami appears in the macOS Dock.</td>
+                  <td>
+                    Whether Badami appears in the macOS Dock. When it is off, open Badami
+                    from the menu bar icon.
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -247,9 +241,9 @@
           <h2 id="updates">Updates</h2>
           <p>
             Shows the current version and checks GitHub Releases for a signed build. When
-            one is available, download and install, then the app restarts. The update is
-            verified against a signing key embedded in the app, so a build that does not
-            match is refused.
+            one is available, you download it and restart Badami when it suits you. The
+            update is verified against a signing key embedded in the app, so a build that
+            does not match is refused.
           </p>
 
           <h2 id="cross-device-sync">Cross-Device Sync</h2>
@@ -271,7 +265,7 @@
                 <tr>
                   <td>Enable sync</td>
                   <td>Off</td>
-                  <td>Turns replication on and creates the local replica on first run.</td>
+                  <td>Uploads the data on this computer and creates the replica.</td>
                 </tr>
                 <tr>
                   <td>Database URL</td>
@@ -281,7 +275,10 @@
                 <tr>
                   <td>Sync interval</td>
                   <td>5 minutes</td>
-                  <td>How often the app pushes and pulls in the background.</td>
+                  <td>
+                    How often the app gets the changes of your other computers. Your own
+                    changes are sent right away.
+                  </td>
                 </tr>
                 <tr>
                   <td>Sync on launch</td>
@@ -291,7 +288,7 @@
                 <tr>
                   <td>Sync on close</td>
                   <td>On</td>
-                  <td>Runs a sync when the app closes, so the last changes are not left behind.</td>
+                  <td>Gets the latest changes when the app closes.</td>
                 </tr>
                 <tr>
                   <td>Show sync status</td>
@@ -337,7 +334,10 @@
                 <tr>
                   <td>Max reconnect attempts</td>
                   <td>5</td>
-                  <td>How many times it retries before giving up and telling you.</td>
+                  <td>
+                    How many times it retries before it stops. It tries again when the
+                    network is back or you return to Badami.
+                  </td>
                 </tr>
                 <tr>
                   <td>Keepalive interval</td>
@@ -366,11 +366,6 @@
                   <td>Show hidden files</td>
                   <td>Off</td>
                   <td>Shows dotfiles when browsing a server.</td>
-                </tr>
-                <tr>
-                  <td>Default local path</td>
-                  <td><code>~/Downloads</code></td>
-                  <td>Where downloaded files land and where the local pane starts.</td>
                 </tr>
               </tbody>
             </table>
@@ -425,16 +420,28 @@
               </thead>
               <tbody>
                 <tr>
-                  <td>Auto-lock timeout</td>
+                  <td>Master password</td>
+                  <td>Off</td>
+                  <td>
+                    Locks the vault behind a password. You set, change, and remove it
+                    here. It can't be removed while sync is on.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Auto-lock</td>
                   <td>15 minutes</td>
-                  <td>Locks the vault after this much inactivity, so a walk away does not leave it open.</td>
+                  <td>
+                    Locks the vault after this much time without activity anywhere in the
+                    app. Only shown when there is a master password.
+                  </td>
                 </tr>
                 <tr>
                   <td>Password hint</td>
                   <td>Empty</td>
                   <td>
-                    A reminder shown on the unlock screen. Stored in plain text, so do not
-                    put the password itself there.
+                    A reminder shown on the lock screen. You enter it when you set or
+                    change the master password. Stored in plain text, so do not put the
+                    password itself there.
                   </td>
                 </tr>
               </tbody>
@@ -444,8 +451,9 @@
           <h2 id="pem-keys">PEM Keys</h2>
           <p>
             Manage the private keys used for SSH authentication: import a key, give it a
-            name, and optionally store a passphrase. Imported keys are encrypted at rest.
-            A saved key can then be chosen as the authentication method on a server.
+            name, and optionally add a comment. A saved key can then be chosen as the
+            authentication method on a server. Imported keys are encrypted with a key that
+            only this computer has, so import them again on your other computers.
           </p>
 
           <h2 id="local-dev">Local Dev</h2>
@@ -480,20 +488,15 @@
                 <tr>
                   <td>TLD</td>
                   <td><code>test</code></td>
-                  <td>The domain suffix for every local site.</td>
+                  <td>
+                    The domain suffix for every local site. After changing it, run the DNS
+                    setup again.
+                  </td>
                 </tr>
                 <tr>
                   <td>Loopback address</td>
                   <td><code>127.0.0.1</code></td>
                   <td>The address sites and DNS resolve to.</td>
-                </tr>
-                <tr>
-                  <td>Enable Local Dev</td>
-                  <td>On</td>
-                  <td>
-                    Hides the module from the sidebar and the command palette when turned
-                    off. macOS only.
-                  </td>
                 </tr>
               </tbody>
             </table>
@@ -501,12 +504,14 @@
 
           <h2 id="where-settings-are-stored">Where settings are stored</h2>
           <p>
-            Everything on this page is a row in the <code>settings</code> table inside your
-            local database, except the values that belong to the operating system: login
-            item registration, and server passwords and PEM passphrases, which live in the
-            keychain. Settings that describe this machine, such as the Local Dev paths and
-            ports, are excluded from cloud sync so a second computer does not inherit
-            paths that do not exist on it.
+            Most of these settings are rows in the <code>settings</code> table of your
+            Badami database. With sync on, they are shared with your other computers.
+          </p>
+          <p>
+            Some stay on this computer: the sync setup, your AI providers and their keys,
+            and the Local Dev settings. The login item belongs to the operating system.
+            Server passwords, PEM passphrases, and the access token for sync live in the
+            keychain.
           </p>
         </div>
       </div>

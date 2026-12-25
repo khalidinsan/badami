@@ -163,7 +163,12 @@
 
           <h3 id="passwords">Password</h3>
           <p>
-            Password database disimpan ke keychain sistem operasi, bukan ke database aplikasi. Baris koneksi mencatat semuanya kecuali rahasianya.
+            Password database disimpan ke keychain sistem operasi, bukan ke database aplikasi. Baris koneksi mencatat semuanya kecuali rahasianya. Jika tidak ada password tersimpan, Badami memintanya saat Anda terhubung.
+          </p>
+
+          <h3 id="lost-connections">Koneksi terputus</h3>
+          <p>
+            Saat koneksi terputus, tab, SQL, dan perubahan yang belum Anda terapkan tetap terbuka. Tekan <strong>Sambung Ulang</strong> untuk melanjutkan.
           </p>
 
           <div class="note">
@@ -202,15 +207,24 @@
                 </tr>
                 <tr>
                   <td>Mengedit sel langsung di tempat</td>
-                  <td>Klik ganda sebuah sel di tampilan data.</td>
+                  <td>Klik ganda sebuah sel di tampilan data, lalu terapkan perubahannya.</td>
                 </tr>
                 <tr>
-                  <td>Menyisipkan atau menghapus baris</td>
-                  <td>Kontrol baris di tampilan data.</td>
+                  <td>Menambah, menggandakan, atau menghapus baris</td>
+                  <td>Kontrol baris dan menu klik kanan di tampilan data.</td>
                 </tr>
               </tbody>
             </table>
           </div>
+          <p style="margin-top: 14px">
+            Sel yang diedit dan baris baru menunggu sampai Anda menekan <strong>Terapkan</strong>. Semuanya disimpan atau tidak sama sekali: jika satu gagal, tidak ada yang disimpan dan Badami menunjukkan yang mana. <strong>Buang</strong> membatalkan perubahan itu. Tabel MySQL tanpa transaksi, seperti MyISAM, adalah pengecualian dan tetap menyimpan perubahan yang dibuat sebelum kesalahan terjadi.
+          </p>
+          <p>
+            Penghapusan baris tidak menunggu Terapkan. Badami meminta konfirmasi dulu, lalu baris langsung dihapus.
+          </p>
+          <p>
+            Baris pada tabel tanpa primary key tidak bisa dibedakan satu sama lain, jadi Anda tidak bisa mengedit atau menghapusnya di sini. Anda tetap bisa menambah baris, atau mengubah tabel dengan query.
+          </p>
 
           <h2 id="query-editor">Editor query</h2>
           <p>
@@ -226,8 +240,16 @@
               </thead>
               <tbody>
                 <tr>
-                  <td>Menjalankan pernyataan</td>
-                  <td>Tombol jalankan, atau pintasan papan tik yang biasa di platform Anda.</td>
+                  <td>Menjalankan skrip</td>
+                  <td>
+                    Tombol jalankan, atau pintasan papan tik yang biasa di platform Anda. Skrip berhenti di pernyataan pertama yang gagal.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Menghentikan query yang sedang berjalan</td>
+                  <td>
+                    Tombol <strong>Stop</strong>. Query juga dibatalkan di server.
+                  </td>
                 </tr>
                 <tr>
                   <td>Tab query baru</td>
@@ -238,21 +260,37 @@
                   <td><code>Cmd+W</code>.</td>
                 </tr>
                 <tr>
+                  <td>Membuka kembali tab query yang Anda tutup</td>
+                  <td><code>Cmd+Shift+T</code>.</td>
+                </tr>
+                <tr>
                   <td>Melihat apa yang pernah Anda jalankan</td>
                   <td>Panel riwayat query.</td>
                 </tr>
               </tbody>
             </table>
           </div>
+          <p style="margin-top: 14px">
+            Hasil menampilkan hingga 1.000 baris per pernyataan. Ekspor hasilnya untuk mendapatkan semua baris.
+          </p>
 
           <h2 id="schema-changes">Perubahan schema</h2>
           <p>
             Tabel dan kolom dapat dibuat, diubah, dan dihapus dari antarmuka. Pernyataan yang akan dijalankan aplikasi ditampilkan sebelum dieksekusi, sehingga perubahan tidak pernah diterapkan tanpa sepengetahuan Anda.
           </p>
+          <p>
+            Menghapus tabel atau menghapus semua barisnya meminta konfirmasi dulu dan menyebutkan nama koneksi serta tabelnya.
+          </p>
 
           <h2 id="export-and-import">Ekspor dan impor</h2>
           <p>
-            Hasil query dan seluruh tabel dapat dituliskan ke file, dan data dapat dibaca kembali. Formatnya dipilih saat Anda memulai ekspor.
+            Anda bisa mengekspor tabel atau hasil query sebagai CSV atau JSON, dan satu atau beberapa tabel sebagai SQL. SQL bisa diekspor dengan atau tanpa datanya, dan dikompresi. Mengekspor query akan menjalankannya lagi, sehingga file berisi semua baris, bukan hanya yang tampil di layar.
+          </p>
+          <p>
+            Anda bisa mengimpor file CSV ke dalam tabel, atau menjalankan file SQL. Untuk CSV, Anda memilih pemisah dan kolom mana masuk ke mana. Sebelum file SQL dijalankan, Badami menampilkan jumlah pernyataannya serta tabel mana yang akan dihapus atau dikosongkan.
+          </p>
+          <p>
+            Anda juga memilih apa yang terjadi jika ada yang gagal: berhenti, atau lewati lalu lanjutkan. Saat impor CSV berhenti, semuanya dibatalkan. Saat impor SQL berhenti, impor dibatalkan di PostgreSQL dan SQLite, tetapi di MySQL dan MariaDB pernyataan yang sudah dijalankan tetap berlaku.
           </p>
 
           <h2 id="project-scoping">Cakupan per proyek</h2>

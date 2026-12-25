@@ -157,6 +157,10 @@
               </tbody>
             </table>
           </div>
+          <p style="margin-top: 14px">
+            Changes to a request save themselves. The request shows whether they are being
+            saved, are saved, or could not be saved, with a button to try again.
+          </p>
 
           <h2 id="collections-and-folders">Collections and folders</h2>
           <p>
@@ -172,6 +176,10 @@
             the request view. The variables in the active environment are what the request
             resolves against.
           </p>
+          <p>
+            If a variable has no value, the request is not sent and Badami names the
+            variable. You can fill it in, or send the request as it is.
+          </p>
 
           <h2 id="authentication">Authentication</h2>
           <p>Badami has built-in helpers for the common schemes:</p>
@@ -181,8 +189,9 @@
             <li>API key.</li>
           </ul>
           <p>
-            You can also link a credential from the vault, so a token is never typed into a
-            request. The credential is read at send time and the secret stays in the vault.
+            You can also link a credential from the vault, so a token is never typed into
+            a request. The credential is read at send time and the secret stays in the
+            vault. If the vault is locked, unlock it first.
           </p>
 
           <h2 id="sending-and-reading-the-response">Sending and reading the response</h2>
@@ -191,11 +200,20 @@
             to browser CORS rules. The response viewer shows the status, the headers, and
             the body, with a code view for the body when you want the raw form.
           </p>
+          <p>
+            While a request is running, <strong>Cancel</strong> stops it. The server may
+            already have processed it by then.
+          </p>
 
           <h2 id="history">History</h2>
           <p>
-            A history panel keeps the requests you have sent, so you can go back to one and
-            resend or edit it instead of rebuilding it.
+            The history panel keeps the requests you have sent. Opening an entry shows
+            what was sent and what came back, and does not change your saved request.
+          </p>
+          <p>
+            <strong>Restore as new request</strong> adds a copy that you can edit and
+            send. History does not keep auth settings, and it keeps only the start of a
+            large response.
           </p>
 
           <h2 id="import-and-export">Import and export</h2>
@@ -214,7 +232,7 @@
                 </tr>
                 <tr>
                   <td>Export</td>
-                  <td>cURL.</td>
+                  <td>A collection as a Postman file, or one request as cURL.</td>
                 </tr>
               </tbody>
             </table>
