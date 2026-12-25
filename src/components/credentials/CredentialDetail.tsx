@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
   Globe,
   Smartphone,
@@ -11,6 +11,7 @@ import {
   Server,
   ArrowLeft,
   Pencil,
+  Trash2,
   ExternalLink,
   Download,
   Copy,
@@ -22,7 +23,13 @@ import { SensitiveField } from "./SensitiveField";
 import { CopyButton } from "./CopyButton";
 import { ExpiryBadge } from "./ExpiryBadge";
 import { TotpDisplay } from "./TotpDisplay";
-import { useCredentials } from "@/hooks/useCredentials";
+import { confirmDeleteCredential } from "./deleteCredential";
+import { ErrorState, LoadingState } from "@/components/ui/view-state";
+import { copyText, decryptStored } from "@/lib/credentialSecret";
+import { CREDENTIAL_FIELD_SCHEMAS } from "@/lib/credentialTypes";
+import { useDataChanged } from "@/lib/dataEvents";
+import { formatEnvFile } from "@/lib/envFile";
+import { toastError } from "@/lib/errors";
 import type { CredentialRow, CredentialFieldRow, CredentialTotpRow, CredentialEnvVarRow } from "@/types/db";
 import type { CredentialType, CredentialEnvironment } from "@/types/credential";
 import {
@@ -37,7 +44,6 @@ import { openInOS } from "@/lib/osOpen";
 import { save } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
 import { toast } from "sonner";
-import { invoke } from "@tauri-apps/api/core";
 
 dayjs.extend(relativeTime);
 
@@ -63,89 +69,98 @@ interface CredentialDetailProps {
   onEdit: (credential: CredentialRow) => void;
 }
 
+interface Details {
+  fields: CredentialFieldRow[];
+  envVars: CredentialEnvVarRow[];
+  totp: CredentialTotpRow | undefined;
+  /** Decrypted values by row id. Null when a value can't be decrypted. */
+  secrets: Map<string, string | null>;
+}
+
+async function loadDetails(credentialId: string): Promise<Details> {
+  const [fields, totp, envVars] = await Promise.all([
+    credentialQueries.getFieldsByCredential(credentialId),
+    credentialQueries.getTotpByCredential(credentialId),
+    credentialQueries.getEnvVarsByCredential(credentialId),
+  ]);
+  const encrypted = [...fields.filter((f) => f.encrypted_value && f.iv), ...envVars];
+  const secrets = await Promise.all(
+    encrypted.map(
+      async (row) => [row.id, await decryptStored(row.encrypted_value, row.iv)] as const,
+    ),
+  );
+  return { fields, totp, envVars, secrets: new Map(secrets) };
+}
+
+/** Throws when a value can't be decrypted, so no file ends up with blanks. */
+function envFileText({ envVars, secrets }: Details): string {
+  const variables = envVars.map((v) => ({ key: v.var_key, value: secrets.get(v.id) ?? null }));
+  const broken = variables.filter((v) => v.value === null).map((v) => v.key);
+  if (broken.length > 0) throw new Error(`These values can't be decrypted: ${broken.join(", ")}`);
+  return formatEnvFile(variables as { key: string; value: string }[]);
+}
+
 export function CredentialDetail({
   credential,
   onBack,
   onEdit,
 }: CredentialDetailProps) {
-  const { decryptField, copyToClipboard, copyPlainToClipboard } =
-    useCredentials();
+  const [details, setDetails] = useState<Details | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const latestLoad = useRef(0);
 
-  const [fields, setFields] = useState<CredentialFieldRow[]>([]);
-  const [envVars, setEnvVars] = useState<CredentialEnvVarRow[]>([]);
-  const [totp, setTotp] = useState<CredentialTotpRow | null>(null);
-  const [decryptedValues, setDecryptedValues] = useState<Record<string, string>>({});
-  const [decryptedEnvValues, setDecryptedEnvValues] = useState<Record<string, string>>({});
-  const [decrypting, setDecrypting] = useState(true);
+  const load = async () => {
+    const current = ++latestLoad.current;
+    try {
+      const loaded = await loadDetails(credential.id);
+      if (current !== latestLoad.current) return;
+      setDetails(loaded);
+      setError(null);
+    } catch (err) {
+      if (current !== latestLoad.current) return;
+      setError(err);
+      if (details) toastError("Couldn't refresh this credential", err, load);
+    }
+  };
+  useEffect(() => {
+    load();
+    return () => {
+      latestLoad.current++;
+    };
+  }, [credential.id]);
+  useDataChanged(["credentials"], load);
+
+  const copyEnv = async () => {
+    try {
+      await copyText(envFileText(details!));
+      toast.success("Copied as .env", { description: "The clipboard is cleared in 30 seconds." });
+    } catch (err) {
+      toastError("Couldn't copy the variables", err);
+    }
+  };
+
+  const exportEnv = async () => {
+    try {
+      const content = envFileText(details!);
+      const filePath = await save({
+        defaultPath: env === "none" ? ".env" : `.env.${env}`,
+        filters: [{ name: "Env", extensions: ["env", "txt"] }],
+      });
+      if (!filePath) return;
+      await writeTextFile(filePath, content);
+      toast.success("Exported the .env file", {
+        description: "Its values are not encrypted. Delete it when you're done.",
+      });
+    } catch (err) {
+      toastError("Couldn't export the .env file", err);
+    }
+  };
 
   const type = credential.type as CredentialType;
   const env = (credential.environment ?? "none") as CredentialEnvironment;
   const envColor = ENVIRONMENT_COLORS[env];
   const iconName = TYPE_ICON_NAMES[type] ?? "Key";
   const Icon = ICON_MAP[iconName] ?? Key;
-
-  // Load fields & totp
-  useEffect(() => {
-    setDecrypting(true);
-    (async () => {
-      const [f, t] = await Promise.all([
-        credentialQueries.getFieldsByCredential(credential.id),
-        credentialQueries.getTotpByCredential(credential.id),
-      ]);
-      setFields(f);
-      setTotp(t ?? null);
-
-      // Decrypt sensitive fields
-      const decrypted: Record<string, string> = {};
-      for (const field of f) {
-        if (field.is_sensitive === 1 && field.encrypted_value && field.iv) {
-          try {
-            decrypted[field.id] = await decryptField(
-              field.encrypted_value,
-              field.iv,
-            );
-          } catch {
-            decrypted[field.id] = "••••••••";
-          }
-        }
-      }
-      setDecryptedValues(decrypted);
-
-      // Load env vars
-      if (credential.type === "env_vars") {
-        const vars = await credentialQueries.getEnvVarsByCredential(credential.id);
-        setEnvVars(vars);
-        const dEnv: Record<string, string> = {};
-        for (const v of vars) {
-          try {
-            dEnv[v.id] = await decryptField(
-              v.encrypted_value,
-              v.iv,
-            );
-          } catch {
-            dEnv[v.id] = "••••••••";
-          }
-        }
-        setDecryptedEnvValues(dEnv);
-      }
-
-      setDecrypting(false);
-    })();
-  }, [credential.id, credential.type, decryptField]);
-
-  const handleCopyField = useCallback(
-    async (field: CredentialFieldRow) => {
-      if (field.is_sensitive === 1 && field.encrypted_value && field.iv) {
-        await copyToClipboard(
-          field.encrypted_value,
-          field.iv,
-        );
-      } else if (field.plain_value) {
-        await copyPlainToClipboard(field.plain_value);
-      }
-    },
-    [copyToClipboard, copyPlainToClipboard],
-  );
 
   const tags = credential.tags ? JSON.parse(credential.tags) as string[] : [];
 
@@ -158,6 +173,7 @@ export function CredentialDetail({
             variant="ghost"
             size="icon"
             className="h-7 w-7"
+            aria-label="Back to the list"
             onClick={onBack}
           >
             <ArrowLeft className="h-4 w-4" />
@@ -186,66 +202,89 @@ export function CredentialDetail({
             </div>
           </div>
         </div>
-        <Button
-          variant="outline"
-          size="sm"
-          className="gap-1.5 text-xs"
-          onClick={() => onEdit(credential)}
-        >
-          <Pencil className="h-3.5 w-3.5" />
-          Edit
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            className="gap-1.5 text-xs"
+            onClick={() => onEdit(credential)}
+          >
+            <Pencil className="h-3.5 w-3.5" />
+            Edit
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="gap-1.5 text-xs text-destructive"
+            onClick={() => confirmDeleteCredential(credential)}
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            Delete
+          </Button>
+        </div>
       </div>
 
       {/* Content */}
       <div className="flex-1 overflow-auto px-6 py-4 space-y-4">
-        {decrypting ? (
-          <div className="flex items-center justify-center py-12">
-            <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <div className="h-4 w-4 animate-spin rounded-full border-2 border-muted-foreground/30 border-t-primary" />
-              Decrypting fields...
-            </div>
-          </div>
+        {!details ? (
+          error !== null ? (
+            <ErrorState title="Couldn't load this credential" error={error} onRetry={load} />
+          ) : (
+            <LoadingState label="Decrypting..." />
+          )
         ) : (
         <>
         {/* Fields */}
-        {fields.map((field) => (
-          <div key={field.id} className="space-y-1">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">
-                {field.field_label}
-              </span>
-              <div className="flex items-center gap-0.5">
-                {/* Open URL button */}
-                {field.field_key === "url" && field.plain_value && (
-                  <button
-                    type="button"
-                    onClick={() => openInOS(field.plain_value!)}
-                    className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:text-foreground transition-colors"
-                  >
-                    <ExternalLink className="h-3.5 w-3.5" />
-                  </button>
-                )}
-                <CopyButton
-                  onCopy={() => handleCopyField(field)}
-                  label={field.field_label}
-                />
+        {details.fields.map((field) => {
+          const encrypted = details.secrets.has(field.id);
+          const value = encrypted ? (details.secrets.get(field.id) ?? null) : (field.plain_value ?? "");
+          return (
+            <div key={field.id} className="space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">
+                  {field.field_label}
+                </span>
+                <div className="flex items-center gap-0.5">
+                  {field.field_key === "url" && value && (
+                    <button
+                      type="button"
+                      aria-label="Open URL"
+                      title="Open URL"
+                      onClick={() =>
+                        openInOS(value).catch((err) => toastError("Couldn't open the URL", err))
+                      }
+                      className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:text-foreground transition-colors"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                  {value && (
+                    <CopyButton onCopy={() => copyText(value)} label={field.field_label} />
+                  )}
+                </div>
               </div>
+              {value === null ? (
+                <p className="text-sm text-yellow-600">Can't decrypt this value</p>
+              ) : !value ? (
+                <p className="text-sm text-muted-foreground">Empty</p>
+              ) : encrypted ? (
+                <SensitiveField
+                  name={field.field_label}
+                  value={value}
+                  multiline={
+                    CREDENTIAL_FIELD_SCHEMAS[type].find((f) => f.key === field.field_key)
+                      ?.inputType === "textarea"
+                  }
+                />
+              ) : (
+                <p className="break-all text-sm font-mono">{value}</p>
+              )}
             </div>
-            {field.is_sensitive === 1 ? (
-              <SensitiveField
-                label=""
-                value={decryptedValues[field.id] ?? "••••••••"}
-                readOnly
-              />
-            ) : (
-              <p className="text-sm font-mono">{field.plain_value ?? "—"}</p>
-            )}
-          </div>
-        ))}
+          );
+        })}
 
         {/* Env vars */}
-        {credential.type === "env_vars" && envVars.length > 0 && (
+        {credential.type === "env_vars" && details.envVars.length > 0 && (
           <>
             <Separator />
             <div className="space-y-2">
@@ -258,11 +297,7 @@ export function CredentialDetail({
                     variant="ghost"
                     size="sm"
                     className="h-6 gap-1 text-[10px]"
-                    onClick={async () => {
-                      const content = await buildEnvString(envVars, decryptField);
-                      await invoke("credential_copy_plain_to_clipboard", { value: content });
-                      toast.success("Copied as .env");
-                    }}
+                    onClick={copyEnv}
                   >
                     <Copy className="h-3 w-3" />
                     Copy .env
@@ -271,56 +306,45 @@ export function CredentialDetail({
                     variant="ghost"
                     size="sm"
                     className="h-6 gap-1 text-[10px]"
-                    onClick={async () => {
-                      const content = await buildEnvString(envVars, decryptField);
-                      const filePath = await save({
-                        defaultPath: `.env.${credential.environment ?? "local"}`,
-                        filters: [{ name: "Env", extensions: ["env", "txt"] }],
-                      });
-                      if (filePath) {
-                        await writeTextFile(filePath, content);
-                        toast.success("Exported .env file");
-                      }
-                    }}
+                    onClick={exportEnv}
                   >
                     <Download className="h-3 w-3" />
                     Export
                   </Button>
                 </div>
               </div>
-              {envVars.map((v) => (
-                <div
-                  key={v.id}
-                  className="flex items-center justify-between rounded-lg border border-border/40 px-3 py-2"
-                >
-                  <div className="flex items-center gap-3">
-                    <span className="text-xs font-mono font-semibold text-primary">
+              {details.envVars.map((v) => {
+                const value = details.secrets.get(v.id) ?? null;
+                return (
+                  <div
+                    key={v.id}
+                    className="flex items-center justify-between gap-3 rounded-lg border border-border/40 px-3 py-2"
+                  >
+                    <span className="shrink-0 text-xs font-mono font-semibold text-primary">
                       {v.var_key}
                     </span>
-                    <span className="text-xs font-mono text-muted-foreground">
-                      = {decryptedEnvValues[v.id] ? "••••••" : "—"}
-                    </span>
+                    {value === null ? (
+                      <span className="text-xs text-yellow-600">Can't decrypt this value</span>
+                    ) : value ? (
+                      <>
+                        <SensitiveField name={v.var_key} value={value} className="flex-1" />
+                        <CopyButton onCopy={() => copyText(value)} label={v.var_key} />
+                      </>
+                    ) : (
+                      <span className="text-xs text-muted-foreground">Empty</span>
+                    )}
                   </div>
-                  <CopyButton
-                    onCopy={() =>
-                      copyToClipboard(
-                        v.encrypted_value,
-                        v.iv,
-                      )
-                    }
-                    label={v.var_key}
-                  />
-                </div>
-              ))}
+                );
+              })}
             </div>
           </>
         )}
 
         {/* TOTP */}
-        {totp && (
+        {details.totp && (
           <>
             <Separator />
-            <TotpDisplay totp={totp} />
+            <TotpDisplay totp={details.totp} />
           </>
         )}
 
@@ -375,23 +399,4 @@ export function CredentialDetail({
       </div>
     </div>
   );
-}
-
-async function buildEnvString(
-  envVars: CredentialEnvVarRow[],
-  decryptField: (enc: unknown, iv: unknown) => Promise<string>,
-): Promise<string> {
-  const lines: string[] = [];
-  for (const v of envVars) {
-    try {
-      const val = await decryptField(
-        v.encrypted_value,
-        v.iv,
-      );
-      lines.push(`${v.var_key}=${val}`);
-    } catch {
-      lines.push(`${v.var_key}=`);
-    }
-  }
-  return lines.join("\n") + "\n";
 }

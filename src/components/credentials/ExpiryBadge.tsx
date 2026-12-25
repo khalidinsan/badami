@@ -6,9 +6,8 @@ interface ExpiryBadgeProps {
 }
 
 export function ExpiryBadge({ expiresAt }: ExpiryBadgeProps) {
-  const now = dayjs();
-  const expiry = dayjs(expiresAt);
-  const daysLeft = expiry.diff(now, "day");
+  const daysLeft = dayjs(expiresAt).startOf("day").diff(dayjs().startOf("day"), "day");
+  const label = daysLeft === 0 ? "Expires today" : `Expires in ${daysLeft}d`;
 
   if (daysLeft < 0) {
     return (
@@ -24,7 +23,7 @@ export function ExpiryBadge({ expiresAt }: ExpiryBadgeProps) {
         variant="outline"
         className="text-[10px] px-1.5 py-0 border-red-400/40 text-red-500"
       >
-        Expires in {daysLeft}d
+        {label}
       </Badge>
     );
   }
@@ -35,7 +34,7 @@ export function ExpiryBadge({ expiresAt }: ExpiryBadgeProps) {
         variant="outline"
         className="text-[10px] px-1.5 py-0 border-amber-400/40 text-amber-500"
       >
-        Expires in {daysLeft}d
+        {label}
       </Badge>
     );
   }

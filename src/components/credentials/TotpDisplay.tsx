@@ -1,8 +1,8 @@
-import { useCallback } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import { Key } from "lucide-react";
+import { ErrorState } from "@/components/ui/view-state";
 import { CopyButton } from "./CopyButton";
 import { useTotp } from "@/hooks/useTotp";
+import { copyText } from "@/lib/credentialSecret";
 import type { CredentialTotpRow } from "@/types/db";
 
 interface TotpDisplayProps {
@@ -10,21 +10,20 @@ interface TotpDisplayProps {
 }
 
 export function TotpDisplay({ totp }: TotpDisplayProps) {
-  const { code, remainingSeconds, period } = useTotp({
+  const period = totp.period_seconds ?? 30;
+  const { code, remainingSeconds, error, retry } = useTotp({
     encryptedSecret: totp.encrypted_secret,
     iv: totp.iv,
-    digits: totp.digits ?? undefined,
-    period: totp.period_seconds ?? 30,
-    algorithm: totp.algorithm ?? undefined,
+    digits: totp.digits ?? 6,
+    period,
+    algorithm: totp.algorithm ?? "SHA1",
   });
 
-  const progress = remainingSeconds / period;
+  if (error !== null) {
+    return <ErrorState title="Couldn't make the TOTP code" error={error} onRetry={retry} compact />;
+  }
 
-  const handleCopy = useCallback(async () => {
-    if (code) {
-      await invoke("credential_copy_plain_to_clipboard", { value: code });
-    }
-  }, [code]);
+  const progress = remainingSeconds / period;
 
   // Format code with space in middle: "482917" → "482 917"
   const displayCode = code ?? "------";
@@ -46,7 +45,7 @@ export function TotpDisplay({ totp }: TotpDisplayProps) {
             {formatted}
           </span>
         </div>
-        <CopyButton onCopy={handleCopy} label="TOTP code" />
+        {code && <CopyButton onCopy={() => copyText(code)} label="TOTP code" />}
         <div className="flex items-center gap-2">
           {/* Progress bar */}
           <div className="h-1.5 w-16 rounded-full bg-muted overflow-hidden">

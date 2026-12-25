@@ -1,4 +1,6 @@
-import { useState, useEffect, useCallback } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { X } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -16,250 +18,328 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { ErrorState, LoadingState } from "@/components/ui/view-state";
+import { useCloseInnerTab, useTabActive, useUnsavedInTab } from "@/components/layout/TabActive";
 import { SensitiveField } from "./SensitiveField";
 import { PasswordGenerator } from "./PasswordGenerator";
-import { useCredentials } from "@/hooks/useCredentials";
-import {
-  CREDENTIAL_FIELD_SCHEMAS,
-  type FieldSchema,
-} from "@/lib/credentialTypes";
+import { useVault } from "@/hooks/useVault";
+import { confirmAction } from "@/lib/confirm";
+import { decryptStored } from "@/lib/credentialSecret";
+import { CREDENTIAL_FIELD_SCHEMAS, type FieldSchema } from "@/lib/credentialTypes";
+import { errorText } from "@/lib/errors";
+import { useCredentialStore, type CredentialInput } from "@/stores/credentialStore";
 import type { CredentialType, CredentialEnvironment } from "@/types/credential";
 import { CREDENTIAL_TYPE_LABELS, ENVIRONMENT_LABELS } from "@/types/credential";
-import type { CredentialRow } from "@/types/db";
-import type { ProjectRow } from "@/types/db";
+import type { CredentialRow, ProjectRow } from "@/types/db";
+import * as credentialQueries from "@/db/queries/credentials";
 import * as projectQueries from "@/db/queries/projects";
 
 interface CredentialFormProps {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  credential?: CredentialRow | null;
-  defaultProjectId?: string | null;
-  onSaved?: () => void;
+  /** Null adds a credential */
+  credential: CredentialRow | null;
+  defaultProjectId?: string;
+  onClose: () => void;
 }
 
-export function CredentialForm({
-  open,
-  onOpenChange,
-  credential,
-  defaultProjectId,
-  onSaved,
-}: CredentialFormProps) {
-  const isEdit = !!credential;
-  const {
-    createCredential,
-    updateCredential,
-    saveFieldsForCredential,
-    saveEnvVars,
-    decryptField,
-    getFields,
-    getEnvVars,
-  } = useCredentials();
+interface EnvVarDraft {
+  /** Stable key for the list */
+  draftId: string;
+  /** Null until saved */
+  id: string | null;
+  key: string;
+  value: string;
+}
+
+interface Draft {
+  type: CredentialType;
+  name: string;
+  environment: CredentialEnvironment;
+  projectId: string;
+  expiresAt: string;
+  notes: string;
+  tags: string;
+  fields: Record<string, string>;
+  envVars: EnvVarDraft[];
+}
+
+const NO_PROJECT = "none";
+
+function initialDraft(credential: CredentialRow | null, defaultProjectId?: string): Draft {
+  return {
+    type: (credential?.type ?? "web_login") as CredentialType,
+    name: credential?.name ?? "",
+    environment: (credential?.environment ?? "none") as CredentialEnvironment,
+    projectId: (credential ? credential.project_id : defaultProjectId) ?? NO_PROJECT,
+    expiresAt: credential?.expires_at ?? "",
+    notes: credential?.notes ?? "",
+    tags: credential?.tags ? (JSON.parse(credential.tags) as string[]).join(", ") : "",
+    fields: {},
+    envVars: [],
+  };
+}
+
+interface StoredSecrets {
+  fields: Record<string, string>;
+  envVars: EnvVarDraft[];
+  /** Field keys and variable ids that can't be decrypted. Their value is "" in the draft. */
+  unreadable: Set<string>;
+}
+
+async function loadSecrets(credentialId: string): Promise<StoredSecrets> {
+  const [fieldRows, varRows] = await Promise.all([
+    credentialQueries.getFieldsByCredential(credentialId),
+    credentialQueries.getEnvVarsByCredential(credentialId),
+  ]);
+  const unreadable = new Set<string>();
+  const readable = (key: string, value: string | null) => {
+    if (value === null) unreadable.add(key);
+    return value ?? "";
+  };
+  const fields = await Promise.all(
+    fieldRows.map(async (f) => [
+      f.field_key,
+      f.encrypted_value && f.iv
+        ? readable(f.field_key, await decryptStored(f.encrypted_value, f.iv))
+        : (f.plain_value ?? ""),
+    ]),
+  );
+  const envVars = await Promise.all(
+    varRows.map(async (v) => ({
+      draftId: v.id,
+      id: v.id,
+      key: v.var_key,
+      value: readable(v.id, await decryptStored(v.encrypted_value, v.iv)),
+    })),
+  );
+  return { fields: Object.fromEntries(fields), envVars, unreadable };
+}
+
+/** What to save. Secrets that did not change are left out, so they stay as they are. */
+function toInput(credential: CredentialRow | null, draft: Draft, saved: Draft): CredentialInput {
+  const schema = CREDENTIAL_FIELD_SCHEMAS[draft.type];
+  const mapped = (target: FieldSchema["mapTo"]) => {
+    const field = schema.find((f) => f.mapTo === target);
+    return (field && draft.fields[field.key]) || null;
+  };
+  const savedVars = new Map(saved.envVars.map((v) => [v.id, v]));
+  const hasEnvVars = draft.type === "env_vars";
+  const envVars = hasEnvVars ? draft.envVars.filter((v) => v.key.trim()) : [];
+  const keptIds = new Set(envVars.map((v) => v.id));
+
+  return {
+    id: credential?.id ?? null,
+    project_id: draft.projectId === NO_PROJECT ? null : draft.projectId,
+    type: draft.type,
+    name: draft.name.trim(),
+    username: mapped("username"),
+    url: mapped("url"),
+    service_name: mapped("service_name"),
+    environment: draft.environment,
+    tags: draft.tags
+      .split(",")
+      .map((t) => t.trim())
+      .filter(Boolean),
+    expires_at: draft.expiresAt || null,
+    notes: draft.notes || null,
+    fields: schema.map(({ key, label, sensitive }) => {
+      const value = draft.fields[key] ?? "";
+      const unchanged = credential !== null && value === (saved.fields[key] ?? "");
+      return { key, label, sensitive, value: sensitive && unchanged ? null : value };
+    }),
+    env_vars: envVars.map(({ id, key, value }) => ({
+      id,
+      key: key.trim(),
+      value: id !== null && value === savedVars.get(id)?.value ? null : value,
+    })),
+    removed_env_vars: hasEnvVars
+      ? saved.envVars.flatMap((v) => (v.id && !keptIds.has(v.id) ? [v.id] : []))
+      : [],
+  };
+}
+
+/** Why the variables can't be saved, or null. */
+function envVarProblem(envVars: EnvVarDraft[], unreadable: Set<string>): string | null {
+  const names = new Set<string>();
+  for (const { id, key, value } of envVars) {
+    const name = key.trim();
+    if (!name) {
+      if (value || (id && unreadable.has(id))) return "Give every variable a name, or remove it.";
+      continue;
+    }
+    if (names.has(name)) return `The variable ${name} is listed twice.`;
+    names.add(name);
+  }
+  return null;
+}
+
+/** Add or edit a credential. Give every opening its own `key`. */
+export function CredentialForm({ credential, defaultProjectId, onClose }: CredentialFormProps) {
+  const id = useId();
+  const { isActive } = useTabActive();
+  const unlocked = useVault().vaultStatus === "unlocked";
+
+  const [draft, setDraft] = useState(() => initialDraft(credential, defaultProjectId));
+  /** The draft as it is stored. Null while the secrets load. */
+  const [saved, setSaved] = useState<Draft | null>(credential ? null : draft);
+  const [unreadable, setUnreadable] = useState<Set<string>>(new Set());
+  const [loadError, setLoadError] = useState<unknown>(null);
+  const [attempt, setAttempt] = useState(0);
 
   const [projects, setProjects] = useState<ProjectRow[]>([]);
-
-  // Form state
-  const [type, setType] = useState<CredentialType>("web_login");
-  const [name, setName] = useState("");
-  const [environment, setEnvironment] = useState<CredentialEnvironment>("none");
-  const [projectId, setProjectId] = useState<string>("none");
-  const [expiresAt, setExpiresAt] = useState("");
-  const [notes, setNotes] = useState("");
-  const [tags, setTags] = useState("");
-
-  // Dynamic fields: key -> value
-  const [fieldValues, setFieldValues] = useState<Record<string, string>>({});
-
-  // Env vars
-  const [envVars, setEnvVars] = useState<{ key: string; value: string }[]>([]);
-
+  const [projectsError, setProjectsError] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
+  const asking = useRef(false);
 
   useEffect(() => {
-    if (open) {
-      projectQueries.getProjects().then(setProjects).catch(() => {});
-    }
-  }, [open]);
-
-  // Load existing credential data on edit
-  useEffect(() => {
-    if (!open) return;
-
-    if (credential) {
-      setType(credential.type as CredentialType);
-      setName(credential.name);
-      setEnvironment((credential.environment ?? "none") as CredentialEnvironment);
-      setProjectId(credential.project_id ?? "none");
-      setExpiresAt(credential.expires_at ?? "");
-      setNotes(credential.notes ?? "");
-      setTags(credential.tags ? JSON.parse(credential.tags).join(", ") : "");
-
-      // Load fields
-      (async () => {
-        const fields = await getFields(credential.id);
-        const values: Record<string, string> = {};
-        for (const f of fields) {
-          if (f.is_sensitive === 1 && f.encrypted_value && f.iv) {
-            try {
-              values[f.field_key] = await decryptField(
-                f.encrypted_value as number[],
-                f.iv as number[],
-              );
-            } catch {
-              values[f.field_key] = "";
-            }
-          } else {
-            values[f.field_key] = f.plain_value ?? "";
-          }
-        }
-        setFieldValues(values);
-
-        // Load env vars
-        if (credential.type === "env_vars") {
-          const vars = await getEnvVars(credential.id);
-          const decrypted: { key: string; value: string }[] = [];
-          for (const v of vars) {
-            try {
-              const val = await decryptField(
-                v.encrypted_value as number[],
-                v.iv as number[],
-              );
-              decrypted.push({ key: v.var_key, value: val });
-            } catch {
-              decrypted.push({ key: v.var_key, value: "" });
-            }
-          }
-          setEnvVars(decrypted);
-        }
-      })();
-    } else {
-      // Reset form
-      setType("web_login");
-      setName("");
-      setEnvironment("none");
-      setProjectId(defaultProjectId ?? "none");
-      setExpiresAt("");
-      setNotes("");
-      setTags("");
-      setFieldValues({});
-      setEnvVars([]);
-    }
-  }, [open, credential, defaultProjectId, getFields, getEnvVars, decryptField]);
-
-  const schema = CREDENTIAL_FIELD_SCHEMAS[type] ?? [];
-
-  const setFieldValue = useCallback((key: string, value: string) => {
-    setFieldValues((prev) => ({ ...prev, [key]: value }));
+    projectQueries.getProjects().then(setProjects, () => setProjectsError(true));
   }, []);
 
+  // Runs again after unlocking when a lock interrupted it, but never over typed changes
+  const needsLoad = saved === null && unlocked;
+  useEffect(() => {
+    if (!credential || !needsLoad) return;
+    let cancelled = false;
+    setLoadError(null);
+    loadSecrets(credential.id).then(
+      (secrets) => {
+        if (cancelled) return;
+        const loaded = {
+          ...initialDraft(credential),
+          fields: secrets.fields,
+          envVars: secrets.envVars,
+        };
+        setDraft(loaded);
+        setSaved(loaded);
+        setUnreadable(secrets.unreadable);
+      },
+      (err) => {
+        if (!cancelled) setLoadError(err);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [credential, needsLoad, attempt]);
+
+  const update = (changes: Partial<Draft>) => {
+    setDraft((d) => ({ ...d, ...changes }));
+    setSaveError("");
+  };
+  const updateField = (key: string, value: string) => {
+    setDraft((d) => ({ ...d, fields: { ...d.fields, [key]: value } }));
+    setSaveError("");
+  };
+  const updateEnvVar = (draftId: string, changes: Partial<EnvVarDraft>) =>
+    update({
+      envVars: draft.envVars.map((v) => (v.draftId === draftId ? { ...v, ...changes } : v)),
+    });
+
+  const dirty = !!saved && JSON.stringify(draft) !== JSON.stringify(saved);
+  useUnsavedInTab(dirty ? "the credential form" : null);
+
+  const requestClose = async () => {
+    if (saving || asking.current) return;
+    if (dirty) {
+      asking.current = true;
+      const discard = await confirmAction({
+        title: "Discard your changes?",
+        description: `What you entered${draft.name.trim() ? ` for "${draft.name.trim()}"` : ""} isn't saved.`,
+        confirmLabel: "Discard",
+        cancelLabel: "Keep editing",
+        destructive: true,
+      });
+      asking.current = false;
+      if (!discard) return;
+    }
+    onClose();
+  };
+
+  useCloseInnerTab(() => {
+    requestClose();
+    return true;
+  });
+
   const handleSave = async () => {
-    if (!name.trim() || saving) return;
+    if (!saved || saving) return;
+    const problem = draft.type === "env_vars" ? envVarProblem(draft.envVars, unreadable) : null;
+    if (problem) return setSaveError(problem);
     setSaving(true);
-
+    setSaveError("");
     try {
-      const tagArr = tags
-        .split(",")
-        .map((t) => t.trim())
-        .filter(Boolean);
-
-      // Extract mapped values from fields
-      let username: string | null = null;
-      let url: string | null = null;
-      let serviceName: string | null = null;
-      for (const field of schema) {
-        const val = fieldValues[field.key] ?? "";
-        if (field.mapTo === "username" && val) username = val;
-        if (field.mapTo === "url" && val) url = val;
-        if (field.mapTo === "service_name" && val) serviceName = val;
-      }
-
-      const data = {
-        type,
-        name: name.trim(),
-        environment,
-        project_id: projectId === "none" ? null : projectId,
-        expires_at: expiresAt || null,
-        notes: notes || null,
-        tags: tagArr.length > 0 ? tagArr : null,
-        username,
-        url,
-        service_name: serviceName,
-      };
-
-      // Close dialog immediately for snappy UX
-      onOpenChange(false);
-
-      let credentialId: string;
-
-      if (isEdit && credential) {
-        await updateCredential(credential.id, data);
-        credentialId = credential.id;
-      } else {
-        const created = await createCredential(data);
-        credentialId = created.id;
-      }
-
-      // Save fields
-      const sensitiveFields: Record<string, { label: string; value: string }> = {};
-      const plainFields: Record<string, { label: string; value: string }> = {};
-
-      for (const field of schema) {
-        const val = fieldValues[field.key] ?? "";
-        if (!val && !field.sensitive) continue;
-        if (field.sensitive) {
-          sensitiveFields[field.key] = { label: field.label, value: val };
-        } else {
-          plainFields[field.key] = { label: field.label, value: val };
-        }
-      }
-
-      await saveFieldsForCredential(credentialId, sensitiveFields, plainFields);
-
-      // Save env vars
-      if (type === "env_vars") {
-        const validVars = envVars.filter((v) => v.key.trim());
-        await saveEnvVars(credentialId, validVars);
-      }
-
-      onSaved?.();
+      await useCredentialStore.getState().saveCredential(toInput(credential, draft, saved));
+      toast.success(credential ? "Credential saved" : "Credential added");
+      onClose();
     } catch (err) {
-      console.error(err);
-    } finally {
+      setSaveError(`Couldn't save. ${errorText(err)}`);
       setSaving(false);
     }
   };
 
+  const keepNote = "Can't be decrypted. Leave empty to keep it, or enter a new value.";
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[85vh] max-w-lg overflow-y-auto">
+    <Dialog open={isActive && unlocked} onOpenChange={(open) => !open && requestClose()}>
+      <DialogContent
+        className="max-h-[85vh] max-w-lg overflow-y-auto"
+        aria-describedby={undefined}
+      >
         <DialogHeader>
-          <DialogTitle>
-            {isEdit ? "Edit Credential" : "Add Credential"}
-          </DialogTitle>
+          <DialogTitle>{credential ? "Edit credential" : "Add credential"}</DialogTitle>
         </DialogHeader>
 
-        <div className="space-y-4 pt-2">
-          {/* Type selector */}
-          {!isEdit && (
+        {!saved ? (
+          loadError !== null ? (
+            <ErrorState
+              title="Couldn't load this credential"
+              error={loadError}
+              onRetry={() => setAttempt((n) => n + 1)}
+            />
+          ) : (
+            <LoadingState label="Decrypting..." />
+          )
+        ) : (
+          <fieldset disabled={saving} className="min-w-0 space-y-4 pt-2">
+            {!credential && (
+              <div className="space-y-1.5">
+                <Label htmlFor={`${id}-type`} className="text-xs">Type</Label>
+                <Select value={draft.type} onValueChange={(v) => update({ type: v as CredentialType })}>
+                  <SelectTrigger id={`${id}-type`} className="h-8 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {Object.entries(CREDENTIAL_TYPE_LABELS).map(([val, label]) => (
+                      <SelectItem key={val} value={val}>
+                        {label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+
             <div className="space-y-1.5">
-              <Label className="text-xs">Type</Label>
+              <Label htmlFor={`${id}-name`} className="text-xs">Name</Label>
+              <Input
+                id={`${id}-name`}
+                value={draft.name}
+                onChange={(e) => update({ name: e.target.value })}
+                placeholder="e.g. Cloudflare login"
+                className="h-8 text-xs"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor={`${id}-environment`} className="text-xs">Environment</Label>
               <Select
-                value={type}
-                onValueChange={(v) => {
-                  setType(v as CredentialType);
-                  setFieldValues({});
-                  setEnvVars([]);
-                }}
+                value={draft.environment}
+                onValueChange={(v) => update({ environment: v as CredentialEnvironment })}
               >
-                <SelectTrigger className="h-8 text-xs">
+                <SelectTrigger id={`${id}-environment`} className="h-8 text-xs">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {(
-                    Object.entries(CREDENTIAL_TYPE_LABELS) as [
-                      CredentialType,
-                      string,
-                    ][]
-                  ).map(([val, label]) => (
+                  {Object.entries(ENVIRONMENT_LABELS).map(([val, label]) => (
                     <SelectItem key={val} value={val}>
                       {label}
                     </SelectItem>
@@ -267,176 +347,150 @@ export function CredentialForm({
                 </SelectContent>
               </Select>
             </div>
-          )}
 
-          {/* Name */}
-          <div className="space-y-1.5">
-            <Label className="text-xs">Name</Label>
-            <Input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Cloudflare Login"
-              className="h-8 text-xs"
-            />
-          </div>
+            <div className="space-y-1.5">
+              <Label htmlFor={`${id}-project`} className="text-xs">Project</Label>
+              <Select value={draft.projectId} onValueChange={(projectId) => update({ projectId })}>
+                <SelectTrigger id={`${id}-project`} className="h-8 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={NO_PROJECT}>Global (no project)</SelectItem>
+                  {/* The list can still load, and leaves out archived projects */}
+                  {draft.projectId !== NO_PROJECT &&
+                    !projects.some((p) => p.id === draft.projectId) && (
+                      <SelectItem value={draft.projectId}>Current project</SelectItem>
+                    )}
+                  {projects.map((p) => (
+                    <SelectItem key={p.id} value={p.id}>
+                      {p.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {projectsError && (
+                <p className="text-[11px] text-muted-foreground">
+                  Couldn't load your projects. Saving keeps the current one.
+                </p>
+              )}
+            </div>
 
-          {/* Environment */}
-          <div className="space-y-1.5">
-            <Label className="text-xs">Environment</Label>
-            <Select
-              value={environment}
-              onValueChange={(v) =>
-                setEnvironment(v as CredentialEnvironment)
-              }
-            >
-              <SelectTrigger className="h-8 text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {(
-                  Object.entries(ENVIRONMENT_LABELS) as [
-                    CredentialEnvironment,
-                    string,
-                  ][]
-                ).map(([val, label]) => (
-                  <SelectItem key={val} value={val}>
-                    {label}
-                  </SelectItem>
+            {CREDENTIAL_FIELD_SCHEMAS[draft.type].map((field) => (
+              <DynamicField
+                key={field.key}
+                id={`${id}-field-${field.key}`}
+                field={field}
+                value={draft.fields[field.key] ?? ""}
+                onChange={(v) => updateField(field.key, v)}
+                note={unreadable.has(field.key) ? keepNote : undefined}
+              />
+            ))}
+
+            {draft.type === "env_vars" && (
+              <div role="group" aria-labelledby={`${id}-variables`} className="space-y-2">
+                <Label id={`${id}-variables`} className="text-xs">Variables</Label>
+                {draft.envVars.map((v) => (
+                  <div key={v.draftId} className="space-y-1">
+                    <div className="flex items-start gap-2">
+                      <Input
+                        value={v.key}
+                        onChange={(e) => updateEnvVar(v.draftId, { key: e.target.value })}
+                        placeholder="KEY"
+                        aria-label="Variable name"
+                        className="h-8 w-1/3 font-mono text-xs md:text-xs"
+                      />
+                      <SensitiveField
+                        name={`value of ${v.key || "variable"}`}
+                        value={v.value}
+                        onChange={(value) => updateEnvVar(v.draftId, { value })}
+                        placeholder="value"
+                        className="flex-1"
+                      />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8 shrink-0 text-destructive"
+                        aria-label={`Remove variable ${v.key}`}
+                        onClick={() =>
+                          update({ envVars: draft.envVars.filter((o) => o.draftId !== v.draftId) })
+                        }
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                    {v.id && unreadable.has(v.id) && (
+                      <p className="text-[11px] text-yellow-600">{keepNote}</p>
+                    )}
+                  </div>
                 ))}
-              </SelectContent>
-            </Select>
-          </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7 text-xs"
+                  onClick={() =>
+                    update({
+                      envVars: [
+                        ...draft.envVars,
+                        { draftId: crypto.randomUUID(), id: null, key: "", value: "" },
+                      ],
+                    })
+                  }
+                >
+                  + Add variable
+                </Button>
+              </div>
+            )}
 
-          {/* Project */}
-          <div className="space-y-1.5">
-            <Label className="text-xs">Project</Label>
-            <Select value={projectId} onValueChange={setProjectId}>
-              <SelectTrigger className="h-8 text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="none">Global (no project)</SelectItem>
-                {projects.map((p) => (
-                  <SelectItem key={p.id} value={p.id}>
-                    {p.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
+            <div role="group" aria-labelledby={`${id}-expires`} className="space-y-1.5">
+              <Label id={`${id}-expires`} className="text-xs">Expires on (optional)</Label>
+              <DatePicker
+                value={draft.expiresAt || null}
+                onChange={(date) => update({ expiresAt: date ?? "" })}
+                placeholder="No expiry date"
+              />
+            </div>
 
-          {/* Dynamic fields */}
-          {schema.map((field) => (
-            <DynamicField
-              key={field.key}
-              field={field}
-              value={fieldValues[field.key] ?? ""}
-              onChange={(v) => setFieldValue(field.key, v)}
-              showPasswordGenerator={
-                field.sensitive && field.key.includes("password")
-              }
-            />
-          ))}
+            <div className="space-y-1.5">
+              <Label htmlFor={`${id}-tags`} className="text-xs">Tags (comma separated)</Label>
+              <Input
+                id={`${id}-tags`}
+                value={draft.tags}
+                onChange={(e) => update({ tags: e.target.value })}
+                placeholder="hosting, client-x"
+                className="h-8 text-xs"
+              />
+            </div>
 
-          {/* Env vars editor */}
-          {type === "env_vars" && (
-            <div className="space-y-2">
-              <Label className="text-xs">Variables</Label>
-              {envVars.map((v, i) => (
-                <div key={i} className="flex items-center gap-2">
-                  <Input
-                    value={v.key}
-                    onChange={(e) => {
-                      const next = [...envVars];
-                      next[i] = { ...next[i], key: e.target.value };
-                      setEnvVars(next);
-                    }}
-                    placeholder="KEY"
-                    className="h-8 w-1/3 font-mono text-xs"
-                  />
-                  <Input
-                    type="password"
-                    value={v.value}
-                    onChange={(e) => {
-                      const next = [...envVars];
-                      next[i] = { ...next[i], value: e.target.value };
-                      setEnvVars(next);
-                    }}
-                    placeholder="value"
-                    className="h-8 flex-1 font-mono text-xs"
-                  />
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-8 w-8 shrink-0 text-destructive"
-                    onClick={() => setEnvVars(envVars.filter((_, j) => j !== i))}
-                  >
-                    ×
-                  </Button>
-                </div>
-              ))}
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-7 text-xs"
-                onClick={() => setEnvVars([...envVars, { key: "", value: "" }])}
-              >
-                + Add Variable
+            <div className="space-y-1.5">
+              <Label htmlFor={`${id}-notes`} className="text-xs">Notes (not encrypted)</Label>
+              <textarea
+                id={`${id}-notes`}
+                value={draft.notes}
+                onChange={(e) => update({ notes: e.target.value })}
+                placeholder="Additional notes..."
+                rows={3}
+                className="w-full resize-none rounded-md border border-input bg-background px-3 py-2 text-xs outline-none focus:ring-1 focus:ring-ring"
+              />
+            </div>
+
+            {saveError && (
+              <p role="alert" className="break-words text-xs text-destructive">
+                {saveError}
+              </p>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <Button type="button" variant="outline" size="sm" onClick={requestClose}>
+                Cancel
+              </Button>
+              <Button type="button" size="sm" disabled={!draft.name.trim()} onClick={handleSave}>
+                {saving ? "Saving..." : credential ? "Save changes" : "Add credential"}
               </Button>
             </div>
-          )}
-
-          {/* Expires at */}
-          <div className="space-y-1.5">
-            <Label className="text-xs">Expires at (optional)</Label>
-            <DatePicker
-              value={expiresAt || null}
-              onChange={(date) => setExpiresAt(date ?? "")}
-              placeholder="No expiry date"
-            />
-          </div>
-
-          {/* Tags */}
-          <div className="space-y-1.5">
-            <Label className="text-xs">Tags (comma separated)</Label>
-            <Input
-              value={tags}
-              onChange={(e) => setTags(e.target.value)}
-              placeholder="hosting, client-x"
-              className="h-8 text-xs"
-            />
-          </div>
-
-          {/* Notes */}
-          <div className="space-y-1.5">
-            <Label className="text-xs">Notes</Label>
-            <textarea
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="Additional notes..."
-              rows={3}
-              className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs outline-none focus:ring-1 focus:ring-ring resize-none"
-            />
-          </div>
-
-          {/* Actions */}
-          <div className="flex items-center justify-end gap-2 pt-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => onOpenChange(false)}
-            >
-              Cancel
-            </Button>
-            <Button
-              size="sm"
-              disabled={!name.trim() || saving}
-              onClick={handleSave}
-            >
-              {saving ? "Saving..." : isEdit ? "Save Changes" : "Add Credential"}
-            </Button>
-          </div>
-        </div>
+          </fieldset>
+        )}
       </DialogContent>
     </Dialog>
   );
@@ -445,41 +499,50 @@ export function CredentialForm({
 // ─── Dynamic Field Renderer ─────────────────────────────────────────
 
 function DynamicField({
+  id,
   field,
   value,
   onChange,
-  showPasswordGenerator,
+  note,
 }: {
+  id: string;
   field: FieldSchema;
   value: string;
   onChange: (value: string) => void;
-  showPasswordGenerator?: boolean;
+  note?: string;
 }) {
+  const label = (
+    <Label htmlFor={id} className="text-xs">
+      {field.label}
+    </Label>
+  );
+
   if (field.sensitive) {
     return (
       <div className="space-y-1.5">
         <div className="flex items-center justify-between">
-          <Label className="text-xs">{field.label}</Label>
-          {showPasswordGenerator && (
-            <PasswordGenerator onUsePassword={onChange} />
-          )}
+          {label}
+          {field.key.includes("password") && <PasswordGenerator onUsePassword={onChange} />}
         </div>
         <SensitiveField
-          label=""
+          id={id}
+          name={field.label}
           value={value}
           onChange={onChange}
           placeholder={field.placeholder}
+          multiline={field.inputType === "textarea"}
         />
+        {note && <p className="text-[11px] text-yellow-600">{note}</p>}
       </div>
     );
   }
 
-  if (field.inputType === "select" && field.options) {
+  if (field.options) {
     return (
       <div className="space-y-1.5">
-        <Label className="text-xs">{field.label}</Label>
-        <Select value={value || ""} onValueChange={onChange}>
-          <SelectTrigger className="h-8 text-xs">
+        {label}
+        <Select value={value} onValueChange={onChange}>
+          <SelectTrigger id={id} className="h-8 text-xs">
             <SelectValue placeholder={`Select ${field.label}`} />
           </SelectTrigger>
           <SelectContent>
@@ -494,25 +557,11 @@ function DynamicField({
     );
   }
 
-  if (field.inputType === "textarea") {
-    return (
-      <div className="space-y-1.5">
-        <Label className="text-xs">{field.label}</Label>
-        <textarea
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder={field.placeholder}
-          rows={5}
-          className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs outline-none focus:ring-1 focus:ring-ring resize-none font-mono"
-        />
-      </div>
-    );
-  }
-
   return (
     <div className="space-y-1.5">
-      <Label className="text-xs">{field.label}</Label>
+      {label}
       <Input
+        id={id}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={field.placeholder}

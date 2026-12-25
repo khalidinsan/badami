@@ -28,8 +28,7 @@ pub fn totp_generate_code(
     algorithm: Option<String>,
     state: tauri::State<'_, VaultState>,
 ) -> Result<TotpCode, String> {
-    let key = state.get_key()?;
-    let secret_str = super::vault::decrypt_value(&encrypted_secret, &iv, &key)?;
+    let secret_str = state.decrypt(&encrypted_secret, &iv)?;
 
     let digits = digits.unwrap_or(6) as usize;
     let period = period.unwrap_or(30);

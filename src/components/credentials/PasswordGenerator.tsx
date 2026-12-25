@@ -1,15 +1,12 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   Dices,
-  Copy,
-  Check,
   RefreshCw,
   ShieldCheck,
   Shield,
   ShieldAlert,
   ShieldX,
 } from "lucide-react";
-import { invoke } from "@tauri-apps/api/core";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -19,12 +16,22 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { usePasswordGenerator } from "@/hooks/usePasswordGenerator";
+import { usePasswordGenerator, type PasswordOptions } from "@/hooks/usePasswordGenerator";
+import { copyText } from "@/lib/credentialSecret";
+import { errorText } from "@/lib/errors";
 import { cn } from "@/lib/utils";
+import { CopyButton } from "./CopyButton";
 
 interface PasswordGeneratorProps {
-  onUsePassword?: (password: string) => void;
+  onUsePassword: (password: string) => void;
 }
+
+const CHARACTER_TYPES: { key: keyof PasswordOptions; label: string }[] = [
+  { key: "uppercase", label: "Uppercase (A-Z)" },
+  { key: "lowercase", label: "Lowercase (a-z)" },
+  { key: "numbers", label: "Numbers (0-9)" },
+  { key: "symbols", label: "Symbols (!@#)" },
+];
 
 const STRENGTH_MAP: Record<
   string,
@@ -37,21 +44,13 @@ const STRENGTH_MAP: Record<
 };
 
 export function PasswordGenerator({ onUsePassword }: PasswordGeneratorProps) {
-  const { options, result, generating, generate, updateOption } =
-    usePasswordGenerator();
-  const [copied, setCopied] = useState(false);
+  const { options, result, error, generate } = usePasswordGenerator();
+  const [open, setOpen] = useState(false);
+  const enabledTypes = CHARACTER_TYPES.filter(({ key }) => options[key]).length;
 
-  useEffect(() => {
-    generate();
-  }, []);
-
-  const handleCopy = async () => {
-    if (!result) return;
-    await invoke("credential_copy_plain_to_clipboard", {
-      value: result.password,
-    });
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  const handleOpenChange = (next: boolean) => {
+    setOpen(next);
+    if (next) generate();
   };
 
   const strength = result ? STRENGTH_MAP[result.strength] : null;
@@ -64,10 +63,12 @@ export function PasswordGenerator({ onUsePassword }: PasswordGeneratorProps) {
         ? 3
         : result?.strength === "Medium"
           ? 2
-          : 1;
+          : result
+            ? 1
+            : 0;
 
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>
         <Button
           variant="outline"
@@ -88,7 +89,7 @@ export function PasswordGenerator({ onUsePassword }: PasswordGeneratorProps) {
           {/* Generated password */}
           <div className="rounded-lg border border-border/60 bg-muted/30 p-3">
             <p className="break-all font-mono text-sm font-medium leading-relaxed">
-              {result?.password ?? "..."}
+              {result?.password ?? (error ? "No password" : "...")}
             </p>
             <div className="mt-2 flex items-center justify-between">
               {/* Strength */}
@@ -114,30 +115,23 @@ export function PasswordGenerator({ onUsePassword }: PasswordGeneratorProps) {
               {/* Buttons */}
               <div className="flex items-center gap-1">
                 <button
+                  type="button"
                   onClick={() => generate()}
-                  disabled={generating}
-                  className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:text-foreground transition-colors"
+                  aria-label="Generate another password"
+                  title="Generate another password"
+                  className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground transition-colors hover:text-foreground"
                 >
-                  <RefreshCw
-                    className={cn(
-                      "h-3.5 w-3.5",
-                      generating && "animate-spin",
-                    )}
-                  />
+                  <RefreshCw className="h-3.5 w-3.5" />
                 </button>
-                <button
-                  onClick={handleCopy}
-                  className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:text-foreground transition-colors"
-                >
-                  {copied ? (
-                    <Check className="h-3.5 w-3.5 text-green-500" />
-                  ) : (
-                    <Copy className="h-3.5 w-3.5" />
-                  )}
-                </button>
+                {result && <CopyButton onCopy={() => copyText(result.password)} label="password" />}
               </div>
             </div>
           </div>
+          {error !== null && (
+            <p role="alert" className="text-xs text-destructive">
+              Couldn't generate a password: {errorText(error)}
+            </p>
+          )}
 
           <Separator />
 
@@ -146,43 +140,34 @@ export function PasswordGenerator({ onUsePassword }: PasswordGeneratorProps) {
             {/* Length slider */}
             <div className="space-y-1">
               <div className="flex items-center justify-between">
-                <Label className="text-xs">Length</Label>
+                <Label htmlFor="password-length" className="text-xs">Length</Label>
                 <span className="text-xs font-mono text-muted-foreground">
                   {options.length}
                 </span>
               </div>
               <input
+                id="password-length"
                 type="range"
                 min={4}
                 max={128}
                 value={options.length}
-                onChange={(e) => {
-                  updateOption("length", parseInt(e.target.value));
-                }}
-                onMouseUp={() => generate()}
-                onTouchEnd={() => generate()}
+                onChange={(e) => generate({ length: parseInt(e.target.value) })}
                 className="w-full accent-primary"
               />
             </div>
 
             {/* Char type checkboxes */}
             <div className="grid grid-cols-2 gap-2">
-              {[
-                { key: "uppercase" as const, label: "Uppercase (A-Z)" },
-                { key: "lowercase" as const, label: "Lowercase (a-z)" },
-                { key: "numbers" as const, label: "Numbers (0-9)" },
-                { key: "symbols" as const, label: "Symbols (!@#)" },
-              ].map(({ key, label }) => (
+              {CHARACTER_TYPES.map(({ key, label }) => (
                 <label
                   key={key}
                   className="flex items-center gap-2 cursor-pointer"
                 >
                   <Checkbox
-                    checked={options[key]}
-                    onCheckedChange={(checked) => {
-                      updateOption(key, !!checked);
-                      setTimeout(() => generate(), 0);
-                    }}
+                    checked={options[key] === true}
+                    // At least one type has to stay on
+                    disabled={options[key] === true && enabledTypes === 1}
+                    onCheckedChange={(checked) => generate({ [key]: !!checked })}
                   />
                   <span className="text-xs">{label}</span>
                 </label>
@@ -192,23 +177,23 @@ export function PasswordGenerator({ onUsePassword }: PasswordGeneratorProps) {
             <label className="flex items-center gap-2 cursor-pointer">
               <Checkbox
                 checked={options.excludeAmbiguous}
-                onCheckedChange={(checked) => {
-                  updateOption("excludeAmbiguous", !!checked);
-                  setTimeout(() => generate(), 0);
-                }}
+                onCheckedChange={(checked) => generate({ excludeAmbiguous: !!checked })}
               />
               <span className="text-xs">Exclude ambiguous (0, O, l, 1, I)</span>
             </label>
           </div>
 
           {/* Use button */}
-          {onUsePassword && result && (
+          {result && (
             <>
               <Separator />
               <Button
                 size="sm"
                 className="w-full text-xs"
-                onClick={() => onUsePassword(result.password)}
+                onClick={() => {
+                  onUsePassword(result.password);
+                  setOpen(false);
+                }}
               >
                 Use this password
               </Button>

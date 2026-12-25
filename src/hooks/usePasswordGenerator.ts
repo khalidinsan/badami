@@ -1,7 +1,7 @@
-import { useState, useCallback } from "react";
+import { useCallback, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
-interface PasswordOptions {
+export interface PasswordOptions {
   length: number;
   uppercase: boolean;
   lowercase: boolean;
@@ -25,48 +25,33 @@ const DEFAULT_OPTIONS: PasswordOptions = {
 };
 
 export function usePasswordGenerator() {
-  const [options, setOptions] = useState<PasswordOptions>(DEFAULT_OPTIONS);
+  const [options, setOptions] = useState(DEFAULT_OPTIONS);
   const [result, setResult] = useState<GeneratedPassword | null>(null);
-  const [generating, setGenerating] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const latestOptions = useRef(DEFAULT_OPTIONS);
+  const latestRequest = useRef(0);
 
-  const generate = useCallback(async (opts?: Partial<PasswordOptions>) => {
-    const merged = opts ? { ...options, ...opts } : options;
-    if (opts) setOptions(merged);
-    setGenerating(true);
+  /** Make a new password, after changing options if any are given. */
+  const generate = useCallback(async (changes?: Partial<PasswordOptions>) => {
+    const next = { ...latestOptions.current, ...changes };
+    latestOptions.current = next;
+    setOptions(next);
+    const request = ++latestRequest.current;
     try {
-      const res = await invoke<GeneratedPassword>("generate_password", {
-        options: {
-          length: merged.length,
-          uppercase: merged.uppercase,
-          lowercase: merged.lowercase,
-          numbers: merged.numbers,
-          symbols: merged.symbols,
-          exclude_ambiguous: merged.excludeAmbiguous,
-        },
+      const { excludeAmbiguous, ...rest } = next;
+      const generated = await invoke<GeneratedPassword>("generate_password", {
+        options: { ...rest, exclude_ambiguous: excludeAmbiguous },
       });
-      setResult(res);
-      return res;
+      if (request !== latestRequest.current) return;
+      setResult(generated);
+      setError(null);
     } catch (err) {
-      console.error("Password generation failed:", err);
-      return null;
-    } finally {
-      setGenerating(false);
+      if (request !== latestRequest.current) return;
+      // The old password doesn't match the options any more
+      setResult(null);
+      setError(err);
     }
-  }, [options]);
-
-  const updateOption = useCallback(<K extends keyof PasswordOptions>(
-    key: K,
-    value: PasswordOptions[K],
-  ) => {
-    setOptions((prev) => ({ ...prev, [key]: value }));
   }, []);
 
-  return {
-    options,
-    result,
-    generating,
-    generate,
-    updateOption,
-    setOptions,
-  };
+  return { options, result, error, generate };
 }

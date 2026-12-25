@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { toByteArray } from "./useCredentials";
 
@@ -11,73 +11,57 @@ interface TotpCode {
 interface UseTotpOptions {
   encryptedSecret: unknown;
   iv: unknown;
-  digits?: number;
-  period?: number;
-  algorithm?: string;
-  enabled?: boolean;
+  digits: number;
+  period: number;
+  algorithm: string;
 }
 
-export function useTotp({
-  encryptedSecret,
-  iv,
-  digits,
-  period = 30,
-  algorithm,
-  enabled = true,
-}: UseTotpOptions) {
+/** The current code of a stored TOTP secret, refreshed when its period ends. */
+export function useTotp({ encryptedSecret, iv, digits, period, algorithm }: UseTotpOptions) {
   const [code, setCode] = useState<string | null>(null);
   const [remainingSeconds, setRemainingSeconds] = useState(period);
-  const [error, setError] = useState<string | null>(null);
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  const fetchCode = useCallback(async () => {
-    try {
-      const result = await invoke<TotpCode>("totp_generate_code", {
-        encryptedSecret: toByteArray(encryptedSecret),
-        iv: toByteArray(iv),
-        digits: digits ?? null,
-        period: period ?? null,
-        algorithm: algorithm ?? null,
-      });
-      setCode(result.code);
-      setRemainingSeconds(result.remaining_seconds);
-      setError(null);
-      return result;
-    } catch (err) {
-      setError(String(err));
-      setCode(null);
-      return null;
-    }
-  }, [encryptedSecret, iv, digits, period, algorithm]);
+  const [error, setError] = useState<unknown>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    if (!enabled) return;
+    let cancelled = false;
+    let expiresAt = 0;
 
-    // Fetch initially
-    fetchCode();
-
-    // Tick every second
-    timerRef.current = setInterval(() => {
-      setRemainingSeconds((prev) => {
-        if (prev <= 1) {
-          // Refetch when period expires
-          fetchCode();
-          return period;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-
-    return () => {
-      if (timerRef.current) clearInterval(timerRef.current);
+    const fetchCode = async () => {
+      expiresAt = Infinity; // One request at a time
+      try {
+        const result = await invoke<TotpCode>("totp_generate_code", {
+          encryptedSecret: toByteArray(encryptedSecret),
+          iv: toByteArray(iv),
+          digits,
+          period,
+          algorithm,
+        });
+        if (cancelled) return;
+        expiresAt = Date.now() + result.remaining_seconds * 1000;
+        setCode(result.code);
+        setRemainingSeconds(result.remaining_seconds);
+        setError(null);
+      } catch (err) {
+        if (cancelled) return;
+        setCode(null);
+        setError(err);
+      }
     };
-  }, [enabled, fetchCode, period]);
 
-  return {
-    code,
-    remainingSeconds,
-    period,
-    error,
-    refresh: fetchCode,
-  };
+    const tick = () => {
+      if (Date.now() >= expiresAt) fetchCode();
+      else if (expiresAt !== Infinity) {
+        setRemainingSeconds(Math.ceil((expiresAt - Date.now()) / 1000));
+      }
+    };
+    fetchCode();
+    const timer = setInterval(tick, 1000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [encryptedSecret, iv, digits, period, algorithm, attempt]);
+
+  return { code, remainingSeconds, error, retry: () => setAttempt((n) => n + 1) };
 }

@@ -1,5 +1,5 @@
-import { useState, useEffect, useMemo } from "react";
-import { ArrowLeftRight, Equal, Plus, Minus, Eye, EyeOff } from "lucide-react";
+import { useState, useEffect, useMemo, type ReactNode } from "react";
+import { AlertTriangle, ArrowLeftRight, Equal, Plus, Minus, Eye, EyeOff } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -15,7 +15,9 @@ import {
 } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
-import { useCredentials } from "@/hooks/useCredentials";
+import { ErrorState, LoadingState } from "@/components/ui/view-state";
+import { useTabActive } from "@/components/layout/TabActive";
+import { decryptStored } from "@/lib/credentialSecret";
 import * as credentialQueries from "@/db/queries/credentials";
 import type { CredentialRow } from "@/types/db";
 
@@ -27,7 +29,20 @@ interface EnvDiffViewProps {
 
 interface EnvEntry {
   key: string;
-  value: string;
+  /** Null when the value can't be decrypted */
+  value: string | null;
+}
+
+type Status = "same" | "different" | "left-only" | "right-only" | "unreadable";
+
+async function loadEnvVars(credentialId: string): Promise<EnvEntry[]> {
+  const vars = await credentialQueries.getEnvVarsByCredential(credentialId);
+  return Promise.all(
+    vars.map(async (v) => ({
+      key: v.var_key,
+      value: await decryptStored(v.encrypted_value, v.iv),
+    })),
+  );
 }
 
 export function EnvDiffView({
@@ -35,112 +50,93 @@ export function EnvDiffView({
   onOpenChange,
   envCredentials,
 }: EnvDiffViewProps) {
-  const { decryptField } = useCredentials();
-  const [leftId, setLeftId] = useState<string>("");
-  const [rightId, setRightId] = useState<string>("");
-  const [leftEntries, setLeftEntries] = useState<EnvEntry[]>([]);
-  const [rightEntries, setRightEntries] = useState<EnvEntry[]>([]);
-  const [loading, setLoading] = useState(false);
+  const { isActive } = useTabActive();
+  const [chosenLeft, setLeftId] = useState("");
+  const [chosenRight, setRightId] = useState("");
+  const [entries, setEntries] = useState<{ left: EnvEntry[]; right: EnvEntry[] } | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [attempt, setAttempt] = useState(0);
   const [showValues, setShowValues] = useState(false);
 
-  // Auto-select first two env credentials
-  useEffect(() => {
-    if (open && envCredentials.length >= 2) {
-      if (!leftId) setLeftId(envCredentials[0].id);
-      if (!rightId) setRightId(envCredentials[1].id);
-    } else if (open && envCredentials.length === 1) {
-      if (!leftId) setLeftId(envCredentials[0].id);
-    }
-  }, [open, envCredentials, leftId, rightId]);
+  // Start with the first two, also when a chosen one was deleted
+  const leftCred =
+    envCredentials.find((c) => c.id === chosenLeft) ??
+    envCredentials.find((c) => c.id !== chosenRight);
+  const rightCred =
+    envCredentials.find((c) => c.id === chosenRight && c.id !== leftCred?.id) ??
+    envCredentials.find((c) => c.id !== leftCred?.id);
+  const leftId = leftCred?.id;
+  const rightId = rightCred?.id;
 
-  // Load env vars for a credential
-  const loadEnvVars = async (credentialId: string): Promise<EnvEntry[]> => {
-    const vars = await credentialQueries.getEnvVarsByCredential(credentialId);
-    const entries: EnvEntry[] = [];
-    for (const v of vars) {
-      try {
-        const value = await decryptField(v.encrypted_value, v.iv);
-        entries.push({ key: v.var_key, value });
-      } catch {
-        entries.push({ key: v.var_key, value: "" });
-      }
-    }
-    return entries;
+  useEffect(() => {
+    if (!open || !leftId || !rightId) return;
+    let cancelled = false;
+    setEntries(null);
+    setError(null);
+    Promise.all([loadEnvVars(leftId), loadEnvVars(rightId)]).then(
+      ([left, right]) => {
+        if (!cancelled) setEntries({ left, right });
+      },
+      (err) => {
+        if (!cancelled) setError(err);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [open, leftId, rightId, attempt]);
+
+  const diff = useMemo(() => {
+    const left = new Map(entries?.left.map((e) => [e.key, e.value]));
+    const right = new Map(entries?.right.map((e) => [e.key, e.value]));
+    const statusOf = (key: string): Status => {
+      if (!right.has(key)) return "left-only";
+      if (!left.has(key)) return "right-only";
+      if (left.get(key) === null || right.get(key) === null) return "unreadable";
+      return left.get(key) === right.get(key) ? "same" : "different";
+    };
+    return [...new Set([...left.keys(), ...right.keys()])].sort().map((key) => ({
+      key,
+      left: left.get(key),
+      right: right.get(key),
+      status: statusOf(key),
+    }));
+  }, [entries]);
+
+  const count = (status: Status) => diff.filter((row) => row.status === status).length;
+  const stats = {
+    same: count("same"),
+    different: count("different"),
+    leftOnly: count("left-only"),
+    rightOnly: count("right-only"),
+    unreadable: count("unreadable"),
   };
 
-  useEffect(() => {
-    if (!open) return;
-    if (!leftId && !rightId) return;
-
-    setLoading(true);
-    Promise.all([
-      leftId ? loadEnvVars(leftId) : Promise.resolve([]),
-      rightId ? loadEnvVars(rightId) : Promise.resolve([]),
-    ])
-      .then(([left, right]) => {
-        setLeftEntries(left);
-        setRightEntries(right);
-      })
-      .finally(() => setLoading(false));
-  }, [open, leftId, rightId]);
-
-  // Compute diff
-  const diff = useMemo(() => {
-    const leftMap = new Map(leftEntries.map((e) => [e.key, e.value]));
-    const rightMap = new Map(rightEntries.map((e) => [e.key, e.value]));
-    const allKeys = new Set([...leftMap.keys(), ...rightMap.keys()]);
-    const rows: {
-      key: string;
-      left: string | null;
-      right: string | null;
-      status: "same" | "different" | "left-only" | "right-only";
-    }[] = [];
-
-    for (const key of Array.from(allKeys).sort()) {
-      const left = leftMap.get(key) ?? null;
-      const right = rightMap.get(key) ?? null;
-      let status: "same" | "different" | "left-only" | "right-only";
-      if (left !== null && right !== null) {
-        status = left === right ? "same" : "different";
-      } else if (left !== null) {
-        status = "left-only";
-      } else {
-        status = "right-only";
-      }
-      rows.push({ key, left, right, status });
-    }
-
-    return rows;
-  }, [leftEntries, rightEntries]);
-
-  const stats = useMemo(() => {
-    let same = 0, different = 0, leftOnly = 0, rightOnly = 0;
-    for (const row of diff) {
-      if (row.status === "same") same++;
-      else if (row.status === "different") different++;
-      else if (row.status === "left-only") leftOnly++;
-      else rightOnly++;
-    }
-    return { same, different, leftOnly, rightOnly };
-  }, [diff]);
-
-  const leftCred = envCredentials.find((c) => c.id === leftId);
-  const rightCred = envCredentials.find((c) => c.id === rightId);
+  /** `undefined` when the variable is missing on this side */
+  const cell = (value: string | null | undefined): ReactNode => {
+    if (value === undefined) return <span className="italic text-muted-foreground/60">Not set</span>;
+    if (value === null) return <span className="text-yellow-600">Can't decrypt</span>;
+    if (!value) return <span className="italic text-muted-foreground/60">Empty</span>;
+    return showValues ? value : "••••••";
+  };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[85vh] max-w-3xl overflow-hidden flex flex-col">
+    <Dialog open={open && isActive} onOpenChange={onOpenChange}>
+      <DialogContent
+        className="flex max-h-[85vh] max-w-3xl flex-col overflow-hidden sm:max-w-3xl"
+        aria-describedby={undefined}
+      >
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <ArrowLeftRight className="h-4 w-4" />
-            Compare Environment Variables
+            Compare environment variables
           </DialogTitle>
         </DialogHeader>
 
         {/* Selectors */}
         <div className="flex items-center gap-3">
-          <Select value={leftId} onValueChange={setLeftId}>
-            <SelectTrigger className="h-8 flex-1 text-xs">
+          <Select value={leftId ?? ""} onValueChange={setLeftId}>
+            <SelectTrigger aria-label="First credential" className="h-8 flex-1 text-xs">
               <SelectValue placeholder="Select left..." />
             </SelectTrigger>
             <SelectContent>
@@ -153,8 +149,8 @@ export function EnvDiffView({
             </SelectContent>
           </Select>
           <ArrowLeftRight className="h-4 w-4 text-muted-foreground shrink-0" />
-          <Select value={rightId} onValueChange={setRightId}>
-            <SelectTrigger className="h-8 flex-1 text-xs">
+          <Select value={rightId ?? ""} onValueChange={setRightId}>
+            <SelectTrigger aria-label="Second credential" className="h-8 flex-1 text-xs">
               <SelectValue placeholder="Select right..." />
             </SelectTrigger>
             <SelectContent>
@@ -167,6 +163,8 @@ export function EnvDiffView({
             </SelectContent>
           </Select>
           <button
+            type="button"
+            aria-label={showValues ? "Hide values" : "Show values"}
             onClick={() => setShowValues((v) => !v)}
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-input text-muted-foreground hover:text-foreground transition-colors"
             title={showValues ? "Hide values" : "Show values"}
@@ -199,20 +197,33 @@ export function EnvDiffView({
                 {stats.rightOnly} right only
               </Badge>
             )}
+            {stats.unreadable > 0 && (
+              <Badge variant="outline" className="gap-1 px-1.5 py-0 text-[10px] border-yellow-500/40 text-yellow-600">
+                <AlertTriangle className="h-2.5 w-2.5" />
+                {stats.unreadable} can't compare
+              </Badge>
+            )}
           </div>
         )}
 
         {/* Diff table */}
         <div className="flex-1 overflow-auto rounded-lg border border-border/60">
-          {loading ? (
-            <div className="flex items-center justify-center py-12 text-sm text-muted-foreground">
-              <div className="h-4 w-4 animate-spin rounded-full border-2 border-muted-foreground/30 border-t-primary mr-2" />
-              Decrypting...
-            </div>
+          {error !== null ? (
+            <ErrorState
+              title="Couldn't load the variables"
+              error={error}
+              onRetry={() => setAttempt((n) => n + 1)}
+            />
+          ) : !leftId || !rightId ? (
+            <p className="py-12 text-center text-sm text-muted-foreground">
+              Add another set of variables to compare
+            </p>
+          ) : !entries ? (
+            <LoadingState label="Decrypting..." />
           ) : diff.length === 0 ? (
-            <div className="flex items-center justify-center py-12 text-sm text-muted-foreground">
-              {(!leftId || !rightId) ? "Select two credentials to compare" : "No variables found"}
-            </div>
+            <p className="py-12 text-center text-sm text-muted-foreground">
+              Both credentials have no variables
+            </p>
           ) : (
             <table className="w-full text-xs">
               <thead>
@@ -232,7 +243,8 @@ export function EnvDiffView({
                     key={row.key}
                     className={cn(
                       "border-b border-border/20",
-                      row.status === "different" && "bg-yellow-500/5",
+                      (row.status === "different" || row.status === "unreadable") &&
+                        "bg-yellow-500/5",
                       row.status === "left-only" && "bg-red-500/5",
                       row.status === "right-only" && "bg-green-500/5",
                     )}
@@ -240,15 +252,11 @@ export function EnvDiffView({
                     <td className="px-3 py-1.5 font-mono font-semibold text-primary">
                       {row.key}
                     </td>
-                    <td className="px-3 py-1.5 font-mono text-muted-foreground">
-                      {row.left !== null ? (showValues ? row.left : "••••••") : (
-                        <span className="text-muted-foreground/30 italic">—</span>
-                      )}
+                    <td className="break-all px-3 py-1.5 font-mono text-muted-foreground">
+                      {cell(row.left)}
                     </td>
-                    <td className="px-3 py-1.5 font-mono text-muted-foreground">
-                      {row.right !== null ? (showValues ? row.right : "••••••") : (
-                        <span className="text-muted-foreground/30 italic">—</span>
-                      )}
+                    <td className="break-all px-3 py-1.5 font-mono text-muted-foreground">
+                      {cell(row.right)}
                     </td>
                   </tr>
                 ))}

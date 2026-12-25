@@ -1,3 +1,5 @@
+use super::db::DbState;
+use super::vault::VaultState;
 use keyring::Entry;
 
 const SERVICE_NAME: &str = "Badami";
@@ -105,21 +107,13 @@ pub fn delete_db_password(connection_id: String) -> Result<(), String> {
 
 // ─── PEM Encryption ──────────────────────────────────────────────────
 
-use aes_gcm::{
-    aead::{Aead, KeyInit, OsRng},
-    Aes256Gcm, Nonce,
-};
-use rand::RngCore;
-
-fn derive_master_key() -> [u8; 32] {
-    // Deterministic key derived from a static app secret + machine-specific seed.
-    // In production you'd derive from machine-uid; here we use a static key
-    // that is unique per app install (the service name acts as salt).
+/// The key that saved PEM keys had before the device key. It changes with the
+/// hostname, so it only serves to read old rows.
+pub fn legacy_pem_key() -> [u8; 32] {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
     let mut hasher = DefaultHasher::new();
     SERVICE_NAME.hash(&mut hasher);
-    // Use hostname as machine-specific component
     if let Ok(name) = hostname::get() {
         name.to_string_lossy().to_string().hash(&mut hasher);
     }
@@ -138,33 +132,19 @@ fn derive_master_key() -> [u8; 32] {
 }
 
 #[tauri::command]
-pub fn encrypt_pem_key(pem_content: String) -> Result<(Vec<u8>, Vec<u8>), String> {
-    let master_key = derive_master_key();
-    let cipher = Aes256Gcm::new_from_slice(&master_key)
-        .map_err(|e| format!("Cipher init error: {}", e))?;
-
-    let mut iv_bytes = [0u8; 12];
-    OsRng.fill_bytes(&mut iv_bytes);
-    let nonce = Nonce::from_slice(&iv_bytes);
-
-    let encrypted = cipher
-        .encrypt(nonce, pem_content.as_bytes())
-        .map_err(|e| format!("Encryption failed: {}", e))?;
-
-    Ok((encrypted, iv_bytes.to_vec()))
+pub async fn encrypt_pem_key(
+    pem_content: String,
+    db: tauri::State<'_, DbState>,
+    state: tauri::State<'_, VaultState>,
+) -> Result<(Vec<u8>, Vec<u8>), String> {
+    state.encrypt_pem(&db, &pem_content).await
 }
 
 #[tauri::command]
-pub fn decrypt_pem_key(encrypted_data: Vec<u8>, iv: Vec<u8>) -> Result<String, String> {
-    let master_key = derive_master_key();
-    let cipher = Aes256Gcm::new_from_slice(&master_key)
-        .map_err(|e| format!("Cipher init error: {}", e))?;
-
-    let nonce = Nonce::from_slice(&iv);
-
-    let decrypted = cipher
-        .decrypt(nonce, encrypted_data.as_ref())
-        .map_err(|e| format!("Decryption failed: {}", e))?;
-
-    String::from_utf8(decrypted).map_err(|e| format!("UTF-8 error: {}", e))
+pub async fn decrypt_pem_key(
+    encrypted_data: Vec<u8>,
+    iv: Vec<u8>,
+    state: tauri::State<'_, VaultState>,
+) -> Result<String, String> {
+    state.decrypt_pem(&encrypted_data, &iv)
 }

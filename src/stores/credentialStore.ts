@@ -2,254 +2,201 @@ import { create } from "zustand";
 import { toast } from "sonner";
 import { invoke } from "@tauri-apps/api/core";
 import type { CredentialRow, VaultConfigRow } from "@/types/db";
-import type { CredentialType, CredentialEnvironment } from "@/types/credential";
 import * as credentialQueries from "@/db/queries/credentials";
-import { toByteArray } from "@/hooks/useCredentials";
-import { now as nowISO } from "@/lib/dateUtils";
-import { v4 as uuidv4 } from "uuid";
+import { emitDataChanged, onDataChanged } from "@/lib/dataEvents";
+import { errorText, toastError } from "@/lib/errors";
 
-interface CredentialFilters {
-  search: string;
-  type: CredentialType | "all";
-  environment: CredentialEnvironment | "all";
-  projectId: string | "all";
+/** "unknown" until the vault opened or failed to */
+export type VaultStatus = "unknown" | "locked" | "unlocked" | "error";
+
+/** What the vault commands report */
+interface VaultReport {
+  is_locked: boolean;
+  /** Stored secrets that no known key can decrypt */
+  unreadable: number;
+  /** A master password that never encrypted anything was turned off */
+  password_dropped: boolean;
+}
+
+export interface CredentialInput {
+  /** Null adds a credential */
+  id: string | null;
+  project_id: string | null;
+  type: string;
+  name: string;
+  username: string | null;
+  url: string | null;
+  service_name: string | null;
+  environment: string;
+  tags: string[];
+  expires_at: string | null;
+  notes: string | null;
+  /** A null value keeps the stored one, as does leaving out the field */
+  fields: { key: string; label: string; sensitive: boolean; value: string | null }[];
+  env_vars: { id: string | null; key: string; value: string | null }[];
+  removed_env_vars: string[];
 }
 
 interface CredentialState {
+  /** All credentials. Project views filter them. */
   credentials: CredentialRow[];
-  loading: boolean;
   loaded: boolean;
+  /** Why the first load failed */
+  error: unknown;
 
-  // Vault
+  vaultStatus: VaultStatus;
   vaultConfig: VaultConfigRow | null;
-  isVaultLocked: boolean;
+  /** Why the vault didn't open, while `vaultStatus` is "error" */
+  vaultError: unknown;
+  unreadableCount: number;
+  passwordDropped: boolean;
 
-  // UI state
-  selectedId: string | null;
-  filters: CredentialFilters;
-
-  // Actions
   loadAllCredentials: () => Promise<void>;
-  loadCredentialsByProject: (projectId: string) => Promise<void>;
-  createCredential: (
-    data: Parameters<typeof credentialQueries.createCredential>[0],
-  ) => Promise<CredentialRow>;
-  updateCredential: (
-    id: string,
-    data: Parameters<typeof credentialQueries.updateCredential>[1],
-  ) => Promise<void>;
+  /** Add or update a credential with its secrets, all or nothing. Rejects on failure. */
+  saveCredential: (input: CredentialInput) => Promise<void>;
   deleteCredential: (id: string) => Promise<void>;
 
-  // Vault
-  loadVaultConfig: () => Promise<void>;
+  /** Open the vault. Never rejects, and is safe to call again. */
   initVault: () => Promise<void>;
   lockVault: () => Promise<void>;
+  /** Rejects with "WRONG_PASSWORD" or the cause. */
   unlockVault: (password: string) => Promise<void>;
+  /** Set, change, or (with a null `newPassword`) remove the master password. */
+  rekeyVault: (args: {
+    currentPassword: string | null;
+    newPassword: string | null;
+    hint: string | null;
+  }) => Promise<void>;
+  /** Continue without the secrets that need a lost device key. */
+  replaceDeviceKey: () => Promise<void>;
+  setAutoLockMinutes: (minutes: number) => Promise<void>;
+}
 
-  // UI
-  setSelectedId: (id: string | null) => void;
-  setFilters: (filters: Partial<CredentialFilters>) => void;
+let latestLoad = 0;
+
+function applyReport(report: VaultReport): Partial<CredentialState> {
+  return {
+    vaultStatus: report.is_locked ? "locked" : "unlocked",
+    vaultError: null,
+    unreadableCount: report.unreadable,
+    passwordDropped: report.password_dropped,
+  };
+}
+
+/**
+ * Run a command that the backend refuses, and locks the vault for, when the
+ * master password was changed on another device.
+ */
+async function guardedWrite<T>(command: string, args: Record<string, unknown>): Promise<T> {
+  try {
+    return await invoke<T>(command, args);
+  } catch (err) {
+    if (errorText(err).startsWith("The master password was changed")) {
+      await useCredentialStore.getState().initVault();
+    }
+    throw err;
+  }
 }
 
 export const useCredentialStore = create<CredentialState>((set, get) => ({
   credentials: [],
-  loading: false,
   loaded: false,
+  error: null,
+  vaultStatus: "unknown",
   vaultConfig: null,
-  isVaultLocked: false,
-  selectedId: null,
-  filters: {
-    search: "",
-    type: "all",
-    environment: "all",
-    projectId: "all",
-  },
+  vaultError: null,
+  unreadableCount: 0,
+  passwordDropped: false,
 
   loadAllCredentials: async () => {
-    set({ loading: true });
+    const load = ++latestLoad;
     try {
       const credentials = await credentialQueries.getAllCredentials();
-      set({ credentials, loading: false, loaded: true });
-    } catch (err) {
-      console.error(err);
-      toast.error("Failed to load credentials");
-      set({ loading: false, loaded: true });
+      if (load === latestLoad) set({ credentials, loaded: true, error: null });
+    } catch (error) {
+      if (load !== latestLoad) return;
+      // Screens show the error themselves until there is a list
+      if (get().loaded) toastError("Couldn't refresh credentials", error, get().loadAllCredentials);
+      else set({ error });
     }
   },
 
-  loadCredentialsByProject: async (projectId: string) => {
-    set({ loading: true });
-    try {
-      const credentials =
-        await credentialQueries.getCredentialsByProject(projectId);
-      set({ credentials, loading: false, loaded: true });
-    } catch (err) {
-      console.error(err);
-      toast.error("Failed to load credentials");
-      set({ loading: false, loaded: true });
-    }
-  },
-
-  createCredential: async (data) => {
-    // Optimistic: add to state immediately
-    const optimisticId = uuidv4();
-    const timestamp = nowISO();
-    const optimistic: CredentialRow = {
-      id: optimisticId,
-      project_id: data.project_id ?? null,
-      type: data.type,
-      name: data.name,
-      username: data.username ?? null,
-      url: data.url ?? null,
-      service_name: data.service_name ?? null,
-      environment: data.environment ?? "production",
-      tags: data.tags ? JSON.stringify(data.tags) : null,
-      expires_at: data.expires_at ?? null,
-      has_totp: 0,
-      notes: data.notes ?? null,
-      sort_order: get().credentials.length,
-      created_at: timestamp,
-      updated_at: timestamp,
-    };
-    set((state) => ({
-      credentials: [...state.credentials, optimistic],
-    }));
-
-    try {
-      const credential = await credentialQueries.createCredential(data);
-      // Reconcile
-      set((state) => ({
-        credentials: state.credentials.map((c) =>
-          c.id === optimisticId ? credential : c,
-        ),
-      }));
-      toast.success("Credential added");
-      return credential;
-    } catch (err) {
-      // Revert
-      set((state) => ({
-        credentials: state.credentials.filter((c) => c.id !== optimisticId),
-      }));
-      console.error(err);
-      toast.error("Failed to add credential");
-      throw err;
-    }
-  },
-
-  updateCredential: async (id, data) => {
-    const prev = get().credentials.find((c) => c.id === id);
-    // Optimistic — spread only known CredentialRow-compatible fields
-    if (prev) {
-      const patch: Partial<CredentialRow> = {
-        updated_at: nowISO(),
-      };
-      if (data.name !== undefined) patch.name = data.name;
-      if (data.environment !== undefined) patch.environment = data.environment;
-      if (data.username !== undefined) patch.username = data.username;
-      if (data.url !== undefined) patch.url = data.url;
-      if (data.service_name !== undefined) patch.service_name = data.service_name;
-      if (data.notes !== undefined) patch.notes = data.notes;
-      if (data.expires_at !== undefined) patch.expires_at = data.expires_at;
-      if (data.project_id !== undefined) patch.project_id = data.project_id;
-      if (data.tags !== undefined) patch.tags = Array.isArray(data.tags) ? JSON.stringify(data.tags) : data.tags;
-      set((state) => ({
-        credentials: state.credentials.map((c) =>
-          c.id === id ? { ...c, ...patch } : c,
-        ),
-      }));
-    }
-    try {
-      const updated = await credentialQueries.updateCredential(id, data);
-      if (updated) {
-        set((state) => ({
-          credentials: state.credentials.map((c) =>
-            c.id === id ? updated : c,
-          ),
-        }));
-      }
-    } catch (err) {
-      if (prev) {
-        set((state) => ({
-          credentials: state.credentials.map((c) =>
-            c.id === id ? prev : c,
-          ),
-        }));
-      }
-      console.error(err);
-      toast.error("Failed to update credential");
-    }
+  saveCredential: async (credential) => {
+    const id = await guardedWrite<string>("credential_save", { credential });
+    emitDataChanged("credentials", id);
   },
 
   deleteCredential: async (id) => {
-    const prevCredentials = get().credentials;
-    const prevSelected = get().selectedId;
-    // Optimistic
-    set((state) => ({
-      credentials: state.credentials.filter((c) => c.id !== id),
-      selectedId: state.selectedId === id ? null : state.selectedId,
-    }));
+    const deleted = get().credentials.find((c) => c.id === id);
+    set((s) => ({ credentials: s.credentials.filter((c) => c.id !== id) }));
     try {
       await credentialQueries.deleteCredential(id);
+      emitDataChanged("credentials", id);
       toast.success("Credential deleted");
     } catch (err) {
-      set({ credentials: prevCredentials, selectedId: prevSelected });
-      console.error(err);
-      toast.error("Failed to delete credential");
-    }
-  },
-
-  loadVaultConfig: async () => {
-    try {
-      const config = await credentialQueries.getVaultConfig();
-      set({ vaultConfig: config ?? null });
-    } catch (err) {
-      console.error(err);
+      if (deleted) {
+        set((s) => ({
+          credentials: [...s.credentials.filter((c) => c.id !== id), deleted],
+        }));
+      }
+      toastError("Couldn't delete the credential", err);
     }
   },
 
   initVault: async () => {
     try {
+      const report = await invoke<VaultReport>("vault_init");
       const config = await credentialQueries.getVaultConfig();
-      set({ vaultConfig: config ?? null });
-      const hasMaster = config?.has_master_password === 1;
-      await invoke("vault_init", { hasMasterPassword: hasMaster });
-      set({ isVaultLocked: hasMaster });
-    } catch (err) {
-      console.error(err);
+      set({ ...applyReport(report), vaultConfig: config ?? null });
+    } catch (vaultError) {
+      console.error(vaultError);
+      set({ vaultStatus: "error", vaultError });
     }
   },
 
   lockVault: async () => {
     try {
       await invoke("vault_lock");
-      set({ isVaultLocked: true });
+      set({ vaultStatus: "locked" });
     } catch (err) {
-      console.error(err);
-      toast.error("Failed to lock vault");
+      toastError("Couldn't lock the vault", err);
     }
   },
 
-  unlockVault: async (password: string) => {
-    const config = get().vaultConfig;
-    if (!config?.argon2_salt) {
-      toast.error("Vault not configured");
-      return;
-    }
-    try {
-      const salt = toByteArray(config.argon2_salt);
-      await invoke("vault_unlock", { password, salt });
-      set({ isVaultLocked: false });
-      toast.success("Vault unlocked");
-    } catch (err) {
-      console.error(err);
-      toast.error("Failed to unlock vault — wrong password?");
-      throw err;
-    }
+  unlockVault: async (password) => {
+    set(applyReport(await invoke<VaultReport>("vault_unlock", { password })));
   },
 
-  setSelectedId: (id) => set({ selectedId: id }),
-  setFilters: (partial) =>
-    set((state) => ({
-      filters: { ...state.filters, ...partial },
-    })),
+  rekeyVault: async (args) => {
+    const report = await guardedWrite<VaultReport>("vault_rekey", args);
+    set((s) => ({
+      ...applyReport(report),
+      vaultConfig: s.vaultConfig && {
+        ...s.vaultConfig,
+        has_master_password: args.newPassword === null ? 0 : 1,
+        password_hint: args.hint,
+      },
+    }));
+    // Open views still hold values encrypted with the old key
+    emitDataChanged("credentials");
+  },
+
+  replaceDeviceKey: async () => {
+    set(applyReport(await invoke<VaultReport>("vault_replace_device_key")));
+  },
+
+  setAutoLockMinutes: async (minutes) => {
+    await credentialQueries.updateAutoLockMinutes(minutes);
+    set((s) => ({
+      vaultConfig: s.vaultConfig && { ...s.vaultConfig, auto_lock_minutes: minutes },
+    }));
+  },
 }));
+
+// Deleting a project changes the project of its credentials
+onDataChanged(["credentials", "projects"], ({ kind }) => {
+  const { loadAllCredentials, initVault } = useCredentialStore.getState();
+  loadAllCredentials();
+  // A sync can bring in another master password
+  if (kind === "all") initVault();
+});
