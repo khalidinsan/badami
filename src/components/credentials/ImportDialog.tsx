@@ -1,16 +1,18 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { readFile, remove } from "@tauri-apps/plugin-fs";
-import { Check, FileUp, Trash2, TriangleAlert } from "lucide-react";
-import { toast } from "sonner";
-import { Notice } from "@/components/settings/Notice";
+import { Check, FileText, FileUp, Lock, Trash2 } from "lucide-react";
+import { Notice as SettingsNotice } from "@/components/settings/Notice";
+import { AppTile } from "@/components/ui/app-tile";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { Dialog, DialogBody, DialogContent, DialogFoot, DialogForm, DialogHead } from "@/components/ui/dialog";
+import { Field, PasswordInput } from "@/components/ui/field";
+import { showFirstError, StepSlide } from "@/components/ui/motion";
+import { Notice, NoticeSlot } from "@/components/ui/notice";
+import { Plate } from "@/components/ui/plate";
 import { getProjects } from "@/db/queries/projects";
 import { vaultErrorText } from "@/hooks/useVault";
 import { confirmAction } from "@/lib/confirm";
@@ -26,20 +28,22 @@ import { NO_PROJECT, ProjectSelect } from "./ProjectSelect";
 type Outcome = ImportResult["results"][number];
 
 const OUTCOMES: Record<Outcome, { label: string; badge: "success" | "warning" | "secondary"; text: string }> = {
-  added: { label: "New", badge: "success", text: "Not in your vault yet, or different in a way that needs its own item" },
-  updated: { label: "Changed", badge: "warning", text: "In your vault, and the file has a new password, address, or tag" },
-  skipped: { label: "Same", badge: "secondary", text: "In your vault already" },
+  added: { label: "New", badge: "success", text: "Not in your vault" },
+  updated: { label: "Changed", badge: "warning", text: "Differs from yours" },
+  skipped: { label: "Same", badge: "secondary", text: "Already here" },
 };
 
 const SOURCES: [name: string, how: string][] = [
   ["Bitwarden", "Settings, Export vault. Choose .json, or .csv."],
   ["Chrome, Edge, Brave", "Settings, Password manager, Export passwords."],
   ["Firefox", "Passwords, the menu with three dots, Export passwords."],
-  ["Safari and Apple Passwords", "File, Export. On older versions: File, Export, Passwords."],
+  ["Safari, Apple Passwords", "File, Export. On older versions: File, Export, Passwords."],
   ["1Password", "File, Export. Choose 1PUX, or CSV."],
-  ["KeePass and KeePassXC", "File or Database, Export to CSV."],
+  ["KeePass, KeePassXC", "File or Database, Export to CSV."],
   ["Badami", "An export of Badami, also one with a password."],
 ];
+
+const WRONG = "That isn't the password of this file";
 
 interface Chosen {
   path: string;
@@ -89,10 +93,15 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
     try {
       await action();
     } catch (err) {
-      setError(vaultErrorText(err));
+      setError(errorText(err) === "WRONG_PASSWORD" ? WRONG : vaultErrorText(err));
     } finally {
       setBusy(false);
     }
+  };
+
+  const back = () => {
+    setError("");
+    setStep({ name: "pick" });
   };
 
   const pick = () =>
@@ -125,114 +134,155 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
       setStep({ name: "done", result, notes });
     });
 
-  const title =
-    step.name === "done" ? "Import finished" : step.name === "preview" ? `From ${step.file.source}` : "Import passwords";
-
   return (
     <Dialog open onOpenChange={(isOpen) => !isOpen && !busy && onClose()}>
-      <DialogContent
-        className="flex max-h-[88vh] flex-col gap-3.5 overflow-y-auto sm:max-w-xl"
-        // A stray click outside must not throw away the choice
-        onInteractOutside={(e) => step.name !== "pick" && e.preventDefault()}
-      >
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>
-            {step.name === "pick" && "The file is read on this computer. Nothing is sent anywhere."}
-            {step.name === "password" && "This file has a password. It is the one chosen for the export."}
-            {step.name === "preview" && "Nothing is saved yet. Choose what to take over."}
-            {step.name === "done" && "Your items are in the vault, encrypted."}
-          </DialogDescription>
-        </DialogHeader>
-        {error && <Notice tone="danger">{error}</Notice>}
-        {step.name === "pick" && <PickStep busy={busy} onPick={() => void pick()} />}
-        {step.name === "password" && (
-          <PasswordStep
-            busy={busy}
-            onBack={() => setStep({ name: "pick" })}
-            onOpen={(password) => void attempt(() => readBadami(step.text, password))}
-          />
-        )}
-        {step.name === "preview" && (
-          <PreviewStep
-            file={step.file}
-            outcomes={step.outcomes}
-            busy={busy}
-            onBack={() => {
-              setError("");
-              setStep({ name: "pick" });
-            }}
-            onImport={(items) => void run(items, step.file.notes)}
-          />
-        )}
-        {step.name === "done" && (
-          <DoneStep result={step.result} notes={step.notes} file={chosen} onClose={onClose} />
-        )}
+      {/* A stray click outside must not throw away the choice */}
+      <DialogContent size="lg" stay={step.name !== "pick"} showCloseButton={!busy}>
+        <StepSlide step={ORDER.indexOf(step.name)} className="flex min-h-0 flex-col">
+          {step.name === "pick" && (
+            <PickStep busy={busy} error={error} onPick={() => void pick()} onCancel={onClose} />
+          )}
+          {step.name === "password" && (
+            <PasswordStep
+              busy={busy}
+              error={error}
+              onEdit={() => setError("")}
+              onBack={back}
+              onOpen={(password) => void attempt(() => readBadami(step.text, password))}
+            />
+          )}
+          {step.name === "preview" && (
+            <PreviewStep
+              file={step.file}
+              outcomes={step.outcomes}
+              busy={busy}
+              error={error}
+              onBack={back}
+              onImport={(items) => void run(items, step.file.notes)}
+            />
+          )}
+          {step.name === "done" && (
+            <DoneStep result={step.result} notes={step.notes} file={chosen} onClose={onClose} />
+          )}
+        </StepSlide>
       </DialogContent>
     </Dialog>
   );
 }
 
-function PickStep({ busy, onPick }: { busy: boolean; onPick: () => void }) {
+const ORDER: Step["name"][] = ["pick", "password", "preview", "done"];
+
+function Failure({ title, error }: { title: string; error: string }) {
+  return (
+    <NoticeSlot className="px-6 pb-3">
+      {error && (
+        <Notice tone="danger" title={title}>
+          {error}
+        </Notice>
+      )}
+    </NoticeSlot>
+  );
+}
+
+function PickStep({
+  busy,
+  error,
+  onPick,
+  onCancel,
+}: {
+  busy: boolean;
+  error: string;
+  onPick: () => void;
+  onCancel: () => void;
+}) {
   return (
     <>
-      <dl className="min-h-24 flex-1 space-y-2 overflow-y-auto rounded-2xl bg-well p-3.5 text-[13px]">
-        {SOURCES.map(([name, how]) => (
-          <div key={name} className="gap-3 sm:flex">
-            <dt className="shrink-0 font-medium sm:w-44">{name}</dt>
-            <dd className="text-ink-2">{how}</dd>
-          </div>
-        ))}
-      </dl>
-      <Button className="self-end" onClick={onPick} loading={busy}>
-        <FileUp />
-        {busy ? "Reading the file" : "Choose file"}
-      </Button>
+      <DialogHead
+        lead={<AppTile name="credentials" className="size-10" />}
+        title="Import passwords"
+        description="The file is read on this computer. Nothing is sent anywhere."
+      />
+      <DialogBody>
+        <dl className="space-y-2.5 rounded-2xl bg-well p-3.5 text-[13px]">
+          {SOURCES.map(([name, how]) => (
+            <div key={name} className="gap-3 sm:flex">
+              <dt className="shrink-0 font-medium sm:w-44">{name}</dt>
+              <dd className="text-ink-2">{how}</dd>
+            </div>
+          ))}
+        </dl>
+      </DialogBody>
+      <Failure title="Couldn't read the file" error={error} />
+      <DialogFoot>
+        <Button variant="ghost" onClick={onCancel} disabled={busy}>
+          Cancel
+        </Button>
+        <Button onClick={onPick} loading={busy}>
+          <FileUp />
+          {busy ? "Reading the file" : "Choose file"}
+        </Button>
+      </DialogFoot>
     </>
   );
 }
 
 function PasswordStep({
   busy,
+  error,
+  onEdit,
   onBack,
   onOpen,
 }: {
   busy: boolean;
+  error: string;
+  onEdit: () => void;
   onBack: () => void;
   onOpen: (password: string) => void;
 }) {
-  const id = useId();
   const [password, setPassword] = useState("");
+  const [missing, setMissing] = useState(false);
+  const form = useRef<HTMLFormElement>(null);
+  const isWrong = error === WRONG;
+  useEffect(() => {
+    if (isWrong) showFirstError(form.current);
+  }, [isWrong]);
   return (
-    <form
-      className="space-y-3.5"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (password && !busy) onOpen(password);
+    <DialogForm
+      ref={form}
+      onSubmit={() => {
+        if (busy) return;
+        if (password) return onOpen(password);
+        setMissing(true);
+        requestAnimationFrame(() => showFirstError(form.current));
       }}
     >
-      <div className="space-y-1.5">
-        <Label htmlFor={id} className="text-xs">
-          Password of the file
-        </Label>
-        <Input
-          id={id}
-          type="password"
-          autoComplete="off"
-          autoFocus
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-        />
-      </div>
-      <div className="flex justify-end gap-2">
+      <DialogHead lead={Lock} title="This file has a password" description="It is the one chosen for the export." />
+      <DialogBody>
+        <Field label="Password of the file" error={missing ? "Enter the password" : isWrong && WRONG}>
+          {(c) => (
+            <PasswordInput
+              {...c}
+              autoFocus
+              value={password}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                setMissing(false);
+                onEdit();
+              }}
+            />
+          )}
+        </Field>
+      </DialogBody>
+      <Failure title="Couldn't open the file" error={isWrong ? "" : error} />
+      <DialogFoot>
         <Button type="button" variant="ghost" onClick={onBack} disabled={busy}>
           Back
         </Button>
-        <Button type="submit" loading={busy} disabled={!password}>
+        <Button type="submit" loading={busy}>
           {busy ? "Opening the file" : "Open file"}
         </Button>
-      </div>
-    </form>
+      </DialogFoot>
+    </DialogForm>
   );
 }
 
@@ -240,16 +290,18 @@ function PreviewStep({
   file,
   outcomes,
   busy,
+  error,
   onBack,
   onImport,
 }: {
   file: ParsedFile;
   outcomes: Outcome[];
   busy: boolean;
+  error: string;
   onBack: () => void;
   onImport: (items: CredentialInput[]) => void;
 }) {
-  const id = useId();
+  const [nothing, setNothing] = useState(false);
   const [projects, setProjects] = useState<ProjectRow[]>([]);
   const [projectId, setProjectId] = useState(NO_PROJECT);
   const [shown, setShown] = useState<Outcome>(() =>
@@ -268,7 +320,8 @@ function PreviewStep({
     [outcomes, shown],
   );
   const chosenHere = indexes.filter((i) => chosen.has(i)).length;
-  const set = (list: number[], on: boolean) =>
+  const set = (list: number[], on: boolean) => {
+    setNothing(false);
     setChosen((before) => {
       const next = new Set(before);
       for (const i of list) {
@@ -277,6 +330,7 @@ function PreviewStep({
       }
       return next;
     });
+  };
 
   const submit = () => {
     const known = new Set(projects.map((p) => p.id));
@@ -298,106 +352,125 @@ function PreviewStep({
 
   return (
     <>
-      <div role="group" aria-label="Kinds of items" className="grid grid-cols-3 gap-2">
-        {(Object.keys(OUTCOMES) as Outcome[]).map((outcome) => {
-          const count = outcomes.filter((o) => o === outcome).length;
-          return (
-            <button
-              key={outcome}
-              type="button"
-              aria-pressed={shown === outcome}
-              disabled={count === 0}
-              onClick={() => setShown(outcome)}
-              className={cn(
-                "flex flex-col items-start rounded-2xl px-3.5 py-2.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
-                shown === outcome ? "bg-blue-soft" : "bg-well hover:bg-track",
-              )}
-            >
-              <span className="block font-display text-xl font-bold tabular-nums">{count}</span>
-              <span className="block text-[13px] font-medium">{OUTCOMES[outcome].label}</span>
-              <span className="hidden text-xs text-muted-foreground sm:block [@media(max-height:600px)]:hidden">{OUTCOMES[outcome].text}</span>
-            </button>
-          );
-        })}
-      </div>
-
-      {shown === "updated" && (
-        <p className="text-[13px] text-ink-2">
-          Taking one over adds what your item doesn't have yet, such as addresses and tags. If the password differs,
-          it is replaced, and the present one goes to the earlier passwords. Leave it out when the vault is newer than the file.
-        </p>
-      )}
-      {shown !== "skipped" && (
-        <div className="flex items-center gap-2 px-1">
-          <Checkbox
-            id={`${id}-all`}
-            checked={chosenHere === 0 ? false : chosenHere === indexes.length ? true : "indeterminate"}
-            onCheckedChange={() => set(indexes, chosenHere < indexes.length)}
-          />
-          <Label htmlFor={`${id}-all`} className="text-[13px] font-normal">
-            {chosenHere} of {indexes.length} chosen
-          </Label>
-        </div>
-      )}
-      <ul className="-mt-1.5 max-h-72 min-h-24 flex-1 overflow-y-auto rounded-2xl bg-well p-1.5 [@media(max-height:600px)]:min-h-16">
-        {indexes.map((i) => {
-          const item = file.items[i];
-          const { icon: Icon, name: typeName } = TYPE_META[item.type as CredentialType];
-          return (
-            <li key={i} className="[contain-intrinsic-size:auto_44px] [content-visibility:auto]">
-              <label className="flex cursor-pointer items-center gap-2.5 rounded-xl px-2 py-1.5 hover:bg-track">
-                {shown === "skipped" ? (
-                  <Check aria-hidden className="size-4 shrink-0 text-success-ink" />
-                ) : (
-                  <Checkbox checked={chosen.has(i)} onCheckedChange={(on) => set([i], on === true)} />
+      <DialogHead
+        lead={<AppTile name="credentials" className="size-10" />}
+        title={`From ${file.source}`}
+        description="Nothing is saved yet. Choose what to take over."
+      />
+      <DialogBody className="space-y-3">
+        <div role="group" aria-label="Kinds of items" className="grid grid-cols-3 gap-2">
+          {(Object.keys(OUTCOMES) as Outcome[]).map((outcome) => {
+            const count = outcomes.filter((o) => o === outcome).length;
+            return (
+              <button
+                key={outcome}
+                type="button"
+                aria-pressed={shown === outcome}
+                disabled={count === 0}
+                onClick={() => setShown(outcome)}
+                className={cn(
+                  "press-row flex flex-col items-start rounded-2xl px-3.5 py-2.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
+                  shown === outcome ? "bg-blue-soft" : "bg-well hover:bg-track",
                 )}
-                <Icon className="size-4 shrink-0 text-ink-2" />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px] font-medium">{item.name}</span>
-                  <span className="block truncate text-xs text-muted-foreground">
-                    {[item.username, item.url ?? typeName].filter(Boolean).join(" · ")}
-                  </span>
+              >
+                <span
+                  className={cn(
+                    "block font-display text-xl font-bold tabular-nums",
+                    shown === outcome && "text-blue-ink",
+                  )}
+                >
+                  {count}
                 </span>
-                {item.totp && <Badge variant="secondary">2FA</Badge>}
-              </label>
-            </li>
-          );
-        })}
-      </ul>
-      <ImportNotesList notes={file.notes} />
-      <div className="sticky -bottom-6 -mb-6 flex flex-wrap items-end justify-end gap-2 bg-card pt-1 pb-6">
-        <div className="mr-auto w-52 space-y-1.5">
-          <Label htmlFor={`${id}-project`} className="text-xs">
-            Put the new ones in
-          </Label>
-          <ProjectSelect id={`${id}-project`} projects={projects} value={projectId} onChange={setProjectId} />
+                <span className="block text-[13px] font-medium">{OUTCOMES[outcome].label}</span>
+                <span className="hidden text-xs text-muted-foreground sm:block">{OUTCOMES[outcome].text}</span>
+              </button>
+            );
+          })}
         </div>
+
+        {shown === "updated" && (
+          <p className="text-[13px] text-ink-2">
+            Taking one over adds what your item doesn't have yet, such as addresses and tags. If the password differs, it
+            is replaced, and the one you have now goes to Earlier passwords. Leave it out when the vault is newer than the
+            file.
+          </p>
+        )}
+        {shown !== "skipped" && (
+          <label className="flex cursor-pointer items-center gap-2.5 px-3 text-[13px] font-medium">
+            <Checkbox
+              checked={chosenHere === 0 ? false : chosenHere === indexes.length ? true : "indeterminate"}
+              onCheckedChange={() => set(indexes, chosenHere < indexes.length)}
+            />
+            {chosenHere} of {indexes.length} selected
+          </label>
+        )}
+        <ul key={shown} className="animate-[view-state-in_160ms_ease-out] space-y-1.5">
+          {indexes.map((i) => {
+            const item = file.items[i];
+            const { icon: Icon, name: typeName } = TYPE_META[item.type as CredentialType];
+            return (
+              <li key={i} className="[contain-intrinsic-size:auto_48px] [content-visibility:auto]">
+                <label className="flex cursor-pointer items-center gap-2.5 rounded-xl bg-well px-3 py-1.5 hover:bg-track">
+                  {shown === "skipped" ? (
+                    <Check aria-hidden className="size-4 shrink-0 text-success-ink" />
+                  ) : (
+                    <Checkbox checked={chosen.has(i)} onCheckedChange={(on) => set([i], on === true)} />
+                  )}
+                  <Icon className="size-4 shrink-0 text-ink-2" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13px] font-medium">{item.name}</span>
+                    <span className="block truncate text-xs text-muted-foreground">
+                      {[item.username, item.url ?? typeName].filter(Boolean).join(", ")}
+                    </span>
+                  </span>
+                  {item.totp && <Badge variant="secondary">One-time code</Badge>}
+                </label>
+              </li>
+            );
+          })}
+        </ul>
+        <ImportNotes notes={file.notes} />
+        <Field label="Put the new ones in">
+          {(c) => <ProjectSelect id={c.id} projects={projects} value={projectId} onChange={setProjectId} />}
+        </Field>
+      </DialogBody>
+      <Failure title="Nothing was imported" error={error} />
+      <DialogFoot
+        left={
+          nothing && (
+            <span role="alert" className="pl-2 text-xs text-danger-ink">
+              Select at least one item
+            </span>
+          )
+        }
+      >
         <Button variant="ghost" onClick={onBack} disabled={busy}>
           Back
         </Button>
-        <Button onClick={submit} loading={busy} disabled={chosen.size === 0}>
+        <Button onClick={() => (chosen.size === 0 ? setNothing(true) : submit())} loading={busy}>
           {busy
             ? "Encrypting and saving"
             : chosen.size === 0
-              ? "Nothing chosen"
+              ? "Import"
               : `Import ${chosen.size} ${chosen.size === 1 ? "item" : "items"}`}
         </Button>
-      </div>
+      </DialogFoot>
     </>
   );
 }
 
-function ImportNotesList({ notes }: { notes: string[] }) {
+function ImportNotes({ notes }: { notes: string[] }) {
   if (notes.length === 0) return null;
   return (
-    <ul className="max-h-24 shrink-0 space-y-1 overflow-y-auto rounded-2xl bg-warning-soft px-3.5 py-2.5 text-[13px] text-warning-ink">
-      {notes.map((note) => (
-        <li key={note} className="flex gap-2">
-          <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
-          {note}.
-        </li>
-      ))}
-    </ul>
+    <Notice tone="warning" title={notes.length === 1 ? `${notes[0]}.` : `${notes.length} things to know`}>
+      {notes.length > 1 && (
+        <ul className="list-disc space-y-1 pt-1 pl-4">
+          {notes.map((note) => (
+            <li key={note}>{note}.</li>
+          ))}
+        </ul>
+      )}
+    </Notice>
   );
 }
 
@@ -412,30 +485,22 @@ function DoneStep({
   file: Chosen | null;
   onClose: () => void;
 }) {
-  const [deleting, setDeleting] = useState(false);
   const [deleted, setDeleted] = useState(false);
   const fileName = file?.path.split(/[\\/]/).pop();
 
   const deleteFile = async () => {
     if (!file) return;
-    const confirmed = await confirmAction({
-      title: `Delete ${fileName}?`,
-      description: `${file.path}\nIt doesn't go to the trash of your computer. Your vault keeps everything you imported.`,
+    const done = await confirmAction({
+      title: `Delete “${fileName}”?`,
+      description: `${file.path}. It skips the trash of your computer. Your vault keeps what you imported.`,
       confirmLabel: "Delete file",
       cancelLabel: "Keep it",
       destructive: true,
+      run: () => remove(file.path),
+      runningLabel: "Deleting",
+      failedTitle: "Couldn't delete the file. Delete it yourself.",
     });
-    if (!confirmed) return;
-    setDeleting(true);
-    try {
-      await remove(file.path);
-      setDeleted(true);
-      toast.success("File deleted");
-    } catch (err) {
-      toastError("Couldn't delete the file. Delete it yourself", err);
-    } finally {
-      setDeleting(false);
-    }
+    if (done) setDeleted(true);
   };
 
   const counts = [
@@ -446,28 +511,43 @@ function DoneStep({
 
   return (
     <>
-      <p role="status" className="flex items-center gap-2 text-sm font-medium">
-        <span className="grid size-7 place-items-center rounded-full bg-success-soft text-success-ink">
-          <Check className="size-4" />
-        </span>
-        {counts.join(", ") || "Nothing changed"}
-      </p>
-      <ImportNotesList notes={notes} />
-      {file?.readable && !deleted && (
-        <div className="space-y-2.5 rounded-2xl bg-danger-soft px-3.5 py-3 text-[13px] text-danger-ink">
-          <p>
-            <strong className="font-semibold break-all">{fileName}</strong> still holds your passwords as normal
-            text. Check that your items are here, then delete it. Empty the trash too if you moved a copy there.
-          </p>
-          <Button size="sm" variant="outline" onClick={() => void deleteFile()} loading={deleting}>
-            <Trash2 />
-            {deleting ? "Deleting" : "Delete the file"}
-          </Button>
-        </div>
-      )}
-      <Button className="self-end" variant={file?.readable && !deleted ? "ghost" : "default"} onClick={onClose}>
-        Done
-      </Button>
+      <DialogHead
+        lead={<Plate icon={Check} size="md" tone="success" className="motion-mark" />}
+        title="Import finished"
+        description={
+          <span role="status">
+            {counts.length > 0
+              ? `${counts.join(", ")}. They are in the vault, encrypted.`
+              : "Nothing changed. Your vault had them already."}
+          </span>
+        }
+      />
+      <DialogBody className="space-y-3">
+        <ImportNotes notes={notes} />
+        {file?.readable &&
+          (deleted ? (
+            <Notice tone="success" title={`${fileName} is deleted`}>
+              Empty the trash too if you moved a copy there.
+            </Notice>
+          ) : (
+            <SettingsNotice
+              tone="danger"
+              icon={FileText}
+              title={`${fileName} still holds your passwords as text`}
+              actions={
+                <Button size="sm" variant="outline" onClick={() => void deleteFile()}>
+                  <Trash2 />
+                  Delete file
+                </Button>
+              }
+            >
+              Check that your items are here, then delete it. Empty the trash too if you moved a copy there.
+            </SettingsNotice>
+          ))}
+      </DialogBody>
+      <DialogFoot>
+        <Button onClick={onClose}>Done</Button>
+      </DialogFoot>
     </>
   );
 }

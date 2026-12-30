@@ -1,5 +1,8 @@
-import { Download, FolderInput, Star, Trash2, Undo2, X } from "lucide-react";
+import { Download, FolderInput, Star, Trash2, Undo2, X, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { RollingNumber } from "@/components/ui/motion";
+import { Tip } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
 import { useCredentialStore } from "@/stores/credentialStore";
 import type { CredentialRow } from "@/types/db";
 import type { CredentialViews } from "./CredentialShell";
@@ -23,46 +26,70 @@ export function SelectionBar({
   const ids = items.map((c) => c.id);
   const allFavorite = items.every((c) => c.favorite === 1);
   const { setFavorite, trashCredentials, restoreCredentials } = useCredentialStore.getState();
-  const action = (label: string, icon: React.ReactNode, run: () => void) => (
-    <Button type="button" variant="ghost" size="icon-sm" aria-label={label} title={label} onClick={run}>
-      {icon}
-    </Button>
+  /** A narrow list only has room for the icons */
+  const action = (
+    word: string,
+    label: string,
+    Icon: LucideIcon,
+    run: () => void,
+    { danger = false, pressed }: { danger?: boolean; pressed?: boolean } = {},
+  ) => (
+    <Tip label={label}>
+      <Button
+        type="button"
+        variant="ghost"
+        size="xs"
+        aria-label={label}
+        aria-pressed={pressed}
+        onClick={run}
+        className={cn("h-7 text-blue-ink hover:bg-card/70 hover:text-blue-ink", danger && "text-danger-ink hover:text-danger-ink")}
+      >
+        <Icon className={cn("size-3.5", pressed && "fill-current")} />
+        <span className="hidden @[380px]/list:inline">{word}</span>
+      </Button>
+    </Tip>
   );
   return (
     <div
       role="toolbar"
-      aria-label="Chosen items"
-      className="flex items-center gap-0.5 rounded-full bg-blue-soft py-0.5 pr-0.5 pl-3.5"
+      aria-label="Selected items"
+      className="flex h-9 animate-[view-state-in_160ms_ease-out] items-center rounded-full bg-blue-soft pr-1 pl-3.5"
     >
-      <p aria-live="polite" className="min-w-0 flex-1 truncate text-[13px] font-semibold text-blue-ink">
-        {items.length} chosen
+      <p aria-live="polite" className="flex min-w-0 flex-1 gap-1 truncate text-xs font-semibold text-blue-ink">
+        <RollingNumber value={items.length} /> {inTrash ? "in the trash" : "selected"}
       </p>
       {inTrash ? (
         <>
-          {action("Restore", <Undo2 />, () => {
+          {action("Restore", "Restore", Undo2, () => {
             void restoreCredentials(ids);
             clear();
           })}
-          {action("Delete for good", <Trash2 />, () => {
-            void confirmPurge(items).then((done) => done && clear());
-          })}
+          {action(
+            "Delete for good",
+            "Delete for good",
+            Trash2,
+            () => void confirmPurge(items).then((done) => done && clear()),
+            { danger: true },
+          )}
         </>
       ) : (
         <>
+          {action("Favorite", "Favorite", Star, () => void setFavorite(ids, !allFavorite), { pressed: allFavorite })}
+          {action("Move", "Move to a project", FolderInput, () => views.move(items))}
+          {action("Export", "Export", Download, () => onExport(items))}
           {action(
-            allFavorite ? "Take out of the favorites" : "Add to the favorites",
-            <Star className={allFavorite ? "fill-current" : undefined} />,
-            () => void setFavorite(ids, !allFavorite),
+            "Trash",
+            "Move to the trash",
+            Trash2,
+            () => {
+              void trashCredentials(ids);
+              clear();
+            },
+            { danger: true },
           )}
-          {action("Move to a project", <FolderInput />, () => views.move(items))}
-          {action("Export", <Download />, () => onExport(items))}
-          {action("Move to the trash", <Trash2 />, () => {
-            void trashCredentials(ids);
-            clear();
-          })}
         </>
       )}
-      {action("Choose nothing", <X />, clear)}
+      {action("", "Clear selection", X, clear)}
     </div>
   );
 }

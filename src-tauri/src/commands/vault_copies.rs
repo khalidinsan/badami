@@ -38,6 +38,10 @@ pub struct Label {
     /// The salt that the vault has while the password of the copy is in use, as it
     /// is stored
     pub salt: Option<String>,
+    /// Made while a change wasn't checked: the password of the copy may not be the one of
+    /// the vault in it
+    #[serde(default)]
+    pub is_unopened: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -61,6 +65,7 @@ pub struct CopyInfo {
     password_hint: Option<String>,
     /// "current" or "older" master password. `None` when the vault has none now.
     pub opens_with: Option<&'static str>,
+    pub is_unopened: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -176,6 +181,7 @@ fn info(path: &Path, salt: Option<&str>) -> Option<CopyInfo> {
             true => "current",
             false => "older",
         }),
+        is_unopened: file.label.is_unopened,
     })
 }
 
@@ -330,8 +336,20 @@ pub async fn vault_backups(
 }
 
 #[tauri::command]
-pub fn vault_backup_delete(id: String, state: tauri::State<'_, VaultState>) -> Result<(), String> {
-    std::fs::remove_file(path_of(&state.copies_dir()?, &id)?)
+pub async fn vault_backup_delete(
+    id: String,
+    db: tauri::State<'_, super::db::DbState>,
+    state: tauri::State<'_, VaultState>,
+) -> Result<(), String> {
+    delete(&db, &state, &id).await
+}
+
+pub async fn delete(db: &super::db::DbState, state: &VaultState, id: &str) -> Result<(), String> {
+    let _guard = state.writes.lock().await;
+    if state.unchecked_copies(db).await?.iter().any(|copy| copy == id) {
+        return Err("The last change of the vault isn't checked yet, and may need this copy.".into());
+    }
+    std::fs::remove_file(path_of(&state.copies_dir()?, id)?)
         .map_err(|e| format!("Couldn't delete the copy: {e}"))
 }
 

@@ -34,7 +34,7 @@ export function TotpDisplay({ totp }: TotpDisplayProps) {
       <div className="min-w-0 flex-1">
         <p className="text-xs text-muted-foreground">One-time code</p>
         {shown ? (
-          <p className="font-mono text-base font-semibold tracking-wider tabular-nums select-text">
+          <p key={shown} className="animate-[view-state-in_160ms_ease-out] font-mono text-base font-semibold tracking-wider tabular-nums select-text">
             {shown}
           </p>
         ) : (

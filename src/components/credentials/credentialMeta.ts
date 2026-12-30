@@ -1,10 +1,13 @@
 import {
   AtSign,
   BadgeCheck,
+  Ban,
   Braces,
   Database,
+  FileText,
   Globe,
   KeyRound,
+  Server,
   Smartphone,
   SquarePen,
   Zap,
@@ -36,11 +39,11 @@ export const TYPE_META: Record<CredentialType, TypeMeta> = {
 };
 
 /** When a saved address fills, for choosing and for reading */
-export const MATCH_META: Record<UrlMatch, { name: string; text: string }> = {
-  domain: { name: "Whole site", text: "Fills on this site and its subdomains" },
-  host: { name: "This host only", text: "Fills only on exactly this host and port" },
-  exact: { name: "This page only", text: "Fills only on exactly this page" },
-  never: { name: "Never", text: "Never fills, only kept here" },
+export const MATCH_META: Record<UrlMatch, { name: string; text: string; icon: LucideIcon }> = {
+  domain: { name: "Whole site", text: "Fills on this site and its subdomains", icon: Globe },
+  host: { name: "This host only", text: "Fills only on exactly this host and port", icon: Server },
+  exact: { name: "This page only", text: "Fills only on exactly this page", icon: FileText },
+  never: { name: "Never", text: "Never fills, only kept here", icon: Ban },
 };
 
 export const TYPE_ENTRIES = Object.entries(TYPE_META) as [CredentialType, TypeMeta][];

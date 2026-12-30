@@ -2,20 +2,35 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useState, useEffect, useMemo, useRef } from "react";
 import { toast } from "sonner";
 import {
+  ArrowDownAZ,
   ArrowLeftRight,
+  CalendarPlus,
+  Clock,
+  Copy,
   Dices,
   Download,
   FileUp,
+  Folder,
+  Hourglass,
+  Layers,
   Lock,
+  Minus,
   MoreHorizontal,
+  Pencil,
   Plus,
-  Search,
+  Server,
   Settings,
-  ShieldCheck,
+  Shapes,
+  ShieldAlert,
   SlidersHorizontal,
+  Star,
+  Timer,
   Trash2,
   X,
+  type LucideIcon,
 } from "lucide-react";
+import { SearchField } from "@/components/ui/field";
+import { Tip } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import {
@@ -28,8 +43,6 @@ import {
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Segmented } from "@/components/ui/segmented";
@@ -52,6 +65,7 @@ import { useTabKeydown } from "@/components/layout/TabActive";
 import { EmptyState, ErrorState } from "@/components/ui/view-state";
 import { useCredentials } from "@/hooks/useCredentials";
 import { useVault } from "@/hooks/useVault";
+import { isMacOS } from "@/lib/platform";
 import { isModKey } from "@/lib/modKey";
 import { isVaultLocked, readCredential } from "@/lib/vaultItems";
 import { useDataChanged } from "@/lib/dataEvents";
@@ -59,7 +73,6 @@ import { toastError } from "@/lib/errors";
 import { useOpenIntent } from "@/lib/openIntent";
 import { cn } from "@/lib/utils";
 import { useCredentialStore } from "@/stores/credentialStore";
-import { useSettingsStore } from "@/stores/settingsStore";
 import * as projectQueries from "@/db/queries/projects";
 import type { CredentialRow, ProjectRow } from "@/types/db";
 import type { CredentialType } from "@/types/credential";
@@ -70,7 +83,6 @@ export const Route = createFileRoute("/credentials/")({
 });
 
 type GroupKey = "none" | "project" | "type";
-const NUDGE_KEY = "vault_password_nudge_hidden";
 
 export function CredentialsPage() {
   const { credentials, loaded, error, reload } = useCredentials();
@@ -87,8 +99,6 @@ export function CredentialsPage() {
   const { page, state: filterState } = useCredentialsView();
   const setFilterState = (state: ItemState) => useCredentialsView.setState({ state });
   const trash = useCredentialStore((s) => s.trash);
-  const nudgeHidden = useSettingsStore((s) => !s.loaded || s.settings[NUDGE_KEY] === "true");
-  const saveSetting = useSettingsStore((s) => s.saveSetting);
 
   // Filters
   const [search, setSearch] = useState("");
@@ -113,12 +123,13 @@ export function CredentialsPage() {
 
   useOpenIntent("credentials", (intent) => {
     if (intent.type === "create") return views.add();
+    if (intent.type === "import") return setDialog("import");
     useCredentialsView.setState({ page: "items" });
     views.view(intent.id);
     // The list may not be loaded yet. A locked vault shows the item once it is open.
     readCredential(intent.id)
       .then((item) => {
-        if (!item) toast.error("This item no longer exists");
+        if (!item) toast.info("This item no longer exists");
         else if (item.credential.deleted_at) setFilterState("trash");
       })
       .catch((err) => {
@@ -314,81 +325,76 @@ export function CredentialsPage() {
               />
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" size="icon" aria-label="More for the vault" title="More">
+                  <Button variant="ghost" size="icon" aria-label="More for the vault">
                     <MoreHorizontal />
                   </Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  <DropdownMenuItem onClick={() => setDialog("generator")}>
-                    <Dices />
-                    Password generator
-                  </DropdownMenuItem>
-                  {envCredentials.length >= 2 && (
-                    <DropdownMenuItem onClick={() => setDiffOpen(true)}>
-                      <ArrowLeftRight />
-                      Compare .env
-                    </DropdownMenuItem>
-                  )}
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onClick={() => setDialog("import")}>
-                    <FileUp />
-                    Import
-                  </DropdownMenuItem>
-                  <DropdownMenuItem disabled={credentials.length === 0} onClick={() => setExporting(null)}>
-                    <Download />
-                    Export
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={openTrash}>
-                    <Trash2 />
-                    {trash.length > 0 ? `Trash (${trash.length})` : "Trash"}
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onClick={() => openSettings("vault")}>
-                    <Settings />
-                    Vault settings
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
+                <DropdownMenuContent
+                  align="end"
+                  className="w-60"
+                  menu={() => ({
+                    groups: [
+                      {
+                        items: [
+                          { label: "Password generator", icon: Dices, onSelect: () => setDialog("generator") },
+                          envCredentials.length >= 2 && {
+                            label: "Compare .env sets",
+                            icon: ArrowLeftRight,
+                            onSelect: () => setDiffOpen(true),
+                          },
+                        ],
+                      },
+                      {
+                        items: [
+                          { label: "Import", icon: FileUp, onSelect: () => setDialog("import") },
+                          {
+                            label: "Export",
+                            icon: Download,
+                            disabled: credentials.length === 0,
+                            onSelect: () => setExporting(null),
+                          },
+                          {
+                            label: "Trash",
+                            icon: Trash2,
+                            value: trash.length > 0 ? trash.length : undefined,
+                            onSelect: openTrash,
+                          },
+                        ],
+                      },
+                      { items: [{ label: "Vault settings", icon: Settings, onSelect: () => openSettings("vault") }] },
+                    ],
+                  })}
+                />
               </DropdownMenu>
               {hasMasterPassword && (
-                <Button variant="ghost" onClick={lockVault} title="Lock the vault now">
+                <Button variant="ghost" onClick={lockVault}>
                   <Lock />
                   Lock
                 </Button>
               )}
-              <Button onClick={views.add} title="Add item (⌘N)">
-                <Plus />
-                Add item
-              </Button>
+              <Tip label="Add item" keys={isMacOS() ? "⌘N" : ["Ctrl", "N"]}>
+                <Button onClick={views.add}>
+                  <Plus />
+                  Add item
+                </Button>
+              </Tip>
             </>
           )
         }
       />
-      {unlocked && !hasMasterPassword && !nudgeHidden && credentials.length > 0 && (
-        <div className="surface-card mx-6 mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 py-2 pr-2 pl-3.5 text-[13px]">
-          <ShieldCheck className="size-4 shrink-0 text-blue-ink" />
-          <p className="min-w-56 flex-1 text-ink-2">
-            <strong className="font-semibold text-foreground">Add a master password.</strong> Badami then asks before
-            it opens the vault, and encrypts names, usernames, and addresses too.
-          </p>
-          <div className="flex gap-1">
-            <Button size="sm" variant="secondary" onClick={() => openSettings("vault")}>
-              Set a password
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => void saveSetting(NUDGE_KEY, "true")}>
-              Not now
-            </Button>
-          </div>
-        </div>
-      )}
       <div className="min-h-0 flex-1">
         <CredentialShell
           views={views}
           projectName={projectName}
+          onGenerate={() => setDialog("generator")}
+          onImport={() => setDialog("import")}
+          nudge={credentials.length > 0}
           instead={
             page === "health" && loaded ? (
               <HealthView
                 views={views}
                 breaches={breaches}
+                onImport={() => setDialog("import")}
                 onBreaches={setBreaches}
                 onShowItem={(id) => {
                   clearFilters();
@@ -412,37 +418,18 @@ export function CredentialsPage() {
         >
           <div className="space-y-2.5 px-3.5 pt-3.5 pb-2.5">
             <div className="flex items-center gap-2">
-              <div className="relative min-w-0 flex-1">
-                <Search className="absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted-foreground" />
-                <input
-                  ref={searchRef}
-                  type="search"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder={
-                    loaded
-                      ? `Search ${source.length} ${source.length === 1 ? "item" : "items"}${inTrash ? " in the trash" : ""}`
-                      : "Search"
-                  }
-                  aria-label="Search items"
-                  title="Search in names, usernames, websites, services, tags, notes, and projects"
-                  className="h-9 w-full rounded-full bg-well pr-9 pl-10 text-sm outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                />
-                {search && (
-                  <button
-                    type="button"
-                    aria-label="Clear search"
-                    title="Clear search"
-                    onClick={() => {
-                      setSearch("");
-                      searchRef.current?.focus();
-                    }}
-                    className="absolute top-1/2 right-1.5 grid size-6 -translate-y-1/2 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-track hover:text-foreground"
-                  >
-                    <X className="size-3.5" />
-                  </button>
-                )}
-              </div>
+              <SearchField
+                ref={searchRef}
+                value={search}
+                onChange={setSearch}
+                placeholder={
+                  loaded
+                    ? `Search ${source.length} ${source.length === 1 ? "item" : "items"}${inTrash ? " in the trash" : ""}`
+                    : "Search"
+                }
+                label="Search items"
+                className="min-w-0 flex-1"
+              />
 
               <Popover>
                 <PopoverTrigger asChild>
@@ -454,47 +441,62 @@ export function CredentialsPage() {
                         ? `Filter, sort, and group, ${activeFilterCount} filters on`
                         : "Filter, sort, and group"
                     }
-                    title="Filter, sort, and group"
                   >
                     <SlidersHorizontal />
                     {activeFilterCount > 0 && activeFilterCount}
                   </Button>
                 </PopoverTrigger>
-                <PopoverContent align="end" className="w-72 space-y-3">
+                <PopoverContent align="end" className="w-80 space-y-2 p-4">
+                  <div className="flex h-8 items-center justify-between pb-1">
+                    <h3 className="font-display text-[17px] font-semibold">View</h3>
+                    <Button variant="ghost" size="sm" disabled={activeFilterCount === 0} onClick={clearFilters}>
+                      Clear filters
+                    </Button>
+                  </div>
                   <ViewOption
                     label="Show"
                     value={filterState}
                     onChange={(v) => setFilterState(v as ItemState)}
-                    options={Object.entries(STATES)}
+                    active={filterState !== "all"}
+                    options={Object.entries(STATES).map(([value, text]) => ({
+                      value,
+                      text,
+                      icon: STATE_ICONS[value as ItemState],
+                    }))}
                   />
                   <ViewOption
                     label="Environment"
                     value={filterEnvironment}
                     onChange={setFilterEnvironment}
-                    options={[["all", "All"], ...Object.entries(ENVIRONMENT_LABELS)]}
+                    active={filterEnvironment !== "all"}
+                    options={[
+                      { value: "all", text: "All", icon: Layers },
+                      ...Object.entries(ENVIRONMENT_LABELS).map(([value, text]) => ({ value, text, icon: Server })),
+                    ]}
                   />
                   <ViewOption
                     label="Project"
                     value={filterProject}
                     onChange={setFilterProject}
+                    active={filterProject !== "all"}
                     options={[
-                      ["all", "All"],
-                      ["none", "No project"],
-                      ...projects.map((p): [string, string] => [p.id, p.name]),
+                      { value: "all", text: "All", icon: Layers },
+                      { value: "none", text: "No project", icon: Minus },
+                      ...projects.map((p) => ({ value: p.id, text: p.name, icon: Folder })),
                     ]}
                   />
-                  <div className="border-t border-border" />
+                  <div className="my-3 border-t border-border" />
                   <ViewOption
                     label="Sort by"
                     value={sortKey}
                     onChange={(v) => setSortKey(v as SortKey)}
                     options={[
-                      ["updated", "Last changed"],
-                      ["name", "Name"],
-                      ["used", "Last used"],
-                      ["type", "Type"],
-                      ["created", "Created"],
-                      ["expiry", "Expiry"],
+                      { value: "updated", text: "Last changed", icon: Pencil },
+                      { value: "name", text: "Name", icon: ArrowDownAZ },
+                      { value: "used", text: "Last used", icon: Clock },
+                      { value: "type", text: "Type", icon: Shapes },
+                      { value: "created", text: "Created", icon: CalendarPlus },
+                      { value: "expiry", text: "Expiry", icon: Hourglass },
                     ]}
                   />
                   <ViewOption
@@ -502,16 +504,11 @@ export function CredentialsPage() {
                     value={groupKey}
                     onChange={(v) => setGroupKey(v as GroupKey)}
                     options={[
-                      ["none", "No grouping"],
-                      ["project", "Project"],
-                      ["type", "Type"],
+                      { value: "none", text: "No grouping", icon: Minus },
+                      { value: "project", text: "Project", icon: Folder },
+                      { value: "type", text: "Type", icon: Shapes },
                     ]}
                   />
-                  {activeFilterCount > 0 && (
-                    <Button variant="secondary" size="sm" className="w-full" onClick={clearFilters}>
-                      Clear filters
-                    </Button>
-                  )}
                 </PopoverContent>
               </Popover>
             </div>
@@ -538,7 +535,6 @@ export function CredentialsPage() {
                   <button
                     type="button"
                     aria-label={`Stop showing only: ${STATES[filterState]}`}
-                    title="Show everything"
                     onClick={() => setFilterState("all")}
                     className="inline-flex h-6 items-center gap-1 rounded-md bg-blue-soft pr-1 pl-2 text-xs font-medium text-blue-ink outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
@@ -651,28 +647,45 @@ function TypeChip({
   );
 }
 
+const STATE_ICONS: Record<ItemState, LucideIcon> = {
+  all: Layers,
+  favorite: Star,
+  weak: ShieldAlert,
+  reused: Copy,
+  old: Hourglass,
+  no_totp: Timer,
+  trash: Trash2,
+};
+
 function ViewOption({
   label,
   value,
   onChange,
+  active,
   options,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
-  options: [value: string, label: string][];
+  /** This filter hides something */
+  active?: boolean;
+  options: { value: string; text: string; icon: LucideIcon }[];
 }) {
   return (
     <div className="flex items-center gap-3">
       <span className="flex-1 text-[13px] text-ink-2">{label}</span>
       <Select value={value} onValueChange={onChange}>
-        <SelectTrigger aria-label={label} size="sm" className="w-40 text-[13px]">
+        <SelectTrigger
+          aria-label={label}
+          size="sm"
+          className={cn("w-44 text-[13px]", active && "border-transparent bg-blue-soft font-medium text-blue-ink")}
+        >
           <SelectValue />
         </SelectTrigger>
-        <SelectContent>
-          {options.map(([option, text]) => (
-            <SelectItem key={option} value={option}>
-              {text}
+        <SelectContent className="bg-card">
+          {options.map((option) => (
+            <SelectItem key={option.value} value={option.value} icon={option.icon}>
+              {option.text}
             </SelectItem>
           ))}
         </SelectContent>

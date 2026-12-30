@@ -236,6 +236,16 @@ impl DbState {
         self.config().is_some() && !is_replica
     }
 
+    /// The check of a changed vault has to ask the server that got it.
+    async fn refuse_unchecked_vault(&self) -> Result<(), String> {
+        match self.device_setting(super::vault_change::MARKER).await {
+            Ok(Some(_)) => Err("The last change of your vault isn't checked yet, and that needs the \
+                                sync server. Open Credentials to finish it, then turn sync off."
+                .into()),
+            other => other.map(|_| ()),
+        }
+    }
+
     /// The time in seconds that the sync server has. `None` when sync is off.
     pub async fn server_time(&self) -> Result<Option<i64>, String> {
         let server = match self.inner.lock().await.as_ref() {
@@ -252,23 +262,24 @@ impl DbState {
     }
 
     /// While the replica is active, `badami.db` still has the vault from before
-    /// sync, which an older password or none opens. Delete it from there. Returns
-    /// whether there was one.
-    pub async fn drop_stale_vault(&self) -> Result<bool, String> {
+    /// sync, which an older password or none opens. Delete it and queue a scrub.
+    pub async fn drop_stale_vault(&self) -> Result<(), String> {
         let guard = self.inner.lock().await;
         let Some(device) = guard.as_ref().and_then(|inner| inner.device.as_ref()) else {
-            return Ok(false);
+            return Ok(());
         };
-        const TABLES: [&str; 6] = [
+        // Chats and notices can name items. Turning sync off brings them from the replica.
+        const TABLES: [&str; 9] = [
             "credential_fields", "credential_totp", "credential_env_vars", "credential_history",
-            "credentials", "vault_config",
+            "credentials", "vault_config", "ai_messages", "ai_conversations", "notifications",
         ];
         let checks = TABLES.map(|table| format!("EXISTS (SELECT 1 FROM {table})")).join(" OR ");
         if scalar(device, &format!("SELECT {checks}")).await? != Value::Integer(1) {
-            return Ok(false);
+            return Ok(());
         }
-        let statements = TABLES.map(|table| (format!("DELETE FROM {table}"), vec![])).into();
-        transaction(device, statements).await.map(|_| true)
+        let mut statements: Vec<_> = TABLES.map(|table| (format!("DELETE FROM {table}"), vec![])).into();
+        statements.push(super::vault::scrub_statement());
+        transaction(device, statements).await.map(|_| ())
     }
 
     /// Write `badami.db` again without the text that changed and deleted rows left
@@ -465,7 +476,7 @@ fn is_network_error(error: &str) -> bool {
             .any(|part| lower.contains(part))
 }
 
-const NOT_SAVED: &str =
+pub const NOT_SAVED: &str =
     "Not saved. The sync server can't be reached. Check your connection and try again.";
 pub const MAYBE_SAVED: &str = "The connection dropped while saving, so the change may or may not \
     be saved. Check it before you try again.";
@@ -1301,8 +1312,8 @@ async fn merge_data(
             "vault_config" => match &vault {
                 VaultChoice::Server => continue,
                 VaultChoice::Local => ("INSERT OR REPLACE", String::new(), String::new()),
-                VaultChoice::ReplaceSecrets(ids) => {
-                    replace_vault(local, remote, target, &columns, ids).await?;
+                VaultChoice::ReplaceSecrets(ids, history) => {
+                    replace_vault(local, remote, target, &columns, ids, history).await?;
                     continue;
                 }
             },
@@ -1393,13 +1404,13 @@ enum VaultChoice {
     /// The master password was changed on this device while sync was off. The
     /// vault moves to the server with these credentials, which are all that have
     /// secrets there.
-    ReplaceSecrets(Value),
+    ReplaceSecrets(Value, Value),
 }
 
-/// Old values that only `remote` has, and that this device didn't drop itself
-/// because it has ten newer ones.
-async fn has_lost_history(local: &Connection, remote: &Connection) -> Result<bool, String> {
-    const SQL: &str = "SELECT id, credential_id, field_key, seq FROM credential_history";
+/// The remote history identities we may replace, excluding no entries other than
+/// the ones this device legitimately expired in favor of ten newer values.
+async fn checked_history(local: &Connection, remote: &Connection) -> Result<Value, String> {
+    const SQL: &str = "SELECT id, credential_id, field_key, seq FROM credential_history ORDER BY id";
     let read = |conn: Connection| async move {
         let mut rows = conn.query(SQL, ()).await?;
         let mut entries = Vec::new();
@@ -1411,11 +1422,16 @@ async fn has_lost_history(local: &Connection, remote: &Connection) -> Result<boo
     };
     let mine = read(local.clone()).await.map_err(|e| e.to_string())?;
     let theirs = read(remote.clone()).await.map_err(|e| e.to_string())?;
-    Ok(theirs.iter().any(|(id, key, seq)| {
+    if theirs.iter().any(|(id, key, seq)| {
         let newer = mine.iter().filter(|(_, other, other_seq)| other == key && other_seq > seq);
         !mine.iter().any(|(other, ..)| other == id)
             && newer.count() < super::credentials::HISTORY_LIMIT as usize
-    }))
+    }) {
+        return Err("The synced database has old passwords that are missing on this device, \
+            and they would be lost. Open Badami on your other device and copy the ones you \
+            still need, then delete those items there and try again.".into());
+    }
+    Ok(json_list(theirs.iter().map(|(id, ..)| id)))
 }
 
 /// Whose vault settings to use. Every secret can only be read with the settings
@@ -1465,12 +1481,7 @@ async fn choose_vault(local: &Connection, remote: &Connection) -> Result<VaultCh
         None => None,
     };
     match name {
-        None if has_lost_history(local, remote).await? => Err("The synced database has old \
-            passwords that are missing on this device, and they would be lost. Open Badami on \
-            your other device and copy the ones you still need, then delete those items there \
-            and try again."
-            .into()),
-        None => Ok(VaultChoice::ReplaceSecrets(ids)),
+        None => Ok(VaultChoice::ReplaceSecrets(ids, checked_history(local, remote).await?)),
         Some(name) => Err(format!(
             "The synced database uses a different master password. These credentials are missing \
              or older on this device, and their secrets would be lost: {name}. Get them from \
@@ -1487,6 +1498,7 @@ async fn replace_vault(
     target: &Target<'_>,
     vault_columns: &[(String, bool)],
     ids: &Value,
+    history: &Value,
 ) -> Result<(), String> {
     let (_, children) = &UNITS[0];
     let mut statements = vec![(
@@ -1498,11 +1510,11 @@ async fn replace_vault(
         vec![scalar(remote, SALT).await?, ids.clone()],
     )];
     // `choose_vault` saw that this device has what counts. Stop if there is more.
-    const HISTORY: &str = "SELECT COALESCE(group_concat(id), '') FROM \
+    const HISTORY: &str = "SELECT json_group_array(id) FROM \
                            (SELECT id FROM credential_history ORDER BY id)";
     statements.push((
         format!("UPDATE vault_config SET created_at = NULL WHERE ({HISTORY}) IS NOT ?"),
-        vec![scalar(remote, HISTORY).await?],
+        vec![history.clone()],
     ));
     statements.push(("DELETE FROM credential_history".to_string(), vec![]));
     let columns = list_columns(local, "credentials").await?;
@@ -2176,6 +2188,18 @@ pub async fn db_change_sync_token(
     Ok(())
 }
 
+/// Prepare a read-only device fallback before closing the replica. A second
+/// I/O failure during recovery must not leave the application uninitialized.
+pub(super) async fn close_replica(
+    dir: &Path, slot: &mut Option<DbInner>,
+) -> Result<(Option<Arc<Server>>, Option<Connection>), String> {
+    let db = Builder::new_local(dir.join(LOCAL_DB)).build().await.map_err(|e| e.to_string())?;
+    let conn = db.connect().map_err(|e| e.to_string())?;
+    conn.execute("PRAGMA query_only=ON", ()).await.map_err(|e| e.to_string())?;
+    scalar(&conn, "SELECT count(*) FROM sqlite_schema").await?;
+    Ok(slot.replace(DbInner::local(db, conn)).unwrap().into_parts())
+}
+
 /// Open the replica again with another token. Everything waits meanwhile.
 async fn use_token(dir: &Path, state: &DbState, token: &str) -> Result<(), String> {
     let mut guard = state.inner.lock().await;
@@ -2184,12 +2208,18 @@ async fn use_token(dir: &Path, state: &DbState, token: &str) -> Result<(), Strin
         return Ok(());
     }
     // Closed first: two connections must not follow the server in the same file
-    let old = guard.take().and_then(|inner| inner.server).map(|s| s.token.clone());
-    match open_synced(dir, state, token).await {
-        Ok(inner) => *guard = Some(inner),
-        Err(e) => {
-            *guard = Some(open_synced(dir, state, &old.unwrap_or_default()).await?);
-            return Err(e);
+    let url = state.config().ok_or("Sync is not set up")?.url;
+    let server = Arc::new(Server::new(&url, token).await?);
+    let (old, device) = close_replica(dir, &mut guard).await?;
+    match open_existing_replica(dir, &url, token).await {
+        Ok((db, conn)) => *guard = Some(DbInner::synced(db, conn, (Some(server), device))),
+        Err(error) => {
+            if let Some(server) = old.as_ref() {
+                if let Ok((db, conn)) = open_existing_replica(dir, &url, &server.token).await {
+                    *guard = Some(DbInner::synced(db, conn, (old, device)));
+                }
+            }
+            return Err(error);
         }
     }
     Ok(())
@@ -2203,12 +2233,29 @@ pub async fn db_disable_sync(
     skip_last_sync: bool,
     app: tauri::AppHandle,
     state: tauri::State<'_, DbState>,
+    vault: tauri::State<'_, super::vault::VaultState>,
 ) -> Result<(), String> {
+    disable_sync(&data_dir(&app)?, skip_last_sync, &state, &vault).await?;
+    delete_sync_token();
+    state.report(&app, |s| *s = SyncStatus { changed: true, ..Default::default() });
+    state.wake.notify_one();
+    Ok(())
+}
+
+async fn disable_sync(
+    dir: &Path,
+    skip_last_sync: bool,
+    state: &DbState,
+    vault: &super::vault::VaultState,
+) -> Result<(), String> {
+    // No change of the vault can start between the check and the switch. Changes of the
+    // vault take these two in the same order.
+    let _writes = vault.writes.lock().await;
     let _sync = state.sync_lock.lock().await;
     if state.config().is_none() {
         return Err("Sync is not on".into());
     }
-    let dir = data_dir(&app)?;
+    state.refuse_unchecked_vault().await?;
     let mut guard = state.inner.lock().await;
     let current = guard.as_ref().ok_or("Database not initialized")?;
 
@@ -2220,7 +2267,7 @@ pub async fn db_disable_sync(
             .map_err(|_| "The last sync failed: the sync server timed out".to_string())?
             .map_err(|e| format!("The last sync failed: {e}"))?;
     }
-    let local = open_local(&dir, state.migrations()).await?;
+    let local = open_local(dir, state.migrations()).await?;
     if current.sync_enabled {
         let backup = backup_path(&dir.join(LOCAL_DB));
         copy_to_local(&current.conn, &local.conn, &backup).await?;
@@ -2237,9 +2284,6 @@ pub async fn db_disable_sync(
     *guard = Some(DbInner::local(local.db, local.conn));
     drop(guard);
     *state.config.lock().unwrap() = None;
-    delete_sync_token();
-    state.report(&app, |s| *s = SyncStatus { changed: true, ..Default::default() });
-    state.wake.notify_one();
     Ok(())
 }
 
@@ -2522,8 +2566,43 @@ pub(super) mod tests {
         pub offline: bool,
         /// The same, from the next transaction on
         pub offline_later: bool,
+        /// Behave like a synced vault, where an answer proves little
+        pub synced: bool,
+        /// The next transaction only arrives with `release`, or at the one after it
+        pub hold: bool,
+        pub release_at_next: bool,
+        pub held: Option<Vec<(String, Vec<Value>)>>,
+        /// It was saved, and the answer is this error
+        pub wrong_answer: Option<String>,
         /// Every statement that was sent
         pub log: Vec<String>,
+    }
+
+    pub async fn may_disable_sync(state: &DbState) -> Result<(), String> {
+        state.refuse_unchecked_vault().await
+    }
+
+    /// Turn sync off without its last sync, as the command does.
+    pub async fn turn_off_sync(dir: &Path, state: &DbState, vault: &super::super::vault::VaultState) -> Result<(), String> {
+        let config = SyncConfig { url: String::new(), sync_interval_minutes: 0, local_dev_moved: true };
+        write_sync_config(dir, &config)?;
+        *state.config.lock().unwrap() = Some(config);
+        disable_sync(dir, true, state, vault).await
+    }
+
+    pub async fn change_token(dir: &Path, state: &DbState, token: &str) -> Result<(), String> {
+        use_token(dir, state, token).await
+    }
+
+    /// The server gets to a request that it didn't answer in time.
+    pub async fn release(state: &DbState) -> Result<u64, String> {
+        let held = state.faults.lock().unwrap().held.take().unwrap();
+        let guard = state.inner.lock().await;
+        let inner = guard.as_ref().unwrap();
+        match &inner.server {
+            Some(server) => server.transaction(held, true).await,
+            None => transaction(&inner.conn, held).await,
+        }
     }
 
     pub async fn before_transaction(
@@ -2544,8 +2623,18 @@ pub(super) mod tests {
                 None => transaction(&inner.conn, others).await?,
             };
         }
+        if std::mem::take(&mut state.faults.lock().unwrap().release_at_next) {
+            release(state).await.unwrap();
+        }
         if is_lost {
             return Err(MAYBE_SAVED.into());
+        }
+        {
+            let mut faults = state.faults.lock().unwrap();
+            if std::mem::take(&mut faults.hold) {
+                faults.held = Some(statements);
+                return Err(MAYBE_SAVED.into());
+            }
         }
         if let Some(count) = fail_after.filter(|count| *count < statements.len()) {
             statements.truncate(count);
@@ -2663,6 +2752,9 @@ pub(super) mod tests {
         let mut faults = state.faults.lock().unwrap();
         if result.is_ok() && faults.abort {
             std::process::abort();
+        }
+        if let Some(error) = faults.wrong_answer.take_if(|_| result.is_ok()) {
+            return Err(error);
         }
         match result.is_ok() && std::mem::take(&mut faults.lose_answer) {
             true => Err(MAYBE_SAVED.into()),
@@ -3238,6 +3330,91 @@ pub(super) mod tests {
         conn.execute(sql, vec![Value::from(salt)]).await.unwrap();
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_failed_token_reopen_keeps_a_read_only_database() {
+        let dir = TempDir::new();
+        let url = "http://127.0.0.1:1";
+        let state = local_database(&dir.0).await;
+        {
+            let mut guard = state.inner.lock().await;
+            let inner = guard.as_mut().unwrap();
+            add_task(&inner.conn, "local", "device copy", "1").await;
+            inner.server = Some(Arc::new(Server::new(url, "old").await.unwrap()));
+            inner.sync_enabled = true;
+        }
+        *state.config.lock().unwrap() =
+            Some(SyncConfig { url: url.into(), sync_interval_minutes: 0, local_dev_moved: true });
+        // Neither token can reopen the replica.
+        std::fs::create_dir(dir.0.join(REPLICA_DB)).unwrap();
+        assert!(use_token(&dir.0, &state, "new").await.is_err());
+        assert!(state.is_stale_copy().await);
+        let guard = state.inner.lock().await;
+        let conn = &guard.as_ref().unwrap().conn;
+        assert_eq!(text(conn, TITLES).await, "device copy");
+        assert!(conn.execute("DELETE FROM tasks", ()).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn replacement_preserves_history_written_after_the_check() {
+        let dir = TempDir::new();
+        let local = migrated(&dir.0.join("local.db")).await;
+        let server = migrated(&dir.0.join("server.db")).await;
+        add_vault(&local, "new", "a").await;
+        add_vault(&server, "old", "a").await;
+        let VaultChoice::ReplaceSecrets(ids, history) = choose_vault(&local, &server).await.unwrap()
+            else { panic!("expected a replacement") };
+        server.execute("INSERT INTO credential_history VALUES ('late','a','password','secret','iv','now',1)", ()).await.unwrap();
+        let columns = list_columns(&local, "vault_config").await.unwrap();
+        let target = Target::Local(&server);
+        assert!(replace_vault(&local, &server, &target, &columns, &ids, &history).await.is_err());
+        assert_eq!(text(&server, "SELECT encrypted_value FROM credential_history").await, "secret");
+        assert_eq!(text(&server, SALT).await, "old");
+    }
+
+    #[tokio::test]
+    async fn chats_and_notices_are_read_from_the_replica_and_come_back_from_it() {
+        const ROWS: &str = "INSERT INTO ai_conversations (id) VALUES ('c'); \
+            INSERT INTO ai_messages (id, conversation_id, role, content) VALUES ('m', 'c', 'user', 'kept'); \
+            INSERT INTO notifications (id, type, title, body, created_at) VALUES ('n', 't', 'T', 'kept', '');";
+        let dir = TempDir::new();
+        let state = beside_replica(memory_database().await, &dir.0).await;
+        state.drop_stale_vault().await.unwrap();
+        let guard = state.inner.lock().await;
+        let inner = guard.as_ref().unwrap();
+        inner.conn.execute_batch(ROWS).await.unwrap();
+        for table in ["ai_messages", "ai_conversations", "notifications"] {
+            // Every statement about them goes to the replica
+            let conn = inner.conn_for(&format!("SELECT * FROM {table}")).unwrap();
+            assert_eq!(text(conn, &format!("SELECT count(*) FROM {table}")).await, "1");
+        }
+        let local = migrated(&dir.0.join("other.db")).await;
+        copy_to_local(&inner.conn, &local, &dir.0.join("backup.db")).await.unwrap();
+        assert_eq!(text(&local, "SELECT content FROM ai_messages").await, "kept");
+        assert_eq!(text(&local, "SELECT body FROM notifications").await, "kept");
+        assert_eq!(text(&local, "SELECT count(*) FROM ai_conversations").await, "1");
+    }
+
+    #[tokio::test]
+    async fn scrub_survives_exit_after_deleting_stale_rows() {
+        const DRIVER: &str = "BADAMI_TEST_SCRUB_EXIT_DIR";
+        if let Some(dir) = std::env::var_os(DRIVER) {
+            let db = beside_replica(memory_database().await, Path::new(&dir)).await;
+            db.drop_stale_vault().await.unwrap();
+            std::process::exit(73); // No destructors or scrub.
+        }
+        let dir = TempDir::new();
+        let db = migrated(&dir.0.join(LOCAL_DB)).await;
+        add_vault(&db, "old", "stale").await;
+        drop(db);
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("scrub_survives_exit_after_deleting_stale_rows").env(DRIVER, &dir.0)
+            .status().unwrap();
+        assert_eq!(child.code(), Some(73));
+        let reopened = local_database(&dir.0).await;
+        assert_eq!(text(&reopened.inner.lock().await.as_ref().unwrap().conn, "SELECT count(*) FROM credentials").await, "0");
+        assert_eq!(reopened.device_setting("vault_scrub").await.unwrap().as_deref(), Some("1"));
+    }
+
     #[tokio::test]
     async fn a_master_password_changed_while_sync_was_off_moves_to_the_server() {
         let dir = TempDir::new();
@@ -3290,7 +3467,7 @@ pub(super) mod tests {
         let ids = json_list(["a".to_string()].iter());
         let columns = list_columns(&local, "vault_config").await.unwrap();
         let target = Target::Local(&server);
-        let error = replace_vault(&local, &server, &target, &columns, &ids).await.unwrap_err();
+        let error = replace_vault(&local, &server, &target, &columns, &ids, &Value::from("[]")).await.unwrap_err();
         assert!(error.contains("Another device"), "{error}");
         assert_eq!(text(&server, SALT).await, "old");
     }

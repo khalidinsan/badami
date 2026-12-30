@@ -70,13 +70,19 @@ fn step() {
     tests::step();
 }
 
+fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    tests::before_rename()?;
+    std::fs::rename(from, to)
+}
+
 fn write_plan(dir: &Path, plan: &Plan) -> std::io::Result<()> {
     let path = sidecar(&dir.join(REPLICA_DB), PLAN);
     let temp = sidecar(&path, ".tmp");
     std::fs::write(&temp, serde_json::to_vec(plan)?)?;
     std::fs::File::open(&temp)?.sync_all()?;
     step();
-    std::fs::rename(&temp, &path)?;
+    rename(&temp, &path)?;
     sync_dir(dir)
 }
 
@@ -96,14 +102,14 @@ fn carry_out(dir: &Path, plan: &Plan) -> std::io::Result<()> {
     for suffix in &plan.present_files {
         if !sidecar(&aside, suffix).exists() {
             step();
-            std::fs::rename(sidecar(&path, suffix), sidecar(&aside, suffix))?;
+            rename(&sidecar(&path, suffix), &sidecar(&aside, suffix))?;
         }
     }
     sync_dir(dir)?;
     for suffix in &plan.incoming_files {
         if sidecar(&incoming, suffix).exists() {
             step();
-            std::fs::rename(sidecar(&incoming, suffix), sidecar(&path, suffix))?;
+            rename(&sidecar(&incoming, suffix), &sidecar(&path, suffix))?;
         }
     }
     sync_dir(dir)
@@ -126,7 +132,8 @@ fn revert(dir: &Path, plan: &Plan) -> std::io::Result<()> {
         incoming: plan.aside.clone(),
         aside: REJECTED.to_string(),
         incoming_files: plan.present_files.clone(),
-        present_files: plan.incoming_files.clone(),
+        // Opening the rejected database can create or remove sidecars.
+        present_files: files_of(&dir.join(REPLICA_DB)),
     };
     write_plan(dir, &back)?;
     carry_out(dir, &back)?;
@@ -283,9 +290,20 @@ impl DbState {
         let expected = compare.await;
         drop(db);
         let expected = expected.map_err(discard)?;
+        self.install_download(dir, &mut guard, &url, &token, expected).await
+    }
+
+    async fn install_download(
+        &self, dir: &Path, slot: &mut Option<DbInner>, url: &str, token: &str,
+        expected: BTreeMap<String, (u64, [u128; 2])>,
+    ) -> Result<(), String> {
+        let path = dir.join(REPLICA_DB);
+        let new = sidecar(&path, NEW);
+        // An earlier successful installation may have failed to unlink its old set.
+        remove_set(&sidecar(&path, OLD)).map_err(|e| e.to_string())?;
 
         // Closing a database can still change its files
-        let parts = guard.take().ok_or("Database not initialized")?.into_parts();
+        let parts = super::db::close_replica(dir, slot).await?;
         let plan = Plan {
             incoming: NEW.to_string(),
             aside: OLD.to_string(),
@@ -301,7 +319,7 @@ impl DbState {
         };
         let swapped = swap().map_err(|e| e.to_string());
         let opened = match swapped {
-            Ok(()) => match open_existing_replica(dir, &url, &token).await {
+            Ok(()) => match open_existing_replica(dir, url, token).await {
                 Ok((db, conn)) => match digest(&conn).await {
                     Ok(found) if found == expected => Ok((db, conn)),
                     _ => Err("The new database can't be read.".to_string()),
@@ -313,13 +331,26 @@ impl DbState {
         let (result, (db, conn)) = match opened {
             Ok(opened) => (confirm(dir, &plan).map_err(|e| e.to_string()), opened),
             Err(e) => {
-                if read_plan(dir)?.is_some() {
-                    revert(dir, &plan).map_err(|e| e.to_string())?;
+                if let Some(forward) = read_plan(dir)? {
+                    // Never publish a reverse plan until every old file is aside.
+                    carry_out(dir, &forward).map_err(|e| e.to_string())?;
+                    if let Err(first) = revert(dir, &forward) {
+                        // The reverse plan rename itself may have failed, or a later
+                        // file rename did. Recover using the plan actually on disk.
+                        match read_plan(dir)? {
+                            Some(back) if back.incoming == OLD => {
+                                carry_out(dir, &back).and_then(|()| confirm(dir, &back))
+                            }
+                            Some(_) => revert(dir, &forward),
+                            None => Err(first),
+                        }.map_err(|e| e.to_string())?;
+                    }
                 }
-                (Err(discard(e)), open_existing_replica(dir, &url, &token).await?)
+                let _ = remove_set(&new);
+                (Err(e), open_existing_replica(dir, url, token).await?)
             }
         };
-        *guard = Some(DbInner::synced(db, conn, parts));
+        *slot = Some(DbInner::synced(db, conn, parts));
         result
     }
 }
@@ -344,6 +375,64 @@ pub mod tests {
         match SPOILS.swap(false, Ordering::Relaxed) {
             true => T::default(),
             false => digest,
+        }
+    }
+
+    thread_local! {
+        static FAIL_RENAME: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    }
+
+    pub(super) fn before_rename() -> std::io::Result<()> {
+        match FAIL_RENAME.get() {
+            Some(0) => {
+                FAIL_RENAME.set(None);
+                Err(std::io::Error::other("injected rename failure"))
+            }
+            Some(n) => { FAIL_RENAME.set(Some(n - 1)); Ok(()) }
+            None => Ok(()),
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn each_failed_rename_preserves_the_open_replica_and_restart() {
+        use super::super::db::tests::{local_database, TempDir};
+        let url = "http://127.0.0.1:1";
+        let info = r#"{"hash":3278479626,"version":0,"durable_frame_num":0,"generation":1}"#;
+        for reject in [false, true] {
+            for index in 0.. {
+                let dir = TempDir::new();
+                let path = dir.0.join(REPLICA_DB);
+                let state = local_database(&dir.0).await;
+                for (file, value) in [(&path, "original"), (&sidecar(&path, NEW), "download")] {
+                    let db = Builder::new_local(file).build().await.unwrap();
+                    let conn = db.connect().unwrap();
+                    conn.execute("CREATE TABLE item (value TEXT)", ()).await.unwrap();
+                    conn.execute("INSERT INTO item VALUES (?)", [value]).await.unwrap();
+                    drop((conn, db));
+                    std::fs::write(sidecar(file, "-info"), info).unwrap();
+                }
+                let new = Builder::new_local(sidecar(&path, NEW)).build().await.unwrap();
+                let expected = if reject { Default::default() } else { digest(&new.connect().unwrap()).await.unwrap() };
+                drop(new);
+                let (db, conn) = open_existing_replica(&dir.0, url, "").await.unwrap();
+                let mut slot = state.inner.lock().await;
+                *slot = Some(DbInner::synced(db, conn, (None, None)));
+                FAIL_RENAME.set(Some(index));
+                let result = state.install_download(&dir.0, &mut slot, url, "", expected).await;
+                let failed = FAIL_RENAME.replace(None).is_none();
+                let wanted = if reject || failed { "original" } else { "download" };
+                assert_eq!(result.is_err(), reject || failed, "rename {index}: {result:?}");
+                let read = |conn: Connection| async move {
+                    conn.query("SELECT value FROM item", ()).await.unwrap().next().await.unwrap()
+                        .unwrap().get::<String>(0).unwrap()
+                };
+                assert_eq!(read(slot.as_ref().unwrap().conn.clone()).await, wanted);
+                drop(slot.take());
+                resume(&dir.0, url, "").await.unwrap();
+                let (_db, conn) = open_existing_replica(&dir.0, url, "").await.unwrap();
+                assert_eq!(read(conn).await, wanted);
+                if !failed { assert!(index >= if reject { 10 } else { 5 }); break; }
+            }
         }
     }
 

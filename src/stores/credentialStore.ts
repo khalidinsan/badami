@@ -6,6 +6,7 @@ import type { CredentialRow, VaultConfigRow } from "@/types/db";
 import type { ItemUrl } from "@/types/credential";
 import * as credentialQueries from "@/db/queries/credentials";
 import { emitDataChanged, onDataChanged } from "@/lib/dataEvents";
+import { useActivityStore } from "@/stores/activityStore";
 import { errorText, toastError } from "@/lib/errors";
 
 /** "unknown" until the vault opened or failed to */
@@ -24,6 +25,8 @@ interface VaultReport {
   upgrade_available: boolean;
   /** Items whose stored data isn't what this vault wrote */
   damaged: number;
+  /** A change of the whole vault isn't checked yet. Nothing can be read until then. */
+  pending: boolean;
   /** Old text of the vault is still in a file on this computer */
   cleanup_pending: boolean;
 }
@@ -39,19 +42,37 @@ export interface VaultBackup {
   password_hint: string | null;
   /** Which master password opens it. Null when none is set now. */
   opens_with: "current" | "older" | null;
+  /** Made while a change wasn't checked, so its vault may need another password */
+  is_unopened: boolean;
+}
+
+/** Something that isn't what it was before a change */
+export interface VaultDifference {
+  what: "missing" | "changed" | "edited" | "link";
+  id: string;
+  name: string | null;
 }
 
 /**
- * How a change of the whole vault ended. "uncertain": the server didn't answer.
- * "not_downloaded": it is on the server, but not checked here. "not_verified": items in
- * `differs` aren't what they were. Done is "verified", and "saved" for a change of the
- * password in format 1, which isn't compared.
+ * How a change of the whole vault ended. Done is "verified", and "saved" for a change of
+ * the password in format 1, which isn't compared. "rejected" and "incomplete" changed
+ * nothing: for the last one the user first has to accept what a copy can't bring back.
+ * The others keep the vault closed.
  */
 export interface VaultChange {
-  state: "saved" | "verified" | "rejected" | "uncertain" | "not_downloaded" | "not_verified";
+  state:
+    | "saved"
+    | "verified"
+    | "rejected"
+    | "incomplete"
+    | "uncertain"
+    | "not_downloaded"
+    | "needs_password"
+    | "not_verified";
   reason: string | null;
-  differs: string[];
+  differs: VaultDifference[];
   backup: VaultBackup | null;
+  missing: string[];
 }
 
 export interface VaultProgress {
@@ -149,8 +170,10 @@ interface CredentialState {
   /** The rest tell the user what happened, and never reject. */
   trashCredentials: (ids: string[]) => Promise<void>;
   restoreCredentials: (ids: string[]) => Promise<void>;
+  /** Rejects when they are still there */
   purgeCredentials: (ids: string[]) => Promise<void>;
   setFavorite: (ids: string[], favorite: boolean) => Promise<void>;
+  /** Rejects when nothing was moved */
   moveToProject: (ids: string[], projectId: string | null, projectName: string) => Promise<void>;
 
   /** Open the vault. Never rejects, and is safe to call again. */
@@ -166,7 +189,16 @@ interface CredentialState {
    * and otherwise tell how it ended.
    */
   upgradeVault: (password: string) => Promise<VaultChange>;
-  restoreVault: (id: string, password: string) => Promise<VaultChange>;
+  /**
+   * `accepted` is the `missing` that the user agreed to, and `newDeviceKey` the consent to
+   * go on without a lost key of this computer.
+   */
+  restoreVault: (
+    id: string,
+    password: string,
+    accepted?: string[],
+    newDeviceKey?: boolean,
+  ) => Promise<VaultChange>;
   /** Set, change, or (with a null `newPassword`) remove the master password. */
   rekeyVault: (args: {
     currentPassword: string | null;
@@ -175,6 +207,8 @@ interface CredentialState {
   }) => Promise<VaultChange>;
   /** Look again how a pending change ended. Changes nothing. */
   checkPendingChange: () => Promise<VaultChange>;
+  /** Use the vault as it is, though the check found differences. */
+  acceptChange: () => Promise<void>;
   /** Take the vault of the server, though this computer knows a newer format. */
   acceptDowngrade: () => Promise<void>;
   /** Continue without the secrets that need a lost device key. */
@@ -203,6 +237,7 @@ function applyReport(report: VaultReport): Partial<CredentialState> {
     upgradeAvailable: report.upgrade_available,
     damagedCount: report.damaged,
     cleanupPending: report.cleanup_pending,
+    ...(!report.pending && { pendingChange: null }),
   };
 }
 
@@ -229,7 +264,7 @@ async function changeVault(command: string, args: Record<string, unknown> = {}):
     setState({ pendingChange: isSettled(change) ? null : change });
     // Reads the vault as it is now. Open views still hold values of the old key.
     await useCredentialStore.getState().initVault();
-    if (change.state !== "rejected") {
+    if (change.state !== "rejected" && change.state !== "incomplete") {
       emitDataChanged("credentials");
       emitDataChanged("notifications");
     }
@@ -239,7 +274,24 @@ async function changeVault(command: string, args: Record<string, unknown> = {}):
   }
 }
 
-const isSettled = ({ state }: VaultChange) => state !== "uncertain" && state !== "not_downloaded";
+const isSettled = ({ state }: VaultChange) =>
+  state === "saved" || state === "verified" || state === "rejected" || state === "incomplete";
+
+/** The password or a finger can be what the check of the last change waited for. */
+async function unlock(command: string, args: Record<string, unknown> = {}): Promise<void> {
+  const { getState, setState } = useCredentialStore;
+  const wasPending = getState().pendingChange !== null;
+  const report = await invoke<VaultReport>(command, args);
+  setState(applyReport(report));
+  if (report.pending) return getState().initVault();
+  if (wasPending && !report.is_locked) {
+    useActivityStore.getState().finishActivity("vault", {
+      title: "The vault change worked",
+      detail: "Every item was checked",
+    });
+  }
+  await getState().loadAllCredentials();
+}
 
 const items = (count: number) => (count === 1 ? "Item" : `${count} items`);
 
@@ -326,22 +378,18 @@ export const useCredentialStore = create<CredentialState>((set, get) => ({
     set((s) => ({ credentials: s.credentials.filter((c) => !gone.has(c.id)) }));
     if (await change(() => guardedWrite("credential_trash", { ids }), "Couldn't move it to the trash")) {
       toast.success(`${items(ids.length)} moved to the trash`, {
-        duration: 8_000,
         action: { label: "Undo", onClick: () => void get().restoreCredentials(ids) },
       });
     }
   },
 
   restoreCredentials: async (ids) => {
-    if (await change(() => guardedWrite("credential_restore", { ids }), "Couldn't restore it")) {
-      toast.success(`${items(ids.length)} restored`);
-    }
+    await change(() => guardedWrite("credential_restore", { ids }), "Couldn't restore it");
   },
 
   purgeCredentials: async (ids) => {
-    if (await change(() => guardedWrite("credential_purge", { ids }), "Couldn't delete it")) {
-      toast.success(`${items(ids.length)} deleted for good`);
-    }
+    await guardedWrite("credential_purge", { ids });
+    emitDataChanged("credentials");
   },
 
   setFavorite: async (ids, on) => {
@@ -356,11 +404,11 @@ export const useCredentialStore = create<CredentialState>((set, get) => ({
   },
 
   moveToProject: async (ids, projectId, projectName) => {
-    if (await change(() => credentialQueries.setProject(ids, projectId), "Couldn't move it")) {
-      toast.success(
-        projectId ? `${items(ids.length)} moved to ${projectName}` : `${items(ids.length)} taken out of the project`,
-      );
-    }
+    await guardedWrite("credential_set_project", { ids, projectId });
+    emitDataChanged("credentials");
+    toast.success(
+      projectId ? `${items(ids.length)} moved to ${projectName}` : `${items(ids.length)} taken out of the project`,
+    );
   },
 
   initVault: async () => {
@@ -373,7 +421,7 @@ export const useCredentialStore = create<CredentialState>((set, get) => ({
       set({ ...applyReport(report), vaultConfig: config ?? null, pendingChange });
     } catch (vaultError) {
       console.error(vaultError);
-      set({ ...LOCKED, vaultStatus: "error", vaultError });
+      set({ ...LOCKED, vaultStatus: "error", vaultError, pendingChange: null });
     }
     // Only an extra way in, so without an answer the password is asked for
     void invoke<Biometric>("vault_biometric_status").then(
@@ -389,23 +437,24 @@ export const useCredentialStore = create<CredentialState>((set, get) => ({
       latestLoad++;
       set(LOCKED);
     } catch (err) {
-      toastError("Couldn't lock the vault", err);
+      console.error("Couldn't lock the vault", err);
+      useActivityStore.getState().failActivity("vault", {
+        title: "Couldn't lock the vault",
+        detail: errorText(err),
+        action: { label: "Try again", run: () => void get().lockVault() },
+      });
     }
   },
 
-  unlockVault: async (password) => {
-    set(applyReport(await invoke<VaultReport>("vault_unlock", { password })));
-    await get().loadAllCredentials();
-  },
+  unlockVault: (password) => unlock("vault_unlock", { password }),
 
   unlockWithTouchId: async () => {
     try {
-      set(applyReport(await invoke<VaultReport>("vault_biometric_unlock")));
+      await unlock("vault_biometric_unlock");
     } catch (err) {
       if (err === "TOUCH_ID_OFF") set((s) => ({ biometric: { ...s.biometric, enabled: false } }));
       throw err;
     }
-    await get().loadAllCredentials();
   },
 
   setTouchId: async (enabled) => {
@@ -415,8 +464,22 @@ export const useCredentialStore = create<CredentialState>((set, get) => ({
 
   rekeyVault: (args) => changeVault("vault_rekey", args),
   upgradeVault: (password) => changeVault("vault_upgrade", { password }),
-  restoreVault: (id, password) => changeVault("vault_restore", { id, password }),
+  restoreVault: (id, password, accepted = [], newDeviceKey = false) =>
+    changeVault("vault_restore", { id, password, accepted, newDeviceKey }),
   checkPendingChange: () => changeVault("vault_check_change"),
+
+  acceptChange: async () => {
+    try {
+      await invoke("vault_accept_change");
+    } catch (err) {
+      await get().initVault();
+      // Accepted, and the vault has a problem of its own, which its screen shows
+      if (!get().pendingChange) return;
+      throw err;
+    }
+    await get().initVault();
+    emitDataChanged("credentials");
+  },
 
   acceptDowngrade: async () => {
     await invoke("vault_accept_downgrade");

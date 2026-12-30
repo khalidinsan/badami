@@ -1,29 +1,38 @@
 import { motion } from "framer-motion";
+import { History } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { useCredentialStore } from "@/stores/credentialStore";
+import { openVaultDialog } from "./credentialsView";
 import { UnlockForm } from "./UnlockForm";
 import { VaultFrame } from "./VaultFrame";
 
-/** `opened` shows that the password was right, before the gate shows the vault. */
-export function VaultLockScreen({ opened }: { opened: boolean }) {
+/** `closing`: it was locked just now, so the padlock closes. `opened` shows that the password was right, before the gate shows the vault. */
+export function VaultLockScreen({
+  opened,
+  closing,
+}: {
+  opened: boolean;
+  closing?: boolean;
+}) {
   const count = useCredentialStore((s) => s.itemCount ?? 0);
+  const pending = useCredentialStore((s) => s.pendingChange);
+  const checks = pending?.state === "needs_password";
 
   return (
     <div className="flex h-full overflow-y-auto p-6">
-      <motion.div
-        initial={{ opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ type: "spring", stiffness: 420, damping: 34 }}
-        className="m-auto w-full max-w-[340px]"
-      >
+      <div className="motion-page m-auto w-full max-w-[340px]">
         <VaultFrame
           open={opened}
+          closing={closing}
           title={opened ? "Welcome back" : "Your vault is locked"}
           description={
             opened
               ? "Opening your vault"
-              : count > 0
-                ? `${count} ${count === 1 ? "item" : "items"}, encrypted until you unlock`
-                : "Enter your master password to open it"
+              : checks
+                ? "The last change of your vault is there. Enter the master password it has now, and Badami checks every item."
+                : count > 0
+                  ? `${count} ${count === 1 ? "item" : "items"}, locked until you enter your password`
+                  : "Enter your master password to open it"
           }
         >
           <motion.div
@@ -32,9 +41,27 @@ export function VaultLockScreen({ opened }: { opened: boolean }) {
             className="mt-6 w-full [@media(max-height:600px)]:mt-3"
           >
             <UnlockForm disabled={opened} />
+            {checks && !opened && (
+              <div className="space-y-2 text-center text-xs text-muted-foreground">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => openVaultDialog("backups")}
+                >
+                  <History />
+                  Restore the copy from before
+                </Button>
+                <p>
+                  Without the new password, you can go back. The copy opens with
+                  the master password of that time.
+                  {pending.backup?.password_hint &&
+                    ` Its hint: ${pending.backup.password_hint}`}
+                </p>
+              </div>
+            )}
           </motion.div>
         </VaultFrame>
-      </motion.div>
+      </div>
     </div>
   );
 }

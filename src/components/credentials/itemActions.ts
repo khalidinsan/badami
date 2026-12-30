@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
 import { confirmAction } from "@/lib/confirm";
 import { envFileText, generateTotpCode } from "@/lib/credentialSecret";
@@ -59,15 +60,20 @@ export async function confirmRepair(item: CredentialRow): Promise<void> {
   const confirmed = await confirmAction({
     title: "Keep only the readable parts?",
     description:
-      "Everything of this item that was changed from outside, or can't be decrypted, is removed for good. That can be its password or its addresses. Look at the recovery copies first if you need them.",
-    confirmLabel: "Remove the damaged parts",
+      "The damaged parts go for good. That can be the password or the addresses. What stays can be from an older version of the item, so its addresses can be set to Never until you checked them. Look at the recovery copies first.",
+    icon: ShieldAlert,
+    confirmLabel: "Remove damaged parts",
     destructive: true,
   });
   if (!confirmed) return;
   try {
-    await invoke("credential_repair", { id: item.id });
+    const blocked = await invoke<boolean>("credential_repair", { id: item.id });
     emitDataChanged("credentials", item.id);
-    toast.success("Item repaired", { description: "Check its password and addresses." });
+    if (blocked) {
+      toast.warning("Item repaired, and its addresses are set to Never", {
+        description: "They can be from an older version of the item. Edit it, and allow the ones that are right.",
+      });
+    } else toast.success("Item repaired", { description: "Check its password and addresses." });
   } catch (err) {
     toastError("Couldn't repair the item", err);
   }
@@ -75,14 +81,15 @@ export async function confirmRepair(item: CredentialRow): Promise<void> {
 
 export async function confirmPurge(items: CredentialRow[]): Promise<boolean> {
   const one = items.length === 1;
-  const confirmed = await confirmAction({
-    title: one ? `Delete "${itemName(items[0])}" for good?` : `Delete ${items.length} items for good?`,
-    description: `This deletes ${one ? "it" : "them"} with all secrets and old passwords. Servers, databases, and API requests linked to ${one ? "it" : "them"} stop working. You can't undo this.`,
+  return confirmAction({
+    title: one ? `Delete “${itemName(items[0])}” for good?` : `Delete ${items.length} items for good?`,
+    description: `All secrets and earlier passwords go too. Servers, databases, and requests that use ${one ? "it" : "them"} stop working. This can't be undone.`,
     confirmLabel: "Delete for good",
     cancelLabel: "Keep in the trash",
     destructive: true,
+    run: () => useCredentialStore.getState().purgeCredentials(items.map((c) => c.id)),
+    runningLabel: "Deleting",
+    failedTitle: one ? "Couldn't delete the item" : "Couldn't delete the items",
   });
-  if (confirmed) await useCredentialStore.getState().purgeCredentials(items.map((c) => c.id));
-  return confirmed;
 }
 

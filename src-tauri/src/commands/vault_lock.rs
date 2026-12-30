@@ -161,6 +161,7 @@ pub async fn vault_set_options(
     db: tauri::State<'_, DbState>,
     state: tauri::State<'_, VaultState>,
 ) -> Result<(), String> {
+    state.refuse_pending(&db).await?;
     let statement = (
         "UPDATE vault_config SET auto_lock_minutes = ?, lock_on_sleep = ? WHERE id = 'singleton'"
             .to_string(),

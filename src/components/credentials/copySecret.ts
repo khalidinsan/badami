@@ -9,6 +9,8 @@ import { useActivityStore } from "@/stores/activityStore";
 export async function copySecret(
   value: string | (() => Promise<string>),
   label: string,
+  /** The button itself says that it worked */
+  { quiet = false } = {},
 ): Promise<boolean> {
   try {
     await copyText(typeof value === "string" ? value : await value());
@@ -16,9 +18,11 @@ export async function copySecret(
     toastError(`Couldn't copy ${label}`, err);
     return false;
   }
-  useActivityStore.getState().finishActivity("vault", {
-    title: `Copied ${label}`,
-    detail: "The clipboard clears in 30 seconds",
-  });
+  if (!quiet) {
+    useActivityStore.getState().finishActivity("vault", {
+      title: `Copied ${label}`,
+      detail: "The clipboard clears in 30 seconds",
+    });
+  }
   return true;
 }

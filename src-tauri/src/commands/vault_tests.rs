@@ -5,7 +5,7 @@ use super::db::tests::*;
 use super::db::DbState;
 use super::vault::tests::{vault_in, FakeBiometrics, FakeKeyStore};
 use super::vault::*;
-use super::vault_change::{ChangeReport, ChangeState};
+use super::vault_change::{ChangeReport, ChangeState, What};
 use super::vault_copies;
 use super::vault_export::{export, tests::read as read_export};
 use super::vault_import::{import, Outcome};
@@ -191,12 +191,32 @@ impl Computer {
         WORDS.iter().copied().filter(|word| has(word)).collect()
     }
 
+    fn pending(&self) -> Option<ChangeState> {
+        self.vault.pending_change().unwrap().map(|report| report.state)
+    }
+
+    /// An upgrade that the server has, and this computer couldn't check.
+    async fn upgraded_offline(links: bool) -> (Self, String) {
+        let (pc, id) = Self::with_password(1).await;
+        if links {
+            pc.link(&id).await;
+        }
+        pc.fail(|faults| faults.offline_later = true);
+        assert_eq!(pc.upgrade("one").await.unwrap().state, ChangeState::NotDownloaded);
+        pc.fail(|faults| faults.offline = false);
+        (pc, id)
+    }
+
+    async fn stored_known(&self) -> String {
+        self.db.device_setting("vault_known").await.unwrap().unwrap()
+    }
+
     fn copies(&self) -> Vec<vault_copies::CopyInfo> {
         vault_copies::list(&self.dir.0.join("vault-backups"), None)
     }
 
     async fn restore(&self, id: &str, password: &str) -> Result<ChangeReport> {
-        self.vault.restore(&self.db, id, password).await
+        self.vault.restore(&self.db, id, password, &[], false).await
     }
 
     fn fail(&self, set: impl FnOnce(&mut Faults)) {
@@ -735,46 +755,711 @@ async fn the_state_is_only_verified_when_it_was_read_back() {
                 pc.restart();
             }
             // Nothing works until the server was asked
-            assert_eq!(pc.vault.init(&pc.db).await.unwrap_err(), VAULT_PENDING);
-            assert!(pc.vault.status().unwrap().pending);
+            let arrived = !lose_request;
+            let status = pc.vault.init(&pc.db).await.unwrap();
+            assert!(status.pending && status.is_locked);
+            assert_eq!(pc.pending(), Some(state));
+            assert_eq!(pc.unlock("one").await.unwrap_err(), VAULT_PENDING);
             assert_eq!(pc.password_of(&id).await.unwrap_err(), VAULT_PENDING);
             assert_eq!(pc.try_save(marked()).await.unwrap_err(), VAULT_PENDING);
-            assert_eq!(pc.rekey(Some("one"), Some("two")).await.unwrap_err(), "offline");
-            assert_eq!(pc.unlock("one").await.unwrap_err(), VAULT_PENDING);
+            assert_eq!(pc.rekey(Some("one"), Some("two")).await.unwrap_err(), VAULT_PENDING);
 
             pc.fail(|faults| faults.offline = false);
-            if restarts {
-                assert!(pc.vault.init(&pc.db).await.unwrap().is_locked);
-                pc.unlock("one").await.unwrap();
+            let result = pc.vault.check_change(&pc.db).await.unwrap().state;
+            match (arrived, restarts) {
+                (true, true) => {
+                    assert_eq!(result, ChangeState::NeedsPassword);
+                    assert_eq!(pc.unlock("bad").await.unwrap_err(), WRONG_PASSWORD);
+                    assert_eq!(pc.pending(), Some(result));
+                }
+                (true, false) => assert_eq!(result, ChangeState::Verified),
+                (false, _) => assert_eq!(result, ChangeState::Rejected),
             }
-            if restarts && lose_request {
-                // Asking was enough: nothing had changed
-                assert!(!pc.vault.status().unwrap().pending);
-            } else {
-                let report = pc.vault.check_change(&pc.db).await.unwrap();
-                let expected =
-                    if lose_request { ChangeState::Rejected } else { ChangeState::Verified };
-                assert_eq!(report.state, expected);
-            }
-            let status = pc.vault.init(&pc.db).await.unwrap();
-            assert_eq!((status.format, status.pending), (if lose_request { 1 } else { 2 }, false));
+            // The password is the only step that is left
+            let mut status = pc.vault.status().unwrap();
             if status.is_locked {
-                pc.unlock("one").await.unwrap();
+                status = pc.unlock("one").await.unwrap();
             }
+            assert_eq!((status.format, status.pending), (if arrived { 2 } else { 1 }, false));
+            assert_eq!(pc.pending(), None);
             assert_eq!(pc.contents().await, before);
         }
     }
 }
 
 #[tokio::test]
-async fn a_result_that_differs_is_reported() {
-    let (pc, id) = Computer::with_password(1).await;
-    pc.fail(|faults| faults.offline_later = true);
-    pc.upgrade("one").await.unwrap();
+async fn a_result_that_differs_stays_unchecked_until_the_user_decides() {
+    let later = "UPDATE credentials SET updated_at = '2099-01-01T00:00:00.000Z'";
+    for (edits, what) in [
+        (vec!["DELETE FROM credential_env_vars"], What::Changed),
+        // Another time is no proof that somebody edited it
+        (vec!["DELETE FROM credential_env_vars", later], What::Edited),
+        (vec!["UPDATE credentials SET encrypted_meta = 'AAAA'", later], What::Edited),
+        (vec!["DELETE FROM credentials"], What::Missing),
+    ] {
+        let (mut pc, id) = Computer::upgraded_offline(false).await;
+        for edit in edits {
+            pc.sql(edit).await;
+        }
+        let report = pc.vault.check_change(&pc.db).await.unwrap();
+        assert_eq!(report.state, ChangeState::NotVerified);
+        assert_eq!((report.differs.len(), &report.differs[0].id), (1, &id));
+        assert_eq!(report.differs[0].what, what);
+        let copy = report.backup.unwrap().id;
+
+        for _ in 0..2 {
+            assert_eq!(pc.password_of(&id).await.unwrap_err(), VAULT_PENDING);
+            assert_eq!(pc.restore(&copy, "bad").await.unwrap_err(), WRONG_PASSWORD);
+            assert!(vault_copies::delete(&pc.db, &pc.vault, &copy).await.is_err());
+            // Nothing was cleaned up, because nothing was proven
+            assert!(pc.db.device_setting("vault_scrub").await.unwrap().is_some());
+            pc.restart();
+            assert!(pc.vault.init(&pc.db).await.unwrap().pending);
+            assert_eq!(pc.pending(), Some(ChangeState::NeedsPassword));
+            // It can't be accepted before it was seen
+            assert_eq!(pc.vault.accept_change(&pc.db).await.unwrap_err(), VAULT_PENDING);
+            let status = pc.unlock("one").await.unwrap();
+            assert!(status.pending && status.is_locked);
+            assert_eq!(pc.pending(), Some(ChangeState::NotVerified));
+        }
+        pc.vault.accept_change(&pc.db).await.unwrap();
+        assert_eq!(pc.pending(), None);
+        assert_eq!(pc.unlock("one").await.unwrap().format, 2);
+        assert!(pc.db.device_setting("vault_scrub").await.unwrap().is_none());
+        verified(pc.restore(&copy, "one").await);
+        pc.unlock("one").await.unwrap();
+        assert_eq!(pc.password_of(&id).await.unwrap().unwrap(), "s3cret");
+    }
+}
+
+#[tokio::test]
+async fn a_server_that_answers_with_less_protection_is_never_believed() {
+    async fn known(pc: &Computer) -> String {
+        pc.db.device_setting("vault_known").await.unwrap().unwrap()
+    }
+    // Cases A and B of the review, and a vault of format 1 with another password
+    for sql in [
+        "UPDATE vault_config SET format = 1, has_master_password = 0",
+        "UPDATE vault_config SET format = 1, has_master_password = 0, argon2_salt = NULL",
+        "UPDATE vault_config SET format = 1, argon2_salt = '[1,2,3]'",
+        "UPDATE vault_config SET format = 1",
+        "UPDATE vault_config SET has_master_password = 0",
+    ] {
+        for restarts in [false, true] {
+            let (mut pc, id) = Computer::with_password(2).await;
+            let before = known(&pc).await;
+            assert_eq!(before, r#"{"format":2,"has_password":true}"#);
+            pc.fail(|faults| faults.offline_later = true);
+            pc.rekey(Some("one"), Some("two")).await.unwrap();
+            pc.fail(|faults| faults.offline = false);
+            pc.sql(sql).await;
+            if restarts {
+                pc.restart();
+            }
+            let status = pc.vault.init(&pc.db).await.unwrap();
+            assert!(status.pending && status.is_locked, "{sql}");
+            assert_eq!(pc.pending(), Some(ChangeState::NotVerified), "{sql}");
+            assert_eq!(pc.unlock("two").await.unwrap_err(), VAULT_PENDING);
+            assert_eq!(pc.vault.accept_downgrade(&pc.db).await.unwrap_err(), VAULT_PENDING);
+            assert_eq!(known(&pc).await, before);
+            // Taking it as it is doesn't lower what this computer expects
+            assert_eq!(pc.vault.accept_change(&pc.db).await.unwrap_err(), VAULT_DOWNGRADED);
+            assert_eq!(known(&pc).await, before);
+            assert!(pc.password_of(&id).await.is_err());
+            assert!(pc.try_save(marked()).await.is_err());
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_checked_change_is_remembered_as_it_was_asked_for() {
+    for new in [Some("two"), None] {
+        let (mut pc, id) = Computer::with_password(2).await;
+        pc.fail(|faults| faults.offline_later = true);
+        pc.rekey(Some("one"), new).await.unwrap();
+        pc.fail(|faults| faults.offline = false);
+        pc.restart();
+        let status = pc.vault.init(&pc.db).await.unwrap();
+        assert_eq!(status.pending, new.is_some());
+        if let Some(new) = new {
+            assert!(!pc.unlock(new).await.unwrap().pending);
+        }
+        let known = pc.db.device_setting("vault_known").await.unwrap().unwrap();
+        let (format, has_password) = (if new.is_some() { 2 } else { 1 }, new.is_some());
+        assert_eq!(known, format!(r#"{{"format":{format},"has_password":{has_password}}}"#));
+        assert_eq!(pc.password_of(&id).await.unwrap().unwrap(), "s3cret");
+    }
+}
+
+#[tokio::test]
+async fn nothing_reads_or_writes_the_vault_before_the_check() {
+    let (pc, id) = Computer::upgraded_offline(false).await;
     pc.sql("DELETE FROM credential_env_vars").await;
+    let token = {
+        let tables = read_tables(&pc.db, Some(&id)).await.unwrap();
+        super::vault_rows::items(&tables)[0].fields[0].encrypted.as_ref().unwrap().token()
+    };
+    let copy = pc.copies()[0].id.clone();
+    let stored = pc.stored().await;
+    let (db, vault, ids) = (&pc.db, &pc.vault, vec![id.clone()]);
+    macro_rules! refused {
+        ($($call:expr),* $(,)?) => { $(
+            let error = $call.await.map(|_| ()).unwrap_err();
+            assert_eq!(error, VAULT_PENDING, "{}", stringify!($call));
+        )* };
+    }
+    for _ in 0..2 {
+        refused!(
+            vault_items::list(db, vault),
+            vault_items::password(db, vault, &id),
+            vault_items::totp(db, vault, &id),
+            vault.keys(db),
+            pc.try_save(marked()),
+            pc.try_save(with_new_password(&id, "x")),
+            import(db, vault, inputs(vec![marked()]), false),
+            import(db, vault, inputs(vec![marked()]), true),
+            credentials::tests::set_trashed(db, vault, &ids, true),
+            credentials::tests::set_trashed(db, vault, &ids, false),
+            credentials::tests::purge_items(db, vault, &ids),
+            vault.repair(db, &id),
+            vault.refuse_pending(db),
+            pc.rekey(Some("one"), Some("two")),
+            pc.upgrade("one"),
+            vault.accept_downgrade(db),
+            vault.biometric_enable(db),
+        );
+        assert_eq!(vault.decrypt(&token).unwrap_err(), VAULT_PENDING);
+        assert_eq!(vault.get_key().unwrap_err(), VAULT_PENDING);
+        assert!(vault.write_session().is_err() && vault.open_keys().is_err());
+        // After the first round it was looked at, and it differs
+        pc.vault.check_change(db).await.unwrap();
+    }
+    assert_eq!(pc.stored().await, stored);
+    assert_eq!(pc.pending(), Some(ChangeState::NotVerified));
+}
+
+/// Requests that the server only gets to after Badami gave up on them.
+#[tokio::test]
+async fn a_change_that_arrives_late_is_never_missed() {
+    for restores in [false, true] {
+        for moment in ["before the check", "at the fence", "after the fence"] {
+            let (mut pc, id) = Computer::with_password(1).await;
+            let before = pc.contents().await;
+            let copy = verified(pc.upgrade("one").await).backup.unwrap().id;
+            if !restores {
+                verified(pc.restore(&copy, "one").await);
+                pc.unlock("one").await.unwrap();
+            }
+            let start = pc.vault.status().unwrap().format;
+            pc.fail(|faults| {
+                (faults.synced, faults.hold, faults.offline_later) = (true, true, true);
+            });
+            let report = match restores {
+                true => pc.restore(&copy, "one").await,
+                false => pc.upgrade("one").await,
+            };
+            assert_eq!(report.unwrap().state, ChangeState::Uncertain);
+            pc.fail(|faults| faults.offline = false);
+            match moment {
+                "before the check" => drop(release(&pc.db).await.unwrap()),
+                "at the fence" => pc.fail(|faults| faults.release_at_next = true),
+                _ => {}
+            }
+            let state = pc.vault.check_change(&pc.db).await.unwrap().state;
+            if moment == "after the fence" {
+                assert_eq!(state, ChangeState::Rejected);
+                let stored = pc.stored().await;
+                let error = release(&pc.db).await.unwrap_err();
+                assert!(error.contains("vault_config.updated_at"), "{error}");
+                assert_eq!(pc.stored().await, stored);
+            } else {
+                assert_eq!(state, ChangeState::Verified, "{restores} {moment}");
+            }
+            pc.restart();
+            pc.vault.init(&pc.db).await.unwrap();
+            let status = pc.unlock("one").await.unwrap();
+            let end = if moment == "after the fence" { start } else { 3 - start };
+            assert_eq!((status.format, status.pending), (end, false));
+            assert_eq!(pc.contents().await, before);
+            assert_eq!(pc.password_of(&id).await.unwrap().unwrap(), "s3cret");
+        }
+    }
+}
+
+#[tokio::test]
+async fn without_a_confirmed_fence_the_change_stays_open() {
+    let (mut pc, _) = Computer::with_password(1).await;
+    pc.fail(|faults| (faults.synced, faults.hold, faults.offline_later) = (true, true, true));
+    pc.upgrade("one").await.unwrap();
+    let held = pc.db.faults.lock().unwrap().held.take();
+    // The fence gets no answer: not sent twice, or saved without one
+    for lose_request in [true, true, false] {
+        pc.fail(|faults| {
+            faults.offline = false;
+            (faults.lose_request, faults.lose_answer) = (lose_request, !lose_request);
+            faults.offline_later = true;
+        });
+        let state = pc.vault.check_change(&pc.db).await.unwrap().state;
+        assert_eq!(state, ChangeState::Uncertain);
+        pc.restart();
+    }
+    // It was saved, and is known again after the restart
+    pc.fail(|faults| (faults.offline, faults.held) = (false, held));
+    assert_eq!(pc.vault.check_change(&pc.db).await.unwrap().state, ChangeState::Rejected);
+    assert!(release(&pc.db).await.is_err());
+    assert_eq!(pc.unlock("one").await.unwrap().format, 1);
+}
+
+#[tokio::test]
+async fn an_error_from_the_server_does_not_prove_that_nothing_changed() {
+    for error in [
+        "The sync server answered 408 Request Timeout: ",
+        "NOT NULL constraint failed: vault_config.updated_at",
+        "NOT NULL constraint failed: vault_config.created_at",
+    ] {
+        for restores in [false, true] {
+            let (pc, _) = Computer::with_password(1).await;
+            let copy = verified(pc.upgrade("one").await).backup.unwrap().id;
+            if !restores {
+                verified(pc.restore(&copy, "one").await);
+                pc.unlock("one").await.unwrap();
+            }
+            let copies = pc.copies().len();
+            pc.fail(|faults| (faults.synced, faults.wrong_answer) = (true, Some(error.into())));
+            verified(match restores {
+                true => pc.restore(&copy, "one").await,
+                false => pc.upgrade("one").await,
+            });
+            assert_eq!(pc.copies().len(), copies + 1, "done at the first try");
+            assert_eq!(pc.unlock("one").await.unwrap().format, if restores { 1 } else { 2 });
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_synced_change_starts_again_or_stops_when_the_server_refused_it() {
+    let (pc, id) = Computer::with_password(1).await;
+    // An item changes in between: the guard stops it, and the next try has the edit
+    let edit = format!("UPDATE credentials SET favorite = 0 WHERE id = '{id}'");
+    pc.fail(|faults| (faults.synced, faults.others) = (true, vec![(edit, vec![])]));
+    let copies = pc.copies().len();
+    verified(pc.upgrade("one").await);
+    assert_eq!(pc.copies().len(), copies + 2);
+    assert_eq!(pc.one("SELECT favorite FROM credentials").await.unwrap(), "0");
+    // Refused at any statement
+    let before = pc.contents().await;
+    for steps in [0, 1, 2, 5, 8] {
+        pc.fail(|faults| faults.fail_after = Some(steps));
+        let error = pc.rekey(Some("one"), Some("two")).await.unwrap_err();
+        assert!(error.contains("interrupted"), "{error}");
+        assert_eq!((pc.pending(), pc.contents().await == before), (None, true));
+    }
+    pc.set_password(Some("one"), Some("two")).await;
+}
+
+#[tokio::test]
+async fn a_vault_that_the_password_cannot_open_later_is_not_verified() {
+    let changes = [
+        "UPDATE vault_config SET verifier = NULL, verifier_iv = NULL",
+        "UPDATE vault_config SET verifier = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'",
+        "UPDATE vault_config SET verifier_salt = '[1]'",
+    ];
+    for sql in changes {
+        for restores in [false, true] {
+            let (mut pc, _) = Computer::with_password(2).await;
+            let copy = pc.set_password(Some("one"), Some("two")).await.backup.unwrap().id;
+            pc.fail(|faults| faults.offline_later = true);
+            if restores {
+                pc.restore(&copy, "one").await.unwrap();
+            } else {
+                pc.rekey(Some("two"), Some("three")).await.unwrap();
+            }
+            pc.fail(|faults| faults.offline = false);
+            pc.sql(sql).await;
+            let state = pc.vault.check_change(&pc.db).await.unwrap().state;
+            assert_eq!(state, ChangeState::NotVerified, "{sql}");
+            pc.restart();
+            pc.vault.init(&pc.db).await.unwrap();
+            assert_eq!(pc.pending(), Some(ChangeState::NotVerified));
+            // The copy is the way out
+            verified(pc.restore(&copy, "one").await);
+            assert_eq!(pc.unlock("one").await.unwrap().damaged, 0);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_copy_can_be_restored_before_the_change_was_checked() {
+    for state in ["needs password", "not verified", "uncertain, saved", "uncertain, lost"] {
+        let (mut pc, id) = Computer::with_password(2).await;
+        pc.sql("INSERT INTO projects (id, name, created_at, updated_at) VALUES ('p', 'P', '', '')").await;
+        pc.sql("UPDATE credentials SET project_id = 'p'").await;
+        let before = pc.contents().await;
+        let known = pc.stored_known().await;
+        pc.fail(|faults| {
+            (faults.synced, faults.offline_later) = (true, true);
+            faults.lose_answer = state == "uncertain, saved";
+            faults.lose_request = state == "uncertain, lost";
+        });
+        // The new password has a typo that nobody knows
+        pc.rekey(Some("one"), Some("x?!")).await.unwrap();
+        pc.restart();
+        // Without a connection nothing can be restored
+        let copy = pc.copies()[0].id.clone();
+        assert!(pc.restore(&copy, "one").await.is_err());
+        pc.fail(|faults| faults.offline = false);
+        if state == "not verified" {
+            pc.sql("DELETE FROM credential_totp").await;
+            pc.vault.init(&pc.db).await.unwrap();
+            pc.unlock("x?!").await.unwrap();
+            assert_eq!(pc.pending(), Some(ChangeState::NotVerified));
+            pc.restart();
+        }
+        if !state.starts_with("uncertain") {
+            pc.vault.init(&pc.db).await.unwrap();
+            assert_eq!(pc.pending(), Some(ChangeState::NeedsPassword));
+        }
+        let stored = pc.stored().await;
+        let marked = || async { pc.vault.unchecked_copies(&pc.db).await.unwrap().into_iter().next() };
+        let first = marked().await;
+        assert!(first.is_some());
+
+        // Nothing of this decides anything
+        assert_eq!(pc.restore(&copy, "bad").await.unwrap_err(), WRONG_PASSWORD);
+        assert!(pc.restore("vault-x.json", "one").await.is_err());
+        pc.sql("DELETE FROM projects").await;
+        let missing = pc.restore(&copy, "one").await.unwrap();
+        assert_eq!(missing.state, ChangeState::Incomplete);
+        for steps in [0, 3, 9] {
+            pc.fail(|faults| faults.fail_after = Some(steps));
+            let error = pc.vault.restore(&pc.db, &copy, "one", &missing.missing, false).await.unwrap_err();
+            assert!(error.contains("interrupted") || error.contains("didn't answer"), "{error}");
+        }
+        assert_eq!(marked().await, first);
+        assert_eq!(pc.stored_known().await, known);
+        if state != "uncertain, lost" {
+            assert_eq!(pc.stored().await.len(), stored.len());
+            assert!(pc.vault.init(&pc.db).await.unwrap().pending, "{state}");
+            assert_eq!(marked().await, first);
+        }
+
+        let report = verified(pc.vault.restore(&pc.db, &copy, "one", &missing.missing, false).await);
+        assert_eq!(marked().await, None);
+        let present = pc.copies().into_iter().find(|c| c.id == report.backup.as_ref().unwrap().id).unwrap();
+        assert_eq!(present.is_unopened, state != "uncertain, lost" || present.is_unopened);
+        assert!(!pc.unlock("one").await.unwrap().pending);
+        let after = pc.contents().await;
+        assert_eq!(after, before, "{state}");
+        assert_eq!(pc.password_of(&id).await.unwrap().unwrap(), "s3cret");
+    }
+}
+
+#[tokio::test]
+async fn a_restore_that_never_arrived_brings_the_first_change_back() {
+    let (mut pc, _) = Computer::with_password(2).await;
+    let before = pc.contents().await;
+    pc.fail(|faults| (faults.synced, faults.offline_later) = (true, true));
+    pc.rekey(Some("one"), Some("two")).await.unwrap();
     pc.fail(|faults| faults.offline = false);
+    pc.restart();
+    let copy = pc.copies()[0].id.clone();
+    let first = pc.vault.unchecked_copies(&pc.db).await.unwrap().into_iter().next();
+    // The request of the restore is on its way when the app is closed
+    pc.fail(|faults| (faults.hold, faults.offline_later) = (true, true));
+    assert_eq!(pc.restore(&copy, "one").await.unwrap().state, ChangeState::Uncertain);
+    assert_ne!(pc.vault.unchecked_copies(&pc.db).await.unwrap().into_iter().next(), first);
+    pc.restart();
+    pc.fail(|faults| faults.offline = false);
+    let status = pc.vault.init(&pc.db).await.unwrap();
+    assert!(release(&pc.db).await.is_err());
+    assert_eq!((status.pending, pc.pending()), (true, Some(ChangeState::NeedsPassword)));
+    assert_eq!(pc.vault.unchecked_copies(&pc.db).await.unwrap().into_iter().next(), first);
+    let status = pc.unlock("two").await.unwrap();
+    assert_eq!((status.is_locked, status.pending), (false, false));
+    assert_eq!(pc.contents().await, before);
+}
+
+#[tokio::test]
+async fn no_copy_of_an_open_change_can_be_deleted() {
+    let (mut pc, id) = Computer::with_password(2).await;
+    pc.fail(|faults| (faults.synced, faults.offline_later) = (true, true));
+    pc.rekey(Some("one"), Some("forgotten")).await.unwrap();
+    pc.fail(|faults| faults.offline = false);
+    pc.restart();
+    let first = pc.copies()[0].id.clone();
+    // Two restores without an answer, one on top of the other. Only the first one arrives.
+    for arrives in [true, false] {
+        pc.fail(|faults| {
+            (faults.lose_answer, faults.lose_request) = (arrives, !arrives);
+            faults.offline_later = true;
+        });
+        let state = pc.restore(&first, "one").await.unwrap().state;
+        assert_eq!(state, ChangeState::Uncertain);
+        pc.fail(|faults| faults.offline = false);
+    }
+    // The oldest one is from an earlier change, which was checked
+    let copies: Vec<_> = pc.copies().into_iter().map(|copy| copy.id).collect();
+    assert_eq!(copies.len(), 4);
+    assert_eq!(pc.vault.unchecked_copies(&pc.db).await.unwrap(), copies[..3]);
+    for copy in &copies[..3] {
+        assert!(vault_copies::delete(&pc.db, &pc.vault, copy).await.is_err());
+    }
+    vault_copies::delete(&pc.db, &pc.vault, &copies[3]).await.unwrap();
+    // The second one is undone, and then the first one is found to be right
+    assert!(!pc.vault.init(&pc.db).await.unwrap().pending);
+    pc.unlock("one").await.unwrap();
+    assert_eq!(pc.password_of(&id).await.unwrap().unwrap(), "s3cret");
+    vault_copies::delete(&pc.db, &pc.vault, &first).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_server_without_a_password_gets_no_copy_without_one() {
+    let pc = Computer::new().await;
+    pc.save(marked()).await;
+    let copy = pc.set_password(None, Some("one")).await.backup.unwrap().id;
+    pc.fail(|faults| faults.synced = true);
+    pc.sql("UPDATE vault_config SET has_master_password = 0").await;
+    let stored = pc.stored().await;
+    let error = pc.restore(&copy, "one").await.unwrap_err();
+    assert!(error.contains("Turn off sync first"), "{error}");
+    assert_eq!(pc.stored().await, stored);
+    pc.fail(|faults| faults.synced = false);
+    verified(pc.restore(&copy, "one").await);
+}
+
+#[tokio::test]
+async fn a_lost_device_key_does_not_block_the_way_back() {
+    let (mut pc, _) = Computer::with_password(2).await;
+    add_pem(&pc).await;
+    pc.fail(|faults| faults.offline_later = true);
+    pc.rekey(Some("one"), Some("forgotten")).await.unwrap();
+    pc.fail(|faults| faults.offline = false);
+    pc.store.lose();
+    pc.restart();
+    assert!(pc.vault.init(&pc.db).await.unwrap().pending);
+    let copies = || async { pc.vault.unchecked_copies(&pc.db).await.unwrap() };
+    let (copy, first) = (pc.copies()[0].id.clone(), copies().await);
+
+    // Without a yes, or without the password of the copy, no key is made
+    assert_eq!(pc.restore(&copy, "one").await.unwrap_err(), DEVICE_KEY_MISSING);
+    let wrong = pc.vault.restore(&pc.db, &copy, "bad", &[], true).await;
+    assert_eq!(wrong.unwrap_err(), WRONG_PASSWORD);
+    assert!(pc.store.key().is_none());
+    assert_eq!(copies().await, first);
+
+    verified(pc.vault.restore(&pc.db, &copy, "one", &[], true).await);
+    assert!(pc.store.key().is_some() && copies().await.is_empty());
+    assert!(!pc.unlock("one").await.unwrap().pending);
+    assert!(pem_opens(&pc).await);
+}
+
+#[tokio::test]
+async fn a_key_from_an_older_version_counts_after_a_restore_too() {
+    let (pc, _) = Computer::with_password(1).await;
+    let (pem, iv) = encrypt_value("PEM", &super::credential::legacy_pem_key()).unwrap();
+    pc.db.run_transaction(vec![(
+        "INSERT INTO pem_keys (id, alias, encrypted_data, iv, created_at) VALUES ('p', 'P', ?, ?, '')".into(),
+        vec![bytes_to_value(&pem), bytes_to_value(&iv)],
+    )]).await.unwrap();
+    let copy = verified(pc.upgrade("one").await).backup.unwrap().id;
+    pc.sql("DELETE FROM pem_keys").await;
+    verified(pc.restore(&copy, "one").await);
+    assert!(pem_opens(&pc).await);
+}
+
+#[tokio::test]
+async fn sync_is_only_turned_off_when_no_change_is_open_or_under_way() {
+    let Computer { dir, db, store, finger, .. } = Computer::with_password(2).await.0;
+    let local = TempDir::new();
+    let db = beside_replica(db, &local.0).await;
+    let vault = vault_in(&dir.0, &store, finger);
+    let is_on = || async { is_synced(&db).await };
+
+    db.set_device_setting("vault_change", Some(&marker_of_another_change().await)).await.unwrap();
+    let error = turn_off_sync(&local.0, &db, &vault).await.unwrap_err();
+    assert!(error.contains("isn't checked yet") && is_on().await, "{error}");
+    db.set_device_setting("vault_change", None).await.unwrap();
+
+    // A change that is under way comes first
+    let turn = vault.writes.lock().await;
+    let waiting = turn_off_sync(&local.0, &db, &vault);
+    assert!(tokio::time::timeout(std::time::Duration::from_millis(200), waiting).await.is_err());
+    assert!(is_on().await);
+    drop(turn);
+
+    turn_off_sync(&local.0, &db, &vault).await.unwrap();
+    assert!(!is_on().await);
+    assert_eq!(text(query(&db, "SELECT COUNT(*) FROM credentials", vec![]).await.unwrap()[0].pop()).unwrap(), "1");
+
+    // Nobody knows whether a change is open
+    let Computer { db, vault, .. } = Computer::with_password(2).await.0;
+    let db = beside_replica(db, &TempDir::new().0).await;
+    without_device(&db).await;
+    let error = turn_off_sync(&local.0, &db, &vault).await.unwrap_err();
+    assert!(error.contains("can't be opened") && is_synced(&db).await, "{error}");
+}
+
+#[tokio::test]
+async fn an_old_local_vault_settles_nothing() {
+    let (pc, _) = Computer::upgraded_offline(false).await;
+    let marker = pc.db.device_setting("vault_change").await.unwrap().unwrap();
+    // The replica is gone, and `badami.db` shows the vault from before sync
+    let other = Computer::with_password(1).await.0;
+    let Computer { dir, db, store, finger, .. } = other;
+    drop(db);
+    let db = stale_copy(&dir.0).await;
+    db.set_device_setting("vault_change", Some(&marker)).await.unwrap();
+    let vault = vault_in(&dir.0, &store, finger);
+    assert!(vault.init(&db).await.unwrap().pending);
+    let state = vault.pending_change().unwrap().unwrap().state;
+    assert_eq!(state, ChangeState::NotDownloaded);
+    assert_eq!(db.device_setting("vault_change").await.unwrap().unwrap(), marker);
+    assert!(may_disable_sync(&db).await.unwrap_err().contains("isn't checked yet"));
+    db.set_device_setting("vault_change", None).await.unwrap();
+    may_disable_sync(&db).await.unwrap();
+}
+
+async fn pem_opens(pc: &Computer) -> bool {
+    let row = query(&pc.db, "SELECT encrypted_data, iv FROM pem_keys WHERE id = 'p'", vec![]).await.unwrap().pop().unwrap();
+    let [data, iv] = <[Value; 2]>::try_from(row).unwrap();
+    pc.vault.decrypt_pem(&value_to_bytes(data), &value_to_bytes(iv)).is_ok_and(|pem| pem == "PEM")
+}
+
+async fn add_pem(pc: &Computer) {
+    let (pem, iv) = encrypt_value("PEM", &pc.device_key()).unwrap();
+    pc.db.run_transaction(vec![(
+        "INSERT INTO pem_keys (id, alias, encrypted_data, iv, created_at) VALUES ('p', 'P', ?, ?, '')".into(),
+        vec![bytes_to_value(&pem), bytes_to_value(&iv)],
+    )]).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_copy_never_misses_a_key_that_its_rows_need() {
+    let mut saved = 0;
+    for reads in 0..6 {
+        let (pc, _) = Computer::with_password(1).await;
+        add_pem(&pc).await;
+        let key = pc.store.key().unwrap();
+        pc.store.deny_after(reads);
+        let result = pc.upgrade("one").await;
+        pc.store.deny(false);
+        for copy in pc.copies() {
+            let (copy, _) = vault_copies::open(&pc.dir.0.join("vault-backups"), &copy.id, "one").unwrap();
+            assert!(copy.computer_keys.contains(&key), "after {reads} reads");
+            saved += 1;
+        }
+        assert_eq!(result.is_ok(), !pc.copies().is_empty(), "after {reads} reads: {result:?}");
+    }
+    assert!(saved > 0);
+}
+
+#[tokio::test]
+async fn a_restore_brings_back_a_key_that_can_no_longer_be_read() {
+    let (mut pc, _) = Computer::with_password(1).await;
+    add_pem(&pc).await;
+    let copy = verified(pc.upgrade("one").await).backup.unwrap().id;
+    let iv = "SELECT iv FROM pem_keys";
+    let readable = pc.one(iv).await;
+    // One that works stays
+    verified(pc.restore(&copy, "one").await);
+    assert_eq!(pc.one(iv).await, readable);
+
+    pc.store.lose();
+    pc.restart();
+    pc.vault.init(&pc.db).await.unwrap();
+    pc.store.make();
+    assert!(!pem_opens(&pc).await);
+    pc.fail(|faults| faults.offline_later = true);
+    pc.restore(&copy, "one").await.unwrap();
+    pc.fail(|faults| faults.offline = false);
+    assert_ne!(pc.one(iv).await, readable);
+    let good = pc.one(iv).await.unwrap();
+    pc.sql("UPDATE pem_keys SET encrypted_data = '[1,2]'").await;
     let report = pc.vault.check_change(&pc.db).await.unwrap();
-    assert_eq!((report.state, report.differs), (ChangeState::NotVerified, vec![id]));
+    assert_eq!((report.state, &report.differs[0].what), (ChangeState::NotVerified, &What::Link));
+    verified(pc.restore(&copy, "one").await);
+    assert!(pem_opens(&pc).await && pc.one(iv).await.unwrap() != good);
+}
+
+#[tokio::test]
+async fn small_changes_wait_for_a_change_of_the_whole_vault() {
+    let (pc, id) = Computer::with_password(2).await;
+    let turn = pc.vault.writes.lock().await;
+    let ids = [id];
+    let waiting = credentials::tests::set_favorite(&pc.db, &pc.vault, &ids, false);
+    tokio::pin!(waiting);
+    let early = tokio::time::timeout(std::time::Duration::from_millis(200), &mut waiting).await;
+    assert!(early.is_err());
+    // Meanwhile the vault gets into a state that nothing may write to
+    pc.db.set_device_setting("vault_change", Some(&marker_of_another_change().await)).await.unwrap();
+    let stored = pc.stored().await;
+    drop(turn);
+    assert_eq!(waiting.await.unwrap_err(), VAULT_PENDING);
+    assert_eq!(pc.stored().await, stored);
+}
+
+async fn marker_of_another_change() -> String {
+    let (pc, _) = Computer::upgraded_offline(false).await;
+    pc.db.device_setting("vault_change").await.unwrap().unwrap()
+}
+
+#[tokio::test]
+async fn locking_forgets_the_keys_of_an_unchecked_change() {
+    let (pc, _) = Computer::with_password(1).await;
+    pc.fail(|faults| {
+        faults.lose_request = true;
+        faults.offline_later = true;
+    });
+    assert_eq!(pc.upgrade("one").await.unwrap().state, ChangeState::Uncertain);
+    assert!(pc.vault.can_lock());
+    pc.vault.lock().await.unwrap();
+    assert!(!pc.vault.can_lock());
+    assert_eq!(pc.pending(), Some(ChangeState::Uncertain));
+}
+
+#[tokio::test]
+async fn a_key_that_cannot_be_read_stops_the_upgrade_only_when_a_row_needs_it() {
+    for needed in [true, false] {
+        for restores in [false, true] {
+            let (mut pc, _) = Computer::with_password(1).await;
+            let copy = verified(pc.upgrade("one").await).backup.unwrap().id;
+            if !restores {
+                verified(pc.restore(&copy, "one").await);
+                pc.unlock("one").await.unwrap();
+            }
+            let key = match needed {
+                true => pc.device_key(),
+                false => super::credential::legacy_pem_key(),
+            };
+            let (pem, iv) = encrypt_value("PEM", &key).unwrap();
+            pc.db.run_transaction(vec![(
+                "INSERT INTO pem_keys (id, alias, encrypted_data, iv, created_at) \
+                 VALUES ('p', 'P', ?, ?, '')".into(),
+                vec![bytes_to_value(&pem), bytes_to_value(&iv)],
+            )]).await.unwrap();
+            let (before, copies) = (pc.stored().await, pc.copies().len());
+            pc.restart();
+            pc.store.deny(true);
+            pc.vault.init(&pc.db).await.unwrap();
+            pc.unlock("one").await.unwrap();
+            let result = match restores {
+                true => pc.restore(&copy, "one").await,
+                false => pc.upgrade("one").await,
+            };
+            if needed {
+                let error = result.unwrap_err();
+                assert!(error.contains("keychain denied"), "{error}");
+                assert_eq!((pc.stored().await, pc.copies().len()), (before, copies));
+                pc.store.deny(false);
+                verified(match restores {
+                    true => pc.restore(&copy, "one").await,
+                    false => pc.upgrade("one").await,
+                });
+            } else {
+                verified(result);
+            }
+        }
+    }
 }
 
 #[tokio::test]
@@ -898,6 +1583,120 @@ async fn plain_text_in_format_2_is_never_believed() {
             assert_eq!(without_time(&pc.contents().await), without_time(&good));
         }
     }
+}
+
+#[tokio::test]
+async fn parts_of_different_versions_do_not_go_together() {
+    let (pc, id) = Computer::with_password(2).await;
+    let damaged = || async { pc.vault.init(&pc.db).await.unwrap().damaged };
+    let row = |table: &'static str| {
+        let (db, id) = (&pc.db, id.clone());
+        async move {
+            let owner = if table == "credentials" { "id" } else { "credential_id" };
+            let columns = match table {
+                "credentials" => "encrypted_meta, iv",
+                "credential_totp" => "encrypted_secret, iv",
+                _ => "encrypted_value, iv",
+            };
+            let sql = format!("SELECT {columns} FROM {table} WHERE {owner} = '{id}' ORDER BY 1");
+            (columns, query(db, &sql, vec![]).await.unwrap())
+        }
+    };
+    // The address was another one once
+    let old_meta = row("credentials").await.1;
+    let old_totp = row("credential_totp").await.1;
+    let old_var = row("credential_env_vars").await.1;
+    let mut input = with_new_password(&id, "newer");
+    input["urls"] = json!([{ "url": "https://moved.com" }]);
+    input["totp"] = json!({ "secret": "KRSXG5CTMVRXEZLU" });
+    let var_id = pc.one("SELECT id FROM credential_env_vars").await.unwrap();
+    input["env_vars"] = json!([{ "id": var_id, "key": "TOKEN", "value": "changed" }]);
+    pc.save(input).await;
+    assert_eq!(damaged().await, 0);
+    for (table, old) in [
+        ("credentials", old_meta), ("credential_totp", old_totp), ("credential_env_vars", old_var),
+    ] {
+        let (columns, new) = row(table).await;
+        let owner = if table == "credentials" { "id" } else { "credential_id" };
+        let put = |values: Vec<Value>| {
+            let [data, iv] = <[&str; 2]>::try_from(columns.split(", ").collect::<Vec<_>>()).unwrap();
+            (format!("UPDATE {table} SET {data} = ?, {iv} = ? WHERE {owner} = '{id}'"), values)
+        };
+        pc.db.run_transaction(vec![put(old[0].clone())]).await.unwrap();
+        assert_eq!(damaged().await, 1, "{table}");
+        assert!(pc.password_of(&id).await.is_err(), "{table}");
+        assert!(pc.list().await.is_empty());
+        pc.db.run_transaction(vec![put(new[0].clone())]).await.unwrap();
+        assert_eq!(damaged().await, 0, "{table}");
+    }
+    // A row that is gone, one that was added, and a login back from the trash
+    pc.sql("CREATE TABLE saved AS SELECT * FROM credential_totp").await;
+    pc.sql("DELETE FROM credential_totp").await;
+    assert_eq!(damaged().await, 1);
+    pc.sql("INSERT INTO credential_totp SELECT * FROM saved").await;
+    assert_eq!(damaged().await, 0);
+    let empty = format!("INSERT INTO credential_fields (id, credential_id, field_key, field_label, \
+        is_sensitive, field_order) VALUES ('e', '{id}', 'password', 'P', 1, -1)");
+    pc.sql(&empty).await;
+    assert_eq!(damaged().await, 1);
+    pc.sql("DELETE FROM credential_fields WHERE id = 'e'").await;
+
+    let ids = [id.clone()];
+    credentials::tests::set_trashed(&pc.db, &pc.vault, &ids, true).await.unwrap();
+    assert_eq!(damaged().await, 0);
+    pc.sql("CREATE TABLE trashed AS SELECT * FROM credentials").await;
+    pc.sql("UPDATE credentials SET deleted_at = NULL").await;
+    assert_eq!(damaged().await, 1);
+    assert!(pc.password_of(&id).await.is_err());
+    pc.sql("UPDATE credentials SET deleted_at = (SELECT deleted_at FROM trashed)").await;
+    credentials::tests::set_trashed(&pc.db, &pc.vault, &ids, false).await.unwrap();
+    assert_eq!(damaged().await, 0);
+    assert_eq!(pc.password_of(&id).await.unwrap().unwrap(), "newer");
+
+    // An item in pieces stays one through a change of the password
+    pc.sql("DELETE FROM credential_totp").await;
+    let report = pc.rekey(Some("one"), Some("two")).await.unwrap();
+    assert_eq!(report.state, ChangeState::Verified);
+    assert_eq!(damaged().await, 1);
+    pc.vault.repair(&pc.db, &id).await.unwrap();
+    assert_eq!(damaged().await, 0);
+}
+
+#[tokio::test]
+async fn a_repair_does_not_trust_the_addresses_of_a_mixed_item() {
+    let (pc, _) = Computer::with_password(2).await;
+    let page = Url::parse("https://old.com").unwrap();
+    let id = pc.save(login("Site", "me", "https://old.com", "first")).await;
+    let row = format!("SELECT encrypted_meta, iv FROM credentials WHERE id = '{id}'");
+    let old = query(&pc.db, &row, vec![]).await.unwrap().pop().unwrap();
+    let mut input = login("Site", "me", "https://new.com", "second");
+    input["id"] = json!(id);
+    pc.save(input).await;
+
+    // Text next to good values is no reason to doubt the addresses
+    pc.sql(&format!("UPDATE credential_fields SET plain_value = 'x' WHERE credential_id = '{id}'")).await;
+    assert!(!pc.vault.repair(&pc.db, &id).await.unwrap());
+    let item = |list: Vec<VaultItem>| list.into_iter().find(|item| item.id == id).unwrap();
+    assert_eq!(item(pc.list().await).urls, [ItemUrl::new("https://new.com".into())]);
+
+    let sql = format!("UPDATE credentials SET encrypted_meta = ?, iv = ? WHERE id = '{id}'");
+    pc.db.run_transaction(vec![(sql, old)]).await.unwrap();
+    assert!(pc.vault.repair(&pc.db, &id).await.unwrap());
+    let item = item(pc.list().await);
+    assert_eq!((item.urls[0].url.as_str(), item.urls[0].r#match), ("https://old.com", UrlMatch::Never));
+    assert!(!vault_items::matches(&item, &page));
+}
+
+#[tokio::test]
+async fn the_trash_never_overwrites_a_change_it_has_not_seen() {
+    let (pc, id) = Computer::with_password(2).await;
+    let (iv, stored) = ("UPDATE credentials SET iv = 'AAAA'", pc.stored().await);
+    pc.fail(|faults| faults.others = vec![(iv.to_string(), vec![])]);
+    let ids = [id];
+    let error = credentials::tests::set_trashed(&pc.db, &pc.vault, &ids, true).await.unwrap_err();
+    assert_eq!(error, ROWS_CHANGED);
+    assert_ne!(pc.stored().await, stored);
+    assert!(pc.one("SELECT deleted_at FROM credentials").await.is_none());
 }
 
 #[tokio::test]
@@ -1034,6 +1833,9 @@ async fn a_restore_brings_back_exactly_the_copy() {
     }
     let (before, links) = (pc.contents().await, pc.links().await);
     let stored = pc.stored().await;
+    let settings = "SELECT json_array(has_master_password, password_hint, argon2_salt, verifier, \
+                    verifier_iv, verifier_salt, format, auto_lock_minutes, created_at) FROM vault_config";
+    let settings_before = pc.one(settings).await;
     let copy = verified(pc.upgrade("one").await).backup.unwrap();
 
     // Things go on after the upgrade
@@ -1054,14 +1856,89 @@ async fn a_restore_brings_back_exactly_the_copy() {
     assert_eq!(pc.contents().await, before);
     assert_eq!(pc.links().await, links);
     assert_eq!(pc.one("SELECT name FROM server_credentials").await.unwrap(), "Renamed");
-    let vault_rows = |stored: &[String]| stored[..7].to_vec();
+    // The settings only get another version
+    let vault_rows = |stored: &[String]| [&stored[..5], &stored[6..7]].concat();
     assert_eq!(vault_rows(&pc.stored().await), vault_rows(&stored));
+    assert_eq!(pc.one(settings).await, settings_before);
 
     // The state from before the restore is a copy too
     let latest_copy = report.backup.unwrap();
-    verified(pc.restore(&latest_copy.id, "one").await);
+    // The links go to an item that this copy doesn't have
+    let missing = pc.restore(&latest_copy.id, "one").await.unwrap().missing;
+    assert_eq!(missing.len(), 4);
+    verified(pc.vault.restore(&pc.db, &latest_copy.id, "one", &missing, false).await);
     pc.unlock("two").await.unwrap();
     assert_eq!(pc.contents().await, latest);
+}
+
+#[tokio::test]
+async fn a_restore_asks_before_something_stays_behind() {
+    let (pc, id) = Computer::with_password(1).await;
+    pc.sql("INSERT INTO projects (id, name, created_at, updated_at) VALUES ('p', 'P', '', '')").await;
+    pc.link(&id).await;
+    pc.sql("UPDATE credentials SET project_id = 'p'").await;
+    pc.sql("UPDATE server_credentials SET project_id = 'p'").await;
+    let copy = verified(pc.upgrade("one").await).backup.unwrap().id;
+    let new = pc.save(login("New", "u", "https://new.com", "p")).await;
+    for sql in [
+        "DELETE FROM server_credentials",
+        "DELETE FROM pem_keys",
+        "INSERT INTO pem_keys (id, alias, encrypted_data, iv, created_at) VALUES ('q', 'Key', '[1]', '[2]', '')",
+        "DELETE FROM api_collections",
+        "DELETE FROM projects",
+        &format!("UPDATE db_connections SET credential_id = '{new}'"),
+    ] {
+        pc.sql(sql).await;
+    }
+    let (stored, copies) = (pc.stored().await, pc.copies().len());
+    let report = pc.restore(&copy, "one").await.unwrap();
+    assert_eq!(report.state, ChangeState::Incomplete);
+    assert_eq!(report.missing, [
+        "The database \"D\" uses an item that isn't in this copy, and loses it.",
+        "1 item belongs to a project that was deleted, and will have none.",
+        "The SSH key \"Key\" can't come back, because another key has that name now.",
+        "The server \"S\" comes back without its project.",
+        "The server \"S\" comes back without its SSH key.",
+        "The API variable \"V\" can't come back, because its environment was deleted.",
+        "The API request \"R\" can't come back, because its collection was deleted.",
+    ]);
+    assert_eq!((pc.stored().await, pc.copies().len()), (stored, copies));
+    // Something new since the question
+    let some = &report.missing[1..];
+    let again = pc.vault.restore(&pc.db, &copy, "one", some, false).await.unwrap();
+    assert_eq!(again.state, ChangeState::Incomplete);
+    verified(pc.vault.restore(&pc.db, &copy, "one", &report.missing, false).await);
+    assert_eq!(pc.one("SELECT name FROM server_credentials").await.unwrap(), "S");
+}
+
+#[tokio::test]
+async fn a_restore_checks_keys_and_links_too() {
+    for (break_it, name) in [
+        ("DELETE FROM pem_keys", "SSH key \"Key\""),
+        ("UPDATE pem_keys SET iv = '[9]'", "SSH key \"Key\""),
+        ("UPDATE server_credentials SET credential_id = NULL", "server \"S\""),
+        ("UPDATE server_credentials SET pem_key_id = NULL", "server \"S\""),
+        ("UPDATE db_connections SET credential_id = NULL", "database \"D\""),
+        ("DELETE FROM api_env_variables", "API variable \"V\""),
+    ] {
+        let (pc, id) = Computer::with_password(1).await;
+        pc.link(&id).await;
+        pc.sql("UPDATE pem_keys SET encrypted_data = '[1]', iv = '[2]'").await;
+        let copy = verified(pc.upgrade("one").await).backup.unwrap().id;
+        pc.sql("DELETE FROM server_credentials").await;
+        pc.sql("DELETE FROM pem_keys").await;
+        pc.sql("DELETE FROM api_env_variables").await;
+        pc.sql("UPDATE db_connections SET credential_id = NULL").await;
+        pc.sql("DELETE FROM credentials").await;
+        pc.fail(|faults| faults.offline_later = true);
+        pc.restore(&copy, "one").await.unwrap();
+        pc.fail(|faults| faults.offline = false);
+        pc.sql(break_it).await;
+        let report = pc.vault.check_change(&pc.db).await.unwrap();
+        assert_eq!(report.state, ChangeState::NotVerified, "{break_it}");
+        assert!(report.differs.iter().any(|d| d.what == What::Link && d.name.as_deref() == Some(name)),
+            "{break_it}: {:?}", report.differs);
+    }
 }
 
 #[tokio::test]
@@ -1099,8 +1976,7 @@ async fn a_restore_that_stops_anywhere_changes_nothing() {
         let is_same = pc.stored().await == now;
         match lose_answer {
             true => assert!(state == ChangeState::Verified && !is_same),
-            // Nothing had to change: the vault is the copy already
-            false => assert!(state == ChangeState::Verified && is_same),
+            false => assert!(state == ChangeState::Rejected && is_same),
         }
     }
 }
@@ -1138,6 +2014,9 @@ async fn the_vault_from_before_sync_is_removed_and_never_opened() {
     let pc = Computer::new().await;
     pc.save(marked()).await;
     pc.sql("INSERT INTO projects (id, name, created_at, updated_at) VALUES ('p', 'Kept', '', '')").await;
+    pc.sql("INSERT INTO ai_conversations (id) VALUES ('c')").await;
+    pc.sql("INSERT INTO ai_messages (id, conversation_id, role, content) VALUES ('m', 'c', 'tool', 'NameMarker')").await;
+    pc.sql("INSERT INTO notifications (id, type, title, body, created_at) VALUES ('n', 'expiry', 'T', 'NameMarker', '')").await;
     let stale = stale_copy(&pc.dir.0).await;
     let vault = vault_in(&pc.dir.0, &pc.store, pc.finger.clone());
     assert_eq!(vault.init(&stale).await.unwrap_err(), "VAULT_STALE_COPY");
@@ -1166,6 +2045,9 @@ async fn the_vault_from_before_sync_is_removed_and_never_opened() {
         text(query(left, &sql, vec![]).await.unwrap().pop().unwrap().pop()).unwrap() } };
     assert_eq!(read(count("credentials")).await, "0");
     assert_eq!(read(count("vault_config")).await, "0");
+    for table in ["ai_messages", "ai_conversations", "notifications"] {
+        assert_eq!(read(count(table)).await, "0", "{table}");
+    }
     assert_eq!(read("SELECT name FROM projects".into()).await, "Kept");
 }
 
@@ -1951,62 +2833,243 @@ async fn vault_on_a_real_server() {
     assert!(first.stored().await == stored && first.copies().len() == copies);
 }
 
-/// The first half of the next test: this process ends in the middle.
+/// This process ends at one of the steps of a change of the whole vault.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore]
-async fn helper_that_is_killed_after_the_commit() {
-    let (Ok(server), Ok(dir)) =
-        (std::env::var("BADAMI_TEST_SERVER"), std::env::var("BADAMI_TEST_KILL_DIR"))
-    else {
+async fn helper_that_is_killed_while_changing() {
+    let (Ok(server), Ok(dir), Ok(step), Ok(copy)) = (
+        std::env::var("BADAMI_TEST_SERVER"),
+        std::env::var("BADAMI_TEST_KILL_DIR"),
+        std::env::var("BADAMI_TEST_KILL_STEP"),
+        std::env::var("BADAMI_TEST_COPY"),
+    ) else {
         return;
     };
     let dir = std::path::PathBuf::from(dir);
-    let db = local_database(&dir).await;
+    let db = reopen_synced(&dir, &server).await;
     let vault = vault_in(&dir, &FakeKeyStore::default(), Arc::default());
     vault.init(&db).await.unwrap();
-    let input = serde_json::from_value(login("Killed", "me", "https://killed.com", "kept")).unwrap();
-    save(&db, &vault, input).await.unwrap();
-    turn_on_sync(&db, &dir, &server).await.unwrap();
-    vault.init(&db).await.unwrap();
-    db.faults.lock().unwrap().abort = true;
-    let _ = vault.rekey(&db, None, Some("one".into()), None).await;
-    panic!("still running");
+    vault.unlock(&db, "one".into()).await.unwrap();
+    if std::env::var("BADAMI_TEST_FORGOTTEN").is_ok() {
+        db.faults.lock().unwrap().offline_later = true;
+        let report = vault.rekey(&db, Some("one".into()), Some("forgotten".into()), None).await;
+        assert_eq!(report.unwrap().state, ChangeState::NotDownloaded);
+        db.faults.lock().unwrap().offline = false;
+    }
+    super::db_replica::tests::STEPS_LEFT.store(step.parse().unwrap(), Ordering::Relaxed);
+    let report = match &*copy {
+        "" => vault.upgrade(&db, "one".into()).await,
+        copy => vault.restore(&db, copy, "one", &[], false).await,
+    };
+    assert_eq!(report.unwrap().state, ChangeState::Verified);
 }
 
-/// Needs an empty server too.
+/// One computer that starts the app again, as the windows do it: `vault_init`, then the
+/// password, and nothing else.
+async fn started_again(dir: TempDir, store: &FakeKeyStore, server: &str) -> (Computer, Option<ChangeState>) {
+    let db = reopen_synced(&dir.0, server).await;
+    let finger = Arc::new(FakeBiometrics::default());
+    let vault = vault_in(&dir.0, store, finger.clone());
+    let pc = Computer { dir, db, store: store.clone(), finger, vault };
+    let status = pc.vault.init(&pc.db).await.unwrap();
+    assert!(status.is_locked);
+    let state = pc.pending();
+    assert_eq!(status.pending, state.is_some());
+    assert_eq!(pc.unlock("bad").await.unwrap_err(), WRONG_PASSWORD);
+    let status = pc.unlock("one").await.unwrap();
+    assert_eq!((status.is_locked, status.pending, status.damaged), (false, false, 0));
+    (pc, state)
+}
+
+/// The new password is forgotten and its change wasn't checked, and then the restore of
+/// the copy is killed at every step. The next start always has a way back.
+async fn killed_restores_of_an_unchecked_vault(
+    mut pc: Computer,
+    copy: &str,
+    server: &str,
+    url: &str,
+) -> Computer {
+    let before = pc.contents().await;
+    let mut ends = Vec::new();
+    for step in 0.. {
+        if pc.vault.status().unwrap().format == 1 {
+            verified(pc.upgrade("one").await);
+        }
+        let Computer { dir, store, db, vault, finger } = pc;
+        drop((db, vault));
+        let helper = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--nocapture", "helper_that_is_killed_while_changing"])
+            .env("BADAMI_TEST_SERVER", server)
+            .env("BADAMI_TEST_KILL_DIR", &dir.0)
+            .env("BADAMI_TEST_KILL_STEP", step.to_string())
+            .env("BADAMI_TEST_COPY", copy)
+            .env("BADAMI_TEST_FORGOTTEN", "1")
+            .output()
+            .unwrap();
+        let was_killed = std::os::unix::process::ExitStatusExt::signal(&helper.status).is_some();
+        assert!(was_killed || helper.status.success(), "{}", String::from_utf8_lossy(&helper.stderr));
+        let db = reopen_synced(&dir.0, url).await;
+        let vault = vault_in(&dir.0, &store, finger.clone());
+        pc = Computer { dir, db, store, finger, vault };
+        let status = pc.vault.init(&pc.db).await.unwrap();
+        ends.push(format!("{} {:?}", status.format, pc.pending()));
+        if status.pending {
+            assert_eq!(pc.pending(), Some(ChangeState::NeedsPassword));
+            assert_eq!(pc.unlock("one").await.unwrap_err(), WRONG_PASSWORD);
+            verified(pc.restore(copy, "one").await);
+        }
+        assert_eq!(pc.unlock("one").await.unwrap().format, 1);
+        assert_eq!(pc.contents().await, before, "killed at step {step}");
+        if !was_killed {
+            break;
+        }
+    }
+    println!("restore of an unchecked vault: state after each step: {ends:?}");
+    assert!(ends.len() > 7);
+    pc
+}
+
+/// The real server gets to a request before the check, at the fence, and after it.
+async fn late_commits(pc: &Computer, copy: &str) {
+    let before = pc.contents().await;
+    for moment in ["before the check", "at the fence", "after the fence"] {
+        verified(pc.restore(copy, "one").await);
+        pc.unlock("one").await.unwrap();
+        pc.fail(|faults| (faults.hold, faults.offline_later) = (true, true));
+        assert_eq!(pc.upgrade("one").await.unwrap().state, ChangeState::Uncertain);
+        pc.fail(|faults| faults.offline = false);
+        match moment {
+            "before the check" => drop(release(&pc.db).await.unwrap()),
+            "at the fence" => pc.fail(|faults| faults.release_at_next = true),
+            _ => {}
+        }
+        let state = pc.vault.check_change(&pc.db).await.unwrap().state;
+        let late = pc.db.faults.lock().unwrap().held.is_some();
+        println!("a request that arrives {moment}: {state:?}");
+        if late {
+            println!("  and then: {}", release(&pc.db).await.unwrap_err());
+            assert_eq!(state, ChangeState::Rejected);
+            pc.unlock("one").await.unwrap();
+            verified(pc.upgrade("one").await);
+        } else {
+            assert_eq!(state, ChangeState::Verified);
+        }
+        assert_eq!(pc.contents().await, before);
+    }
+}
+
+/// One computer with sync: vaults of 0, 1 and 3,000 items are upgraded and restored, with
+/// a lost answer, and with a process that is killed at every step. Needs an empty server.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore]
-async fn killed_vault_on_a_real_server() {
+async fn changes_on_a_real_server() {
     let server = std::env::var("BADAMI_TEST_SERVER").unwrap();
-    let dir = TempDir::new();
-    let helper = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--ignored", "--nocapture", "helper_that_is_killed_after_the_commit"])
-        .env("BADAMI_TEST_KILL_DIR", &dir.0)
-        .output()
-        .unwrap();
-    println!("helper: {}", helper.status);
-    assert!(!String::from_utf8_lossy(&helper.stderr).contains("still running"));
-    #[cfg(unix)]
-    assert!(std::os::unix::process::ExitStatusExt::signal(&helper.status).is_some());
+    let proxy = Proxy::new(&server).await;
+    let mut pc = Computer::new().await;
+    pc.set_password_in_old_app("one").await;
+    turn_on_sync(&pc.db, &pc.dir.0, &proxy.url).await.unwrap();
+    pc.vault.init(&pc.db).await.unwrap();
+    pc.unlock("one").await.unwrap();
+    let mut renewed = false;
 
-    // The replica on this computer is still the one from before
-    let db = reopen_synced(&dir.0, &server).await;
-    let name = "SELECT name FROM credentials";
-    let read = || async { text(query(&db, name, vec![]).await.unwrap()[0].pop()) };
-    assert_eq!(read().await.unwrap(), "Killed");
-    let vault = vault_in(&dir.0, &FakeKeyStore::default(), Arc::default());
-    db.faults.lock().unwrap().offline = true;
-    assert_eq!(vault.init(&db).await.unwrap_err(), VAULT_PENDING);
-    db.faults.lock().unwrap().offline = false;
-    let status = vault.init(&db).await.unwrap();
-    assert!(status.is_locked && status.pending && status.format == 2);
-    assert_eq!(read().await.unwrap(), "");
-    vault.unlock(&db, "one".into()).await.unwrap();
-    assert_eq!(vault.check_change(&db).await.unwrap().state, ChangeState::Verified);
-    let item = vault_items::list(&db, &vault).await.unwrap().pop().unwrap();
-    assert_eq!(item.name, "Killed");
-    let password = vault_items::password(&db, &vault, &item.id).await.unwrap().unwrap();
-    assert_eq!(*password, "kept");
+    for count in [0, 1, 3000] {
+        if count == 1 {
+            let id = pc.save(marked()).await;
+            pc.save(with_new_password(&id, "newer")).await;
+        } else if count == 3000 {
+            let items = (1..3000).map(|i| {
+                login(&format!("Site {i}"), "me", &format!("https://s{i}.com"), &format!("pw{i}"))
+            });
+            import(&pc.db, &pc.vault, inputs(items.collect()), false).await.unwrap();
+        }
+        let before = pc.contents().await;
+        assert_eq!(before.as_array().unwrap().len(), count);
+
+        // The answer is lost, and the app is closed before the connection is back
+        proxy.drops_answers.store(true, Ordering::Relaxed);
+        assert_eq!(pc.upgrade("one").await.unwrap().state, ChangeState::Uncertain);
+        let copy = pc.copies()[0].id.clone();
+        let Computer { dir, store, db, vault, .. } = pc;
+        drop((db, vault));
+        let db = reopen_synced(&dir.0, &proxy.url).await;
+        let vault = vault_in(&dir.0, &store, Arc::default());
+        assert!(vault.init(&db).await.unwrap().pending);
+        let state = vault.pending_change().unwrap().unwrap().state;
+        assert_eq!(state, ChangeState::Uncertain);
+        proxy.is_down.store(false, Ordering::Relaxed);
+        drop((db, vault));
+        let state;
+        (pc, state) = started_again(dir, &store, &proxy.url).await;
+        assert_eq!(state, Some(ChangeState::NeedsPassword));
+        assert_eq!(pc.vault.status().unwrap().format, 2);
+        assert_eq!(pc.contents().await, before);
+        if count == 0 {
+            // A new token while a change isn't checked
+            proxy.drops_answers.store(true, Ordering::Relaxed);
+            pc.rekey(Some("one"), Some("one")).await.unwrap();
+            proxy.is_down.store(false, Ordering::Relaxed);
+            assert!(may_disable_sync(&pc.db).await.is_err());
+            change_token(&pc.dir.0, &pc.db, "new").await.unwrap();
+            assert_eq!(pc.vault.check_change(&pc.db).await.unwrap().state, ChangeState::Verified);
+            may_disable_sync(&pc.db).await.unwrap();
+        }
+        if count == 1 {
+            late_commits(&pc, &copy).await;
+            pc = killed_restores_of_an_unchecked_vault(pc, &copy, &server, &proxy.url).await;
+            verified(pc.upgrade("one").await);
+        }
+        if count == 1 && !renewed {
+            check_renewing(&pc, &proxy).await;
+            renewed = true;
+        }
+
+        // Back to format 1, from the copy
+        verified(pc.restore(&copy, "one").await);
+        assert_eq!(pc.unlock("one").await.unwrap().format, 1);
+        assert_eq!(pc.contents().await, before);
+
+        for restores in [false, true] {
+            let start = if restores { 2 } else { 1 };
+            let mut ends = Vec::new();
+            for step in 0.. {
+                if pc.vault.status().unwrap().format != start {
+                    verified(match restores {
+                        true => pc.upgrade("one").await,
+                        false => pc.restore(&copy, "one").await,
+                    });
+                    if !restores {
+                        pc.unlock("one").await.unwrap();
+                    }
+                }
+                let Computer { dir, store, db, vault, .. } = pc;
+                drop((db, vault));
+                let helper = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--ignored", "--nocapture", "helper_that_is_killed_while_changing"])
+                    .env("BADAMI_TEST_SERVER", &server)
+                    .env("BADAMI_TEST_KILL_DIR", &dir.0)
+                    .env("BADAMI_TEST_KILL_STEP", step.to_string())
+                    .env("BADAMI_TEST_COPY", if restores { &*copy } else { "" })
+                    .output()
+                    .unwrap();
+                let was_killed = std::os::unix::process::ExitStatusExt::signal(&helper.status).is_some();
+                assert!(was_killed || helper.status.success(), "{}", String::from_utf8_lossy(&helper.stderr));
+                let state;
+                (pc, state) = started_again(dir, &store, &proxy.url).await;
+                assert!(pc.contents().await == before, "killed at step {step}");
+                ends.push(format!("{} {state:?}", pc.vault.status().unwrap().format));
+                if !was_killed {
+                    break;
+                }
+            }
+            println!("{count} items, {}: format and state after each step: {ends:?}",
+                if restores { "restore" } else { "upgrade" });
+            assert!(ends.len() > 7);
+        }
+        if pc.vault.status().unwrap().format == 2 {
+            verified(pc.restore(&copy, "one").await);
+            pc.unlock("one").await.unwrap();
+        }
+    }
 }
 
 /// Replace the replica of a synced computer: refused when in doubt, then done, and

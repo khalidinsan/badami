@@ -29,7 +29,7 @@ pub const VAULT_PENDING: &str = "VAULT_PENDING";
 pub const VAULT_DOWNGRADED: &str = "VAULT_DOWNGRADED";
 /// Only the local copy from before sync is there.
 const VAULT_STALE_COPY: &str = "VAULT_STALE_COPY";
-const DEVICE_KEY_MISSING: &str = "DEVICE_KEY_MISSING";
+pub const DEVICE_KEY_MISSING: &str = "DEVICE_KEY_MISSING";
 
 pub const PASSWORD_CHANGED: &str =
     "The master password was changed on another device. Unlock again.";
@@ -46,7 +46,7 @@ const UNREADABLE_VALUE: &str = "This value can't be decrypted with the vault's k
 pub const FORMAT: i64 = 2;
 /// Whether anything may turn a vault into format 2. While this is false, the master
 /// password works as in Badami 1.20, and the windows don't offer the upgrade.
-const UPGRADE_ENABLED: bool = false;
+const UPGRADE_ENABLED: bool = true;
 /// Refused, because it needs format 2
 pub const VAULT_UPGRADE_OFF: &str = "VAULT_UPGRADE_OFF";
 
@@ -295,6 +295,10 @@ pub async fn query(
 }
 
 pub async fn is_synced(db: &DbState) -> bool {
+    #[cfg(test)]
+    if db.faults.lock().unwrap().synced {
+        return true;
+    }
     db.inner.lock().await.as_ref().is_some_and(|inner| inner.sync_enabled)
 }
 
@@ -401,6 +405,20 @@ fn row_guards(tables: &[(&str, &str)], rows: &[SecretRow]) -> Vec<Statement> {
     counts.chain(versions).collect()
 }
 
+/// What can be encrypted with a key of this computer. In format 2 that is only PEM keys.
+pub(super) fn device_key_rows(tables: &[Table]) -> impl Iterator<Item = Cipher> + '_ {
+    let is_sealed = VaultConfig::of(tables).format() == FORMAT;
+    let secrets = if is_sealed { &[] } else { KEYED_TABLES };
+    secrets
+        .iter()
+        .chain(PEM_TABLES)
+        .flat_map(|(table, column)| rows(tables, table).filter_map(|row| row.cipher(column, "iv")))
+}
+
+pub(super) fn opens_with(cipher: &Cipher, keys: &[SecretKey]) -> bool {
+    keys.iter().any(|key| decrypt_bytes(&cipher.data, &cipher.iv, key, b"").is_some())
+}
+
 #[derive(Clone)]
 pub struct VaultConfig {
     pub has_password: bool,
@@ -458,6 +476,11 @@ impl VaultConfig {
         let opens = |cipher: &Cipher| keys.open(cipher, &Place::verifier()).is_some();
         self.verifier.as_ref().is_some_and(opens)
             || (self.format() == 1 && rows.iter().any(|row| row.open(key).is_some()))
+    }
+
+    /// Whether the password of this key opens the vault later too.
+    pub fn is_verified_by(&self, key: &SecretKey) -> bool {
+        self.proves(&[], key)
     }
 
     /// Whether this is the password of the vault in the database.
@@ -534,8 +557,9 @@ struct Known {
 pub(super) enum Session {
     /// `init` has not succeeded yet, so there is no key to use
     Uninitialised,
-    /// The whole vault was changed, and it isn't known yet whether that arrived.
-    /// Holds the new keys, unless the app was started again since.
+    /// The whole vault was changed, and the result isn't checked yet. Nothing can be
+    /// read or written until then. Holds the new keys, unless the app was started
+    /// again since.
     Unsettled(Option<OpenKeys>),
     Locked,
     Unlocked(OpenKeys),
@@ -555,7 +579,8 @@ pub(super) struct VaultInner {
     unreadable: usize,
     damaged: usize,
     password_dropped: bool,
-    pub change_pending: bool,
+    /// How far a change of the whole vault got that isn't checked yet
+    pub pending: Option<ChangeReport>,
     cleanup_pending: bool,
 }
 
@@ -613,7 +638,7 @@ impl VaultState {
                 unreadable: 0,
                 damaged: 0,
                 password_dropped: false,
-                change_pending: false,
+                pending: None,
                 cleanup_pending: false,
             }),
             writes: tokio::sync::Mutex::new(()),
@@ -657,13 +682,13 @@ impl VaultState {
     pub(super) fn status(&self) -> Result<VaultStatus, String> {
         let inner = self.inner()?;
         Ok(VaultStatus {
-            is_locked: matches!(inner.session, Session::Locked),
+            is_locked: !matches!(inner.session, Session::Unlocked(_)),
             unreadable: inner.unreadable,
             password_dropped: inner.password_dropped,
             format: inner.config.format(),
             upgrade_available: self.allows_upgrade,
             damaged: inner.damaged,
-            pending: inner.change_pending,
+            pending: matches!(inner.session, Session::Unsettled(_)),
             cleanup_pending: inner.cleanup_pending,
         })
     }
@@ -684,7 +709,12 @@ impl VaultState {
     /// Whether a master password protects the open vault, so locking makes sense.
     pub fn can_lock(&self) -> bool {
         self.inner().is_ok_and(|inner| {
-            inner.config.has_password && matches!(inner.session, Session::Unlocked(_))
+            match inner.session {
+                Session::Unlocked(_) => inner.config.has_password,
+                // The new keys must not stay in memory either
+                Session::Unsettled(Some(_)) => true,
+                _ => false,
+            }
         })
     }
 
@@ -698,12 +728,24 @@ impl VaultState {
         Ok(())
     }
 
+    /// For the few writes that need no keys: not before a change of the whole vault was
+    /// checked. Callers must not hold `writes`.
+    pub async fn refuse_pending(&self, db: &DbState) -> Result<(), String> {
+        // Why it doesn't open is no concern of those
+        let _ = self.ensure_open(db).await;
+        match self.inner()?.session {
+            Session::Unsettled(_) => Err(VAULT_PENDING.to_string()),
+            _ => Ok(()),
+        }
+    }
+
     /// The keys to read items with. `VAULT_LOCKED` when a password is needed.
     pub async fn keys(&self, db: &DbState) -> Result<Keys, String> {
         if let Err(e) = self.ensure_open(db).await {
             // Without a master password names are plain text, and the list shows
             // them even when the keychain can't be read.
             let config = VaultConfig::read(db).await?;
+            self.refuse_marked(db).await?;
             if config.has_password || self.check_known(db, &config).await.is_err() {
                 return Err(e);
             }
@@ -783,7 +825,7 @@ impl VaultState {
             let keys = Keys { keys, format: config.format() };
             let items = read_items(db, None).await?;
             damaged = items.iter().filter(|item| item.read(&keys).is_none()).count();
-            match self.remember(db, &config).await {
+            match self.remember(db, config.format(), config.has_password).await {
                 // `badami.db` can be broken while the replica is fine
                 Err(e) if config.format() == 1 => {
                     eprintln!("[vault] couldn't note the state of the vault: {e}");
@@ -817,11 +859,12 @@ impl VaultState {
     /// plain text in its free space. Tried again at the next start until it worked.
     async fn clean_up(&self, db: &DbState) {
         let clean = async {
-            if db.drop_stale_vault().await? {
-                db.set_device_setting(SCRUB_PENDING, Some("1")).await?;
-            }
+            super::vault_change::step();
+            db.drop_stale_vault().await?;
+            super::vault_change::step();
             if db.device_setting(SCRUB_PENDING).await?.is_some() {
                 db.scrub().await?;
+                super::vault_change::step();
                 db.set_device_setting(SCRUB_PENDING, None).await?;
             }
             Ok::<_, String>(())
@@ -880,8 +923,17 @@ impl VaultState {
         Ok(known.and_then(|json| serde_json::from_str(&json).ok()))
     }
 
-    pub(super) async fn remember(&self, db: &DbState, config: &VaultConfig) -> Result<(), String> {
-        let known = Known { format: config.format(), has_password: config.has_password };
+    pub(super) async fn knows_password(&self, db: &DbState) -> Result<bool, String> {
+        Ok(Self::known(db).await?.is_some_and(|known| known.has_password))
+    }
+
+    pub(super) async fn remember(
+        &self,
+        db: &DbState,
+        format: i64,
+        has_password: bool,
+    ) -> Result<(), String> {
+        let known = Known { format, has_password };
         if Self::known(db).await?.as_ref() == Some(&known) {
             return Ok(());
         }
@@ -923,6 +975,7 @@ impl VaultState {
     /// The user says that the older vault on the server is right.
     pub(super) async fn accept_downgrade(&self, db: &DbState) -> Result<(), String> {
         let _guard = self.writes.lock().await;
+        self.refuse_marked(db).await?;
         db.set_device_setting(KNOWN_VAULT, None).await
     }
 
@@ -948,6 +1001,39 @@ impl VaultState {
         // Only used to rescue rows, so an unreadable keychain is no reason to stop
         keys.extend(self.device_keys.load().ok().flatten());
         Ok(keys)
+    }
+
+    /// The keys of this computer for a recovery copy, read once: a copy without a key
+    /// that its rows need would be worth nothing for them. Stops when the keychain can't
+    /// be read and some of these rows may need it. `others` may open rows too.
+    pub(super) async fn recovery_keys(
+        &self,
+        tables: &[Table],
+        others: &[SecretKey],
+    ) -> Result<Vec<SecretKey>, String> {
+        let mut keys = vec![hostname_key().await?, Zeroizing::new(super::credential::legacy_pem_key())];
+        match self.device_keys.load() {
+            Ok(key) => keys.extend(key),
+            Err(error) => {
+                let known = [&keys[..], others].concat();
+                if device_key_rows(tables).any(|cipher| !opens_with(&cipher, &known)) {
+                    return Err(format!(
+                        "{error} Saved secrets need it, so nothing was changed. Allow Badami to \
+                         use the keychain, then try again."
+                    ));
+                }
+            }
+        }
+        Ok(keys)
+    }
+
+    /// Make a device key although the lost one still has rows. The user agreed to that.
+    pub(super) fn new_device_key(&self) -> Result<SecretKey, String> {
+        self.device_keys.create()
+    }
+
+    pub(super) fn stored_device_key(&self) -> Result<Option<SecretKey>, String> {
+        self.device_keys.load()
     }
 
     /// Statements that move rows with another key of this computer to `key`.
@@ -987,7 +1073,7 @@ impl VaultState {
             let _guard = self.writes.lock().await;
             self.init_locked(db).await?
         };
-        if !self.trash_checked.swap(true, Ordering::Relaxed) {
+        if !status.pending && !self.trash_checked.swap(true, Ordering::Relaxed) {
             match super::credentials::empty_old_trash(db).await {
                 Ok(0) => {}
                 Ok(_) => self.notify(),
@@ -1009,7 +1095,9 @@ impl VaultState {
     }
 
     async fn init_session(&self, db: &DbState) -> Result<VaultStatus, String> {
-        self.resume_change(db).await?;
+        if let Some(status) = self.resume_change(db).await? {
+            return Ok(status);
+        }
         let config = VaultConfig::read(db).await?;
         let mut open = None;
         {
@@ -1087,6 +1175,7 @@ impl VaultState {
     /// old one stay as they are.
     async fn replace_device_key(&self, db: &DbState) -> Result<VaultStatus, String> {
         let _guard = self.writes.lock().await;
+        self.refuse_marked(db).await?;
         if self.device_keys.load()?.is_none() {
             self.device_keys.create()?;
         }
@@ -1108,7 +1197,9 @@ impl VaultState {
         password: String,
     ) -> Result<VaultStatus, String> {
         let _guard = self.writes.lock().await;
-        self.resume_change(db).await?;
+        if let Some(status) = self.wants_key(db).await? {
+            return Ok(status);
+        }
         let computer_keys = self.computer_keys().await?;
         let mut config = VaultConfig::read(db).await?;
         self.check_known(db, &config).await?;
@@ -1146,7 +1237,9 @@ impl VaultState {
         salt: &[u8],
     ) -> Result<VaultStatus, String> {
         let _guard = self.writes.lock().await;
-        self.resume_change(db).await?;
+        if let Some(status) = self.wants_key(db).await? {
+            return Ok(status);
+        }
         let config = VaultConfig::read(db).await?;
         self.check_known(db, &config).await?;
         let rows = read_rows(db, VAULT_TABLES).await?;
@@ -1192,6 +1285,11 @@ impl VaultState {
         rows: Vec<SecretRow>,
         open: OpenKeys,
     ) -> Result<VaultStatus, String> {
+        if self.is_marked(db).await? {
+            // This is the first moment that the result can be checked
+            self.finish(db, Some(open)).await?;
+            return self.status();
+        }
         if config.format() == 1 {
             let statements = Self::repairs(&rows, &open.key, &open.computer_keys)?;
             Self::try_write(db, &config, statements).await;
@@ -1223,12 +1321,10 @@ impl VaultState {
     fn lock_session(&self) -> Result<(), String> {
         {
             let mut inner = self.inner()?;
-            if !inner.config.has_password {
-                return Err("Set a master password first to lock the vault.".to_string());
-            }
             if matches!(inner.session, Session::Unsettled(_)) {
-                // Nothing can be read, and the new key must not stay in memory
                 inner.session = Session::Unsettled(None);
+            } else if !inner.config.has_password {
+                return Err("Set a master password first to lock the vault.".to_string());
             } else {
                 inner.session = Session::Locked;
             }
@@ -1359,7 +1455,7 @@ impl VaultState {
     ) -> Result<(Vec<u8>, Vec<u8>), String> {
         let _guard = self.writes.lock().await;
         // Until the vault opened, a missing device key may mean a lost one
-        if matches!(self.inner()?.session, Session::Uninitialised) {
+        if matches!(self.inner()?.session, Session::Uninitialised | Session::Unsettled(_)) {
             return Err("The vault isn't open. Open Credentials to see why, then try again.".into());
         }
         let key = self.device_key(db).await?;
@@ -1451,11 +1547,24 @@ pub(crate) mod tests {
     struct FakeKeychain {
         key: Option<SecretKey>,
         unreadable: bool,
+        /// It stops answering after this many reads
+        reads_left: Option<usize>,
     }
 
     impl FakeKeyStore {
         pub fn make(&self) -> Key {
             *self.create().unwrap()
+        }
+        /// Whether the system keychain refuses to answer
+        pub fn deny(&self, unreadable: bool) {
+            let mut keychain = self.0.lock().unwrap();
+            (keychain.unreadable, keychain.reads_left) = (unreadable, None);
+        }
+        pub fn deny_after(&self, reads: usize) {
+            self.0.lock().unwrap().reads_left = Some(reads);
+        }
+        pub fn lose(&self) {
+            self.0.lock().unwrap().key = None;
         }
         pub fn key(&self) -> Option<SecretKey> {
             self.0.lock().unwrap().key.clone()
@@ -1464,7 +1573,11 @@ pub(crate) mod tests {
 
     impl DeviceKeyStore for FakeKeyStore {
         fn load(&self) -> Result<Option<SecretKey>, String> {
-            let keychain = self.0.lock().unwrap();
+            let mut keychain = self.0.lock().unwrap();
+            if let Some(left) = keychain.reads_left {
+                keychain.reads_left = Some(left.saturating_sub(1));
+                keychain.unreadable |= left == 0;
+            }
             if keychain.unreadable {
                 return Err("keychain denied".into());
             }

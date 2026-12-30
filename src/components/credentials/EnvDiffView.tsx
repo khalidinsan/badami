@@ -1,11 +1,7 @@
 import { useState, useEffect, useMemo, type ReactNode } from "react";
-import { ArrowLeftRight, Equal, Eye, EyeOff, Minus, EqualNot, Plus, TriangleAlert } from "lucide-react";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { ArrowLeftRight, Eye, EyeOff } from "lucide-react";
+import { Dialog, DialogBody, DialogContent, DialogFoot, DialogHead } from "@/components/ui/dialog";
+import { Field } from "@/components/ui/field";
 import {
   Select,
   SelectContent,
@@ -16,10 +12,11 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { ErrorState, LoadingState } from "@/components/ui/view-state";
+import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state";
 import { useTabActive } from "@/components/layout/TabActive";
 import { decryptStored } from "@/lib/credentialSecret";
 import { readCredential } from "@/lib/vaultItems";
+import { ENVIRONMENT_LABELS, type CredentialEnvironment } from "@/types/credential";
 import type { CredentialRow } from "@/types/db";
 
 interface EnvDiffViewProps {
@@ -56,6 +53,7 @@ export function EnvDiffView({
   const [chosenRight, setRightId] = useState("");
   const [entries, setEntries] = useState<{ left: EnvEntry[]; right: EnvEntry[] } | null>(null);
   const [error, setError] = useState<unknown>(null);
+  const [loading, setLoading] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [showValues, setShowValues] = useState(false);
 
@@ -69,17 +67,29 @@ export function EnvDiffView({
   const leftId = leftCred?.id;
   const rightId = rightCred?.id;
 
+  // Closed, it holds no values
+  useEffect(() => {
+    if (open) return;
+    setEntries(null);
+    setShowValues(false);
+  }, [open]);
+
   useEffect(() => {
     if (!open || !leftId || !rightId) return;
     let cancelled = false;
-    setEntries(null);
+    setLoading(true);
     setError(null);
     Promise.all([loadEnvVars(leftId), loadEnvVars(rightId)]).then(
       ([left, right]) => {
-        if (!cancelled) setEntries({ left, right });
+        if (cancelled) return;
+        setEntries({ left, right });
+        setLoading(false);
       },
       (err) => {
-        if (!cancelled) setError(err);
+        if (cancelled) return;
+        setEntries(null);
+        setError(err);
+        setLoading(false);
       },
     );
     return () => {
@@ -121,149 +131,108 @@ export function EnvDiffView({
     return showValues ? value : "••••••";
   };
 
+  const picker = (label: string, value: string | undefined, onChange: (id: string) => void, other: string | undefined) => (
+    <Field label={label} className="flex-1">
+      {(c) => (
+        <Select value={value ?? ""} onValueChange={onChange}>
+          <SelectTrigger {...c} className="w-full">
+            <SelectValue placeholder="Choose a set" />
+          </SelectTrigger>
+          <SelectContent>
+            {envCredentials.map((e) => (
+              <SelectItem key={e.id} value={e.id} disabled={e.id === other}>
+                {e.name}
+                {e.environment && e.environment !== "none"
+                  ? ` (${ENVIRONMENT_LABELS[e.environment as CredentialEnvironment]})`
+                  : ""}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
+    </Field>
+  );
+
   return (
     <Dialog open={open && isActive} onOpenChange={onOpenChange}>
-      <DialogContent
-        className="flex max-h-[85vh] max-w-3xl flex-col overflow-hidden sm:max-w-3xl"
-        aria-describedby={undefined}
-      >
-        <DialogHeader>
-          <DialogTitle>Compare environment variables</DialogTitle>
-        </DialogHeader>
+      <DialogContent size="xl">
+        <DialogHead
+          lead={ArrowLeftRight}
+          title="Compare .env sets"
+          description="Values stay hidden until you show them."
+        />
+        <DialogBody className="space-y-3.5">
+          <div className="flex flex-wrap gap-3.5">
+            {picker("First", leftId, setLeftId, rightId)}
+            {picker("Second", rightId, setRightId, leftId)}
+          </div>
 
-        {/* Selectors */}
-        <div className="flex items-center gap-3">
-          <Select value={leftId ?? ""} onValueChange={setLeftId}>
-            <SelectTrigger aria-label="First item" className="min-w-0 flex-1">
-              <SelectValue placeholder="Pick the left one" />
-            </SelectTrigger>
-            <SelectContent>
-              {envCredentials.map((c) => (
-                <SelectItem key={c.id} value={c.id} disabled={c.id === rightId}>
-                  {c.name}
-                  {c.environment && c.environment !== "none" ? ` (${c.environment})` : ""}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <ArrowLeftRight className="h-4 w-4 text-muted-foreground shrink-0" />
-          <Select value={rightId ?? ""} onValueChange={setRightId}>
-            <SelectTrigger aria-label="Second item" className="min-w-0 flex-1">
-              <SelectValue placeholder="Pick the right one" />
-            </SelectTrigger>
-            <SelectContent>
-              {envCredentials.map((c) => (
-                <SelectItem key={c.id} value={c.id} disabled={c.id === leftId}>
-                  {c.name}
-                  {c.environment && c.environment !== "none" ? ` (${c.environment})` : ""}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            aria-label={showValues ? "Hide values" : "Show values"}
-            onClick={() => setShowValues((v) => !v)}
-            title={showValues ? "Hide values" : "Show values"}
-          >
-            {showValues ? <EyeOff /> : <Eye />}
-          </Button>
-        </div>
+          {diff.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Badge variant="secondary">{stats.same} same</Badge>
+              {stats.different > 0 && <Badge variant="warning">{stats.different} different</Badge>}
+              {stats.leftOnly > 0 && <Badge variant="destructive">{stats.leftOnly} only first</Badge>}
+              {stats.rightOnly > 0 && <Badge variant="success">{stats.rightOnly} only second</Badge>}
+              {stats.unreadable > 0 && <Badge variant="warning">{stats.unreadable} can't compare</Badge>}
+              <Button type="button" variant="ghost" size="sm" className="ml-auto" onClick={() => setShowValues((v) => !v)}>
+                {showValues ? <EyeOff /> : <Eye />}
+                {showValues ? "Hide values" : "Show values"}
+              </Button>
+            </div>
+          )}
 
-        {/* Stats */}
-        {diff.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Badge variant="secondary">
-              <Equal />
-              {stats.same} same
-            </Badge>
-            {stats.different > 0 && (
-              <Badge variant="warning">
-                <EqualNot />
-                {stats.different} different
-              </Badge>
-            )}
-            {stats.leftOnly > 0 && (
-              <Badge variant="destructive">
-                <Minus />
-                {stats.leftOnly} left only
-              </Badge>
-            )}
-            {stats.rightOnly > 0 && (
-              <Badge variant="success">
-                <Plus />
-                {stats.rightOnly} right only
-              </Badge>
-            )}
-            {stats.unreadable > 0 && (
-              <Badge variant="warning">
-                <TriangleAlert />
-                {stats.unreadable} can't compare
-              </Badge>
+          <div className="overflow-hidden rounded-2xl bg-well">
+            {error !== null ? (
+              <ErrorState
+                title="Couldn't load the variables"
+                error={error}
+                onRetry={() => setAttempt((n) => n + 1)}
+                compact
+              />
+            ) : !leftId || !rightId ? (
+              <EmptyState compact icon={ArrowLeftRight} title="Add another set of variables to compare" />
+            ) : !entries ? (
+              <LoadingState label="Decrypting" compact />
+            ) : diff.length === 0 ? (
+              <EmptyState compact icon={ArrowLeftRight} title="Neither one has variables" />
+            ) : (
+              // The table stays until the new set is there
+              <table
+                className={cn("w-full table-fixed text-[13px] transition-opacity duration-150", loading && "opacity-50")}
+              >
+                <thead>
+                  <tr className="text-left text-xs text-muted-foreground *:px-3.5 *:pt-2.5 *:pb-1 *:font-medium">
+                    <th>Name</th>
+                    <th>First</th>
+                    <th>Second</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {diff.map((row) => (
+                    <tr
+                      key={row.key}
+                      className={cn(
+                        "*:px-3.5 *:py-2 *:align-top *:font-mono *:break-all",
+                        (row.status === "different" || row.status === "unreadable") && "bg-warning-soft",
+                        row.status === "left-only" && "bg-danger-soft",
+                        row.status === "right-only" && "bg-success-soft",
+                      )}
+                    >
+                      <td className="font-semibold">{row.key}</td>
+                      <td className="text-ink-2">{cell(row.left)}</td>
+                      <td className="text-ink-2">{cell(row.right)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             )}
           </div>
-        )}
-
-        {/* Diff table */}
-        <div className="flex-1 overflow-auto rounded-2xl bg-well">
-          {error !== null ? (
-            <ErrorState
-              title="Couldn't load the variables"
-              error={error}
-              onRetry={() => setAttempt((n) => n + 1)}
-            />
-          ) : !leftId || !rightId ? (
-            <p className="py-12 text-center text-sm text-muted-foreground">
-              Add another set of variables to compare
-            </p>
-          ) : !entries ? (
-            <LoadingState label="Decrypting" />
-          ) : diff.length === 0 ? (
-            <p className="py-12 text-center text-sm text-muted-foreground">
-              Neither one has variables
-            </p>
-          ) : (
-            <table className="w-full text-[13px]">
-              <thead>
-                <tr className="border-b border-border text-xs">
-                  <th className="px-3 py-2 text-left font-semibold text-muted-foreground w-[30%]">Key</th>
-                  <th className="px-3 py-2 text-left font-semibold text-muted-foreground w-[35%]">
-                    {leftCred?.name ?? "Left"}
-                  </th>
-                  <th className="px-3 py-2 text-left font-semibold text-muted-foreground w-[35%]">
-                    {rightCred?.name ?? "Right"}
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {diff.map((row) => (
-                  <tr
-                    key={row.key}
-                    className={cn(
-                      "border-b border-border last:border-0",
-                      (row.status === "different" || row.status === "unreadable") &&
-                        "bg-warning-soft",
-                      row.status === "left-only" && "bg-danger-soft",
-                      row.status === "right-only" && "bg-success-soft",
-                    )}
-                  >
-                    <td className="px-3 py-1.5 font-mono font-semibold break-all">
-                      {row.key}
-                    </td>
-                    <td className="break-all px-3 py-1.5 font-mono text-ink-2">
-                      {cell(row.left)}
-                    </td>
-                    <td className="break-all px-3 py-1.5 font-mono text-ink-2">
-                      {cell(row.right)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
+        </DialogBody>
+        <DialogFoot>
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>
+            Close
+          </Button>
+        </DialogFoot>
       </DialogContent>
     </Dialog>
   );

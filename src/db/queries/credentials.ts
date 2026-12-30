@@ -1,13 +1,9 @@
 import { sql } from "kysely";
 import { db } from "@/db/client";
-import { now } from "@/lib/dateUtils";
 import type { VaultConfigRow } from "@/types/db";
 
 // Items are read and written by the vault commands, because most of their columns can
 // be encrypted. See `lib/vaultItems.ts`. Only what is always plain is used here.
-
-const isIn = (ids: string[]) =>
-  sql<boolean>`id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`;
 
 /** What can be told about the items while the vault is locked. */
 export async function getVaultOutline(): Promise<{ count: number; expiryDates: string[] }> {
@@ -17,14 +13,6 @@ export async function getVaultOutline(): Promise<{ count: number; expiryDates: s
     .where("deleted_at", "is", null)
     .execute();
   return { count: rows.length, expiryDates: rows.flatMap((r) => r.expires_at ?? []) };
-}
-
-export async function setProject(ids: string[], project_id: string | null): Promise<void> {
-  await db
-    .updateTable("credentials")
-    .set({ project_id, updated_at: now() })
-    .where(isIn(ids))
-    .execute();
 }
 
 // ─── Usage ──────────────────────────────────────────────────────────

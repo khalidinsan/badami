@@ -1,11 +1,13 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { MousePointerClick } from "lucide-react";
+import { Dices, FileUp, Plus } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/view-state";
 import { cn } from "@/lib/utils";
 import { useCredentialStore } from "@/stores/credentialStore";
 import type { CredentialRow } from "@/types/db";
 import { CredentialDetail } from "./CredentialDetail";
 import { CredentialForm } from "./CredentialForm";
+import { HistoryDialog } from "./HistoryDialog";
 import { MoveDialog } from "./MoveDialog";
 import { VaultGate } from "./VaultGate";
 
@@ -20,9 +22,16 @@ export function useCredentialViews() {
     setForm((current) => ({ number: (current?.number ?? 0) + 1, credential }));
 
   const [moving, setMoving] = useState<CredentialRow[] | null>(null);
+  const [historyOf, setHistoryOf] = useState<CredentialRow | null>(null);
+  /** The item that was just saved. The number tells two times apart. */
+  const [marked, setMarked] = useState<{ id: string; number: number } | null>(null);
 
   return {
     moving,
+    historyOf,
+    history: setHistoryOf,
+    marked,
+    mark: (id: string) => setMarked((current) => ({ id, number: (current?.number ?? 0) + 1 })),
     move: setMoving,
     viewingId,
     view: setViewingId,
@@ -39,6 +48,11 @@ interface CredentialShellProps {
   views: CredentialViews;
   defaultProjectId?: string;
   projectName?: (credential: CredentialRow) => string | undefined;
+  /** More to do while no item is open */
+  onGenerate?: () => void;
+  onImport?: () => void;
+  /** Suggest a master password */
+  nudge?: boolean;
   /** Shown instead of the list and the details: nothing saved yet, or a failed load */
   instead?: ReactNode;
   /** Dialogs that lose their secrets when the vault locks */
@@ -51,6 +65,9 @@ export function CredentialShell({
   views,
   defaultProjectId,
   projectName,
+  onGenerate,
+  onImport,
+  nudge,
   instead,
   extra,
   children,
@@ -63,14 +80,15 @@ export function CredentialShell({
   const viewing = useCredentialStore((s) => [...s.credentials, ...s.trash].find((c) => c.id === views.viewingId));
   return (
     <>
-      <VaultGate>
+      <VaultGate nudge={nudge}>
         {instead ?? (
           <div className="@container/vault h-full">
             <div className="flex h-full gap-4 px-6 pb-6">
               <section
                 aria-label="Items"
+                data-back=""
                 className={cn(
-                  "surface-card @container/list min-w-0 flex-1 flex-col overflow-hidden @3xl/vault:flex @3xl/vault:max-w-[500px] @3xl/vault:flex-[0_0_44%]",
+                  "surface-card @container/list @max-3xl/vault:motion-step min-w-0 flex-1 flex-col overflow-hidden @3xl/vault:flex @3xl/vault:max-w-[500px] @3xl/vault:flex-[0_0_44%]",
                   viewing ? "hidden" : "flex",
                 )}
               >
@@ -79,7 +97,7 @@ export function CredentialShell({
               <section
                 aria-label="Details"
                 className={cn(
-                  "surface-card min-w-0 flex-1 flex-col overflow-hidden @3xl/vault:flex",
+                  "surface-card @max-3xl/vault:motion-step min-w-0 flex-1 flex-col overflow-hidden @3xl/vault:flex",
                   viewing ? "flex" : "hidden",
                 )}
               >
@@ -88,16 +106,34 @@ export function CredentialShell({
                     key={viewing.id}
                     credential={viewing}
                     projectName={projectName?.(viewing)}
-                    onBack={() => views.view(null)}
-                    onEdit={views.edit}
-                    onMove={views.move}
+                    views={views}
                   />
                 ) : (
                   <EmptyState
-                    icon={MousePointerClick}
-                    title="Nothing selected"
-                    description="Pick an item to see its details. Secrets stay hidden until you reveal them."
-                    className="flex-1"
+                    art="vault"
+                    title="Pick an item"
+                    description="Or do one of these."
+                    action={
+                      <div className="flex flex-wrap justify-center gap-2">
+                        <Button size="sm" onClick={views.add}>
+                          <Plus />
+                          Add item
+                        </Button>
+                        {onGenerate && (
+                          <Button size="sm" variant="secondary" onClick={onGenerate}>
+                            <Dices />
+                            Generate
+                          </Button>
+                        )}
+                        {onImport && (
+                          <Button size="sm" variant="secondary" onClick={onImport}>
+                            <FileUp />
+                            Import
+                          </Button>
+                        )}
+                      </div>
+                    }
+                    className="flex-1 [&_img]:size-32"
                   />
                 )}
               </section>
@@ -105,6 +141,7 @@ export function CredentialShell({
           </div>
         )}
         {extra}
+        {views.historyOf && <HistoryDialog credential={views.historyOf} onClose={() => views.history(null)} />}
         {views.moving && <MoveDialog credentials={views.moving} onClose={() => views.move(null)} />}
       </VaultGate>
       {/* Outside the gate, so locking the vault doesn't lose what was typed */}
@@ -114,6 +151,11 @@ export function CredentialShell({
           credential={views.form.credential}
           defaultProjectId={defaultProjectId}
           onClose={views.closeForm}
+          onSaved={(id) => {
+            views.mark(id);
+            // A new one opens
+            if (!views.form!.credential) views.view(id);
+          }}
         />
       )}
     </>

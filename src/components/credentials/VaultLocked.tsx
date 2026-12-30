@@ -19,7 +19,7 @@ export function VaultLocked({
   className?: string;
 }) {
   const { vaultStatus } = useVault();
-  const pending = useCredentialStore((s) => !!s.pendingChange);
+  const pending = useCredentialStore((s) => !!s.pendingChange && s.pendingChange.state !== "needs_password");
   if (!pending && (vaultStatus === "unlocked" || vaultStatus === "unknown")) return null;
   return (
     <div

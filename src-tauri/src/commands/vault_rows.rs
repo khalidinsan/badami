@@ -12,6 +12,7 @@ use super::vault_items::{ItemUrl, UrlMatch};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use libsql::Value;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use zeroize::Zeroizing;
 
@@ -169,6 +170,68 @@ impl Secret {
     }
 }
 
+/// The secrets of an item, as they are stored. A hash of all of them is encrypted
+/// with the names: a single part of an older version of the item doesn't fit then,
+/// such as an old address next to the present password.
+#[derive(Default)]
+pub struct Parts(Vec<Part>);
+
+type Part = (&'static str, String, bool, Vec<u8>, Vec<u8>);
+
+pub const FIELD: &str = "field";
+pub const VAR: &str = "var";
+pub const TOTP: &str = "totp";
+
+impl Parts {
+    pub fn of(item: &StoredItem) -> Self {
+        let mut parts = Self::default();
+        for field in &item.fields {
+            parts.add(FIELD, &field.key, field.sensitive, field.encrypted.as_ref());
+        }
+        for var in &item.vars {
+            parts.add(VAR, &var.id, true, var.encrypted.as_ref());
+        }
+        if let Some(totp) = &item.totp {
+            parts.add(TOTP, "", true, totp.encrypted.as_ref());
+        }
+        parts
+    }
+
+    pub fn add(&mut self, kind: &'static str, key: &str, sensitive: bool, secret: Option<&Secret>) {
+        let (data, iv) =
+            secret.map(|s| (s.cipher.data.clone(), s.cipher.iv.clone())).unwrap_or_default();
+        self.0.push((kind, key.to_string(), sensitive, data, iv));
+    }
+
+    /// Add a secret from the values that are going to be stored.
+    pub fn add_values(&mut self, kind: &'static str, key: &str, sensitive: bool, values: &[Value]) {
+        let [data, iv] = [0, 1].map(|i| super::vault::value_to_bytes(values[i].clone()));
+        self.0.push((kind, key.to_string(), sensitive, data, iv));
+    }
+
+    pub fn remove(&mut self, kind: &str, is_removed: impl Fn(&str) -> bool) {
+        self.0.retain(|part| part.0 != kind || !is_removed(&part.1));
+    }
+
+    /// The same secret, encrypted again.
+    pub fn replace(&mut self, kind: &str, key: &str, old: Option<&Secret>, values: &[Value]) {
+        let (old_data, old_iv) =
+            old.map(|s| (&s.cipher.data[..], &s.cipher.iv[..])).unwrap_or_default();
+        let is_old =
+            |part: &&mut Part| part.0 == kind && part.1 == key && part.3 == old_data && part.4 == old_iv;
+        if let Some(part) = self.0.iter_mut().find(is_old) {
+            [part.3, part.4] = [0, 1].map(|i| super::vault::value_to_bytes(values[i].clone()));
+        }
+    }
+
+    /// Whether the item is in the trash counts too, or a login could come back.
+    pub fn hash(mut self, deleted_at: Option<&str>) -> String {
+        self.0.sort();
+        let whole = serde_json::to_vec(&(deleted_at, &self.0)).unwrap_or_default();
+        STANDARD.encode(Sha256::digest(whole))
+    }
+}
+
 // ─── Rows ───────────────────────────────────────────────────────────
 
 pub fn text(value: Option<Value>) -> Option<String> {
@@ -242,6 +305,15 @@ pub struct Meta {
     pub notes: Option<String>,
 }
 
+/// What `encrypted_meta` holds
+#[derive(Serialize, Deserialize)]
+struct SealedMeta<M> {
+    #[serde(flatten)]
+    meta: M,
+    /// `Parts::hash` of the item. Empty for one that was damaged already.
+    parts: String,
+}
+
 /// The columns that `Meta::values` fills, and `encrypted_meta` and `iv` first
 pub const META_COLUMNS: [&str; 9] = [
     "encrypted_meta", "iv", "name", "username", "url", "urls", "service_name", "tags", "notes",
@@ -302,10 +374,12 @@ impl Meta {
         self.tags = (!tags.is_empty()).then(|| serde_json::json!(tags).to_string());
     }
 
-    /// Values for `META_COLUMNS`, in the format of `keys`.
-    pub fn values(&self, id: &str, keys: &Keys) -> Result<Vec<Value>, String> {
+    /// Values for `META_COLUMNS`, in the format of `keys`. `parts` is the
+    /// `Parts::hash` that the item has afterwards.
+    pub fn values(&self, id: &str, keys: &Keys, parts: String) -> Result<Vec<Value>, String> {
         if keys.is_sealed() {
-            let json = Zeroizing::new(serde_json::to_vec(self).map_err(|e| e.to_string())?);
+            let sealed = SealedMeta { meta: self, parts };
+            let json = Zeroizing::new(serde_json::to_vec(&sealed).map_err(|e| e.to_string())?);
             let mut values = keys.encrypt_values(&json, &Place::meta(id))?.to_vec();
             // The name can't be NULL
             values.push(Value::Text(String::new()));
@@ -401,6 +475,7 @@ pub struct StoredItem {
     pub created_at: String,
     pub updated_at: String,
     sealed_meta: Option<Cipher>,
+    meta_iv: Option<String>,
     plain_meta: Meta,
     /// One of the plain columns has something in it
     pub has_plain_meta: bool,
@@ -427,6 +502,7 @@ impl StoredItem {
             created_at: row.required("created_at"),
             updated_at: row.required("updated_at"),
             sealed_meta: row.cipher("encrypted_meta", "iv"),
+            meta_iv: row.text("iv"),
             plain_meta: Meta::plain(row),
             has_plain_meta: META_COLUMNS[2..]
                 .iter()
@@ -442,6 +518,11 @@ impl StoredItem {
         }
     }
 
+    /// The iv of the names as it is stored
+    pub fn meta_iv(&self) -> Option<String> {
+        self.meta_iv.clone()
+    }
+
     pub fn field(&self, key: &str) -> Option<&FieldRow> {
         self.fields.iter().find(|field| field.key == key)
     }
@@ -449,32 +530,44 @@ impl StoredItem {
     /// The part of the names that Badami wrote. In format 2 that is only what is
     /// encrypted for this item, whatever else is in the row.
     pub fn trusted_meta(&self, keys: &Keys) -> Option<Meta> {
-        match (&self.sealed_meta, keys.is_sealed()) {
-            (Some(cipher), true) => {
-                serde_json::from_slice(&keys.open(cipher, &Place::meta(&self.id))?).ok()
-            }
-            (None, false) => Some(self.plain_meta.clone()),
-            _ => None,
+        match keys.is_sealed() {
+            true => self.open_meta(keys).map(|sealed| sealed.meta),
+            false => self.sealed_meta.is_none().then(|| self.plain_meta.clone()),
         }
     }
 
-    /// `None` when the item is damaged: something in it can't be read, or wasn't
-    /// written by this version. Nothing of it may be used then.
-    ///
-    /// Format 1 has always had values of lost keys, and goes on with the rest.
-    pub fn read(&self, keys: &Keys) -> Option<Meta> {
-        let meta = self.trusted_meta(keys)?;
-        if !keys.is_sealed() {
-            return Some(meta);
-        }
+    fn open_meta(&self, keys: &Keys) -> Option<SealedMeta<Meta>> {
+        let cipher = self.sealed_meta.as_ref()?;
+        serde_json::from_slice(&keys.open(cipher, &Place::meta(&self.id))?).ok()
+    }
+
+    /// Every secret can be read.
+    pub fn is_readable(&self, keys: &Keys) -> bool {
         let opens = |secret: &Option<Secret>| {
             secret.as_ref().is_some_and(|secret| keys.open(&secret.cipher, &secret.place).is_some())
         };
-        let is_intact = !self.has_plain_meta
-            && self.fields.iter().all(|field| field.value(keys).is_some())
+        self.fields.iter().all(|field| field.value(keys).is_some())
             && self.vars.iter().all(|var| opens(&var.encrypted))
-            && self.totp.iter().all(|totp| opens(&totp.encrypted));
-        is_intact.then_some(meta)
+            && self.totp.iter().all(|totp| opens(&totp.encrypted))
+    }
+
+    /// `None` when the item is damaged: something in it can't be read, wasn't written
+    /// by this version, or is from another version of the item. Nothing of it may be used then.
+    ///
+    /// Format 1 has always had values of lost keys, and goes on with the rest.
+    pub fn read(&self, keys: &Keys) -> Option<Meta> {
+        if !keys.is_sealed() {
+            return self.trusted_meta(keys);
+        }
+        let is_intact =
+            !self.has_plain_meta && self.belongs_together(keys) && self.is_readable(keys);
+        self.trusted_meta(keys).filter(|_| is_intact)
+    }
+
+    /// In format 2: the names and the secrets are from the same version of the item.
+    pub fn belongs_together(&self, keys: &Keys) -> bool {
+        self.open_meta(keys)
+            .is_some_and(|meta| meta.parts == Parts::of(self).hash(self.deleted_at.as_deref()))
     }
 }
 

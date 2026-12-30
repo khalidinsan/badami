@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
-import { ExternalLink, RefreshCw } from "lucide-react";
-import { toast } from "sonner";
-import { Notice } from "@/components/settings/Notice";
+import { ExternalLink, RefreshCw, ShieldCheck } from "lucide-react";
+import { Steps } from "@/components/settings/Steps";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogFoot, DialogForm, DialogHead } from "@/components/ui/dialog";
+import { Field } from "@/components/ui/field";
+import { Notice, NoticeSlot } from "@/components/ui/notice";
+import { Tip } from "@/components/ui/tooltip";
 import { usePasswordGenerator } from "@/hooks/usePasswordGenerator";
 import { emptyPatch, readField, savePatch } from "@/lib/credentialPatch";
 import { errorText } from "@/lib/errors";
@@ -20,11 +22,23 @@ import { scoreOfBits, StrengthMeter } from "./StrengthMeter";
 const KEY = "password";
 
 /** Change a password: at the website first, then here. */
-export function FixPasswordDialog({ credential, onClose }: { credential: CredentialRow; onClose: () => void }) {
+export function FixPasswordDialog({
+  credential,
+  onClose,
+  onSaved,
+}: {
+  credential: CredentialRow;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
   const { result, error: generateError, generate, keep } = usePasswordGenerator();
   const [password, setPassword] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [missing, setMissing] = useState(false);
+  /** How far the user is, as far as Badami can see it */
+  const [step, setStep] = useState(0);
+  const forward = (to: number) => setStep((now) => Math.max(now, to));
   const website = credential.urls.find((u) => websiteUrl(u.url))?.url;
 
   useEffect(() => {
@@ -34,7 +48,7 @@ export function FixPasswordDialog({ credential, onClose }: { credential: Credent
     if (result) setPassword(result.password);
   }, [result]);
 
-  const readPresent = async () => {
+  const readCurrent = async () => {
     const row = (await readCredential(credential.id))?.fields.find((f) => f.field_key === KEY);
     const value = row ? await readField(row) : "";
     if (!value) throw new Error("There is no password that can be read.");
@@ -42,7 +56,8 @@ export function FixPasswordDialog({ credential, onClose }: { credential: Credent
   };
 
   const save = async () => {
-    if (saving || !password) return;
+    if (saving) return;
+    if (!password) return setMissing(true);
     setSaving(true);
     setError("");
     try {
@@ -53,95 +68,139 @@ export function FixPasswordDialog({ credential, onClose }: { credential: Credent
       patch.fields.set(KEY, { label, sensitive: true, value: password });
       await savePatch(stored, credential.type as CredentialType, patch);
       keep(password);
-      toast.success("New password saved", { description: "The one before is in the earlier passwords." });
+      onSaved();
       onClose();
     } catch (err) {
-      setError(`Couldn't save. ${errorText(err)}`);
+      setError(errorText(err));
       setSaving(false);
     }
   };
 
+  const copyNew = () => {
+    keep(password);
+    forward(2);
+  };
+
   return (
     <Dialog open onOpenChange={(open) => !open && !saving && onClose()}>
-      <DialogContent
-        className="max-h-[90vh] overflow-y-auto sm:max-w-md"
-        onInteractOutside={(e) => e.preventDefault()}
-      >
-        <DialogHeader>
-          <DialogTitle>Change the password</DialogTitle>
-          <DialogDescription>
-            {[itemName(credential), credential.username].filter(Boolean).join(", ")}
-          </DialogDescription>
-        </DialogHeader>
-        <ol className="space-y-4 text-[13px]">
-          <Step number={1} title="Sign in with the present password">
-            <div className="flex flex-wrap gap-1.5">
-              {website && (
-                <Button size="sm" variant="secondary" onClick={() => void openWebsite(website)}>
-                  <ExternalLink />
-                  Open website
-                </Button>
-              )}
-              {credential.username && <CopyButton value={credential.username} label="username" text="Username" />}
-              <CopyButton value={readPresent} label="present password" text="Present password" />
-            </div>
-          </Step>
-          <Step number={2} title="Give the site this new one">
-            <div className="flex items-center gap-1.5">
-              <SensitiveField name="New password" value={password} onChange={setPassword} className="min-w-0 flex-1" />
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label="Make another password"
-                title="Make another one"
-                onClick={() => void generate()}
-              >
-                <RefreshCw />
-              </Button>
-              <CopyButton value={password} label="new password" onCopied={() => keep(password)} />
-            </div>
-            {result && password === result.password && (
-              <StrengthMeter
-                score={scoreOfBits(result.entropy_bits)}
-                detail={`${Math.floor(result.entropy_bits)} bits`}
-              />
+      <DialogContent size="md" stay>
+        <DialogForm onSubmit={() => void save()}>
+          <DialogHead
+            lead={ShieldCheck}
+            title="Change the password"
+            description={[itemName(credential), credential.username].filter(Boolean).join(", ")}
+          />
+          <DialogBody>
+            <Steps
+              current={step}
+              steps={[
+                {
+                  title: "Sign in with the one you have now",
+                  content: (
+                    <div className="flex flex-wrap gap-1.5">
+                      {website && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => {
+                            void openWebsite(website);
+                            forward(1);
+                          }}
+                        >
+                          <ExternalLink />
+                          Open website
+                        </Button>
+                      )}
+                      {credential.username && (
+                        <CopyButton value={credential.username} label="username" text="Username" />
+                      )}
+                      <CopyButton
+                        value={readCurrent}
+                        label="current password"
+                        text="Password"
+                        onCopied={() => forward(1)}
+                      />
+                    </div>
+                  ),
+                },
+                {
+                  title: "Give the site this new one",
+                  content: (
+                    <Field label="New password" error={missing && "Enter the new password"}>
+                      {(c) => (
+                        <div className="space-y-2">
+                          <SensitiveField
+                            {...c}
+                            name="New password"
+                            value={password}
+                            onChange={(next) => {
+                              setPassword(next);
+                              setMissing(false);
+                            }}
+                            inputClassName="pr-[104px]"
+                            actions={
+                              <>
+                                <Tip label="Make another">
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon-sm"
+                                    className="text-blue-ink"
+                                    aria-label="Make another password"
+                                    onClick={() => void generate()}
+                                  >
+                                    <RefreshCw />
+                                  </Button>
+                                </Tip>
+                                <CopyButton compact value={password} label="new password" onCopied={copyNew} />
+                              </>
+                            }
+                          />
+                          {result && password === result.password && (
+                            <StrengthMeter
+                              score={scoreOfBits(result.entropy_bits)}
+                              detail={`${Math.floor(result.entropy_bits)} bits`}
+                            />
+                          )}
+                          {generateError !== null && (
+                            <p role="alert" className="text-xs text-danger-ink">
+                              Couldn't make a password: {errorText(generateError)}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </Field>
+                  ),
+                },
+                {
+                  title: "Save it here once the site took it",
+                  content: (
+                    <p className="text-xs text-muted-foreground">
+                      The one you have now goes to Earlier passwords, in case the site didn't take the new one.
+                    </p>
+                  ),
+                },
+              ]}
+            />
+          </DialogBody>
+          <NoticeSlot className="px-6 pb-3">
+            {error && (
+              <Notice tone="danger" title="Couldn't save the new password">
+                {error}
+              </Notice>
             )}
-            {generateError !== null && (
-              <p role="alert" className="text-xs text-danger-ink">
-                Couldn't make a password: {errorText(generateError)}
-              </p>
-            )}
-          </Step>
-          <Step number={3} title="Save it here once the site took it">
-            <p className="text-xs text-muted-foreground">
-              The present password is kept in the earlier passwords, in case the site didn't take the new one.
-            </p>
-          </Step>
-        </ol>
-        {error && <Notice tone="danger">{error}</Notice>}
-        <DialogFooter>
-          <Button variant="ghost" onClick={onClose} disabled={saving}>
-            Cancel
-          </Button>
-          <Button onClick={() => void save()} loading={saving} disabled={!password}>
-            {saving ? "Encrypting and saving" : "Save new password"}
-          </Button>
-        </DialogFooter>
+          </NoticeSlot>
+          <DialogFoot>
+            <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
+              Cancel
+            </Button>
+            <Button type="submit" loading={saving}>
+              {saving ? "Encrypting and saving" : "Save new password"}
+            </Button>
+          </DialogFoot>
+        </DialogForm>
       </DialogContent>
     </Dialog>
-  );
-}
-
-function Step({ number, title, children }: { number: number; title: string; children: React.ReactNode }) {
-  return (
-    <li className="flex gap-3">
-      <span className="grid size-6 shrink-0 place-items-center rounded-full bg-blue-soft text-xs font-semibold text-blue-ink">
-        {number}
-      </span>
-      <div className="min-w-0 flex-1 space-y-2">
-        <p className="leading-6 font-medium">{title}</p>
-        {children}
-      </div>
-    </li>
   );
 }

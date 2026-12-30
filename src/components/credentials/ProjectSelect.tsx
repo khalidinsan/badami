@@ -1,3 +1,4 @@
+import { Folder, Minus } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { ProjectRow } from "@/types/db";
 
@@ -21,13 +22,13 @@ export function ProjectSelect({
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
-        <SelectItem value={NO_PROJECT}>No project</SelectItem>
+        <SelectItem value={NO_PROJECT} icon={Minus}>No project</SelectItem>
         {/* The list can still load, and leaves out archived projects */}
         {value !== NO_PROJECT && !projects.some((p) => p.id === value) && (
-          <SelectItem value={value}>Current project</SelectItem>
+          <SelectItem value={value} icon={Folder}>Current project</SelectItem>
         )}
         {projects.map((p) => (
-          <SelectItem key={p.id} value={p.id}>
+          <SelectItem key={p.id} value={p.id} icon={Folder}>
             {p.name}
           </SelectItem>
         ))}

@@ -1,37 +1,24 @@
 import { AnimatePresence, motion } from "framer-motion";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
-import type { MouseEvent } from "react";
-import { Copy, ExternalLink, FolderInput, MoreHorizontal, Pencil, Star, Trash2, Undo2 } from "lucide-react";
+import { useEffect, useRef, type MouseEvent } from "react";
+import { MoreHorizontal, Star } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuSeparator,
-  ContextMenuTrigger,
-} from "@/components/ui/context-menu";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { EASE_OUT } from "@/components/ui/motion";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
-import { openWebsite, websiteUrl } from "@/lib/openWebsite";
 import { cn } from "@/lib/utils";
-import { useCredentialStore } from "@/stores/credentialStore";
 import type { CredentialEnvironment, CredentialType } from "@/types/credential";
 import { ENVIRONMENT_LABELS } from "@/types/credential";
 import type { CredentialRow } from "@/types/db";
 import { CopyButton } from "./CopyButton";
 import type { CredentialViews } from "./CredentialShell";
 import { ExpiryBadge } from "./ExpiryBadge";
-import { copySecret } from "./copySecret";
+import { credentialMenu } from "./credentialMenu";
 import { TYPE_META } from "./credentialMeta";
-import { confirmPurge, copyFromItem, mainSecretOf } from "./itemActions";
 import { itemName } from "./itemFilter";
 import type { ItemSelection } from "./useItemSelection";
 
@@ -78,8 +65,8 @@ export function CredentialRows({ credentials, views, selection, projectName, ani
             layout="position"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ type: "spring", stiffness: 420, damping: 34 }}
+            exit={{ opacity: 0, transition: { duration: 0.12 } }}
+            transition={{ duration: 0.26, ease: EASE_OUT }}
           >
             {item(c)}
           </motion.li>
@@ -108,8 +95,13 @@ function CredentialItem({ credential, projectName, open, views, selection }: Cre
   const broken = credential.damaged;
   const favorite = credential.favorite === 1;
   const checked = selection.ids.has(id);
-  const website = credential.urls.find((u) => websiteUrl(u.url))?.url;
-  const { trashCredentials, restoreCredentials, setFavorite } = useCredentialStore.getState();
+  const menu = () => credentialMenu(credential, views);
+  // Just saved or added: in sight, and lit for a moment
+  const row = useRef<HTMLDivElement>(null);
+  const marked = views.marked?.id === id ? views.marked.number : null;
+  useEffect(() => {
+    if (marked !== null) row.current?.scrollIntoView({ block: "nearest" });
+  }, [marked]);
   const details = [
     username || credential.service_name || credential.url || type.name,
     env !== "none" && ENVIRONMENT_LABELS[env],
@@ -117,7 +109,6 @@ function CredentialItem({ credential, projectName, open, views, selection }: Cre
     projectName,
     inTrash && `in the trash ${dayjs(credential.deleted_at).fromNow()}`,
   ].filter(Boolean);
-  const secret = credential.type === "env_vars" ? ".env" : mainSecretOf(credential.type)?.label.toLowerCase();
 
   const onClick = (e: MouseEvent) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey) selection.toggle(id, e.shiftKey);
@@ -128,8 +119,11 @@ function CredentialItem({ credential, projectName, open, views, selection }: Cre
     <ContextMenu>
       <ContextMenuTrigger asChild>
         <div
+          ref={row}
+          key={marked}
           title={`Updated ${dayjs(credential.updated_at).fromNow()}`}
           className={cn(
+            marked !== null && "motion-glow",
             "group relative flex min-h-14 items-center gap-3 rounded-xl px-2.5 py-2 transition-colors duration-150",
             open || checked ? "bg-blue-soft" : "hover:bg-well data-[state=open]:bg-well",
           )}
@@ -137,7 +131,7 @@ function CredentialItem({ credential, projectName, open, views, selection }: Cre
           {/* The icon gives way to the box while the pointer is on the row, or when something is chosen */}
           <span
             className={cn(
-              "relative grid size-9 shrink-0 place-items-center rounded-md text-blue-ink transition-colors",
+              "relative grid size-9 shrink-0 place-items-center rounded-xl text-blue-ink transition-colors",
               open || checked ? "bg-card" : "bg-blue-soft",
             )}
           >
@@ -173,7 +167,7 @@ function CredentialItem({ credential, projectName, open, views, selection }: Cre
               <span className="truncate">{name}</span>
               {favorite && <Star aria-label="Favorite" className="size-3 shrink-0 fill-almond text-almond-ink" />}
             </button>
-            <p className="truncate text-xs text-muted-foreground">{details.join(" · ")}</p>
+            <p className="truncate text-xs text-muted-foreground">{details.join(", ")}</p>
             {credential.expires_at && (
               <ExpiryBadge expiresAt={credential.expires_at} className="mt-1 @sm/list:hidden" />
             )}
@@ -197,110 +191,13 @@ function CredentialItem({ credential, projectName, open, views, selection }: Cre
                     <MoreHorizontal />
                   </Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  {inTrash ? (
-                    <>
-                      <DropdownMenuItem onClick={() => void restoreCredentials([id])}>
-                        <Undo2 />
-                        Restore
-                      </DropdownMenuItem>
-                      <DropdownMenuItem variant="destructive" onClick={() => void confirmPurge([credential])}>
-                        <Trash2 />
-                        Delete for good
-                      </DropdownMenuItem>
-                    </>
-                  ) : (
-                    <>
-                      <DropdownMenuItem
-                        disabled={broken}
-                        onClick={() => views.edit(credential)}
-                      >
-                        <Pencil />
-                        Edit
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onClick={() => views.move([credential])}>
-                        <FolderInput />
-                        Move to a project
-                      </DropdownMenuItem>
-                      <DropdownMenuItem variant="destructive" onClick={() => void trashCredentials([id])}>
-                        <Trash2 />
-                        Move to the trash
-                      </DropdownMenuItem>
-                    </>
-                  )}
-                </DropdownMenuContent>
+                <DropdownMenuContent align="end" className="w-64" menu={menu} />
               </DropdownMenu>
             </div>
           </div>
         </div>
       </ContextMenuTrigger>
-      <ContextMenuContent>
-        <ContextMenuItem onClick={() => views.view(id)}>View details</ContextMenuItem>
-        {inTrash ? (
-          <>
-            <ContextMenuItem onClick={() => void restoreCredentials([id])}>
-              <Undo2 />
-              Restore
-            </ContextMenuItem>
-            <ContextMenuSeparator />
-            <ContextMenuItem variant="destructive" onClick={() => void confirmPurge([credential])}>
-              <Trash2 />
-              Delete for good
-            </ContextMenuItem>
-          </>
-        ) : (
-          <>
-            <ContextMenuItem disabled={broken} onClick={() => views.edit(credential)}>
-              <Pencil />
-              Edit
-            </ContextMenuItem>
-            <ContextMenuItem onClick={() => void setFavorite([id], !favorite)}>
-              <Star />
-              {favorite ? "Take out of the favorites" : "Add to the favorites"}
-            </ContextMenuItem>
-            <ContextMenuItem onClick={() => views.move([credential])}>
-              <FolderInput />
-              Move to a project
-            </ContextMenuItem>
-            <ContextMenuSeparator />
-            {secret && !broken && (
-              <ContextMenuItem onClick={() => void copyFromItem(credential, "password")}>
-                <Copy />
-                Copy {secret}
-              </ContextMenuItem>
-            )}
-            {username && (
-              <ContextMenuItem onClick={() => void copySecret(username, "username")}>
-                <Copy />
-                Copy username
-              </ContextMenuItem>
-            )}
-            {credential.has_totp === 1 && (
-              <ContextMenuItem onClick={() => void copyFromItem(credential, "code")}>
-                <Copy />
-                Copy one-time code
-              </ContextMenuItem>
-            )}
-            {website && (
-              <>
-                <ContextMenuItem onClick={() => void copySecret(website, "website")}>
-                  <Copy />
-                  Copy website
-                </ContextMenuItem>
-                <ContextMenuItem onClick={() => void openWebsite(website)}>
-                  <ExternalLink />
-                  Open website
-                </ContextMenuItem>
-              </>
-            )}
-            <ContextMenuSeparator />
-            <ContextMenuItem variant="destructive" onClick={() => void trashCredentials([id])}>
-              <Trash2 />
-              Move to the trash
-            </ContextMenuItem>
-          </>
-        )}
-      </ContextMenuContent>
+      <ContextMenuContent className="w-64" menu={menu} />
     </ContextMenu>
   );
 }
@@ -312,7 +209,7 @@ export function CredentialRowsLoading() {
       <span className="sr-only">Loading your items</span>
       {["w-32", "w-44", "w-28", "w-40", "w-36"].map((width) => (
         <div key={width} className="flex min-h-14 items-center gap-3 px-2.5 py-2">
-          <Skeleton className="size-9 rounded-md" />
+          <Skeleton className="size-9 rounded-xl" />
           <div className="space-y-2">
             <Skeleton className={cn("h-3", width)} />
             <Skeleton className="h-2.5 w-24" />

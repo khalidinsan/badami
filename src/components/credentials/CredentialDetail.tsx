@@ -3,15 +3,14 @@ import {
   ArrowLeft,
   Download,
   ExternalLink,
-  FolderInput,
   History,
   MoreHorizontal,
   Pencil,
+  ShieldAlert,
   Star,
   Trash2,
   Undo2,
 } from "lucide-react";
-import { motion } from "framer-motion";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
 import { save } from "@tauri-apps/plugin-dialog";
@@ -22,13 +21,19 @@ import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Notice } from "@/components/settings/Notice";
+import { Tip } from "@/components/ui/tooltip";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/view-state";
-import { decryptStored, envFileText, passwordStrength, type PasswordStrength } from "@/lib/credentialSecret";
-import { CREDENTIAL_FIELD_SCHEMAS } from "@/lib/credentialTypes";
+import {
+  decryptStored,
+  envFileText,
+  passwordStrength,
+  type PasswordStrength,
+} from "@/lib/credentialSecret";
+import { CREDENTIAL_FIELD_SCHEMAS, fieldLabel } from "@/lib/credentialTypes";
 import { useShowing } from "@/lib/currentView";
 import { toastError } from "@/lib/errors";
 import { openWebsite, websiteUrl } from "@/lib/openWebsite";
@@ -43,10 +48,11 @@ import { ExpiryBadge } from "./ExpiryBadge";
 import { SecretRow } from "./SecretRow";
 import { TotpDisplay } from "./TotpDisplay";
 import { MATCH_META, TYPE_META } from "./credentialMeta";
-import { HistoryDialog } from "./HistoryDialog";
+import { credentialMenu } from "./credentialMenu";
+import type { CredentialViews } from "./CredentialShell";
 import { openVaultDialog } from "./credentialsView";
 import { StrengthMeter } from "./StrengthMeter";
-import { confirmPurge, confirmRepair, mainSecretOf, markUsed } from "./itemActions";
+import { confirmRepair, mainSecretOf, markUsed } from "./itemActions";
 import { itemName, itemTags } from "./itemFilter";
 
 dayjs.extend(relativeTime);
@@ -54,10 +60,7 @@ dayjs.extend(relativeTime);
 interface CredentialDetailProps {
   credential: CredentialRow;
   projectName?: string;
-  /** For narrow pages, where the details replace the list */
-  onBack: () => void;
-  onEdit: (credential: CredentialRow) => void;
-  onMove: (credentials: CredentialRow[]) => void;
+  views: CredentialViews;
 }
 
 interface Details extends StoredCredential {
@@ -81,15 +84,12 @@ async function loadDetails(credentialId: string): Promise<Details> {
 export function CredentialDetail({
   credential,
   projectName,
-  onBack,
-  onEdit,
-  onMove,
+  views,
 }: CredentialDetailProps) {
   const [details, setDetails] = useState<Details | null>(null);
   const [error, setError] = useState<unknown>(null);
   const latestLoad = useRef(0);
-  const [historyOpen, setHistoryOpen] = useState(false);
-  const { trashCredentials, restoreCredentials, setFavorite } = useCredentialStore.getState();
+  const { restoreCredentials, setFavorite } = useCredentialStore.getState();
   const name = itemName(credential);
   const inTrash = !!credential.deleted_at;
   useShowing({ kind: "credential", id: credential.id, title: name });
@@ -125,7 +125,8 @@ export function CredentialDetail({
       if (!filePath) return;
       await writeTextFile(filePath, content);
       toast.success("Exported the .env file", {
-        description: "Its values are not encrypted. Delete it when you're done.",
+        description:
+          "Its values are not encrypted. Delete it when you're done.",
       });
     } catch (err) {
       toastError("Couldn't export the .env file", err);
@@ -137,7 +138,9 @@ export function CredentialDetail({
   const Icon = type.icon;
   const tags = itemTags(credential);
   const favorite = credential.favorite === 1;
-  const urlKey = CREDENTIAL_FIELD_SCHEMAS[credential.type as CredentialType].find((f) => f.mapTo === "url")?.key;
+  const urlKey = CREDENTIAL_FIELD_SCHEMAS[
+    credential.type as CredentialType
+  ].find((f) => f.mapTo === "url")?.key;
   const mainKey = mainSecretOf(credential.type)?.key;
 
   return (
@@ -148,8 +151,7 @@ export function CredentialDetail({
           size="icon-sm"
           className="-ml-2 @3xl/vault:hidden"
           aria-label="Back to the list"
-          title="Back to the list"
-          onClick={onBack}
+          onClick={() => views.view(null)}
         >
           <ArrowLeft />
         </Button>
@@ -157,7 +159,10 @@ export function CredentialDetail({
           <Icon className="size-5" />
         </span>
         <div className="min-w-0 flex-1">
-          <h2 className="truncate font-display text-xl leading-7 font-bold" title={name}>
+          <h2
+            className="truncate font-display text-xl leading-7 font-bold"
+            title={name}
+          >
             {name}
           </h2>
           <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
@@ -169,108 +174,111 @@ export function CredentialDetail({
             )}
           </div>
         </div>
-        {!inTrash && (
+        {!inTrash && !credential.damaged && (
           <>
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label="Favorite"
-              aria-pressed={favorite}
-              title={favorite ? "Take out of the favorites" : "Add to the favorites"}
-              onClick={() => void setFavorite([credential.id], !favorite)}
-            >
-              <Star className={cn(favorite && "fill-almond text-almond-ink")} />
-            </Button>
-            {!credential.damaged && (
+            <Tip label="Favorite">
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Favorite"
+                aria-pressed={favorite}
+                onClick={() => void setFavorite([credential.id], !favorite)}
+              >
+                <Star
+                  key={String(favorite)}
+                  className={cn(
+                    favorite && "motion-mark fill-almond text-almond-ink",
+                  )}
+                />
+              </Button>
+            </Tip>
+            <Tip label="Edit">
               <Button
                 variant="ghost"
                 size="icon"
                 aria-label="Edit"
-                title="Edit"
-                onClick={() => onEdit(credential)}
+                onClick={() => views.edit(credential)}
               >
                 <Pencil />
               </Button>
-            )}
+            </Tip>
           </>
         )}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon" aria-label="More actions" title="More actions">
+            <Button variant="ghost" size="icon" aria-label="More actions">
               <MoreHorizontal />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem onClick={() => setHistoryOpen(true)}>
-              <History />
-              Earlier passwords
-            </DropdownMenuItem>
-            {inTrash ? (
-              <>
-                <DropdownMenuItem onClick={() => void restoreCredentials([credential.id])}>
-                  <Undo2 />
-                  Restore
-                </DropdownMenuItem>
-                <DropdownMenuItem variant="destructive" onClick={() => void confirmPurge([credential])}>
-                  <Trash2 />
-                  Delete for good
-                </DropdownMenuItem>
-              </>
-            ) : (
-              <>
-                <DropdownMenuItem onClick={() => onMove([credential])}>
-                  <FolderInput />
-                  Move to a project
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  variant="destructive"
-                  onClick={() => void trashCredentials([credential.id])}
-                >
-                  <Trash2 />
-                  Move to the trash
-                </DropdownMenuItem>
-              </>
-            )}
-          </DropdownMenuContent>
+          <DropdownMenuContent
+            align="end"
+            className="w-64"
+            menu={() => credentialMenu(credential, views, true)}
+          />
         </DropdownMenu>
       </div>
-      {inTrash && (
-        <div className="mx-5 mb-3 flex flex-wrap items-center gap-2 rounded-2xl bg-warning-soft py-2 pr-2 pl-3.5 text-[13px] text-warning-ink">
-          <p className="min-w-40 flex-1">
-            In the trash since {dayjs(credential.deleted_at).format("MMM D")}. It is deleted for good after 30
-            days, unless something in Badami still uses it.
-          </p>
-          <Button size="sm" variant="outline" onClick={() => void restoreCredentials([credential.id])}>
-            <Undo2 />
-            Restore
-          </Button>
-        </div>
-      )}
-      {credential.damaged && (
-        <div role="alert" className="mx-5 mb-3 space-y-2.5 rounded-2xl bg-danger-soft px-3.5 py-3 text-[13px] text-danger-ink">
-          <p>
-            <strong className="font-semibold">This item is damaged.</strong> Something other than Badami changed
-            its stored data, so it isn't shown, filled, or used anywhere. Nothing of it was overwritten. A
-            recovery copy from before can bring it back.
-          </p>
-          <div className="flex flex-wrap gap-1.5">
-            <Button size="sm" variant="outline" onClick={() => openVaultDialog("backups")}>
-              <History />
-              Recovery copies
-            </Button>
-            {!inTrash && (
-              <Button size="sm" variant="outline" onClick={() => void confirmRepair(credential)}>
-                Keep the readable parts
-              </Button>
-            )}
-          </div>
-        </div>
-      )}
-
       <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-24">
+        {inTrash && (
+          <Notice
+            tone="warning"
+            icon={Trash2}
+            title={`In the trash since ${dayjs(credential.deleted_at).format("MMMM D")}`}
+            actions={
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => void restoreCredentials([credential.id])}
+              >
+                <Undo2 />
+                Restore
+              </Button>
+            }
+            className="mb-3"
+          >
+            Deleted for good after 30 days, unless something in Badami still
+            uses it.
+          </Notice>
+        )}
+        {credential.damaged && (
+          <Notice
+            tone="danger"
+            icon={ShieldAlert}
+            title="This item is damaged"
+            actions={
+              <>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => openVaultDialog("backups")}
+                >
+                  <History />
+                  Recovery copies
+                </Button>
+                {!inTrash && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => void confirmRepair(credential)}
+                  >
+                    Keep readable parts
+                  </Button>
+                )}
+              </>
+            }
+            className="mb-3"
+          >
+            Something other than Badami changed its stored data, so it isn't
+            shown, filled, or used anywhere. Nothing of it was overwritten. A
+            recovery copy from before can bring it back.
+          </Notice>
+        )}
         {credential.damaged ? null : !details ? (
           error !== null ? (
-            <ErrorState title="Couldn't load this item" error={error} onRetry={load} />
+            <ErrorState
+              title="Couldn't load this item"
+              error={error}
+              onRetry={load}
+            />
           ) : (
             <div role="status" className="view-state-delayed space-y-2.5">
               <span className="sr-only">Decrypting</span>
@@ -280,21 +288,21 @@ export function CredentialDetail({
             </div>
           )
         ) : (
-          <motion.div
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.16, ease: "easeOut" }}
-            className="space-y-2.5"
-          >
+          <div className="motion-page space-y-2.5">
             {credential.urls.map(({ url, match }) => (
-              <div key={url} className="flex min-h-14 items-center gap-2 rounded-2xl bg-well py-2 pr-2 pl-3.5">
+              <div
+                key={url}
+                className="flex min-h-14 items-center gap-2 rounded-2xl bg-well py-2 pr-2 pl-3.5"
+              >
                 <div className="min-w-0 flex-1">
                   <p className="text-xs text-muted-foreground">Website</p>
                   <p className="text-sm break-all select-text">{url}</p>
                   <p className="text-xs text-muted-foreground">
                     {MATCH_META[match].text}
                     {/^http:\/\//i.test(url) && (
-                      <span className="font-medium text-warning-ink">. Not encrypted (http)</span>
+                      <span className="font-medium text-warning-ink">
+                        . Not encrypted (http)
+                      </span>
                     )}
                   </p>
                 </div>
@@ -304,7 +312,6 @@ export function CredentialDetail({
                     variant="ghost"
                     size="icon-sm"
                     aria-label={`Open ${url}`}
-                    title="Open website"
                     onClick={() => void openWebsite(url)}
                   >
                     <ExternalLink />
@@ -315,7 +322,8 @@ export function CredentialDetail({
             ))}
 
             {details.fields.map((field) => {
-              if (field.field_key === urlKey && credential.urls.length > 0) return null;
+              if (field.field_key === urlKey && credential.urls.length > 0)
+                return null;
               const secret = details.secrets.has(field.id);
               const value = secret
                 ? (details.secrets.get(field.id) ?? null)
@@ -323,12 +331,25 @@ export function CredentialDetail({
               return (
                 <SecretRow
                   key={field.id}
-                  label={field.field_label}
+                  label={fieldLabel(
+                    credential.type as CredentialType,
+                    field.field_key,
+                    field.field_label,
+                  )}
+                  of={name}
                   value={value}
                   secret={secret}
-                  onCopied={field.field_key === mainKey ? () => markUsed(credential.id) : undefined}
+                  onCopied={
+                    field.field_key === mainKey
+                      ? () => markUsed(credential.id)
+                      : undefined
+                  }
                   note={
-                    secret && value && field.field_key.includes("password") && <Strength password={value} />
+                    secret &&
+                    value &&
+                    field.field_key.includes("password") && (
+                      <Strength password={value} />
+                    )
                   }
                 />
               );
@@ -337,7 +358,9 @@ export function CredentialDetail({
             {credential.type === "env_vars" && details.envVars.length > 0 && (
               <div className="space-y-2">
                 <div className="flex items-center gap-1">
-                  <h3 className="min-w-0 flex-1 font-display text-[17px] font-semibold">Variables</h3>
+                  <h3 className="min-w-0 flex-1 font-display text-[17px] font-semibold">
+                    Variables
+                  </h3>
                   <CopyButton
                     value={() => envFileText(details.envVars)}
                     label=".env"
@@ -352,6 +375,7 @@ export function CredentialDetail({
                   <SecretRow
                     key={v.id}
                     label={v.var_key}
+                    of={name}
                     value={details.secrets.get(v.id) ?? null}
                     secret
                     mono
@@ -366,7 +390,9 @@ export function CredentialDetail({
               <div className="flex min-h-14 items-center gap-2 rounded-2xl bg-well px-3.5 py-2">
                 <div className="min-w-0 flex-1">
                   <p className="text-xs text-muted-foreground">Expires on</p>
-                  <p className="text-sm">{dayjs(credential.expires_at).format("MMM D, YYYY")}</p>
+                  <p className="text-sm">
+                    {dayjs(credential.expires_at).format("MMM D, YYYY")}
+                  </p>
                 </div>
                 <ExpiryBadge expiresAt={credential.expires_at} />
               </div>
@@ -375,7 +401,9 @@ export function CredentialDetail({
             {credential.notes && (
               <div className="rounded-2xl bg-well px-3.5 py-2.5">
                 <p className="text-xs text-muted-foreground">Notes</p>
-                <p className="text-sm break-words whitespace-pre-wrap select-text">{credential.notes}</p>
+                <p className="text-sm break-words whitespace-pre-wrap select-text">
+                  {credential.notes}
+                </p>
               </div>
             )}
 
@@ -398,13 +426,14 @@ export function CredentialDetail({
               <span>
                 Added {dayjs(credential.created_at).fromNow()}, edited{" "}
                 {dayjs(credential.updated_at).fromNow()},{" "}
-                {credential.last_used_at ? `used ${dayjs(credential.last_used_at).fromNow()}` : "not used yet"}
+                {credential.last_used_at
+                  ? `used ${dayjs(credential.last_used_at).fromNow()}`
+                  : "not used yet"}
               </span>
             </div>
-          </motion.div>
+          </div>
         )}
       </div>
-      {historyOpen && <HistoryDialog credential={credential} onClose={() => setHistoryOpen(false)} />}
     </>
   );
 }

@@ -1,11 +1,15 @@
-import { useEffect, useId, useRef, useState } from "react";
-import { Lock, LockOpen, Plus, TriangleAlert, X } from "lucide-react";
-import { toast } from "sonner";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { AnimatePresence } from "framer-motion";
+import { Check, ChevronRight, Lock, LockOpen, Plus, TriangleAlert, X } from "lucide-react";
+import { AppTile } from "@/components/ui/app-tile";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { Field } from "@/components/ui/field";
+import { Collapse, ListRow, showFirstError } from "@/components/ui/motion";
+import { Notice, NoticeSlot } from "@/components/ui/notice";
+import { Tip } from "@/components/ui/tooltip";
 import { DatePicker } from "@/components/ui/date-picker";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogFoot, DialogForm, DialogHead } from "@/components/ui/dialog";
 import {
   Select,
   SelectContent,
@@ -18,7 +22,7 @@ import { ErrorState, LoadingState } from "@/components/ui/view-state";
 import { useCloseInnerTab, useTabActive, useUnsavedInTab } from "@/components/layout/TabActive";
 import { SensitiveField } from "./SensitiveField";
 import { PasswordGenerator } from "./PasswordGenerator";
-import { MATCH_META, TYPE_ENTRIES } from "./credentialMeta";
+import { MATCH_META, TYPE_ENTRIES, TYPE_META } from "./credentialMeta";
 import { NO_PROJECT, ProjectSelect } from "./ProjectSelect";
 import { useVault } from "@/hooks/useVault";
 import { confirmAction } from "@/lib/confirm";
@@ -31,6 +35,7 @@ import {
   type FieldSchema,
 } from "@/lib/credentialTypes";
 import { errorText } from "@/lib/errors";
+import { cn } from "@/lib/utils";
 import { useCredentialStore, type CredentialInput } from "@/stores/credentialStore";
 import { readCredential } from "@/lib/vaultItems";
 import type { CredentialType, CredentialEnvironment, ItemUrl, UrlMatch } from "@/types/credential";
@@ -43,6 +48,7 @@ interface CredentialFormProps {
   credential: CredentialRow | null;
   defaultProjectId?: string;
   onClose: () => void;
+  onSaved: (id: string) => void;
 }
 
 interface EnvVarDraft {
@@ -216,23 +222,32 @@ function toInput(credential: CredentialRow | null, draft: Draft, saved: Draft): 
   };
 }
 
-/** Why the variables can't be saved, or null. */
-function envVarProblem(envVars: EnvVarDraft[], unreadable: Set<string>): string | null {
+/** What has to change before it can be saved, each beside its field */
+interface FormErrors {
+  name?: string;
+  totp?: string;
+  envVar?: { draftId: string; text: string };
+}
+
+/** The first variable that can't be saved, or null. */
+function envVarProblem(envVars: EnvVarDraft[], unreadable: Set<string>): FormErrors["envVar"] | null {
   const names = new Set<string>();
-  for (const { id, key, value } of envVars) {
+  for (const { draftId, id, key, value } of envVars) {
     const name = key.trim();
     if (!name) {
-      if (value || (id && unreadable.has(id))) return "Give every variable a name, or remove it.";
+      if (value || (id && unreadable.has(id))) {
+        return { draftId, text: "Give it a name, or remove it" };
+      }
       continue;
     }
-    if (names.has(name)) return `The variable ${name} is listed twice.`;
+    if (names.has(name)) return { draftId, text: `${name} is listed twice` };
     names.add(name);
   }
   return null;
 }
 
 /** Add or edit a credential. Give every opening its own `key`. */
-export function CredentialForm({ credential, defaultProjectId, onClose }: CredentialFormProps) {
+export function CredentialForm({ credential, defaultProjectId, onClose, onSaved }: CredentialFormProps) {
   const id = useId();
   const { isActive } = useTabActive();
   const { isOpen: unlocked, hasMasterPassword } = useVault();
@@ -248,6 +263,12 @@ export function CredentialForm({ credential, defaultProjectId, onClose }: Creden
   const [projectsError, setProjectsError] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
+  const [errors, setErrors] = useState<FormErrors>({});
+  const formRef = useRef<HTMLFormElement>(null);
+  /** Null until the user opened or closed it: then it is open when something is in it */
+  const [moreOpen, setMoreOpen] = useState<boolean | null>(null);
+  const showMore =
+    moreOpen ?? !!(saved && (saved.expiresAt || saved.tags || saved.notes || saved.custom.length > 0));
   const asking = useRef(false);
 
   useEffect(() => {
@@ -308,8 +329,8 @@ export function CredentialForm({ credential, defaultProjectId, onClose }: Creden
       asking.current = true;
       const discard = await confirmAction({
         title: "Discard your changes?",
-        description: `What you entered${draft.name.trim() ? ` for "${draft.name.trim()}"` : ""} isn't saved.`,
-        confirmLabel: "Discard",
+        description: `What you entered${draft.name.trim() ? ` for “${draft.name.trim()}”` : ""} isn't saved.`,
+        confirmLabel: "Discard changes",
         cancelLabel: "Keep editing",
         destructive: true,
       });
@@ -324,229 +345,197 @@ export function CredentialForm({ credential, defaultProjectId, onClose }: Creden
     return true;
   });
 
+  const validate = (): FormErrors => {
+    const found: FormErrors = {};
+    if (!draft.name.trim()) found.name = "Give it a name to save it";
+    if (draft.type === "env_vars") found.envVar = envVarProblem(draft.envVars, unreadable) ?? undefined;
+    if (TOTP_TYPES.includes(draft.type) && draft.totp.trim()) {
+      try {
+        parseTotp(draft.totp.trim());
+      } catch (err) {
+        found.totp = errorText(err);
+      }
+    }
+    return found;
+  };
+
   const handleSave = async () => {
     if (!saved || saving) return;
-    const problem = draft.type === "env_vars" ? envVarProblem(draft.envVars, unreadable) : null;
-    if (problem) return setSaveError(problem);
+    const found = validate();
+    setErrors(found);
+    if (found.name || found.envVar || found.totp) {
+      return void requestAnimationFrame(() => showFirstError(formRef.current));
+    }
     setSaving(true);
     setSaveError("");
     try {
-      await useCredentialStore.getState().saveCredential(toInput(credential, draft, saved));
-      toast.success(credential ? "Item saved" : "Item added");
+      onSaved(await useCredentialStore.getState().saveCredential(toInput(credential, draft, saved)));
       onClose();
     } catch (err) {
-      setSaveError(`Couldn't save. ${errorText(err)}`);
+      console.error("Couldn't save the item", err);
+      setSaveError(errorText(err));
       setSaving(false);
     }
   };
 
   const keepNote = "Can't be decrypted. Leave empty to keep it, or enter a new value.";
+  const type = TYPE_META[draft.type];
+  const project = projects.find((p) => p.id === draft.projectId)?.name;
+  const schema = CREDENTIAL_FIELD_SCHEMAS[draft.type].filter((f) => draft.type !== "web_login" || f.key !== "url");
+  const hasTotp = TOTP_TYPES.includes(draft.type);
 
   return (
-    <Dialog open={isActive && unlocked} onOpenChange={(open) => !open && requestClose()}>
-      <DialogContent
-        className="flex max-h-[85vh] max-w-lg flex-col gap-0 overflow-hidden p-0"
-        aria-describedby={undefined}
-      >
-        <DialogHeader className="px-6 pt-6 pb-3">
-          <DialogTitle>{credential ? "Edit item" : "Add item"}</DialogTitle>
-        </DialogHeader>
-
-        {!saved ? (
-          loadError !== null ? (
-            <ErrorState
-              title="Couldn't load this item"
-              error={loadError}
-              onRetry={() => setAttempt((n) => n + 1)}
-            />
-          ) : (
-            <LoadingState label="Decrypting" />
-          )
-        ) : (
-          <>
-            <div className="relative min-h-0 flex-1 overflow-y-auto px-6 pt-1 pb-5">
-              <fieldset disabled={saving} className="min-w-0 space-y-4">
-                {!credential && (
-                  <div className="space-y-1.5">
-                    <Label htmlFor={`${id}-type`} className="text-xs">
-                      Type
-                    </Label>
-                    <Select
-                      value={draft.type}
-                      onValueChange={(v) => update({ type: v as CredentialType })}
-                    >
-                      <SelectTrigger id={`${id}-type`} className="w-full">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {TYPE_ENTRIES.map(([val, { icon: Icon, name }]) => (
-                          <SelectItem key={val} value={val}>
-                            <Icon />
-                            {name}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                )}
-
-                <div className="space-y-1.5">
-                  <Label htmlFor={`${id}-name`} className="text-xs">
-                    Name
-                  </Label>
-                  <Input
-                    id={`${id}-name`}
-                    value={draft.name}
-                    onChange={(e) => update({ name: e.target.value })}
-                    placeholder="e.g. Cloudflare login"
-                    className="w-full"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label htmlFor={`${id}-environment`} className="text-xs">
-                    Environment
-                  </Label>
-                  <Select
-                    value={draft.environment}
-                    onValueChange={(v) => update({ environment: v as CredentialEnvironment })}
-                  >
-                    <SelectTrigger id={`${id}-environment`} className="w-full">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {Object.entries(ENVIRONMENT_LABELS).map(([val, label]) => (
-                        <SelectItem key={val} value={val}>
-                          {label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label htmlFor={`${id}-project`} className="text-xs">
-                    Project
-                  </Label>
-                  <ProjectSelect
-                    id={`${id}-project`}
-                    projects={projects}
-                    value={draft.projectId}
-                    onChange={(projectId) => update({ projectId })}
-                  />
-                  {projectsError && (
-                    <p className="text-xs text-muted-foreground">
-                      Couldn't load your projects. Saving keeps the current one.
-                    </p>
-                  )}
-                </div>
-
-                {draft.type === "web_login" && (
-                  <div role="group" aria-labelledby={`${id}-urls`} className="space-y-2">
-                    <Label id={`${id}-urls`} className="text-xs">
-                      Websites
-                    </Label>
-                    {draft.urls.map((u, i) => (
-                      <div key={u.draftId} className="flex flex-wrap items-center gap-2">
-                        <Input
-                          value={u.url}
-                          onChange={(e) => updateUrl(u.draftId, { url: e.target.value })}
-                          placeholder="https://dash.cloudflare.com"
-                          aria-label={`Website ${i + 1}`}
-                          className="min-w-44 flex-1"
-                        />
-                        <Select
-                          value={u.match}
-                          onValueChange={(match) => updateUrl(u.draftId, { match: match as UrlMatch })}
-                        >
-                          <SelectTrigger
-                            aria-label={`Where website ${i + 1} fills`}
-                            title={MATCH_META[u.match].text}
-                            className="w-36 text-[13px]"
-                          >
-                            <SelectValue>{MATCH_META[u.match].name}</SelectValue>
+    <Dialog open={isActive && unlocked} onOpenChange={(open) => !open && void requestClose()}>
+      <DialogContent size="lg" stay>
+        <DialogForm ref={formRef} onSubmit={() => void handleSave()}>
+          <DialogHead
+            lead={credential ? type.icon : <AppTile name="credentials" className="size-10" />}
+            title={credential ? `Edit “${credential.name}”` : "Add an item"}
+            description={
+              !credential
+                ? "Encrypted on this computer."
+                : draft.type === "env_vars" && saved
+                  ? `Environment variables, ${saved.envVars.length} of them.`
+                  : `${type.name}${project ? ` in ${project}` : ""}.`
+            }
+          />
+          <DialogBody>
+            {!saved ? (
+              loadError !== null ? (
+                <ErrorState
+                  title="Couldn't load this item"
+                  error={loadError}
+                  onRetry={() => setAttempt((n) => n + 1)}
+                  compact
+                />
+              ) : (
+                <LoadingState label="Decrypting" compact />
+              )
+            ) : (
+              <fieldset disabled={saving} className="min-w-0 space-y-3.5">
+                <div className={cn("grid grid-cols-1 gap-3.5", !credential && "sm:grid-cols-[210px_minmax(0,1fr)]")}>
+                  {!credential && (
+                    <Field label="Type">
+                      {(c) => (
+                        <Select value={draft.type} onValueChange={(v) => update({ type: v as CredentialType })}>
+                          <SelectTrigger {...c} className="w-full">
+                            <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
-                            {(Object.keys(MATCH_META) as UrlMatch[]).map((match) => (
-                              <SelectItem key={match} value={match}>
-                                <span>
-                                  <span className="block">{MATCH_META[match].name}</span>
-                                  <span className="block text-xs text-muted-foreground">
-                                    {MATCH_META[match].text}
-                                  </span>
-                                </span>
+                            {TYPE_ENTRIES.map(([value, { icon: Icon, name }]) => (
+                              <SelectItem key={value} value={value}>
+                                <Icon />
+                                {name}
                               </SelectItem>
                             ))}
                           </SelectContent>
                         </Select>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="shrink-0 hover:text-danger-ink"
-                          aria-label={`Remove website ${i + 1}`}
-                          title="Remove"
-                          onClick={() => update({ urls: draft.urls.filter((o) => o.draftId !== u.draftId) })}
-                        >
-                          <X />
-                        </Button>
-                      </div>
-                    ))}
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => update({ urls: [...draft.urls, newUrl()] })}
-                    >
-                      <Plus />
-                      Add website
-                    </Button>
-                  </div>
-                )}
+                      )}
+                    </Field>
+                  )}
+                  <Field label="Name" error={errors.name}>
+                    {(c) => (
+                      <Input
+                        {...c}
+                        autoFocus
+                        value={draft.name}
+                        onChange={(e) => {
+                          update({ name: e.target.value });
+                          setErrors((now) => ({ ...now, name: undefined }));
+                        }}
+                        placeholder="Cloudflare login"
+                      />
+                    )}
+                  </Field>
+                </div>
 
-                {CREDENTIAL_FIELD_SCHEMAS[draft.type]
-                  .filter((field) => draft.type !== "web_login" || field.key !== "url")
-                  .map((field) => (
-                  <DynamicField
-                    key={field.key}
-                    id={`${id}-field-${field.key}`}
-                    field={field}
-                    value={draft.fields[field.key] ?? ""}
-                    onChange={(v) => updateField(field.key, v)}
-                    note={unreadable.has(field.key) ? keepNote : undefined}
-                  />
-                ))}
+                <Group
+                  key={draft.type}
+                  title={draft.type === "env_vars" ? "Variables" : hasTotp ? "Sign in" : "Details"}
+                >
+                  {draft.type === "web_login" && (
+                    <div role="group" aria-labelledby={`${id}-urls`}>
+                      <p id={`${id}-urls`} className="mb-1.5 text-xs leading-4 font-medium text-ink-2">
+                        Websites
+                      </p>
+                      <AnimatePresence initial={false}>
+                        {draft.urls.map((u, i) => (
+                          <ListRow key={u.draftId}>
+                            <div className="flex flex-wrap items-center gap-2 pb-2">
+                              <Input
+                                value={u.url}
+                                onChange={(e) => updateUrl(u.draftId, { url: e.target.value })}
+                                placeholder="https://dash.cloudflare.com"
+                                aria-label={`Website ${i + 1}`}
+                                className="min-w-44 flex-1"
+                              />
+                              <Select
+                                value={u.match}
+                                onValueChange={(match) => updateUrl(u.draftId, { match: match as UrlMatch })}
+                              >
+                                <SelectTrigger aria-label={`Where website ${i + 1} fills`} className="w-36 text-[13px]">
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  {(Object.keys(MATCH_META) as UrlMatch[]).map((match) => (
+                                    <SelectItem
+                                      key={match}
+                                      value={match}
+                                      icon={MATCH_META[match].icon}
+                                      sub={MATCH_META[match].text}
+                                    >
+                                      {MATCH_META[match].name}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                              <RemoveButton
+                                label={`Remove website ${i + 1}`}
+                                onClick={() => update({ urls: draft.urls.filter((o) => o.draftId !== u.draftId) })}
+                              />
+                            </div>
+                          </ListRow>
+                        ))}
+                      </AnimatePresence>
+                      <AddButton onClick={() => update({ urls: [...draft.urls, newUrl()] })}>Add website</AddButton>
+                    </div>
+                  )}
 
-                {TOTP_TYPES.includes(draft.type) && (
-                  <div className="space-y-1.5">
-                    <Label htmlFor={`${id}-totp`} className="text-xs">
-                      One-time code key (optional)
-                    </Label>
-                    {credential?.has_totp === 1 && !draft.removeTotp ? (
-                      <div className="flex items-center gap-2 rounded-xl bg-well py-1.5 pr-1.5 pl-3 text-[13px] text-ink-2">
-                        <span className="flex-1">Set. Badami makes the codes.</span>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => update({ removeTotp: true })}
-                        >
-                          Replace or remove
-                        </Button>
+                  {schema.length > 0 && (
+                    <div className="grid gap-3.5 sm:grid-cols-2">
+                      {schema.map((field) => (
+                        <DynamicField
+                          key={field.key}
+                          field={field}
+                          value={draft.fields[field.key] ?? ""}
+                          onChange={(v) => updateField(field.key, v)}
+                          note={unreadable.has(field.key) ? keepNote : undefined}
+                        />
+                      ))}
+                    </div>
+                  )}
+
+                  {hasTotp &&
+                    (credential?.has_totp === 1 && !draft.removeTotp ? (
+                      <div>
+                        <p className="mb-1.5 text-xs leading-4 font-medium text-ink-2">One-time code key</p>
+                        <div className="flex min-h-9 items-center gap-2 rounded-xl bg-card py-1 pr-1 pl-3 text-[13px] text-ink-2">
+                          <Check className="size-4 shrink-0 text-success-ink" />
+                          <span className="flex-1">Set. Badami makes the codes.</span>
+                          <Button type="button" size="sm" variant="ghost" onClick={() => update({ removeTotp: true })}>
+                            Replace or remove
+                          </Button>
+                        </div>
                       </div>
                     ) : (
-                      <>
-                        <SensitiveField
-                          id={`${id}-totp`}
-                          name="One-time code key"
-                          value={draft.totp}
-                          onChange={(totp) => update({ totp })}
-                          placeholder="Setup key or otpauth:// link"
-                        />
-                        <p className="text-xs text-muted-foreground">
-                          {draft.removeTotp && !draft.totp.trim() ? (
+                      <Field
+                        label="One-time code key"
+                        optional
+                        error={errors.totp}
+                        hint={
+                          draft.removeTotp && !draft.totp.trim() ? (
                             <>
-                              Saving removes the present key.{" "}
+                              Saving removes the key you have now.{" "}
                               <button
                                 type="button"
                                 className="font-semibold text-blue-ink hover:underline"
@@ -557,310 +546,376 @@ export function CredentialForm({ credential, defaultProjectId, onClose }: Creden
                             </>
                           ) : (
                             "Sites show it as text beside the QR code for two-step sign-in."
-                          )}
-                        </p>
-                      </>
-                    )}
-                  </div>
-                )}
+                          )
+                        }
+                      >
+                        {(c) => (
+                          <SensitiveField
+                            {...c}
+                            name="One-time code key"
+                            value={draft.totp}
+                            onChange={(totp) => {
+                              update({ totp });
+                              setErrors((now) => ({ ...now, totp: undefined }));
+                            }}
+                            placeholder="Setup key or otpauth:// link"
+                          />
+                        )}
+                      </Field>
+                    ))}
 
-                {draft.custom.length > 0 && (
-                  <div role="group" aria-labelledby={`${id}-custom`} className="space-y-2">
-                    <Label id={`${id}-custom`} className="text-xs">
-                      More fields
-                    </Label>
-                    {draft.custom.map((f) => {
-                      const broken = f.key !== null && unreadable.has(f.key);
-                      return (
-                        <div key={f.draftId} className="space-y-1">
-                          <div className="flex items-start gap-2">
-                            <Input
-                              value={f.label}
-                              onChange={(e) => updateCustom(f.draftId, { label: e.target.value })}
-                              placeholder="Name"
-                              aria-label="Field name"
-                              readOnly={broken}
-                              className="w-1/3 text-[13px] md:text-[13px]"
+                  {draft.type === "env_vars" && (
+                    <div role="group" aria-label="Variables">
+                      <AnimatePresence initial={false}>
+                        {draft.envVars.map((v) => {
+                          const error = errors.envVar?.draftId === v.draftId ? errors.envVar.text : undefined;
+                          return (
+                            <ListRow key={v.draftId}>
+                              <div className="pb-2.5">
+                                <div className="flex items-start gap-2">
+                                  <Input
+                                    value={v.key}
+                                    onChange={(e) => {
+                                      updateEnvVar(v.draftId, { key: e.target.value });
+                                      setErrors((now) => ({ ...now, envVar: undefined }));
+                                    }}
+                                    placeholder="KEY"
+                                    aria-label="Variable name"
+                                    aria-invalid={error ? true : undefined}
+                                    className="w-2/5 font-mono text-[13px]"
+                                  />
+                                  <SensitiveField
+                                    name={`value of ${v.key || "variable"}`}
+                                    value={v.value}
+                                    onChange={(value) => updateEnvVar(v.draftId, { value })}
+                                    placeholder="value"
+                                    className="min-w-0 flex-1"
+                                  />
+                                  <RemoveButton
+                                    label={`Remove variable ${v.key}`}
+                                    onClick={() =>
+                                      update({ envVars: draft.envVars.filter((o) => o.draftId !== v.draftId) })
+                                    }
+                                  />
+                                </div>
+                                {error && (
+                                  <p role="alert" className="pt-1.5 text-xs text-danger-ink">
+                                    {error}
+                                  </p>
+                                )}
+                                {v.id && unreadable.has(v.id) && <KeepNote>{keepNote}</KeepNote>}
+                              </div>
+                            </ListRow>
+                          );
+                        })}
+                      </AnimatePresence>
+                      <AddButton
+                        onClick={() =>
+                          update({
+                            envVars: [...draft.envVars, { draftId: crypto.randomUUID(), id: null, key: "", value: "" }],
+                          })
+                        }
+                      >
+                        Add variable
+                      </AddButton>
+                    </div>
+                  )}
+                </Group>
+
+                <Group title="Where it belongs">
+                  <div className="grid gap-3.5 sm:grid-cols-2">
+                    <Field
+                      label="Project"
+                      hint={projectsError && "Couldn't load your projects. Saving keeps the one it has."}
+                    >
+                      {(c) => (
+                        <ProjectSelect
+                          id={c.id}
+                          projects={projects}
+                          value={draft.projectId}
+                          onChange={(projectId) => update({ projectId })}
+                        />
+                      )}
+                    </Field>
+                    <Field label="Environment">
+                      {(c) => (
+                        <Select
+                          value={draft.environment}
+                          onValueChange={(v) => update({ environment: v as CredentialEnvironment })}
+                        >
+                          <SelectTrigger {...c} className="w-full">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {Object.entries(ENVIRONMENT_LABELS).map(([value, label]) => (
+                              <SelectItem key={value} value={value}>
+                                {label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      )}
+                    </Field>
+                  </div>
+                </Group>
+
+                <section className="rounded-2xl bg-well">
+                  <button
+                    type="button"
+                    aria-expanded={showMore}
+                    onClick={() => setMoreOpen(!showMore)}
+                    className="press-row flex h-11 w-full items-center gap-2 rounded-2xl px-4 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <ChevronRight className={cn("size-4 text-ink-2 transition-transform duration-200", showMore && "rotate-90")} />
+                    <span className="text-[13px] font-semibold">More</span>
+                    {!showMore && (
+                      <span className="truncate text-xs text-muted-foreground">Expiry, tags, notes, own fields</span>
+                    )}
+                  </button>
+                  <Collapse open={showMore}>
+                    <div className="space-y-3.5 px-4 pb-4">
+                      <div className="grid gap-3.5 sm:grid-cols-2">
+                        <Field label="Expires on">
+                          {(c) => (
+                            <DatePicker
+                              {...c}
+                              value={draft.expiresAt || null}
+                              onChange={(date) => update({ expiresAt: date ?? "" })}
+                              placeholder="No date"
+                              className="w-full"
                             />
-                            {f.sensitive ? (
-                              <SensitiveField
-                                name={f.label || "value"}
-                                value={f.value}
-                                onChange={(value) => updateCustom(f.draftId, { value })}
-                                className="min-w-0 flex-1"
-                              />
-                            ) : (
-                              <Input
-                                value={f.value}
-                                onChange={(e) => updateCustom(f.draftId, { value: e.target.value })}
-                                aria-label={f.label || "Value"}
-                                className="min-w-0 flex-1 text-[13px] md:text-[13px]"
-                              />
-                            )}
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon"
-                              className="shrink-0"
-                              aria-pressed={f.sensitive}
-                              aria-label={`Keep ${f.label || "this field"} hidden`}
-                              title={f.sensitive ? "Hidden until you show it" : "Always visible"}
-                              disabled={broken}
-                              onClick={() => updateCustom(f.draftId, { sensitive: !f.sensitive })}
-                            >
-                              {f.sensitive ? <Lock /> : <LockOpen />}
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon"
-                              className="shrink-0 hover:text-danger-ink"
-                              aria-label={`Remove ${f.label || "this field"}`}
-                              title="Remove"
+                          )}
+                        </Field>
+                        <Field label="Tags" hint="With commas between them">
+                          {(c) => (
+                            <Input
+                              {...c}
+                              value={draft.tags}
+                              onChange={(e) => update({ tags: e.target.value })}
+                              placeholder="hosting, client-x"
+                            />
+                          )}
+                        </Field>
+                      </div>
+
+                      {(draft.type !== "env_vars" || draft.custom.length > 0) && (
+                        <div role="group" aria-labelledby={`${id}-custom`}>
+                          <p id={`${id}-custom`} className="mb-1.5 text-xs leading-4 font-medium text-ink-2">
+                            Own fields
+                          </p>
+                          <AnimatePresence initial={false}>
+                            {draft.custom.map((f) => {
+                              const broken = f.key !== null && unreadable.has(f.key);
+                              const lock = (
+                                <Tip label={f.sensitive ? "Hidden until you show it" : "Always visible"}>
+                                  <button
+                                    type="button"
+                                    aria-pressed={f.sensitive}
+                                    aria-label={`Keep ${f.label || "this field"} hidden`}
+                                    disabled={broken}
+                                    onClick={() => updateCustom(f.draftId, { sensitive: !f.sensitive })}
+                                    className={cn(INNER_BUTTON, f.sensitive && "text-blue-ink")}
+                                  >
+                                    {f.sensitive ? <Lock /> : <LockOpen />}
+                                  </button>
+                                </Tip>
+                              );
+                              return (
+                                <ListRow key={f.draftId}>
+                                  <div className="pb-2">
+                                    <div className="flex items-start gap-2">
+                                      <Input
+                                        value={f.label}
+                                        onChange={(e) => updateCustom(f.draftId, { label: e.target.value })}
+                                        placeholder="Name"
+                                        aria-label="Field name"
+                                        readOnly={broken}
+                                        className="w-1/3 text-[13px]"
+                                      />
+                                      {f.sensitive ? (
+                                        <SensitiveField
+                                          name={f.label || "value"}
+                                          value={f.value}
+                                          onChange={(value) => updateCustom(f.draftId, { value })}
+                                          actions={lock}
+                                          className="min-w-0 flex-1"
+                                        />
+                                      ) : (
+                                        <div className="relative min-w-0 flex-1">
+                                          <Input
+                                            value={f.value}
+                                            onChange={(e) => updateCustom(f.draftId, { value: e.target.value })}
+                                            aria-label={f.label || "Value"}
+                                            className="pr-10 text-[13px]"
+                                          />
+                                          <span className="absolute top-1 right-1">{lock}</span>
+                                        </div>
+                                      )}
+                                      <RemoveButton
+                                        label={`Remove ${f.label || "this field"}`}
+                                        onClick={() =>
+                                          update({ custom: draft.custom.filter((o) => o.draftId !== f.draftId) })
+                                        }
+                                      />
+                                    </div>
+                                    {broken && <KeepNote>{keepNote}</KeepNote>}
+                                  </div>
+                                </ListRow>
+                              );
+                            })}
+                          </AnimatePresence>
+                          {draft.type !== "env_vars" && (
+                            <AddButton
                               onClick={() =>
-                                update({ custom: draft.custom.filter((o) => o.draftId !== f.draftId) })
+                                update({
+                                  custom: [
+                                    ...draft.custom,
+                                    { draftId: crypto.randomUUID(), key: null, label: "", value: "", sensitive: false },
+                                  ],
+                                })
                               }
                             >
-                              <X />
-                            </Button>
-                          </div>
-                          {broken && <KeepNote>{keepNote}</KeepNote>}
+                              Add field
+                            </AddButton>
+                          )}
                         </div>
-                      );
-                    })}
-                  </div>
-                )}
-                {draft.type !== "env_vars" && (
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    onClick={() =>
-                      update({
-                        custom: [
-                          ...draft.custom,
-                          { draftId: crypto.randomUUID(), key: null, label: "", value: "", sensitive: false },
-                        ],
-                      })
-                    }
-                  >
-                    <Plus />
-                    Add field
-                  </Button>
-                )}
+                      )}
 
-                {draft.type === "env_vars" && (
-                  <div role="group" aria-labelledby={`${id}-variables`} className="space-y-2">
-                    <Label id={`${id}-variables`} className="text-xs">
-                      Variables
-                    </Label>
-                    {draft.envVars.map((v) => (
-                      <div key={v.draftId} className="space-y-1">
-                        <div className="flex items-start gap-2">
-                          <Input
-                            value={v.key}
-                            onChange={(e) => updateEnvVar(v.draftId, { key: e.target.value })}
-                            placeholder="KEY"
-                            aria-label="Variable name"
-                            className="w-1/3 font-mono text-[13px] md:text-[13px]"
+                      <Field
+                        label="Notes"
+                        optional
+                        hint={!hasMasterPassword && "Not encrypted without a master password"}
+                      >
+                        {(c) => (
+                          <Textarea
+                            {...c}
+                            value={draft.notes}
+                            onChange={(e) => update({ notes: e.target.value })}
+                            placeholder="Anything to remember"
                           />
-                          <SensitiveField
-                            name={`value of ${v.key || "variable"}`}
-                            value={v.value}
-                            onChange={(value) => updateEnvVar(v.draftId, { value })}
-                            placeholder="value"
-                            className="flex-1"
-                          />
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            className="shrink-0 hover:text-danger-ink"
-                            aria-label={`Remove variable ${v.key}`}
-                            onClick={() =>
-                              update({
-                                envVars: draft.envVars.filter((o) => o.draftId !== v.draftId),
-                              })
-                            }
-                          >
-                            <X />
-                          </Button>
-                        </div>
-                        {v.id && unreadable.has(v.id) && <KeepNote>{keepNote}</KeepNote>}
-                      </div>
-                    ))}
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      onClick={() =>
-                        update({
-                          envVars: [
-                            ...draft.envVars,
-                            { draftId: crypto.randomUUID(), id: null, key: "", value: "" },
-                          ],
-                        })
-                      }
-                    >
-                      <Plus />
-                      Add variable
-                    </Button>
-                  </div>
-                )}
-
-                <div role="group" aria-labelledby={`${id}-expires`} className="space-y-1.5">
-                  <Label id={`${id}-expires`} className="text-xs">
-                    Expires on (optional)
-                  </Label>
-                  <DatePicker
-                    value={draft.expiresAt || null}
-                    onChange={(date) => update({ expiresAt: date ?? "" })}
-                    placeholder="No expiry date"
-                    className="h-9 rounded-xl bg-card px-3 text-sm"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label htmlFor={`${id}-tags`} className="text-xs">
-                    Tags (comma separated)
-                  </Label>
-                  <Input
-                    id={`${id}-tags`}
-                    value={draft.tags}
-                    onChange={(e) => update({ tags: e.target.value })}
-                    placeholder="hosting, client-x"
-                    className="w-full"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label htmlFor={`${id}-notes`} className="text-xs">
-                    {hasMasterPassword ? "Notes" : "Notes (not encrypted without a master password)"}
-                  </Label>
-                  <Textarea
-                    id={`${id}-notes`}
-                    value={draft.notes}
-                    onChange={(e) => update({ notes: e.target.value })}
-                    placeholder="Anything to remember"
-                  />
-                </div>
+                        )}
+                      </Field>
+                    </div>
+                  </Collapse>
+                </section>
               </fieldset>
-            </div>
-
-            <div className="space-y-3 border-t border-border px-6 py-4">
-              {saveError && (
-                <p
-                  role="alert"
-                  className="flex items-start gap-1.5 text-[13px] break-words text-danger-ink"
-                >
-                  <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
-                  <span className="min-w-0">{saveError}</span>
-                </p>
-              )}
-              <div className="flex items-center gap-2">
-                <p className="min-w-0 flex-1 text-xs text-muted-foreground">
-                  {!draft.name.trim() && "Give it a name to save it."}
-                </p>
-                <Button type="button" variant="ghost" disabled={saving} onClick={requestClose}>
-                  Cancel
-                </Button>
-                <Button
-                  type="button"
-                  loading={saving}
-                  disabled={!draft.name.trim()}
-                  onClick={handleSave}
-                >
-                  {saving ? "Encrypting and saving" : credential ? "Save changes" : "Add item"}
-                </Button>
-              </div>
-            </div>
-          </>
-        )}
+            )}
+          </DialogBody>
+          <NoticeSlot className="px-6 pb-3">
+            {saveError && (
+              <Notice tone="danger" title="Couldn't save this item">
+                {saveError} What you entered is still here.
+              </Notice>
+            )}
+          </NoticeSlot>
+          <DialogFoot>
+            <Button type="button" variant="ghost" disabled={saving} onClick={() => void requestClose()}>
+              Cancel
+            </Button>
+            {saved && (
+              <Button type="submit" loading={saving}>
+                {saving ? "Encrypting and saving" : credential ? "Save changes" : "Add item"}
+              </Button>
+            )}
+          </DialogFoot>
+        </DialogForm>
       </DialogContent>
     </Dialog>
   );
 }
 
+const INNER_BUTTON =
+  "grid size-7 shrink-0 place-items-center rounded-lg text-muted-foreground outline-none hover:bg-track hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 [&_svg]:size-4";
+
+/** Fields that belong together, on a soft ground */
+function Group({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="animate-[view-state-in_160ms_ease-out] space-y-3.5 rounded-2xl bg-well p-4">
+      <h3 className="text-[13px] leading-4 font-semibold">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+function AddButton({ onClick, children }: { onClick: () => void; children: string }) {
+  return (
+    <Button type="button" variant="ghost" size="sm" className="-ml-2 text-blue-ink hover:text-blue-ink" onClick={onClick}>
+      <Plus />
+      {children}
+    </Button>
+  );
+}
+
+function RemoveButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <Tip label="Remove">
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className="shrink-0 hover:text-danger-ink"
+        aria-label={label}
+        onClick={onClick}
+      >
+        <X />
+      </Button>
+    </Tip>
+  );
+}
+
 function KeepNote({ children }: { children: string }) {
   return (
-    <p className="flex items-center gap-1.5 text-xs text-warning-ink">
+    <p className="flex items-center gap-1.5 pt-1.5 text-xs text-warning-ink">
       <TriangleAlert className="size-3.5 shrink-0" />
       {children}
     </p>
   );
 }
 
-// ─── Dynamic Field Renderer ─────────────────────────────────────────
-
+/** One field of the type */
 function DynamicField({
-  id,
   field,
   value,
   onChange,
   note,
 }: {
-  id: string;
   field: FieldSchema;
   value: string;
   onChange: (value: string) => void;
   note?: string;
 }) {
-  const label = (
-    <Label htmlFor={id} className="text-xs">
-      {field.label}
-    </Label>
-  );
-
-  if (field.sensitive) {
-    return (
-      <div className="space-y-1.5">
-        <div className="flex items-center justify-between">
-          {label}
-          {field.key.includes("password") && <PasswordGenerator onUsePassword={onChange} />}
-        </div>
-        <SensitiveField
-          id={id}
-          name={field.label}
-          value={value}
-          onChange={onChange}
-          placeholder={field.placeholder}
-          multiline={field.inputType === "textarea"}
-        />
-        {note && <KeepNote>{note}</KeepNote>}
-      </div>
-    );
-  }
-
-  if (field.options) {
-    return (
-      <div className="space-y-1.5">
-        {label}
-        <Select value={value} onValueChange={onChange}>
-          <SelectTrigger id={id} className="w-full">
-            <SelectValue placeholder={`Select ${field.label}`} />
-          </SelectTrigger>
-          <SelectContent>
-            {field.options.map((opt) => (
-              <SelectItem key={opt.value} value={opt.value}>
-                {opt.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
-    );
-  }
-
+  // Keys and texts are long
+  const isWide = field.sensitive && !field.key.includes("password");
   return (
-    <div className="space-y-1.5">
-      {label}
-      <Input
-        id={id}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={field.placeholder}
-        className="w-full"
-      />
-    </div>
+    <Field label={field.label} hint={note && <KeepNote>{note}</KeepNote>} className={cn(isWide && "sm:col-span-2")}>
+      {(c) =>
+        field.sensitive ? (
+          <SensitiveField
+            {...c}
+            name={field.label}
+            value={value}
+            onChange={onChange}
+            placeholder={field.placeholder}
+            multiline={field.inputType === "textarea"}
+            actions={field.key.includes("password") && <PasswordGenerator onUsePassword={onChange} />}
+          />
+        ) : field.options ? (
+          <Select value={value} onValueChange={onChange}>
+            <SelectTrigger {...c} className="w-full">
+              <SelectValue placeholder="Choose one" />
+            </SelectTrigger>
+            <SelectContent>
+              {field.options.map((option) => (
+                <SelectItem key={option.value} value={option.value}>
+                  {option.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        ) : (
+          <Input {...c} value={value} onChange={(e) => onChange(e.target.value)} placeholder={field.placeholder} />
+        )
+      }
+    </Field>
   );
 }

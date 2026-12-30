@@ -1,4 +1,9 @@
-import { useState, type ClipboardEvent, type CSSProperties } from "react";
+import {
+  useState,
+  type ClipboardEvent,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { Eye, EyeOff } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
@@ -12,6 +17,11 @@ interface SensitiveFieldProps {
   placeholder?: string;
   /** Always show a text area. Values with line breaks get one anyway. */
   multiline?: boolean;
+  /** Buttons before the eye */
+  actions?: ReactNode;
+  inputClassName?: string;
+  "aria-invalid"?: true;
+  "aria-describedby"?: string;
   className?: string;
 }
 
@@ -23,7 +33,10 @@ export function SensitiveField({
   onChange,
   placeholder,
   multiline,
+  actions,
+  inputClassName,
   className,
+  ...control
 }: SensitiveFieldProps) {
   const [visible, setVisible] = useState(false);
   // Stays a text area once it was one, so editing doesn't swap the element
@@ -32,6 +45,7 @@ export function SensitiveField({
   const Icon = visible ? EyeOff : Eye;
 
   const shared = {
+    ...control,
     id,
     value,
     placeholder,
@@ -48,7 +62,11 @@ export function SensitiveField({
     if (!text.trim().includes("\n")) return;
     e.preventDefault();
     const { selectionStart, selectionEnd } = e.currentTarget;
-    onChange(value.slice(0, selectionStart ?? 0) + text + value.slice(selectionEnd ?? 0));
+    onChange(
+      value.slice(0, selectionStart ?? 0) +
+        text +
+        value.slice(selectionEnd ?? 0),
+    );
   };
 
   return (
@@ -58,8 +76,12 @@ export function SensitiveField({
           {...shared}
           onChange={(e) => onChange(e.target.value)}
           rows={5}
-          style={visible ? undefined : ({ WebkitTextSecurity: "disc" } as CSSProperties)}
-          className="block w-full resize-y rounded-xl border border-input bg-card px-3 py-2 pr-10 font-mono text-[13px] transition-[color,box-shadow] outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          style={
+            visible
+              ? undefined
+              : ({ WebkitTextSecurity: "disc" } as CSSProperties)
+          }
+          className="block w-full resize-y rounded-xl border border-input bg-card px-3 py-2 pr-10 font-mono text-[13px] transition-[color,border-color,box-shadow] outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring aria-invalid:border-destructive aria-invalid:ring-1 aria-invalid:ring-destructive"
         />
       ) : (
         <Input
@@ -67,18 +89,24 @@ export function SensitiveField({
           type={visible ? "text" : "password"}
           onChange={(e) => onChange(e.target.value)}
           onPaste={keepLineBreaks}
-          className="pr-10 font-mono text-[13px] md:text-[13px]"
+          className={cn(
+            "font-mono text-[13px]",
+            actions ? "pr-[72px]" : "pr-10",
+            inputClassName,
+          )}
         />
       )}
-      <button
-        type="button"
-        onClick={() => setVisible((v) => !v)}
-        aria-label={`${visible ? "Hide" : "Show"} ${name}`}
-        title={visible ? "Hide" : "Show"}
-        className="absolute top-1 right-1 grid size-7 place-items-center rounded-full text-ink-2 outline-none transition-colors hover:bg-track hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        <Icon className="size-4" />
-      </button>
+      <span className="absolute top-1 right-1 flex items-center gap-0.5">
+        {actions}
+        <button
+          type="button"
+          onClick={() => setVisible((v) => !v)}
+          aria-label={`${visible ? "Hide" : "Show"} ${name}`}
+          className="grid size-7 place-items-center rounded-lg text-muted-foreground outline-none hover:bg-track hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Icon className="size-4" />
+        </button>
+      </span>
     </div>
   );
 }

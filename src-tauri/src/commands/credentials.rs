@@ -8,7 +8,7 @@ use super::vault::{
 use super::vault_items::ItemUrl;
 use super::vault_rows::{
     guards, insert_rows, items, read_items, read_tables, text as read_text, update_rows, Keys, Meta,
-    Place, Secret, StoredItem, DAMAGED, META_COLUMNS,
+    Parts, Place, Secret, StoredItem, DAMAGED, FIELD, META_COLUMNS, TOTP, VAR,
 };
 use libsql::Value;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -194,7 +194,29 @@ impl NewRows {
         let mut meta = Meta::default();
         input.apply_to(&mut meta);
         let totp = input.totp.as_ref().and_then(Option::as_ref);
-        let mut row = meta.values(id, keys)?;
+        let mut parts = Parts::default();
+        for (order, field) in input.fields.iter().enumerate() {
+            let Some(value) = &field.value else { continue };
+            if let Some(row) = field_row(keys, id, field, value, order)? {
+                parts.add_values(FIELD, &field.key, field.sensitive, &row[4..]);
+                self.fields.push(row);
+            }
+        }
+        for (order, var) in input.env_vars.iter().enumerate() {
+            let Some(value) = &var.value else {
+                return Err(format!("{} has no value.", var.key));
+            };
+            let var_id = new_id();
+            let row = var_row(keys, id, var_id.clone(), &var.key, value, order)?;
+            parts.add_values(VAR, &var_id, true, &row[3..]);
+            self.vars.push(row);
+        }
+        if let Some(totp) = totp {
+            let row = totp_row(keys, id, totp)?;
+            parts.add_values(TOTP, "", true, &row[2..]);
+            self.totp.push(row);
+        }
+        let mut row = meta.values(id, keys, parts.hash(input.deleted_at.as_deref()))?;
         row.extend([
             text(id.to_string()),
             optional(input.project_id.clone()),
@@ -209,20 +231,6 @@ impl NewRows {
             timestamp(),
         ]);
         self.credentials.push(row);
-        for (order, field) in input.fields.iter().enumerate() {
-            if let Some(value) = &field.value {
-                self.fields.extend(field_row(keys, id, field, value, order)?);
-            }
-        }
-        for (order, var) in input.env_vars.iter().enumerate() {
-            let Some(value) = &var.value else {
-                return Err(format!("{} has no value.", var.key));
-            };
-            self.vars.push(var_row(keys, id, new_id(), &var.key, value, order)?);
-        }
-        if let Some(totp) = totp {
-            self.totp.push(totp_row(keys, id, totp)?);
-        }
         Ok(())
     }
 }
@@ -300,9 +308,9 @@ pub fn update(
     let id = || text(item.id.clone());
     let mut meta = item.read(keys).ok_or(DAMAGED)?;
     input.apply_to(&mut meta);
-    let mut row = vec![id()];
-    row.extend(meta.values(&item.id, keys)?);
-    let mut statements = update_rows("credentials", &META_COLUMNS, &[row]);
+    // The secrets as they are after the statements
+    let mut parts = Parts::of(item);
+    let mut statements = Vec::new();
     statements.push((
         "UPDATE credentials SET project_id = ?, type = ?, environment = ?, expires_at = ?, \
            favorite = ?, updated_at = ? WHERE id = ?"
@@ -325,6 +333,7 @@ pub fn update(
             .to_string(),
         vec![id()],
     ));
+    parts.remove(FIELD, |key| key.to_ascii_lowercase().starts_with("totp-scratch:"));
     for (order, field) in input.fields.iter().enumerate() {
         let old = item.field(&field.key);
         let Some(value) = &field.value else {
@@ -354,7 +363,11 @@ pub fn update(
             "DELETE FROM credential_fields WHERE credential_id = ? AND field_key = ?".to_string(),
             vec![id(), text(field.key.clone())],
         ));
+        parts.remove(FIELD, |key| key == field.key);
         let row = field_row(keys, &item.id, field, value, order)?;
+        if let Some(row) = &row {
+            parts.add_values(FIELD, &field.key, field.sensitive, &row[4..]);
+        }
         let rows = row.into_iter().collect();
         statements.extend(insert_rows("credential_fields", &FIELD_COLUMNS, rows, ""));
     }
@@ -373,6 +386,7 @@ pub fn update(
             }
         }
         statements.push(remove_var(removed));
+        parts.remove(VAR, |id| id == removed);
     }
     for (order, var) in input.env_vars.iter().enumerate() {
         let stored = var.id.as_ref().and_then(|id| item.vars.iter().find(|v| v.id == *id));
@@ -405,7 +419,9 @@ pub fn update(
         };
         let var_id = var.id.clone().unwrap_or_else(new_id);
         statements.push(remove_var(&var_id));
-        let row = var_row(keys, &item.id, var_id, &var.key, &value, order)?;
+        parts.remove(VAR, |id| id == var_id);
+        let row = var_row(keys, &item.id, var_id.clone(), &var.key, &value, order)?;
+        parts.add_values(VAR, &var_id, true, &row[3..]);
         statements.extend(insert_rows("credential_env_vars", &VAR_COLUMNS, vec![row], ""));
     }
 
@@ -419,8 +435,10 @@ pub fn update(
         }
         statements
             .push(("DELETE FROM credential_totp WHERE credential_id = ?".to_string(), vec![id()]));
+        parts.remove(TOTP, |_| true);
         if let Some(totp) = totp {
             let row = totp_row(keys, &item.id, totp)?;
+            parts.add_values(TOTP, "", true, &row[2..]);
             statements.extend(insert_rows("credential_totp", &TOTP_COLUMNS, vec![row], ""));
         }
         statements.push((
@@ -428,6 +446,9 @@ pub fn update(
             vec![Value::Integer(totp.is_some().into()), id()],
         ));
     }
+    let mut row = vec![id()];
+    row.extend(meta.values(&item.id, keys, parts.hash(item.deleted_at.as_deref()))?);
+    statements.extend(update_rows("credentials", &META_COLUMNS, &[row]));
     Ok(statements)
 }
 
@@ -546,26 +567,88 @@ async fn change_items(
     sql: &str,
     params: impl Fn(Value) -> Vec<Value>,
 ) -> Result<(), String> {
-    vault.keys(db).await?;
+    let is_open = !vault.keys(db).await?.keys.is_empty();
     vault.note_activity();
+    let guard = vault.writes.lock().await;
+    // A change of the whole vault, or a lock, can have come first
+    vault.refuse_marked(db).await?;
+    if is_open {
+        vault.open_keys()?;
+    }
     let statements = ids.iter().map(|id| (sql.to_string(), params(text(id.clone())))).collect();
     db.run_transaction(statements).await.map_err(|e| match e.contains("no such column") {
         true => NOT_MIGRATED.to_string(),
         false => e,
     })?;
+    drop(guard);
+    vault.notify();
+    Ok(())
+}
+
+/// Move items to the trash, or out of it with `None`.
+async fn set_deleted(
+    db: &DbState,
+    vault: &VaultState,
+    ids: &[String],
+    deleted_at: Option<String>,
+) -> Result<(), String> {
+    if !vault.keys(db).await?.is_sealed() {
+        let sql = "UPDATE credentials SET deleted_at = ?1, updated_at = ?2 \
+                   WHERE id = ?3 AND (deleted_at IS NULL) = (?1 IS NOT NULL)";
+        let params = |id| vec![optional(deleted_at.clone()), timestamp(), id];
+        return change_items(db, vault, ids, sql, params).await;
+    }
+    vault.note_activity();
+    let guard = vault.writes.lock().await;
+    let (keys, config_guard) = vault.write_session()?;
+    let mut versions = serde_json::Map::new();
+    let (mut whole, mut damaged) = (Vec::new(), Vec::new());
+    for item in read_items(db, None).await? {
+        if !ids.contains(&item.id) || item.deleted_at.is_some() == deleted_at.is_some() {
+            continue;
+        }
+        versions.insert(item.id.clone(), item.meta_iv().into());
+        let times = [optional(deleted_at.clone()), timestamp()];
+        let mut row = vec![text(item.id.clone())];
+        match item.read(&keys) {
+            Some(meta) => {
+                let parts = Parts::of(&item).hash(deleted_at.as_deref());
+                row.extend(meta.values(&item.id, &keys, parts)?.into_iter().take(2));
+                row.extend(times);
+                whole.push(row);
+            }
+            // It stays damaged
+            None => {
+                row.extend(times);
+                damaged.push(row);
+            }
+        }
+    }
+    // Every change of a secret also writes the names again, with another iv
+    let unchanged = (
+        "UPDATE vault_config SET updated_at = NULL WHERE EXISTS (SELECT 1 FROM json_each(?) AS j \
+         LEFT JOIN credentials ON credentials.id = j.key WHERE credentials.iv IS NOT j.value)"
+            .to_string(),
+        vec![text(serde_json::Value::Object(versions).to_string())],
+    );
+    let mut statements = vec![config_guard, unchanged];
+    let columns = ["encrypted_meta", "iv", "deleted_at", "updated_at"];
+    statements.extend(update_rows("credentials", &columns, &whole));
+    statements.extend(update_rows("credentials", &columns[2..], &damaged));
+    if let Err(e) = db.run_transaction(statements).await {
+        return Err(vault.write_failed(db, e).await);
+    }
+    drop(guard);
     vault.notify();
     Ok(())
 }
 
 async fn trash(db: &DbState, vault: &VaultState, ids: &[String]) -> Result<(), String> {
-    let sql = "UPDATE credentials SET deleted_at = ?1, updated_at = ?1 \
-               WHERE id = ?2 AND deleted_at IS NULL";
-    change_items(db, vault, ids, sql, |id| vec![timestamp(), id]).await
+    set_deleted(db, vault, ids, read_text(Some(timestamp()))).await
 }
 
 async fn restore(db: &DbState, vault: &VaultState, ids: &[String]) -> Result<(), String> {
-    let sql = "UPDATE credentials SET deleted_at = NULL, updated_at = ? WHERE id = ?";
-    change_items(db, vault, ids, sql, |id| vec![timestamp(), id]).await
+    set_deleted(db, vault, ids, None).await
 }
 
 async fn purge(db: &DbState, vault: &VaultState, ids: &[String]) -> Result<(), String> {
@@ -903,6 +986,18 @@ pub async fn credential_favorite(
     change_items(&db, &state, &[id], sql, params).await
 }
 
+#[tauri::command]
+pub async fn credential_set_project(
+    ids: Vec<String>,
+    project_id: Option<String>,
+    db: Db<'_>,
+    state: Vault<'_>,
+) -> Result<(), String> {
+    let sql = "UPDATE credentials SET project_id = ?, updated_at = ? WHERE id = ?";
+    let params = |id| vec![optional(project_id.clone()), timestamp(), id];
+    change_items(&db, &state, &ids, sql, params).await
+}
+
 /// Note that a secret was copied in the app.
 #[tauri::command]
 pub async fn credential_mark_used(
@@ -937,6 +1032,33 @@ pub async fn credential_copy_plain_to_clipboard(
 pub(super) mod tests {
     use super::super::vault::{tests::{database, run, vault}};
     use super::*;
+
+    pub async fn set_trashed(
+        db: &DbState,
+        vault: &VaultState,
+        ids: &[String],
+        is_trashed: bool,
+    ) -> Result<(), String> {
+        match is_trashed {
+            true => trash(db, vault, ids).await,
+            false => restore(db, vault, ids).await,
+        }
+    }
+
+    pub async fn set_favorite(
+        db: &DbState,
+        vault: &VaultState,
+        ids: &[String],
+        on: bool,
+    ) -> Result<(), String> {
+        let sql = "UPDATE credentials SET favorite = ? WHERE id = ?";
+        change_items(db, vault, ids, sql, |id| vec![Value::Integer(on.into()), id]).await
+    }
+
+    pub async fn purge_items(db: &DbState, vault: &VaultState, ids: &[String]) -> Result<(), String> {
+        purge(db, vault, ids).await
+    }
+
 
     pub async fn detail_json(db: &DbState, vault: &VaultState, id: &str) -> serde_json::Value {
         serde_json::to_value(detail(db, vault, id).await.unwrap()).unwrap()
