@@ -35,6 +35,8 @@
     
     
     
+    
+    
     <!-- seo:start -->
     <link rel="canonical" href="https://khalidinsan.github.io/badami/id/docs/ai.html" />
     <link rel="alternate" hreflang="en" href="https://khalidinsan.github.io/badami/docs/ai.html" />
@@ -164,12 +166,12 @@
                 </tr>
                 <tr>
                   <td>Berganti model</td>
-                  <td>Pilih model aktif lain di chat tanpa mengubah default-nya.</td>
+                  <td>Setiap chat mengingat modelnya sendiri. Model default tidak berubah.</td>
                 </tr>
                 <tr>
-                  <td>Penggunaan tool</td>
+                  <td>Edit dan jawab ulang</td>
                   <td>
-                    Model dapat memanggil aplikasi untuk mencari dan bertindak, lalu melanjutkan jawabannya dengan apa yang ditemukannya.
+                    Ubah pertanyaan yang sudah terkirim, atau minta jawaban baru untuk yang terakhir. Perubahan yang dibuat jawaban lama di aplikasi tetap ada.
                   </td>
                 </tr>
                 <tr>
@@ -188,16 +190,88 @@
             </table>
           </div>
 
+          <h2 id="working-in-the-app">Bekerja di dalam aplikasi</h2>
+          <p>
+            Asisten bisa melakukan sebagian besar hal yang bisa Anda lakukan sendiri. Minta dengan kata-kata Anda, dan ia mencari dulu data yang dibutuhkan.
+          </p>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Modul</th>
+                  <th>Yang bisa dilakukan</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Tugas dan perencanaan</td>
+                  <td>Membuat, mengedit, menyelesaikan, dan menghapus tugas, subtugas, label, dan pengingat, serta menjalankan timer Pomodoro.</td>
+                </tr>
+                <tr>
+                  <td>Proyek dan halaman</td>
+                  <td>Mengelola proyek dan kategori, serta membaca dan menulis halaman.</td>
+                </tr>
+                <tr>
+                  <td>Server</td>
+                  <td>Mengelola server, menjalankan perintah, serta membaca, mengedit, dan mentransfer file di server.</td>
+                </tr>
+                <tr>
+                  <td>Kredensial</td>
+                  <td>Mencari, menambah, dan mengedit kredensial, serta menyalin nilainya untuk Anda tanpa melihatnya.</td>
+                </tr>
+                <tr>
+                  <td>Alat REST API</td>
+                  <td>Menyusun koleksi dan request, mengirimnya, lalu membaca responsnya.</td>
+                </tr>
+                <tr>
+                  <td>Klien database</td>
+                  <td>Mengelola koneksi, melihat tabel, menjalankan SQL, mengubah baris dan tabel, serta impor dan ekspor.</td>
+                </tr>
+                <tr>
+                  <td>Local Dev</td>
+                  <td>Mengatur layanan, situs, versi PHP, dan runtime, serta membaca log.</td>
+                </tr>
+                <tr>
+                  <td>Aplikasinya sendiri</td>
+                  <td>Mencari di semua modul, membuka item apa pun, mengubah pengaturan, dan membaca statistik.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h3 id="what-it-asks-first">Yang ditanyakan dulu</h3>
+          <ul>
+            <li>
+              Perubahan pada item Anda yang bisa dibatalkan langsung dijalankan, dengan tombol
+              <strong>Undo</strong> di chat. Undo tersedia sampai Anda menutup Badami.
+            </li>
+            <li>
+              Menghapus, menjalankan perintah, menulis ke server atau database, dan mengirim request yang bisa mengubah sesuatu menunggu persetujuan Anda. Kartunya menampilkan persis apa yang akan dijalankan.
+            </li>
+            <li>
+              Membaca dari server atau database ditanyakan sekali, dan Anda bisa mengizinkannya untuk sisa chat itu.
+            </li>
+          </ul>
+          <p>
+            Beberapa hal tetap di layarnya sendiri: menambah API key AI, menyiapkan sinkronisasi, membuka brankas, dan memasang komponen sistem Local Dev.
+          </p>
+
           <h2 id="where-it-appears">Di mana ia muncul</h2>
           <p>
-            Asisten adalah modul tersendiri di sidebar. IDE jarak jauh di Servers punya <a href="servers.html#ai-agent-in-the-ide">agen AI</a> yang memakai penyedia dan model yang sama.
+            Tekan <code>Cmd+J</code> di macOS atau <code>Ctrl+J</code> di sistem lain, atau klik ikon robot di kanan atas, untuk membuka asisten di atas halaman mana pun. Di jendela yang lebar, Anda bisa menempelkannya di samping halaman. Halaman AI Chat di sidebar menampilkan chat yang sama dengan ruang lebih luas.
+          </p>
+          <p>
+            Asisten tahu halaman dan item mana yang sedang Anda buka, jadi Anda bisa bilang "rangkum ini". Label di atas kolom pesan menunjukkan apa yang diberitahukan kepadanya. Klik label itu untuk berhenti membagikannya.
+          </p>
+          <p>
+            IDE jarak jauh di Servers punya <a href="servers.html#ai-agent-in-the-ide">agen AI</a> yang memakai penyedia dan model yang sama.
           </p>
 
           <div class="note">
             <div>
               <strong>Biaya dan privasi adalah urusan Anda dan penyedia</strong>
               <p>
-                Permintaan berjalan dari mesin Anda langsung ke penyedia model yang Anda pilih. Badami tidak memproksinya. Penggunaan ditagih melalui kunci Anda, dan kebijakan data penyedia berlaku untuk apa pun yang Anda kirim, jadi anggap chat ini keluar dari mesin Anda.
+                Request dikirim dari komputer Anda langsung ke penyedia model yang dipilih. Badami tidak menjadi perantara. Pemakaian ditagih ke key Anda, dan kebijakan data penyedia berlaku untuk apa pun yang Anda kirim, jadi anggap isi chat keluar dari komputer Anda. Itu termasuk file, hasil query, dan respons API yang dibaca asisten untuk Anda. Password dan rahasia lain dari brankas tidak pernah dikirim: kalau dibutuhkan, Anda mengetiknya di kartu persetujuan.
               </p>
             </div>
           </div>

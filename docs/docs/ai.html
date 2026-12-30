@@ -35,6 +35,8 @@
     
     
     
+    
+    
     <!-- seo:start -->
     <link rel="canonical" href="https://khalidinsan.github.io/badami/docs/ai.html" />
     <link rel="alternate" hreflang="en" href="https://khalidinsan.github.io/badami/docs/ai.html" />
@@ -172,13 +174,13 @@
                 </tr>
                 <tr>
                   <td>Model switching</td>
-                  <td>Choose another active model in the chat without changing the default.</td>
+                  <td>Every chat remembers its own model. The default stays as it is.</td>
                 </tr>
                 <tr>
-                  <td>Tool use</td>
+                  <td>Edit and answer again</td>
                   <td>
-                    The model can call into the app to look things up and act, then continue
-                    the answer with what it found.
+                    Change a question you already sent, or ask for a new answer to the last
+                    one. Changes the old answer made in the app stay.
                   </td>
                 </tr>
                 <tr>
@@ -199,9 +201,92 @@
             </table>
           </div>
 
+          <h2 id="working-in-the-app">Working in the app</h2>
+          <p>
+            The assistant can do most of what you can do yourself. Ask in your own words, and
+            it looks up what it needs first.
+          </p>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Module</th>
+                  <th>What it can do</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Tasks and planning</td>
+                  <td>Create, edit, complete, and delete tasks, subtasks, labels, and reminders, and run the Pomodoro timer.</td>
+                </tr>
+                <tr>
+                  <td>Projects and pages</td>
+                  <td>Manage projects and categories, and read and write pages.</td>
+                </tr>
+                <tr>
+                  <td>Servers</td>
+                  <td>Manage servers, run commands, and read, edit, and transfer remote files.</td>
+                </tr>
+                <tr>
+                  <td>Credentials</td>
+                  <td>Find, add, and edit credentials, and copy a value for you without seeing it.</td>
+                </tr>
+                <tr>
+                  <td>REST API tool</td>
+                  <td>Build collections and requests, send them, and read the response.</td>
+                </tr>
+                <tr>
+                  <td>Database client</td>
+                  <td>Manage connections, browse tables, run SQL, change rows and tables, import, and export.</td>
+                </tr>
+                <tr>
+                  <td>Local Dev</td>
+                  <td>Control services, sites, PHP versions, and runtimes, and read logs.</td>
+                </tr>
+                <tr>
+                  <td>The app itself</td>
+                  <td>Search everything, open any item, change settings, and read statistics.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h3 id="what-it-asks-first">What it asks first</h3>
+          <ul>
+            <li>
+              Changes to your own items that can be undone happen right away, with an
+              <strong>Undo</strong> button in the chat. Undo is available until you close
+              Badami.
+            </li>
+            <li>
+              Deleting, running a command, writing to a server or database, and sending a
+              request that can change something wait for your approval. The card shows
+              exactly what will run.
+            </li>
+            <li>
+              Reading from a server or database asks once, and you can allow it for the rest
+              of the chat.
+            </li>
+          </ul>
+          <p>
+            Some things stay in their own screens: adding AI keys, setting up sync, unlocking
+            the vault, and installing system parts of Local Dev.
+          </p>
+
           <h2 id="where-it-appears">Where it appears</h2>
           <p>
-            The assistant is a module of its own in the sidebar. The remote IDE in Servers
+            Press <code>Cmd+J</code> on macOS or <code>Ctrl+J</code> elsewhere, or the robot
+            icon at the top right, to open the assistant on top of any page. In a wide window
+            you can dock it beside the page. The AI Chat page in the sidebar shows the same
+            chats with more room.
+          </p>
+          <p>
+            The assistant knows which page and item you have open, so you can say
+            "summarize this". The label above the message field shows what it is told. Click
+            it to stop sharing.
+          </p>
+          <p>
+            The remote IDE in Servers
             has an <a href="servers.html#ai-agent-in-the-ide">AI agent</a> that uses the
             same providers and models.
           </p>
@@ -213,7 +298,9 @@
                 Requests go from your machine straight to the provider of the model you
                 picked. Badami does not proxy them. Usage is billed on your key, and the
                 provider's data policy applies to whatever you send, so treat the chat
-                as leaving your machine.
+                as leaving your machine. That includes the files, query results, and API
+                responses the assistant reads for you. Passwords and other secrets from the
+                vault are never sent: when one is needed, you type it in the approval card.
               </p>
             </div>
           </div>

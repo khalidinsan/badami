@@ -61,5 +61,6 @@
   "Submit a dialog or an inline field.": "Kirim dialog atau kolom sebaris.",
   "Cancel a dialog, a rename, or an inline add.": "Batalkan dialog, penggantian nama, atau penambahan sebaris.",
   "One system-wide shortcut": "Satu pintasan tingkat sistem",
-  "is the only shortcut Badami registers with the operating system, so it is the only one that can conflict with another app. Everything else works while Badami is focused.": "adalah satu-satunya pintasan yang didaftarkan Badami ke sistem operasi, jadi hanya itu yang bisa berbenturan dengan aplikasi lain. Sisanya bekerja selama Badami sedang fokus."
+  "is the only shortcut Badami registers with the operating system, so it is the only one that can conflict with another app. Everything else works while Badami is focused.": "adalah satu-satunya pintasan yang didaftarkan Badami ke sistem operasi, jadi hanya itu yang bisa berbenturan dengan aplikasi lain. Sisanya bekerja selama Badami sedang fokus.",
+  "Open or close the AI assistant on top of the page.": "Buka atau tutup asisten AI di atas halaman."
 }
