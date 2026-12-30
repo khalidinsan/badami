@@ -2157,6 +2157,44 @@ async fn enable_sync(
     Ok(())
 }
 
+/// Go on with the same synced database and a new access token.
+#[tauri::command]
+pub async fn db_change_sync_token(
+    token: String,
+    app: tauri::AppHandle,
+    state: tauri::State<'_, DbState>,
+) -> Result<(), String> {
+    let _sync = state.sync_lock.lock().await;
+    let url = state.config().ok_or("Sync is not set up")?.url;
+    // First, so a wrong token never replaces the one in use
+    test_sync_connection(url, token.clone()).await?;
+    save_sync_token(&token)?;
+    state.token_missing.store(false, std::sync::atomic::Ordering::Relaxed);
+    use_token(&data_dir(&app)?, &state, &token).await?;
+    sync_locked(&app, &state, SYNC_TIMEOUT).await?;
+    state.wake.notify_one();
+    Ok(())
+}
+
+/// Open the replica again with another token. Everything waits meanwhile.
+async fn use_token(dir: &Path, state: &DbState, token: &str) -> Result<(), String> {
+    let mut guard = state.inner.lock().await;
+    if !matches!(&*guard, Some(inner) if inner.sync_enabled) {
+        // There is no replica yet. The next sync downloads it with this token.
+        return Ok(());
+    }
+    // Closed first: two connections must not follow the server in the same file
+    let old = guard.take().and_then(|inner| inner.server).map(|s| s.token.clone());
+    match open_synced(dir, state, token).await {
+        Ok(inner) => *guard = Some(inner),
+        Err(e) => {
+            *guard = Some(open_synced(dir, state, &old.unwrap_or_default()).await?);
+            return Err(e);
+        }
+    }
+    Ok(())
+}
+
 /// Turn off sync: copy the synced data to `badami.db` and switch to it. When
 /// the last sync or the copy fails, sync stays on and nothing changes.
 /// `skip_last_sync` goes on with what this device already has.
@@ -2999,6 +3037,52 @@ pub(super) mod tests {
             "step_errors": [null, { "message": "UNIQUE failed" }, null, null],
         } } }] });
         assert_eq!(hrana_result(&failed), Err("UNIQUE failed".into()));
+    }
+
+    /// Needs a libsql-server that checks tokens (`--auth-jwt-key-file`), and a
+    /// token it accepts in `BADAMI_TEST_TOKEN`.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn a_new_token_replaces_a_revoked_one() {
+        let url = std::env::var("BADAMI_TEST_AUTH_SERVER").unwrap();
+        let good = std::env::var("BADAMI_TEST_TOKEN").unwrap();
+        let revoked = "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9.e30.AAAA";
+        assert!(test_sync_connection(url.clone(), revoked.into()).await.is_err());
+        test_sync_connection(url.clone(), good.clone()).await.unwrap();
+
+        let dir = TempDir::new();
+        let conn = Server::new(&url, &good).await.unwrap().connect().unwrap();
+        run_pending_migrations(&conn, &migrations()).await.unwrap();
+        let state = DbState::new();
+        let _ = state.migrations.set(migrations());
+        *state.config.lock().unwrap() =
+            Some(SyncConfig { url: url.clone(), sync_interval_minutes: 0, local_dev_moved: true });
+        *state.inner.lock().await = Some(open_synced(&dir.0, &state, &good).await.unwrap());
+        let add = |id: &'static str| {
+            let state = &state;
+            async move {
+                let guard = state.inner.lock().await;
+                let sql = "INSERT INTO settings (key, value) VALUES (?, 'x')";
+                guard.as_ref().unwrap().conn.execute(sql, vec![Value::Text(id.into())]).await
+            }
+        };
+        let id = |name: &str| -> &'static str {
+            Box::leak(format!("{name}-{}", dir.0.display()).into_boxed_str())
+        };
+        add(id("before")).await.unwrap();
+
+        // Like a start of the app after the token was revoked
+        use_token(&dir.0, &state, revoked).await.unwrap();
+        assert!(pull(&dir.0, &state, SYNC_TIMEOUT).await.is_err());
+        assert!(add(id("refused")).await.is_err());
+
+        use_token(&dir.0, &state, &good).await.unwrap();
+        pull(&dir.0, &state, SYNC_TIMEOUT).await.unwrap();
+        add(id("after")).await.unwrap();
+        let count = format!("SELECT COUNT(*) FROM settings WHERE key LIKE '%{}'", dir.0.display());
+        assert_eq!(text(&conn, &count).await, "2");
+        pull(&dir.0, &state, SYNC_TIMEOUT).await.unwrap();
+        assert_eq!(text(&state.inner.lock().await.as_ref().unwrap().conn, &count).await, "2");
     }
 
     /// Needs a running libsql-server:

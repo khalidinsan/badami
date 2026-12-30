@@ -235,6 +235,7 @@ pub fn run() {
             commands::db::db_execute_batch,
             commands::db::db_sync,
             commands::db::db_enable_sync,
+            commands::db::db_change_sync_token,
             commands::db::db_disable_sync,
             commands::db::db_get_sync_status,
             commands::db::db_set_sync_interval,
