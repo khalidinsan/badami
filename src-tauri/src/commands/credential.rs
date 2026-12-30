@@ -4,6 +4,15 @@ use keyring::Entry;
 
 const SERVICE_NAME: &str = "Badami";
 
+/// The only way to the system keychain. It holds the user's real secrets, so a test
+/// that gets here stops. An error could go unnoticed.
+pub fn keychain_entry(service: &str, account: &str) -> keyring::Result<Entry> {
+    if cfg!(test) {
+        panic!("a test wants the system keychain");
+    }
+    Entry::new(service, account)
+}
+
 fn credential_key(server_id: &str) -> String {
     format!("server-{}", server_id)
 }
@@ -14,7 +23,7 @@ fn passphrase_key(server_id: &str) -> String {
 
 #[tauri::command]
 pub fn save_server_password(server_id: String, password: String) -> Result<(), String> {
-    let entry = Entry::new(SERVICE_NAME, &credential_key(&server_id))
+    let entry = keychain_entry(SERVICE_NAME, &credential_key(&server_id))
         .map_err(|e| format!("Keychain error: {}", e))?;
     entry
         .set_password(&password)
@@ -23,7 +32,7 @@ pub fn save_server_password(server_id: String, password: String) -> Result<(), S
 
 #[tauri::command]
 pub fn get_server_password(server_id: String) -> Result<String, String> {
-    let entry = Entry::new(SERVICE_NAME, &credential_key(&server_id))
+    let entry = keychain_entry(SERVICE_NAME, &credential_key(&server_id))
         .map_err(|e| format!("Keychain error: {}", e))?;
     entry
         .get_password()
@@ -32,7 +41,7 @@ pub fn get_server_password(server_id: String) -> Result<String, String> {
 
 #[tauri::command]
 pub fn delete_server_password(server_id: String) -> Result<(), String> {
-    let entry = Entry::new(SERVICE_NAME, &credential_key(&server_id))
+    let entry = keychain_entry(SERVICE_NAME, &credential_key(&server_id))
         .map_err(|e| format!("Keychain error: {}", e))?;
     match entry.delete_credential() {
         Ok(()) => Ok(()),
@@ -43,7 +52,7 @@ pub fn delete_server_password(server_id: String) -> Result<(), String> {
 
 #[tauri::command]
 pub fn save_server_passphrase(server_id: String, passphrase: String) -> Result<(), String> {
-    let entry = Entry::new(SERVICE_NAME, &passphrase_key(&server_id))
+    let entry = keychain_entry(SERVICE_NAME, &passphrase_key(&server_id))
         .map_err(|e| format!("Keychain error: {}", e))?;
     entry
         .set_password(&passphrase)
@@ -52,7 +61,7 @@ pub fn save_server_passphrase(server_id: String, passphrase: String) -> Result<(
 
 #[tauri::command]
 pub fn get_server_passphrase(server_id: String) -> Result<String, String> {
-    let entry = Entry::new(SERVICE_NAME, &passphrase_key(&server_id))
+    let entry = keychain_entry(SERVICE_NAME, &passphrase_key(&server_id))
         .map_err(|e| format!("Keychain error: {}", e))?;
     entry
         .get_password()
@@ -61,7 +70,7 @@ pub fn get_server_passphrase(server_id: String) -> Result<String, String> {
 
 #[tauri::command]
 pub fn delete_server_passphrase(server_id: String) -> Result<(), String> {
-    let entry = Entry::new(SERVICE_NAME, &passphrase_key(&server_id))
+    let entry = keychain_entry(SERVICE_NAME, &passphrase_key(&server_id))
         .map_err(|e| format!("Keychain error: {}", e))?;
     match entry.delete_credential() {
         Ok(()) => Ok(()),
@@ -78,7 +87,7 @@ fn db_credential_key(connection_id: &str) -> String {
 
 #[tauri::command]
 pub fn save_db_password(connection_id: String, password: String) -> Result<(), String> {
-    let entry = Entry::new(SERVICE_NAME, &db_credential_key(&connection_id))
+    let entry = keychain_entry(SERVICE_NAME, &db_credential_key(&connection_id))
         .map_err(|e| format!("Keychain error: {}", e))?;
     entry
         .set_password(&password)
@@ -87,7 +96,7 @@ pub fn save_db_password(connection_id: String, password: String) -> Result<(), S
 
 #[tauri::command]
 pub fn get_db_password(connection_id: String) -> Result<String, String> {
-    let entry = Entry::new(SERVICE_NAME, &db_credential_key(&connection_id))
+    let entry = keychain_entry(SERVICE_NAME, &db_credential_key(&connection_id))
         .map_err(|e| format!("Keychain error: {}", e))?;
     entry
         .get_password()
@@ -96,7 +105,7 @@ pub fn get_db_password(connection_id: String) -> Result<String, String> {
 
 #[tauri::command]
 pub fn delete_db_password(connection_id: String) -> Result<(), String> {
-    let entry = Entry::new(SERVICE_NAME, &db_credential_key(&connection_id))
+    let entry = keychain_entry(SERVICE_NAME, &db_credential_key(&connection_id))
         .map_err(|e| format!("Keychain error: {}", e))?;
     match entry.delete_credential() {
         Ok(()) => Ok(()),

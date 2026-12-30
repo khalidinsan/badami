@@ -1,113 +1,30 @@
 import { sql } from "kysely";
 import { db } from "@/db/client";
-import { v4 as uuidv4 } from "uuid";
 import { now } from "@/lib/dateUtils";
-import type {
-  CredentialRow,
-  CredentialFieldRow,
-  CredentialTotpRow,
-  CredentialEnvVarRow,
-  VaultConfigRow,
-} from "@/types/db";
+import type { VaultConfigRow } from "@/types/db";
 
-// Secrets are written by the Rust command `credential_save`, which encrypts them.
+// Items are read and written by the vault commands, because most of their columns can
+// be encrypted. See `lib/vaultItems.ts`. Only what is always plain is used here.
 
-// ─── Credentials ────────────────────────────────────────────────────
+const isIn = (ids: string[]) =>
+  sql<boolean>`id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`;
 
-export async function getAllCredentials(): Promise<CredentialRow[]> {
-  return await db
+/** What can be told about the items while the vault is locked. */
+export async function getVaultOutline(): Promise<{ count: number; expiryDates: string[] }> {
+  const rows = await db
     .selectFrom("credentials")
-    .selectAll()
-    .orderBy("sort_order", "asc")
-    .orderBy("created_at", "desc")
+    .select("expires_at")
+    .where("deleted_at", "is", null)
     .execute();
+  return { count: rows.length, expiryDates: rows.flatMap((r) => r.expires_at ?? []) };
 }
 
-export async function getCredentialById(
-  id: string,
-): Promise<CredentialRow | undefined> {
-  return await db
-    .selectFrom("credentials")
-    .selectAll()
-    .where("id", "=", id)
-    .executeTakeFirst();
-}
-
-export async function deleteCredential(id: string): Promise<void> {
-  await db.deleteFrom("credentials").where("id", "=", id).execute();
-}
-
-// ─── Credential Fields ──────────────────────────────────────────────
-
-export async function getFieldsByCredential(
-  credentialId: string,
-): Promise<CredentialFieldRow[]> {
-  return await db
-    .selectFrom("credential_fields")
-    .selectAll()
-    .where("credential_id", "=", credentialId)
-    .orderBy("field_order", "asc")
-    .execute();
-}
-
-// ─── Credential TOTP ────────────────────────────────────────────────
-
-export async function getTotpByCredential(
-  credentialId: string,
-): Promise<CredentialTotpRow | undefined> {
-  return await db
-    .selectFrom("credential_totp")
-    .selectAll()
-    .where("credential_id", "=", credentialId)
-    .executeTakeFirst();
-}
-
-// Keys of other fields never have a colon, so this can't be one of the user's fields
-const TOTP_SCRATCH = "totp-scratch:";
-
-export const newTotpScratchKey = () => TOTP_SCRATCH + uuidv4();
-
-/** Also removes one that a crash left behind. */
-export async function deleteTotpScratch(credentialId: string): Promise<void> {
+export async function setProject(ids: string[], project_id: string | null): Promise<void> {
   await db
-    .deleteFrom("credential_fields")
-    .where("credential_id", "=", credentialId)
-    .where("field_key", "like", `${TOTP_SCRATCH}%`)
+    .updateTable("credentials")
+    .set({ project_id, updated_at: now() })
+    .where(isIn(ids))
     .execute();
-}
-
-/** Turn a saved secret field into the TOTP secret, replacing the one there is. */
-export async function moveFieldToTotp(
-  credentialId: string,
-  fieldKey: string,
-  { digits, period, algorithm }: { digits: number; period: number; algorithm: string },
-): Promise<void> {
-  try {
-    const { numAffectedRows } = await sql`
-      INSERT INTO credential_totp
-        (id, credential_id, encrypted_secret, iv, digits, period_seconds, algorithm)
-      SELECT ${uuidv4()}, credential_id, encrypted_value, iv, ${digits}, ${period}, ${algorithm}
-      FROM credential_fields
-      WHERE credential_id = ${credentialId} AND field_key = ${fieldKey}
-      ON CONFLICT (credential_id) DO UPDATE SET
-        encrypted_secret = excluded.encrypted_secret, iv = excluded.iv, digits = excluded.digits,
-        period_seconds = excluded.period_seconds, algorithm = excluded.algorithm
-    `.execute(db);
-    if (!numAffectedRows) throw new Error("Another change got in between. Try again.");
-    await setHasTotp(credentialId, 1);
-  } finally {
-    await deleteTotpScratch(credentialId);
-  }
-}
-
-export async function deleteTotp(credentialId: string): Promise<void> {
-  await deleteTotpScratch(credentialId);
-  await db.deleteFrom("credential_totp").where("credential_id", "=", credentialId).execute();
-  await setHasTotp(credentialId, 0);
-}
-
-async function setHasTotp(credentialId: string, has_totp: number): Promise<void> {
-  await db.updateTable("credentials").set({ has_totp }).where("id", "=", credentialId).execute();
 }
 
 // ─── Usage ──────────────────────────────────────────────────────────
@@ -155,20 +72,7 @@ export async function getCredentialUsage(id: string) {
 
 export type CredentialUsage = Awaited<ReturnType<typeof getCredentialUsage>>;
 
-// ─── Environment Variables ──────────────────────────────────────────
-
-export async function getEnvVarsByCredential(
-  credentialId: string,
-): Promise<CredentialEnvVarRow[]> {
-  return await db
-    .selectFrom("credential_env_vars")
-    .selectAll()
-    .where("credential_id", "=", credentialId)
-    .orderBy("var_order", "asc")
-    .execute();
-}
-
-// ─── Vault Config ───────────────────────────────────────────────────
+// ─── Vault config ───────────────────────────────────────────────────
 
 export async function getVaultConfig(): Promise<VaultConfigRow | undefined> {
   return await db
@@ -176,12 +80,4 @@ export async function getVaultConfig(): Promise<VaultConfigRow | undefined> {
     .selectAll()
     .where("id", "=", "singleton")
     .executeTakeFirst();
-}
-
-export async function updateAutoLockMinutes(minutes: number): Promise<void> {
-  await db
-    .updateTable("vault_config")
-    .set({ auto_lock_minutes: minutes, updated_at: now() })
-    .where("id", "=", "singleton")
-    .execute();
 }

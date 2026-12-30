@@ -1,9 +1,9 @@
-import { Key } from "lucide-react";
 import { ErrorState } from "@/components/ui/view-state";
-import { CopyButton } from "./CopyButton";
+import { ProgressRing } from "@/components/ui/progress";
 import { useTotp } from "@/hooks/useTotp";
-import { copyText } from "@/lib/credentialSecret";
+import { cn } from "@/lib/utils";
 import type { CredentialTotpRow } from "@/types/db";
+import { CopyButton } from "./CopyButton";
 
 interface TotpDisplayProps {
   totp: CredentialTotpRow;
@@ -11,54 +11,55 @@ interface TotpDisplayProps {
 
 export function TotpDisplay({ totp }: TotpDisplayProps) {
   const period = totp.period_seconds ?? 30;
-  const { code, remainingSeconds, error, retry } = useTotp({
-    encryptedSecret: totp.encrypted_secret,
-    iv: totp.iv,
-    digits: totp.digits ?? 6,
-    period,
-    algorithm: totp.algorithm ?? "SHA1",
-  });
+  const { code, remainingSeconds, error, retry } = useTotp(totp);
 
   if (error !== null) {
-    return <ErrorState title="Couldn't make the TOTP code" error={error} onRetry={retry} compact />;
+    return (
+      <ErrorState
+        title="Couldn't make the one-time code"
+        error={error}
+        onRetry={retry}
+        compact
+        className="rounded-2xl bg-well"
+      />
+    );
   }
 
-  const progress = remainingSeconds / period;
-
-  // Format code with space in middle: "482917" → "482 917"
-  const displayCode = code ?? "------";
-  const formatted = displayCode.length === 6
-    ? `${displayCode.slice(0, 3)} ${displayCode.slice(3)}`
-    : displayCode;
+  // "482917" reads easier as "482 917"
+  const shown = code?.length === 6 ? `${code.slice(0, 3)} ${code.slice(3)}` : code;
+  const ending = remainingSeconds <= 5;
 
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-1.5">
-        <Key className="h-3.5 w-3.5 text-muted-foreground" />
-        <span className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">
-          TOTP
-        </span>
+    <div className="flex min-h-14 items-center gap-2 rounded-2xl bg-well py-2 pr-2 pl-3.5">
+      <div className="min-w-0 flex-1">
+        <p className="text-xs text-muted-foreground">One-time code</p>
+        {shown ? (
+          <p className="font-mono text-base font-semibold tracking-wider tabular-nums select-text">
+            {shown}
+          </p>
+        ) : (
+          <p className="text-sm text-muted-foreground">Making a code</p>
+        )}
       </div>
-      <div className="flex items-center gap-3">
-        <div className="rounded-lg border border-border/60 bg-muted/30 px-4 py-2">
-          <span className="text-2xl font-bold font-mono tracking-widest tabular-nums">
-            {formatted}
+      {code && (
+        <div className="flex shrink-0 items-center gap-1.5">
+          <span
+            className={cn(
+              "text-xs tabular-nums",
+              ending ? "font-semibold text-warning-ink" : "text-muted-foreground",
+            )}
+          >
+            {remainingSeconds} s
           </span>
+          <ProgressRing
+            value={remainingSeconds / period}
+            label="Time left for this code"
+            strokeWidth={14}
+            className={cn("size-5", ending && "text-warning")}
+          />
+          <CopyButton value={code} label="one-time code" />
         </div>
-        {code && <CopyButton onCopy={() => copyText(code)} label="TOTP code" />}
-        <div className="flex items-center gap-2">
-          {/* Progress bar */}
-          <div className="h-1.5 w-16 rounded-full bg-muted overflow-hidden">
-            <div
-              className="h-full rounded-full bg-primary transition-all duration-1000 ease-linear"
-              style={{ width: `${progress * 100}%` }}
-            />
-          </div>
-          <span className="text-xs text-muted-foreground tabular-nums">
-            {remainingSeconds}s
-          </span>
-        </div>
-      </div>
+      )}
     </div>
   );
 }

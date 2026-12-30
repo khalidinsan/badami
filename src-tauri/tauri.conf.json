@@ -37,7 +37,8 @@
       "icons/icon.ico"
     ],
     "resources": [
-      "resources/local-dev/**/*"
+      "resources/local-dev/**/*",
+      "resources/browser-extension/**/*"
     ]
   },
   "plugins": {

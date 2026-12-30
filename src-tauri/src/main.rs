@@ -2,5 +2,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    badami_lib::run()
+    // A browser starts Badami too, to talk to the extension
+    if !badami_lib::run_as_browser_host() {
+        badami_lib::run()
+    }
 }

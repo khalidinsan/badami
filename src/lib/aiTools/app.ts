@@ -13,6 +13,7 @@ import { ITEM_KINDS, type ItemKind, type ToolModule, type ToolSpec } from "./typ
 
 const PAGES = [
   "today",
+  "home",
   "planning",
   "projects",
   "tasks",
@@ -35,9 +36,11 @@ const SECTIONS: Record<SettingsSectionId, string> = {
   updates: "Updates",
   terminal: "SSH Terminal",
   filemanager: "File Manager",
-  ai: "AI Assistant",
-  sync: "Cloud Sync",
+  ai: "AI assistant",
+  sync: "Cloud sync",
   vault: "Credential Vault",
+  browser: "Browser extension",
+  quickaccess: "Quick Access",
   pem: "PEM Keys",
 };
 
@@ -66,7 +69,7 @@ function syncStatus() {
   const { enabled, read_only, status, interval_minutes, last_synced_at, error } =
     useSyncStore.getState();
   if (!enabled) {
-    return { on: false, note: "To turn sync on, the user has to do it in Settings, Cloud Sync." };
+    return { on: false, note: "To turn sync on, the user has to do it in Settings, Cloud sync." };
   }
   const problem = error ? describeSyncError(error) : null;
   return {
@@ -281,7 +284,7 @@ const syncNowTool: ToolSpec = {
       : null,
   run: async (_args, { signal }) => {
     if (!useSyncStore.getState().enabled) {
-      throw new Error("Sync is off. The user can turn it on in Settings, Cloud Sync (open_page).");
+      throw new Error("Sync is off. The user can turn it on in Settings, Cloud sync (open_page).");
     }
     const worked = await untilAborted(syncNow(), signal);
     if (!worked) {

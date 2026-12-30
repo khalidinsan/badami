@@ -1,24 +1,51 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { Settings, Timer, Monitor, Rocket, Moon, Sun, KeyRound, Terminal, FolderOpen, Lock, RefreshCw, Bot, Boxes, Download, type LucideIcon } from "lucide-react";
+import { motion } from "framer-motion";
+import {
+  AppWindow,
+  Bot,
+  Coffee,
+  Download,
+  Eye,
+  FolderOpen,
+  HeartPulse,
+  Keyboard,
+  KeyRound,
+  Lock,
+  Monitor,
+  Palette,
+  PanelBottom,
+  PanelTop,
+  Pin,
+  Puzzle,
+  RefreshCw,
+  Repeat,
+  Rocket,
+  Settings2,
+  Terminal,
+  Timer,
+  Type,
+  type LucideIcon,
+} from "lucide-react";
 import { UpdateChecker } from "@/components/updater/UpdateChecker";
-import { Separator } from "@/components/ui/separator";
+import { PageHeader } from "@/components/ui/page-header";
 import { Switch } from "@/components/ui/switch";
-import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { enable, disable, isEnabled } from "@tauri-apps/plugin-autostart";
 import { PemKeyManager } from "@/components/server/PemKeyManager";
 import { SyncSettingsPanel } from "@/components/sync/SyncSettingsPanel";
 import { AiModels } from "@/components/ai/AiModels";
 import { AiProviders } from "@/components/ai/AiProviders";
+import { BrowserSettings } from "@/components/settings/BrowserSettings";
 import { NumberSetting, SwitchSetting, TextSetting } from "@/components/settings/SettingFields";
 import { type SettingsSectionId, useSettingsSection } from "@/components/settings/openSettings";
 import { SettingsRow as Row, SettingsSection as Section } from "@/components/settings/SettingsSection";
+import { ThemePicker } from "@/components/settings/ThemePicker";
+import { useSaved } from "@/components/settings/useSaved";
 import { VaultSettings } from "@/components/credentials/VaultSettings";
+import { QuickAccessSettings } from "@/components/quick-access/QuickAccessSettings";
 import { useTabActive } from "@/components/layout/TabActive";
-import { saveTheme } from "@/lib/appSettings";
 import { useShowing } from "@/lib/currentView";
 import { toastError } from "@/lib/errors";
 import { isMacOS } from "@/lib/platform";
@@ -29,223 +56,243 @@ export const Route = createFileRoute("/settings/")({
 });
 
 const SECTIONS: { id: SettingsSectionId; label: string; icon: LucideIcon }[] = [
-  { id: "appearance", label: "Appearance", icon: Monitor },
+  { id: "appearance", label: "Appearance", icon: Palette },
   { id: "pomodoro", label: "Pomodoro", icon: Timer },
-  { id: "today", label: "Today Window", icon: Monitor },
-  { id: "system", label: "System", icon: Rocket },
+  { id: "today", label: "Today window", icon: AppWindow },
+  { id: "system", label: "System", icon: Monitor },
   { id: "updates", label: "Updates", icon: Download },
-  { id: "terminal", label: "SSH Terminal", icon: Terminal },
-  { id: "filemanager", label: "File Manager", icon: FolderOpen },
-  { id: "ai", label: "AI Assistant", icon: Bot },
-  { id: "sync", label: "Cloud Sync", icon: RefreshCw },
-  { id: "vault", label: "Credential Vault", icon: Lock },
-  { id: "pem", label: "PEM Keys", icon: KeyRound },
+  { id: "terminal", label: "SSH terminal", icon: Terminal },
+  { id: "filemanager", label: "File manager", icon: FolderOpen },
+  { id: "ai", label: "AI assistant", icon: Bot },
+  { id: "sync", label: "Cloud sync", icon: RefreshCw },
+  { id: "vault", label: "Credential vault", icon: Lock },
+  { id: "quickaccess", label: "Quick Access", icon: Keyboard },
+  { id: "browser", label: "Browser extension", icon: Puzzle },
+  { id: "pem", label: "PEM keys", icon: KeyRound },
 ];
 
 export function SettingsPage() {
   const activeSection = useSettingsSection((s) => s.section);
-  const { isActive } = useTabActive();
   useShowing({
     kind: "settings_section",
     title: SECTIONS.find((s) => s.id === activeSection)?.label ?? activeSection,
   });
-  const [autostart, setAutostart] = useState<boolean | null>(null);
-
-  // Again on every visit: it can be changed outside this page.
-  useEffect(() => {
-    if (!isActive) return;
-    isEnabled()
-      .then(setAutostart)
-      .catch((err) => console.error("Couldn't read the login item", err));
-  }, [isActive]);
-
-  const theme = useSettingsStore((s) => s.settings.app_theme ?? "dark");
-
-  const handleThemeChange = (newTheme: string) => {
-    saveTheme(newTheme).catch((err) =>
-      toastError("Couldn't save the setting", err, () => handleThemeChange(newTheme)),
-    );
-  };
-
-  const handleAutostartToggle = async (enabled: boolean) => {
-    setAutostart(null);
-    try {
-      if (enabled) await enable();
-      else await disable();
-      setAutostart(enabled);
-    } catch (err) {
-      setAutostart(!enabled);
-      toastError(
-        enabled ? "Couldn't turn on launch at login" : "Couldn't turn off launch at login",
-        err,
-      );
-    }
-  };
 
   return (
-    <div className="flex h-full">
-      {/* Sidebar nav */}
-      <div className="w-[180px] shrink-0 overflow-y-auto border-r border-border/40 py-4 px-2">
-        <div className="mb-4 px-2 flex items-center gap-2">
-          <Settings className="h-4 w-4 text-primary" />
-          <span className="text-sm font-semibold">Settings</span>
-        </div>
-        <nav className="space-y-0.5">
-          {SECTIONS.map((s) => {
-            const Icon = s.icon;
-            return (
-              <button
-                key={s.id}
-                onClick={() => useSettingsSection.setState({ section: s.id })}
-                aria-current={activeSection === s.id ? "page" : undefined}
-                className={cn(
-                  "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs transition-colors",
-                  activeSection === s.id
-                    ? "bg-primary/10 text-primary font-medium"
-                    : "text-muted-foreground hover:bg-muted/40 hover:text-foreground",
-                )}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                {s.label}
-              </button>
-            );
-          })}
-        </nav>
-      </div>
-
-      {/* Content area */}
-      <ScrollArea className="flex-1">
-        <div className="max-w-xl px-6 py-6">
-          {activeSection === "appearance" && (
-            <Section title="Appearance" icon={Monitor}>
-              <div className="flex items-center gap-3">
-                {(["light", "dark", "system"] as const).map((t) => (
-                  <Button key={t} variant={theme === t ? "default" : "outline"} aria-pressed={theme === t} size="sm" className="gap-2" onClick={() => handleThemeChange(t)}>
-                    {t === "light" && <Sun className="h-3.5 w-3.5" />}
-                    {t === "dark" && <Moon className="h-3.5 w-3.5" />}
-                    {t === "system" && <Monitor className="h-3.5 w-3.5" />}
-                    <span className="capitalize">{t}</span>
-                  </Button>
-                ))}
-              </div>
-            </Section>
-          )}
-
-          {activeSection === "pomodoro" && (
-            <Section title="Pomodoro Timer" icon={Timer}>
-              <NumberSetting settingKey="pomodoro_work_min" label="Work duration (min)" min={1} max={120} defaultValue={25} />
-              <Separator />
-              <NumberSetting settingKey="pomodoro_break_min" label="Break duration (min)" min={1} max={60} defaultValue={5} />
-            </Section>
-          )}
-
-          {activeSection === "today" && (
-            <Section title="Today Window" icon={Monitor}>
-              <SwitchSetting settingKey="today_window_always_on_top" label="Always on top by default" desc="Applies the next time you open the Today window" defaultValue />
-            </Section>
-          )}
-
-          {activeSection === "system" && (
-            <Section title="System" icon={Rocket}>
-              <Row label="Launch at login" desc="Automatically start Badami when you log in" htmlFor="launch-at-login">
-                <Switch id="launch-at-login" checked={autostart ?? false} disabled={autostart === null} onCheckedChange={handleAutostartToggle} />
-              </Row>
-              <Separator />
-              <SwitchSetting settingKey="close_to_tray" label="Close to system tray" desc="Closing the window keeps Badami running. When off, it quits." defaultValue />
-              {isMacOS() && (
-                <>
-                  <Separator />
-                  <SwitchSetting settingKey="show_dock_icon" label="Show app in Dock" desc="When off, open Badami from the menu bar icon" defaultValue />
-                </>
-              )}
-            </Section>
-          )}
-
-          {activeSection === "updates" && (
-            <Section title="Updates" icon={Download}>
-              <p className="text-xs text-muted-foreground">
-                Badami checks{" "}
-                <a
-                  href="https://github.com/khalidinsan/badami/releases"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-primary underline"
+    <div className="@container flex h-full flex-col">
+      <PageHeader title="Settings" subtitle="Changes save by themselves" />
+      <div className="flex min-h-0 flex-1 pl-4">
+        <div className="shrink-0 overflow-y-auto px-2 pt-1 pb-6">
+          {/* Icons only when the window is narrow */}
+          <nav aria-label="Settings sections" className="surface-card space-y-0.5 p-2 @2xl:w-52">
+            {SECTIONS.map((s) => {
+              const Icon = s.icon;
+              const selected = activeSection === s.id;
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => useSettingsSection.setState({ section: s.id })}
+                  aria-current={selected ? "page" : undefined}
+                  aria-label={s.label}
+                  title={s.label}
+                  className={cn(
+                    "relative flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-[13px] outline-none transition-[color,background-color,transform] duration-150 focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.98]",
+                    selected
+                      ? "font-semibold text-blue-ink"
+                      : "text-ink-2 hover:bg-well hover:text-foreground",
+                  )}
                 >
-                  GitHub Releases
-                </a>{" "}
-                for new versions when it starts. An update is used after you restart.
-              </p>
-              <Separator />
-              <UpdateChecker compact />
-            </Section>
-          )}
-
-          {activeSection === "terminal" && <TerminalSection />}
-          {activeSection === "filemanager" && <FileManagerSection />}
-          {activeSection === "ai" && (
-            <div className="space-y-8">
-              <Section title="AI Providers" icon={Bot}>
-                <AiProviders />
-              </Section>
-              <Section title="Models" icon={Boxes}>
-                <AiModels />
-              </Section>
-            </div>
-          )}
-          {activeSection === "sync" && (
-            <Section title="Cross-Device Sync" icon={RefreshCw}>
-              <SyncSettingsPanel />
-            </Section>
-          )}
-          {activeSection === "vault" && <VaultSettings />}
-          {activeSection === "pem" && (
-            <Section title="PEM Keys" icon={KeyRound}>
-              <PemKeyManager />
-            </Section>
-          )}
+                  {selected && (
+                    <motion.span
+                      layoutId="settings-section"
+                      className="absolute inset-0 rounded-lg bg-blue-soft"
+                      transition={{ type: "spring", stiffness: 420, damping: 34 }}
+                    />
+                  )}
+                  <Icon className="relative size-4 shrink-0" />
+                  <span className="relative hidden truncate @2xl:inline">{s.label}</span>
+                </button>
+              );
+            })}
+          </nav>
         </div>
-      </ScrollArea>
+
+        {/* A new key per section starts it at the top */}
+        <div key={activeSection} className="relative min-w-0 flex-1 overflow-y-auto pt-1 pr-6 pb-24 pl-2">
+          <motion.div
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.16, ease: "easeOut" }}
+            className="max-w-[720px] space-y-4"
+          >
+            <SectionContent section={activeSection} />
+          </motion.div>
+        </div>
+      </div>
     </div>
   );
 }
 
-function TerminalSection() {
-  const { getSetting, saveSetting } = useSettingsStore();
-  return (
-    <Section title="SSH Terminal" icon={Terminal}>
-      <NumberSetting settingKey="ssh_terminal_font_size" label="Font size" min={8} max={32} defaultValue={13} />
-      <Separator />
-      <TextSetting settingKey="ssh_terminal_font_family" label="Font family" defaultValue="JetBrains Mono" />
-      <Separator />
-      <Row label="Terminal theme" htmlFor="ssh_terminal_theme">
-        <Select value={getSetting("ssh_terminal_theme", "dark")} onValueChange={(v) => void saveSetting("ssh_terminal_theme", v)}>
-          <SelectTrigger id="ssh_terminal_theme" className="w-36"><SelectValue /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="dark">Dark</SelectItem>
-            <SelectItem value="light">Light</SelectItem>
-            <SelectItem value="monokai">Monokai</SelectItem>
-            <SelectItem value="nord">Nord</SelectItem>
-          </SelectContent>
-        </Select>
-      </Row>
-      <Separator />
-      <NumberSetting settingKey="ssh_keepalive_interval" label="Keepalive interval (sec)" min={5} max={300} defaultValue={30} />
-      <Separator />
-      <SwitchSetting settingKey="ssh_auto_reconnect" label="Auto reconnect" desc="Automatically reconnect on connection drop" defaultValue />
-      {getSetting("ssh_auto_reconnect", "true") === "true" && (
+function SectionContent({ section }: { section: SettingsSectionId }) {
+  switch (section) {
+    case "appearance":
+      return <ThemePicker />;
+    case "pomodoro":
+      return (
+        <Section title="Pomodoro timer" icon={Timer}>
+          <NumberSetting settingKey="pomodoro_work_min" label="Work duration" icon={Timer} unit="minutes" min={1} max={120} defaultValue={25} />
+          <NumberSetting settingKey="pomodoro_break_min" label="Break duration" icon={Coffee} unit="minutes" min={1} max={60} defaultValue={5} />
+        </Section>
+      );
+    case "today":
+      return (
+        <Section title="Today window" icon={AppWindow}>
+          <SwitchSetting settingKey="today_window_always_on_top" label="Always on top by default" desc="Applies the next time you open the Today window" icon={Pin} defaultValue />
+        </Section>
+      );
+    case "system":
+      return <SystemSection />;
+    case "updates":
+      return (
+        <Section
+          title="Updates"
+          icon={Download}
+          desc={
+            <>
+              Badami checks{" "}
+              <a
+                href="https://github.com/khalidinsan/badami/releases"
+                target="_blank"
+                rel="noreferrer"
+                className="font-semibold text-blue-ink hover:underline"
+              >
+                GitHub Releases
+              </a>{" "}
+              for new versions when it starts. An update is used after you restart.
+            </>
+          }
+        >
+          <UpdateChecker />
+        </Section>
+      );
+    case "terminal":
+      return <TerminalSection />;
+    case "filemanager":
+      return (
+        <Section title="File manager" icon={FolderOpen}>
+          <SwitchSetting settingKey="file_manager_show_hidden" label="Show hidden files" desc="Show files that start with a dot by default" icon={Eye} defaultValue={false} />
+        </Section>
+      );
+    case "ai":
+      return (
         <>
-          <Separator />
-          <NumberSetting settingKey="ssh_auto_reconnect_max_attempts" label="Max reconnect attempts" min={1} max={20} defaultValue={5} />
+          <AiProviders />
+          <AiModels />
         </>
+      );
+    case "sync":
+      return <SyncSettingsPanel />;
+    case "vault":
+      return <VaultSettings />;
+    case "browser":
+      return <BrowserSettings />;
+    case "quickaccess":
+      return <QuickAccessSettings />;
+    case "pem":
+      return (
+        <Section title="PEM keys" icon={KeyRound}>
+          <PemKeyManager />
+        </Section>
+      );
+  }
+}
+
+function SystemSection() {
+  return (
+    <Section title="System" icon={Monitor}>
+      <LaunchAtLogin />
+      <SwitchSetting settingKey="close_to_tray" label="Close to system tray" desc="Closing the window keeps Badami running. When off, it quits." icon={PanelTop} defaultValue />
+      {isMacOS() && (
+        <SwitchSetting settingKey="show_dock_icon" label="Show app in Dock" desc="When off, open Badami from the menu bar icon" icon={PanelBottom} defaultValue />
       )}
     </Section>
   );
 }
 
-function FileManagerSection() {
+function LaunchAtLogin() {
+  const { isActive } = useTabActive();
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  /** Why the switch can't be used now */
+  const [note, setNote] = useState("Checking your login items");
+  const { saved, markSaved } = useSaved();
+
+  // Again on every visit: it can be changed outside this page.
+  useEffect(() => {
+    if (!isActive) return;
+    isEnabled().then(setEnabled, (err) => {
+      console.error("Couldn't read the login item", err);
+      setNote("Badami can't read your login items. Open this page again to retry.");
+    });
+  }, [isActive]);
+
+  const change = async (on: boolean) => {
+    setNote(on ? "Turning on" : "Turning off");
+    setEnabled(null);
+    try {
+      if (on) await enable();
+      else await disable();
+      setEnabled(on);
+      markSaved();
+    } catch (err) {
+      setEnabled(!on);
+      toastError(on ? "Couldn't turn on launch at login" : "Couldn't turn off launch at login", err);
+    }
+  };
+
   return (
-    <Section title="File Manager" icon={FolderOpen}>
-      <SwitchSetting settingKey="file_manager_show_hidden" label="Show hidden files" desc="Display dotfiles by default" defaultValue={false} />
-    </Section>
+    <Row
+      label="Launch at login"
+      desc={enabled === null ? note : "Start Badami when you log in"}
+      icon={Rocket}
+      htmlFor="launch-at-login"
+      saved={saved}
+    >
+      <Switch id="launch-at-login" checked={enabled ?? false} disabled={enabled === null} onCheckedChange={(on) => void change(on)} />
+    </Row>
+  );
+}
+
+function TerminalSection() {
+  const { getSetting, saveSetting } = useSettingsStore();
+  const { saved, markSaved } = useSaved();
+  const changeTheme = async (theme: string) => {
+    if (await saveSetting("ssh_terminal_theme", theme)) markSaved();
+  };
+  return (
+    <>
+      <Section title="Look" icon={Palette}>
+        <NumberSetting settingKey="ssh_terminal_font_size" label="Font size" icon={Type} min={8} max={32} defaultValue={13} />
+        <TextSetting settingKey="ssh_terminal_font_family" label="Font family" desc="A font on this computer" icon={Settings2} defaultValue="JetBrains Mono" />
+        <Row label="Terminal theme" desc="Colours of the terminal only" icon={Palette} htmlFor="ssh_terminal_theme" saved={saved}>
+          <Select value={getSetting("ssh_terminal_theme", "dark")} onValueChange={(v) => void changeTheme(v)}>
+            <SelectTrigger id="ssh_terminal_theme" className="w-32"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="dark">Dark</SelectItem>
+              <SelectItem value="light">Light</SelectItem>
+              <SelectItem value="monokai">Monokai</SelectItem>
+              <SelectItem value="nord">Nord</SelectItem>
+            </SelectContent>
+          </Select>
+        </Row>
+      </Section>
+      <Section title="Connection" icon={Terminal}>
+        <NumberSetting settingKey="ssh_keepalive_interval" label="Keepalive interval" desc="Keeps a quiet connection open" icon={HeartPulse} unit="seconds" min={5} max={300} defaultValue={30} />
+        <SwitchSetting settingKey="ssh_auto_reconnect" label="Auto reconnect" desc="Connect again when the connection drops" icon={RefreshCw} defaultValue />
+        {getSetting("ssh_auto_reconnect", "true") === "true" && (
+          <NumberSetting settingKey="ssh_auto_reconnect_max_attempts" label="Max reconnect attempts" icon={Repeat} min={1} max={20} defaultValue={5} />
+        )}
+      </Section>
+    </>
   );
 }

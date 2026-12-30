@@ -134,14 +134,10 @@ describe("control_local_service", () => {
   });
 
   it("reports a stack that only started partly as failed, naming the service", async () => {
-    commands.ld_stack_start = () => ({
-      partial_failure: true,
-      notes: [],
-      results: [
-        { service_id: "nginx", status: { status: "running", pid: 10 } },
-        { service_id: "mariadb", status: { status: "error", message: "datadir locked" } },
-      ],
-    });
+    commands.ld_service_start = ({ serviceId }) =>
+      serviceId === "mariadb"
+        ? { status: { status: "error", message: "datadir locked" } }
+        : { status: { status: "running", pid: 10 } };
     await expect(run("control_local_service", { action: "start", target: "all" })).rejects.toThrow(
       "mariadb: datadir locked",
     );
@@ -149,11 +145,11 @@ describe("control_local_service", () => {
 
   it("starts the stack again when a service didn't stop during a restart", async () => {
     commands.ld_stack_stop = () => Promise.reject("nginx won't stop");
-    commands.ld_stack_start = () => ({ partial_failure: false, notes: [], results: [] });
+    commands.ld_service_start = () => ({ status: { status: "running", pid: 10 } });
     await expect(
       run("control_local_service", { action: "restart", target: "all" }),
     ).rejects.toThrow("nginx won't stop");
-    expect(calls).toContain("ld_stack_start");
+    expect(calls).toContain("ld_service_start");
   });
 
   it("doesn't ask or claim a change when the service already runs", async () => {

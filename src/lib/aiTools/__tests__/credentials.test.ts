@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { beforeEach, expect, it, vi } from "vitest";
+import { VAULT_MIGRATION, vaultCommand } from "./fakeVault";
 import { SecretError, type ToolArgs, type ToolOutcome } from "../types";
 
 let sqlite: DatabaseSync;
@@ -53,6 +54,18 @@ function saveCredential(c: any): string {
       ...[secret ? null : f.value, f.sensitive ? 1 : 0, order],
     );
   });
+  if (c.urls) run("UPDATE credentials SET urls = ? WHERE id = ?", JSON.stringify(c.urls), id);
+  if (c.totp !== undefined) {
+    run("DELETE FROM credential_totp WHERE credential_id = ?", id);
+    run("UPDATE credentials SET has_totp = ? WHERE id = ?", c.totp ? 1 : 0, id);
+  }
+  if (c.totp) {
+    const { encrypted, iv } = encrypt(c.totp.secret);
+    run(
+      "INSERT INTO credential_totp (id, credential_id, encrypted_secret, iv, digits, period_seconds, algorithm) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      ...[crypto.randomUUID(), id, encrypted, iv, c.totp.digits, c.totp.period, c.totp.algorithm],
+    );
+  }
   for (const removed of c.removed_env_vars) run("DELETE FROM credential_env_vars WHERE id = ?", removed);
   c.env_vars.forEach((v: any, order: number) => {
     if (v.value === null) {
@@ -72,6 +85,8 @@ const GENERATED = "gen-Rand0m!Password";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: async (command: string, args: any) => {
+    const answer = vaultCommand(sqlite, command, args, locked);
+    if (answer !== undefined) return answer;
     switch (command) {
       case "db_query":
         return sqlite.prepare(args.sql).all(...args.params).map((row) => ({ ...row }));
@@ -80,14 +95,14 @@ vi.mock("@tauri-apps/api/core", () => ({
       case "credential_save":
         return saveCredential(args.credential);
       case "credential_decrypt_field":
-        return decrypt(args.encryptedValue);
+        return decrypt(JSON.parse(args.secret));
       case "credential_copy_plain_to_clipboard":
         clipboard = args.value;
         return;
       case "generate_password":
         return { password: GENERATED, strength: "Strong" };
       case "totp_generate_code":
-        return { code: `code:${decrypt(args.encryptedSecret)}`, remaining_seconds: 9, period: 30 };
+        return { code: `code:${decrypt(JSON.parse(args.secret))}`, remaining_seconds: 9, period: 30 };
       case "vault_lock":
         locked = true;
         return;
@@ -123,6 +138,8 @@ beforeEach(() => {
     "010_collection_variables",
     "016_server_enhancement",
     "017_db_client_module",
+    "023_vault_verifier",
+    VAULT_MIGRATION,
   ]) {
     sqlite.exec(migration(name));
   }
@@ -286,6 +303,7 @@ it("needs an unlocked vault, and locks it", async () => {
   await expect(approvalOf("save_credential", { id, name: "Beta" })).rejects.toThrow("vault is locked");
   await expect(approvalOf("delete_credential", { id })).rejects.toThrow("vault is locked");
   await expect(call("get_credential", { id })).rejects.toThrow("show_vault_unlock");
+  await expect(call("list_credentials", {})).rejects.toThrow("vault is locked");
   await expect(call("copy_credential_value", { id, what: "field", name: "password" })).rejects.toThrow("vault is locked");
   await expect(tool("delete_credential").run({ id }, { signal, inputs: {} })).rejects.toThrow("vault is locked");
   expect(sqlite.prepare("SELECT count(*) AS n FROM credentials").get()).toEqual({ n: 1 });
@@ -310,13 +328,17 @@ it("names what uses a credential before deleting it", async () => {
     INSERT INTO api_collection_variables (id, collection_id, var_key, credential_id, credential_field)
       VALUES ('v', 'c', 'TOKEN', '${id}', 'password');`);
   const approval = await approvalOf("delete_credential", { id });
-  expect(approval).toMatchObject({ title: 'Delete "Alpha"?', destructive: true });
+  expect(approval).toMatchObject({ title: 'Move "Alpha" to the trash?', destructive: true });
   expect(approval!.remember).toBeUndefined();
   for (const text of ["Web server", "Get orders", "TOKEN"]) expect(approval!.description).toContain(text);
   expect(approval!.description).not.toContain("Other request");
 
-  await call("delete_credential", { id });
-  expect(sqlite.prepare("SELECT count(*) AS n FROM credential_fields").get()).toEqual({ n: 0 });
+  const { change } = await call("delete_credential", { id });
+  await expect(call("get_credential", { id })).rejects.toThrow("in the trash");
+  expect(((await call("list_credentials", {})).data as any).total).toBe(0);
+  await change!.undo!();
+  expect(secretOf(id, "password")).toBe("hunter2-old");
+  expect((await read(id)).name).toBe("Alpha");
 });
 
 it("changes variables one by one, and puts them back in their place", async () => {
@@ -391,7 +413,7 @@ it("hides secrets in notes and URLs, and keeps the rest readable", async () => {
   );
   const url = "https://a.test/in?team=ops&key=LEAK-3-abc&access_token=LEAK-4#top";
   sqlite.prepare("UPDATE credential_fields SET plain_value = ? WHERE field_key = 'url'").run(url);
-  sqlite.prepare("UPDATE credentials SET url = ?").run(url);
+  sqlite.prepare("UPDATE credentials SET url = ?, urls = NULL").run(url);
 
   const details = await read(id);
   await call("list_credentials", {});
@@ -414,18 +436,4 @@ it("keeps hidden parts when the notes are edited, and doesn't reveal them", asyn
   }
   expect(notesOf(id)).toContain("LEAK-one1");
   expectHidden("LEAK");
-});
-
-it("doesn't touch a custom field when it stores a TOTP secret, and clears what a crash left", async () => {
-  const id = await addLogin();
-  const label = "TOTP secret being saved";
-  await call("save_credential", { id, custom_fields: [{ label, generate: true }] });
-  sqlite
-    .prepare("INSERT INTO credential_fields (id, credential_id, field_key, field_label) VALUES ('old', ?, 'totp-scratch:1', 'TOTP secret')")
-    .run(id);
-  await call("save_credential", { id, totp: {} }, { totp: "JBSWY3DPEHPK3PXP" });
-  const details = await read(id);
-  expect(details.totp).not.toBeNull();
-  expect(details.fields.map((f: any) => f.label)).toEqual(["URL / Website", "Username / Email", "Password", label]);
-  expect(secretOf(id, "totp_secret_being_saved")).toBe(GENERATED);
 });

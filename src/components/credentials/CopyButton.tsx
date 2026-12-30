@@ -1,51 +1,66 @@
-import { useState, useEffect } from "react";
-import { Copy, Check } from "lucide-react";
-import { toast } from "sonner";
-import { toastError } from "@/lib/errors";
+import { useEffect, useState } from "react";
+import { motion } from "framer-motion";
+import { Check, Copy } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { copySecret } from "./copySecret";
 
 interface CopyButtonProps {
-  onCopy: () => Promise<void>;
+  /** The value, or how to get it */
+  value: string | (() => Promise<string>);
   /** What is copied, such as "password" */
   label: string;
+  /** Words beside the icon */
+  text?: string;
+  /** Answers with a green check only, for tight rows */
+  compact?: boolean;
+  onCopied?: () => void;
   className?: string;
 }
 
-export function CopyButton({ onCopy, label, className }: CopyButtonProps) {
-  const [copied, setCopied] = useState(false);
+export function CopyButton({ value, label, text, compact, onCopied, className }: CopyButtonProps) {
+  // When it was copied, so copying again starts the time over
+  const [copiedAt, setCopiedAt] = useState<number | null>(null);
+  const copied = copiedAt !== null;
 
   useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 2000);
+    if (copiedAt === null) return;
+    const timer = setTimeout(() => setCopiedAt(null), 1500);
     return () => clearTimeout(timer);
-  }, [copied]);
+  }, [copiedAt]);
 
-  const handleCopy = async () => {
-    try {
-      await onCopy();
-      setCopied(true);
-      toast.success(`Copied ${label}`, { description: "The clipboard is cleared in 30 seconds." });
-    } catch (err) {
-      toastError(`Couldn't copy ${label}`, err);
-    }
-  };
-
+  const words = copied && !compact ? "Copied" : text;
+  const name = copied ? `Copied ${label}` : `Copy ${label}`;
   return (
-    <button
+    <Button
       type="button"
-      onClick={handleCopy}
-      aria-label={`Copy ${label}`}
-      title={`Copy ${label}`}
+      variant="ghost"
+      size={words ? "sm" : "icon-sm"}
+      aria-label={name}
+      title={name}
+      onClick={async () => {
+        if (!(await copySecret(value, label))) return;
+        setCopiedAt(Date.now());
+        onCopied?.();
+      }}
       className={cn(
-        "flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:text-foreground",
+        copied &&
+          "bg-success-soft text-success-ink hover:bg-success-soft hover:text-success-ink",
         className,
       )}
     >
       {copied ? (
-        <Check className="h-3.5 w-3.5 text-green-500" />
+        <motion.span
+          initial={{ scale: 0.4 }}
+          animate={{ scale: 1 }}
+          transition={{ type: "spring", stiffness: 480, damping: 18 }}
+        >
+          <Check />
+        </motion.span>
       ) : (
-        <Copy className="h-3.5 w-3.5" />
+        <Copy />
       )}
-    </button>
+      {words}
+    </Button>
   );
 }

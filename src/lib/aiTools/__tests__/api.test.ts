@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SendRequestPayload } from "@/types/api";
+import { VAULT_MIGRATION, vaultCommand } from "./fakeVault";
 import type { Approval, ToolArgs, ToolContext } from "../types";
 
 let sqlite: DatabaseSync;
@@ -18,12 +19,18 @@ vi.mock("@tauri-apps/api/core", () => ({
     }
     if (command === "api_cancel_request") return void cancelled.push(args.runId);
     if (command === "api_fetch_oauth2_token") return fetchToken();
+    const answer = vaultCommand(sqlite, command, args);
+    if (answer !== undefined) return answer;
     const statement = sqlite.prepare(args.sql);
     if (command === "db_query") return statement.all(...args.params).map((row) => ({ ...row }));
     return { rows_affected: Number(statement.run(...args.params).changes), last_insert_id: null };
   },
 }));
-vi.mock("@/lib/dataEvents", () => ({ emitDataChanged: vi.fn(), useDataChanged: vi.fn() }));
+vi.mock("@/lib/dataEvents", () => ({
+  emitDataChanged: vi.fn(),
+  onDataChanged: vi.fn(),
+  useDataChanged: vi.fn(),
+}));
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), info: vi.fn(), success: vi.fn() } }));
 const decryptStored = vi.fn(async (): Promise<string | null> => "vault-secret-1");
 vi.mock("@/lib/credentialSecret", () => ({
@@ -78,7 +85,7 @@ beforeEach(async () => {
   sqlite = new DatabaseSync(":memory:");
   for (const file of [
     "001_initial", "004_project_category", "008_credential_module", "009_api_module",
-    "010_collection_variables", "024_api_history_request",
+    "010_collection_variables", "024_api_history_request", "023_vault_verifier", VAULT_MIGRATION,
   ]) {
     sqlite.exec(readFileSync(new URL(`../../../db/migrations/${file}.sql`, import.meta.url), "utf8"));
   }
@@ -98,8 +105,8 @@ const variable = (fields: object) => ({
 const addCredential = () =>
   sqlite.exec(`
     INSERT INTO credentials (id, name, type, created_at, updated_at) VALUES ('c1', 'Shop key', 'api_key', '', '');
-    INSERT INTO credential_fields (id, credential_id, field_key, field_label, encrypted_value, iv)
-      VALUES ('f1', 'c1', 'key', 'Key', 'x', 'x');
+    INSERT INTO credential_fields (id, credential_id, field_key, field_label, encrypted_value, iv, is_sensitive)
+      VALUES ('f1', 'c1', 'key', 'Key', 'x', 'x', 1);
   `);
 
 describe("secrets", () => {

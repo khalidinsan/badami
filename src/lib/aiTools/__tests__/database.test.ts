@@ -1,10 +1,12 @@
 import { DatabaseSync } from "node:sqlite";
 import { readdirSync, readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { vaultCommand } from "./fakeVault";
 import type { Approval, ToolArgs } from "../types";
 
 /** Badami's own database */
 let app: DatabaseSync;
+let vaultLocked = false;
 /** The database behind the SQLite connection */
 let target: DatabaseSync;
 let calls: { command: string; args: any }[] = [];
@@ -68,6 +70,8 @@ vi.mock("@tauri-apps/api/core", () => ({
       if (command === "db_query") return statement.all(...args.params).map((row) => ({ ...row }));
       return { rows_affected: Number(statement.run(...args.params).changes), last_insert_id: null };
     }
+    const answer = vaultCommand(app, command, args, vaultLocked);
+    if (answer !== undefined) return answer;
     calls.push({ command, args });
     switch (command) {
       case "get_db_password":
@@ -579,6 +583,17 @@ describe("passwords", () => {
     const approval = await ask("save_db_connection", args);
     expect(approval!.description).toMatch(/db\.test:3306.*credential "Prod login"/);
     expect(approval!.remember).toBeUndefined();
+
+    // Locked isn't deleted
+    await closeConnection("pg");
+    app.exec("UPDATE db_connections SET credential_id = 'c1', credential_field = 'password' WHERE id = 'pg'");
+    vaultLocked = true;
+    try {
+      const read = await ask("query_db", { connection_id: "pg", database: "main", sql: "SELECT 1" });
+      expect(read!.description).toContain("a credential in the locked vault");
+    } finally {
+      vaultLocked = false;
+    }
   });
 
   it("removes the password with the connection", async () => {

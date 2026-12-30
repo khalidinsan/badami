@@ -1,18 +1,12 @@
 import { useEffect, useState } from "react";
 import { generateTotpCode } from "@/lib/credentialSecret";
+import type { CredentialTotpRow } from "@/types/db";
 
-interface UseTotpOptions {
-  encryptedSecret: unknown;
-  iv: unknown;
-  digits: number;
-  period: number;
-  algorithm: string;
-}
 
 /** The current code of a stored TOTP secret, refreshed when its period ends. */
-export function useTotp({ encryptedSecret, iv, digits, period, algorithm }: UseTotpOptions) {
+export function useTotp(totp: CredentialTotpRow) {
   const [code, setCode] = useState<string | null>(null);
-  const [remainingSeconds, setRemainingSeconds] = useState(period);
+  const [remainingSeconds, setRemainingSeconds] = useState(totp.period_seconds ?? 30);
   const [error, setError] = useState<unknown>(null);
   const [attempt, setAttempt] = useState(0);
 
@@ -23,7 +17,7 @@ export function useTotp({ encryptedSecret, iv, digits, period, algorithm }: UseT
     const fetchCode = async () => {
       expiresAt = Infinity; // One request at a time
       try {
-        const result = await generateTotpCode({ encryptedSecret, iv, digits, period, algorithm });
+        const result = await generateTotpCode(totp);
         if (cancelled) return;
         expiresAt = Date.now() + result.remaining_seconds * 1000;
         setCode(result.code);
@@ -48,7 +42,7 @@ export function useTotp({ encryptedSecret, iv, digits, period, algorithm }: UseT
       cancelled = true;
       clearInterval(timer);
     };
-  }, [encryptedSecret, iv, digits, period, algorithm, attempt]);
+  }, [totp, attempt]);
 
   return { code, remainingSeconds, error, retry: () => setAttempt((n) => n + 1) };
 }

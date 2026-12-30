@@ -1,5 +1,4 @@
 import { invoke } from "@tauri-apps/api/core";
-import { getCredentialById, getFieldsByCredential } from "@/db/queries/credentials";
 import { countSavedQueries, getConnectionById, getConnections } from "@/db/queries/dbClient";
 import { getProjectById } from "@/db/queries/projects";
 import { getServerById } from "@/db/queries/servers";
@@ -20,6 +19,7 @@ import {
   type ConnectionSettings,
 } from "@/lib/dbConnections";
 import { errorText } from "@/lib/errors";
+import { readCredential } from "@/lib/vaultItems";
 import { useDbStore } from "@/stores/dbStore";
 import type { DbConnectionRow } from "@/types/db";
 import { abortable } from "./databaseQuery";
@@ -246,12 +246,13 @@ async function checkSettings(s: ConnectionSettings, args: ToolArgs) {
       );
     }
     if (args.credential_id || args.credential_field) {
-      if (!(await getCredentialById(s.credential_id))) {
+      const item = await readCredential(s.credential_id);
+      if (!item) {
         throw new Error(
           `There is no credential with id "${s.credential_id}". The credentials module lists them.`,
         );
       }
-      const fields = (await getFieldsByCredential(s.credential_id)).map((f) => f.field_key);
+      const fields = item.fields.map((f) => f.field_key);
       if (!fields.includes(s.credential_field ?? "")) {
         throw new Error(
           `This credential has no field "${s.credential_field}". Its fields: ${fields.join(", ") || "none"}.`,

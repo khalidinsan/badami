@@ -81,15 +81,28 @@ export const CREDENTIAL_FIELD_SCHEMAS: Record<CredentialType, FieldSchema[]> = {
   ],
 };
 
+/** A key for a field that the user added, from its label. */
+export function customFieldKey(label: string, taken: string[]): string {
+  const base = label.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "field";
+  let key = base;
+  for (let n = 2; taken.includes(key); n++) key = `${base}_${n}`;
+  return key;
+}
+
 /** The field values that are also kept on the credential itself, for lists and search. */
-export function mappedColumns(type: CredentialType, values: Record<string, string>) {
+export function mappedColumns(
+  type: CredentialType,
+  values: Record<string, string>,
+  /** Kept for types without a field for it. An import can give them one. */
+  storedUrl: string | null = null,
+) {
   const mapped = (target: FieldSchema["mapTo"]) => {
     const field = CREDENTIAL_FIELD_SCHEMAS[type].find((f) => f.mapTo === target);
     return (field && values[field.key]) || null;
   };
   return {
     username: mapped("username"),
-    url: mapped("url"),
+    url: CREDENTIAL_FIELD_SCHEMAS[type].some((f) => f.mapTo === "url") ? mapped("url") : storedUrl,
     service_name: mapped("service_name"),
   };
 }

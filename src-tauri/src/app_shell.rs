@@ -11,6 +11,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use crate::commands::db::DbState;
 
 const MENU_SHOW: &str = "show";
+const MENU_QUICK_ACCESS: &str = "quick-access";
 const MENU_QUIT: &str = "quit";
 
 /// How long the webview gets to react to a quit request before it counts as hung.
@@ -142,6 +143,7 @@ pub fn confirm_quit(app: AppHandle, restart: bool) {
 pub fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
     match event.id().as_ref() {
         MENU_SHOW => show_main_window(app),
+        MENU_QUICK_ACCESS => crate::quick_access::open_from_tray(app),
         MENU_QUIT => request_quit(app),
         _ => {}
     }
@@ -169,8 +171,10 @@ pub fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 
 pub fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, MENU_SHOW, "Show Badami", true, None::<&str>)?;
+    let quick_access =
+        MenuItem::with_id(app, MENU_QUICK_ACCESS, "Quick Access", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, MENU_QUIT, "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &quit])?;
+    let menu = Menu::with_items(app, &[&show, &quick_access, &quit])?;
 
     TrayIconBuilder::new()
         .icon(app.default_window_icon().unwrap().clone())

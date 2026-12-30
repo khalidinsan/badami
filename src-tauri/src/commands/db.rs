@@ -9,16 +9,16 @@ use tokio::sync::{Mutex, Notify};
 use tokio::time::timeout;
 
 const LOCAL_DB: &str = "badami.db";
-const REPLICA_DB: &str = "badami_sync.db";
+pub(super) const REPLICA_DB: &str = "badami_sync.db";
 const SYNC_CONFIG: &str = "sync-config.json";
 
 /// Files SQLite and libsql keep next to a database. They belong together: the
 /// WAL can hold rows that are not in the main file yet.
-const SIDECARS: [&str; 5] = ["", "-wal", "-shm", "-info", "-client_wal_index"];
+pub(super) const SIDECARS: [&str; 5] = ["", "-wal", "-shm", "-info", "-client_wal_index"];
 
 const SYNC_TIMEOUT: Duration = Duration::from_secs(60);
 const STARTUP_SYNC_TIMEOUT: Duration = Duration::from_secs(20);
-const TRANSFER_TIMEOUT: Duration = Duration::from_secs(300);
+pub(super) const TRANSFER_TIMEOUT: Duration = Duration::from_secs(300);
 const AFTER_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 const RECONNECT_DELAY: Duration = Duration::from_secs(30);
 
@@ -46,6 +46,25 @@ impl DbInner {
         }
     }
 
+    /// The parts that stay when the replica is closed to rename its files.
+    pub(super) fn into_parts(self) -> (Option<Arc<Server>>, Option<Connection>) {
+        (self.server, self.device)
+    }
+
+    pub(super) fn synced(
+        db: Database,
+        conn: Connection,
+        (server, device): (Option<Arc<Server>>, Option<Connection>),
+    ) -> Self {
+        DbInner { db: Arc::new(db), conn, sync_enabled: true, server, device }
+    }
+
+    /// Address and token of the sync server.
+    pub(super) fn server(&self) -> Option<(String, String)> {
+        let server = self.server.as_ref()?;
+        Some((server.url.clone(), server.token.clone()))
+    }
+
     /// Fails when a device table can't be reached, instead of sending its rows
     /// to the server.
     fn conn_for(&self, sql: &str) -> Result<&Connection, String> {
@@ -58,6 +77,14 @@ impl DbInner {
     }
 }
 
+/// Rows of a table as they are stored.
+#[derive(Clone, PartialEq)]
+pub struct Table {
+    pub name: String,
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<Value>>,
+}
+
 pub struct DbState {
     pub inner: Arc<Mutex<Option<DbInner>>>,
     migrations: std::sync::OnceLock<Vec<String>>,
@@ -66,12 +93,14 @@ pub struct DbState {
     /// Replica version that the UI was last told about.
     seen: std::sync::Mutex<Vec<u8>>,
     /// Held while syncing or switching databases. Always taken before `inner`.
-    sync_lock: Mutex<()>,
+    pub(super) sync_lock: Mutex<()>,
     /// Makes the sync worker look at the settings again.
     wake: Notify,
     /// The token could not be read. The worker stops then, because each try can
     /// show a keychain prompt; "Sync now" tries again.
     token_missing: std::sync::atomic::AtomicBool,
+    #[cfg(test)]
+    pub faults: std::sync::Mutex<tests::Faults>,
 }
 
 impl DbState {
@@ -85,6 +114,8 @@ impl DbState {
             sync_lock: Mutex::new(()),
             wake: Notify::new(),
             token_missing: Default::default(),
+            #[cfg(test)]
+            faults: Default::default(),
         }
     }
 
@@ -94,25 +125,178 @@ impl DbState {
         &self,
         statements: Vec<(String, Vec<Value>)>,
     ) -> Result<u64, String> {
+        #[cfg(test)]
+        let statements = tests::before_transaction(self, statements).await?;
+        #[cfg(test)]
+        tests::log(self, &statements);
         let guard = self.inner.lock().await;
         let inner = guard.as_ref().ok_or("Database not initialized")?;
         let Some(server) = &inner.server else {
-            return transaction(&inner.conn, statements)
+            let result = transaction(&inner.conn, statements)
                 .await
                 .map_err(|e| explain_write_error(inner, e));
+            #[cfg(test)]
+            tests::after_transaction(self, &result)?;
+            return result;
         };
         if statements.iter().any(|(sql, _)| uses_device_table(sql)) {
             return Err("Device tables can't be part of a synced transaction".into());
         }
         let changed = server.transaction(statements, true).await?;
+        #[cfg(test)]
+        tests::after_transaction(self, &Ok(changed))?;
         self.pull_after_write(inner).await;
         Ok(changed)
+    }
+
+    /// A setting that stays on this device.
+    pub async fn device_setting(&self, key: &str) -> Result<Option<String>, String> {
+        const SQL: &str = "SELECT value FROM device_settings WHERE key = ?";
+        let guard = self.inner.lock().await;
+        let conn = guard.as_ref().ok_or("Database not initialized")?.conn_for(SQL)?;
+        let mut rows =
+            conn.query(SQL, vec![Value::from(key)]).await.map_err(|e| e.to_string())?;
+        match rows.next().await.map_err(|e| e.to_string())? {
+            Some(row) => row.get(0).map(Some).map_err(|e| e.to_string()),
+            None => Ok(None),
+        }
+    }
+
+    /// `None` removes it.
+    pub async fn set_device_setting(&self, key: &str, value: Option<&str>) -> Result<(), String> {
+        let (sql, params) = match value {
+            Some(value) => (
+                "INSERT OR REPLACE INTO device_settings (key, value) VALUES (?, ?)",
+                vec![Value::from(key), Value::from(value)],
+            ),
+            None => ("DELETE FROM device_settings WHERE key = ?", vec![Value::from(key)]),
+        };
+        let guard = self.inner.lock().await;
+        let inner = guard.as_ref().ok_or("Database not initialized")?;
+        let conn = inner.conn_for(sql)?;
+        #[cfg(test)]
+        tests::log(self, &[(sql.to_string(), params.clone())]);
+        conn.execute(sql, params)
+            .await
+            .map(|_| ())
+            .map_err(|e| explain_write_error(inner, e.to_string()))
+    }
+
+    /// Read whole tables, or the rows that a WHERE clause selects with `?1`. It is
+    /// one statement, so nothing can change between two of the tables. Tables that
+    /// don't exist yet are left out.
+    pub async fn snapshot(
+        &self,
+        tables: &[(&str, &str)],
+        param: Option<&str>,
+    ) -> Result<Vec<Table>, String> {
+        let guard = self.inner.lock().await;
+        let conn = &guard.as_ref().ok_or("Database not initialized")?.conn;
+        let mut result = Vec::new();
+        let mut filters = Vec::new();
+        for (name, filter) in tables {
+            let columns: Vec<String> =
+                list_columns(conn, name).await?.into_iter().map(|(name, _)| name).collect();
+            if !columns.is_empty() {
+                result.push(Table { name: name.to_string(), columns, rows: Vec::new() });
+                filters.push(filter);
+            }
+        }
+        let width = result.iter().map(|table| table.columns.len()).max().unwrap_or(0);
+        let selects: Vec<String> = result
+            .iter()
+            .zip(filters)
+            .enumerate()
+            .map(|(index, (table, filter))| {
+                let mut columns: Vec<String> =
+                    table.columns.iter().map(|name| format!("\"{name}\"")).collect();
+                columns.resize(width, "NULL".to_string());
+                format!("SELECT {index}, {} FROM \"{}\" {filter}", columns.join(", "), table.name)
+            })
+            .collect();
+        let params: Vec<Value> = param.map(Value::from).into_iter().collect();
+        let failed = |e| format!("Couldn't read the database: {e}");
+        let mut rows = conn.query(&selects.join(" UNION ALL "), params).await.map_err(failed)?;
+        while let Some(row) = rows.next().await.map_err(failed)? {
+            let index: i64 = row.get(0).map_err(failed)?;
+            let table = &mut result[index as usize];
+            let values = (1..=table.columns.len() as i32).map(|i| row.get_value(i));
+            table.rows.push(values.collect::<Result<_, _>>().map_err(failed)?);
+        }
+        Ok(result)
+    }
+
+    pub fn is_sync_set_up(&self) -> bool {
+        self.config().is_some()
+    }
+
+    /// Showing `badami.db` although sync is on, because the replica is missing.
+    pub async fn is_stale_copy(&self) -> bool {
+        let is_replica = self.inner.lock().await.as_ref().is_some_and(|inner| inner.sync_enabled);
+        self.config().is_some() && !is_replica
+    }
+
+    /// The time in seconds that the sync server has. `None` when sync is off.
+    pub async fn server_time(&self) -> Result<Option<i64>, String> {
+        let server = match self.inner.lock().await.as_ref() {
+            Some(inner) => inner.server.clone(),
+            None => None,
+        };
+        let Some(server) = server else { return Ok(None) };
+        const NOW: &str = "SELECT CAST(strftime('%s', 'now') AS INTEGER)";
+        match timeout(AFTER_WRITE_TIMEOUT, scalar(&server.connect()?, NOW)).await {
+            Ok(Ok(Value::Integer(now))) => Ok(Some(now)),
+            Ok(Err(e)) => Err(e),
+            _ => Err("The sync server can't be reached.".into()),
+        }
+    }
+
+    /// While the replica is active, `badami.db` still has the vault from before
+    /// sync, which an older password or none opens. Delete it from there. Returns
+    /// whether there was one.
+    pub async fn drop_stale_vault(&self) -> Result<bool, String> {
+        let guard = self.inner.lock().await;
+        let Some(device) = guard.as_ref().and_then(|inner| inner.device.as_ref()) else {
+            return Ok(false);
+        };
+        const TABLES: [&str; 6] = [
+            "credential_fields", "credential_totp", "credential_env_vars", "credential_history",
+            "credentials", "vault_config",
+        ];
+        let checks = TABLES.map(|table| format!("EXISTS (SELECT 1 FROM {table})")).join(" OR ");
+        if scalar(device, &format!("SELECT {checks}")).await? != Value::Integer(1) {
+            return Ok(false);
+        }
+        let statements = TABLES.map(|table| (format!("DELETE FROM {table}"), vec![])).into();
+        transaction(device, statements).await.map(|_| true)
+    }
+
+    /// Write `badami.db` again without the text that changed and deleted rows left
+    /// in it. A replica stays as it is: libsql counts the pages of its file and WAL
+    /// to know what it already has.
+    pub async fn scrub(&self) -> Result<(), String> {
+        let guard = self.inner.lock().await;
+        let inner = guard.as_ref().ok_or("Database not initialized")?;
+        let conn = match inner.sync_enabled {
+            true => inner.device.as_ref().ok_or("The local database can't be opened.")?,
+            false => &inner.conn,
+        };
+        conn.execute("VACUUM", ()).await.map_err(|e| e.to_string())?;
+        // The WAL still has the old pages, and stays as large as it once was
+        match scalar(conn, "PRAGMA wal_checkpoint(TRUNCATE)").await? {
+            Value::Integer(0) => Ok(()),
+            _ => Err("The database is in use.".into()),
+        }
     }
 
     /// Bring in what other devices changed, before a change that builds on it.
     /// Does nothing when sync is off.
     pub async fn pull_latest(&self) -> Result<(), String> {
         let _sync = self.sync_lock.lock().await;
+        #[cfg(test)]
+        if self.faults.lock().unwrap().offline {
+            return Err("offline".into());
+        }
         let db = match self.inner.lock().await.as_ref() {
             Some(inner) if inner.sync_enabled => inner.db.clone(),
             _ => return Ok(()),
@@ -283,7 +467,7 @@ fn is_network_error(error: &str) -> bool {
 
 const NOT_SAVED: &str =
     "Not saved. The sync server can't be reached. Check your connection and try again.";
-const MAYBE_SAVED: &str = "The connection dropped while saving, so the change may or may not \
+pub const MAYBE_SAVED: &str = "The connection dropped while saving, so the change may or may not \
     be saved. Check it before you try again.";
 
 fn explain_write_error(inner: &DbInner, error: String) -> String {
@@ -301,7 +485,7 @@ fn explain_write_error(inner: &DbInner, error: String) -> String {
 // ── Sync server ────────────────────────────────────────────────────
 
 /// Direct access to the synced database, without the replica.
-struct Server {
+pub(super) struct Server {
     db: Database,
     http: reqwest::Client,
     url: String,
@@ -346,10 +530,14 @@ impl Server {
             .map_err(|e| if e.is_connect() { NOT_SAVED } else { MAYBE_SAVED })?;
         let status = response.status();
         let body = response.text().await.map_err(|_| MAYBE_SAVED)?;
+        if status.is_server_error() {
+            // Also from a proxy that stopped waiting
+            return Err(MAYBE_SAVED.into());
+        }
         if !status.is_success() {
             return Err(format!("The sync server answered {status}: {body}"));
         }
-        hrana_result(&serde_json::from_str(&body).map_err(|e| e.to_string())?)
+        hrana_result(&serde_json::from_str(&body).map_err(|_| MAYBE_SAVED)?)
     }
 }
 
@@ -404,7 +592,7 @@ fn hrana_result(response: &serde_json::Value) -> Result<u64, String> {
     }
     let steps = result["step_results"]
         .as_array()
-        .ok_or("The sync server sent an unexpected answer")?;
+        .ok_or(MAYBE_SAVED)?;
     Ok(steps
         .iter()
         .filter_map(|step| step["affected_row_count"].as_u64())
@@ -448,7 +636,7 @@ fn write_sync_config(dir: &Path, config: &SyncConfig) -> Result<(), String> {
 
 // ── Database files ─────────────────────────────────────────────────
 
-fn sidecar(path: &Path, suffix: &str) -> PathBuf {
+pub(super) fn sidecar(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(suffix);
     PathBuf::from(name)
@@ -710,7 +898,7 @@ fn uses_device_table(sql: &str) -> bool {
 }
 
 /// Tables with the SQL that created them.
-async fn list_tables(conn: &Connection) -> Result<Vec<(String, String)>, String> {
+pub(super) async fn list_tables(conn: &Connection) -> Result<Vec<(String, String)>, String> {
     let mut rows = conn
         .query("SELECT name, sql FROM sqlite_master WHERE type = 'table'", ())
         .await
@@ -913,6 +1101,8 @@ const UNITS: [(&str, &[Child]); 4] = [
             Child { same_version: None, ..child("credential_fields", "credential_id") },
             Child { same_version: None, ..child("credential_env_vars", "credential_id") },
             Child { same_version: None, ..child("credential_totp", "credential_id") },
+            // Old values of both sides are worth keeping
+            Child { replace: false, ..child("credential_history", "credential_id") },
         ],
     ),
     (
@@ -980,6 +1170,9 @@ async fn unit_statements(
         })
         .collect();
     let ids = json_list(versions.keys());
+    // A new vault replaces rows of the same version too: a changed master password
+    // encrypts the names again without an edit
+    let conflict = keep_newer_clause(parent, columns, if newer_op == ">" { ">=" } else { ">" });
 
     let mut statements = vec![
         (
@@ -990,7 +1183,7 @@ async fn unit_statements(
             ),
             vec![Value::Text(serde_json::Value::Object(versions).to_string())],
         ),
-        insert_statement("INSERT", parent, columns, batch, &keep_newer_clause(parent, columns)),
+        insert_statement("INSERT", parent, columns, batch, &conflict),
     ];
     for child in children {
         let filter =
@@ -1118,7 +1311,7 @@ async fn merge_data(
                 format!("WHERE key NOT IN {LEGACY_SYNC_SETTINGS} AND key NOT IN {SECRET_SETTINGS}"),
                 String::new(),
             ),
-            _ => ("INSERT OR IGNORE", String::new(), keep_newer_clause(table, &columns)),
+            _ => ("INSERT OR IGNORE", String::new(), keep_newer_clause(table, &columns, ">")),
         };
         copy_rows(local, target, table, &columns, verb, &filter, &conflict).await?;
     }
@@ -1141,7 +1334,7 @@ async fn is_in_use(conn: &Connection, tables: &[(String, String)]) -> Result<boo
     Ok(scalar(conn, &format!("SELECT {}", checks.join(" OR "))).await? == Value::Integer(1))
 }
 
-fn keep_newer_clause(table: &str, columns: &[(String, bool)]) -> String {
+fn keep_newer_clause(table: &str, columns: &[(String, bool)], op: &str) -> String {
     let id_is_key = columns.iter().all(|(name, pk)| *pk == (name == "id"));
     if !id_is_key || !columns.iter().any(|(name, _)| name == "updated_at") {
         return String::new();
@@ -1152,7 +1345,7 @@ fn keep_newer_clause(table: &str, columns: &[(String, bool)]) -> String {
         .map(|(name, _)| format!("\"{name}\" = excluded.\"{name}\""))
         .collect();
     format!(
-        "ON CONFLICT(\"id\") DO UPDATE SET {} WHERE excluded.\"updated_at\" > \"{table}\".\"updated_at\"",
+        "ON CONFLICT(\"id\") DO UPDATE SET {} WHERE excluded.\"updated_at\" {op} \"{table}\".\"updated_at\"",
         updates.join(", ")
     )
 }
@@ -1168,12 +1361,30 @@ async fn scalar(conn: &Connection, sql: &str) -> Result<Value, String> {
 const PASSWORD: &str = "SELECT has_master_password FROM vault_config";
 const SALT: &str = "SELECT argon2_salt FROM vault_config";
 
-/// Credentials with a secret, apart from the ids in a JSON list.
-const OTHERS_WITH_SECRETS: &str = "SELECT credential_id FROM ( \
-    SELECT credential_id FROM credential_fields WHERE encrypted_value IS NOT NULL \
-    UNION SELECT credential_id FROM credential_totp \
-    UNION SELECT credential_id FROM credential_env_vars) \
-    WHERE credential_id NOT IN (SELECT value FROM json_each(?))";
+const FORMAT: &str = "SELECT format FROM vault_config";
+
+/// Plain items don't belong in a vault of format 2, whichever side has it.
+async fn is_any_sealed(local: &Connection, remote: &Connection) -> Result<bool, String> {
+    let sealed = Value::Integer(2);
+    Ok(scalar(local, FORMAT).await? == sealed || scalar(remote, FORMAT).await? == sealed)
+}
+
+/// Credentials that need the vault they are in, apart from the ids in a JSON list.
+/// In format 2 that is every one, and otherwise those with a secret.
+fn bound_credentials(all: bool) -> String {
+    let source = if all {
+        "SELECT id AS credential_id FROM credentials"
+    } else {
+        "SELECT credential_id FROM credential_fields WHERE encrypted_value IS NOT NULL \
+         UNION SELECT credential_id FROM credential_totp \
+         UNION SELECT credential_id FROM credential_env_vars \
+         UNION SELECT credential_id FROM credential_history"
+    };
+    format!(
+        "SELECT credential_id FROM ({source}) \
+         WHERE credential_id NOT IN (SELECT value FROM json_each(?))"
+    )
+}
 
 #[derive(Debug)]
 enum VaultChoice {
@@ -1185,19 +1396,38 @@ enum VaultChoice {
     ReplaceSecrets(Value),
 }
 
+/// Old values that only `remote` has, and that this device didn't drop itself
+/// because it has ten newer ones.
+async fn has_lost_history(local: &Connection, remote: &Connection) -> Result<bool, String> {
+    const SQL: &str = "SELECT id, credential_id, field_key, seq FROM credential_history";
+    let read = |conn: Connection| async move {
+        let mut rows = conn.query(SQL, ()).await?;
+        let mut entries = Vec::new();
+        while let Some(row) = rows.next().await? {
+            let key = (row.get::<String>(1)?, row.get::<String>(2)?);
+            entries.push((row.get::<String>(0)?, key, row.get::<i64>(3)?));
+        }
+        Ok::<_, libsql::Error>(entries)
+    };
+    let mine = read(local.clone()).await.map_err(|e| e.to_string())?;
+    let theirs = read(remote.clone()).await.map_err(|e| e.to_string())?;
+    Ok(theirs.iter().any(|(id, key, seq)| {
+        let newer = mine.iter().filter(|(_, other, other_seq)| other == key && other_seq > seq);
+        !mine.iter().any(|(other, ..)| other == id)
+            && newer.count() < super::credentials::HISTORY_LIMIT as usize
+    }))
+}
+
 /// Whose vault settings to use. Every secret can only be read with the settings
 /// it was encrypted under, so two different vaults can't be merged.
 async fn choose_vault(local: &Connection, remote: &Connection) -> Result<VaultChoice, String> {
-    const SECRETS: &str = "SELECT \
-        (SELECT COUNT(*) FROM credential_fields WHERE encrypted_value IS NOT NULL) \
-        + (SELECT COUNT(*) FROM credential_totp) \
-        + (SELECT COUNT(*) FROM credential_env_vars)";
-
     let has_password = |value: Value| value == Value::Integer(1);
     let local_password = has_password(scalar(local, PASSWORD).await?);
     let remote_password = has_password(scalar(remote, PASSWORD).await?);
-    let local_secrets = scalar(local, SECRETS).await? != Value::Integer(0);
-    let remote_secrets = scalar(remote, SECRETS).await? != Value::Integer(0);
+    let bound = bound_credentials(is_any_sealed(local, remote).await?);
+    let count = format!("SELECT COUNT(*) FROM ({})", bound.replace('?', "'[]'"));
+    let local_secrets = scalar(local, &count).await? != Value::Integer(0);
+    let remote_secrets = scalar(remote, &count).await? != Value::Integer(0);
 
     if !remote_secrets {
         return Ok(if local_secrets || !remote_password {
@@ -1207,6 +1437,7 @@ async fn choose_vault(local: &Connection, remote: &Connection) -> Result<VaultCh
         });
     }
     let same_vault = local_password == remote_password
+        && scalar(local, FORMAT).await? == scalar(remote, FORMAT).await?
         && (!local_password || scalar(local, SALT).await? == scalar(remote, SALT).await?);
     if same_vault || !local_secrets {
         return Ok(VaultChoice::Server);
@@ -1225,7 +1456,8 @@ async fn choose_vault(local: &Connection, remote: &Connection) -> Result<VaultCh
     }));
     let names = format!(
         "SELECT group_concat(name, ', ') FROM \
-         (SELECT name FROM credentials WHERE id IN ({OTHERS_WITH_SECRETS}) ORDER BY name LIMIT 5)"
+         (SELECT COALESCE(NULLIF(name, ''), 'one with an encrypted name') AS name \
+          FROM credentials WHERE id IN ({bound}) ORDER BY name LIMIT 5)"
     );
     let mut rows = remote.query(&names, vec![ids.clone()]).await.map_err(|e| e.to_string())?;
     let name = match rows.next().await.map_err(|e| e.to_string())? {
@@ -1233,6 +1465,11 @@ async fn choose_vault(local: &Connection, remote: &Connection) -> Result<VaultCh
         None => None,
     };
     match name {
+        None if has_lost_history(local, remote).await? => Err("The synced database has old \
+            passwords that are missing on this device, and they would be lost. Open Badami on \
+            your other device and copy the ones you still need, then delete those items there \
+            and try again."
+            .into()),
         None => Ok(VaultChoice::ReplaceSecrets(ids)),
         Some(name) => Err(format!(
             "The synced database uses a different master password. These credentials are missing \
@@ -1255,10 +1492,19 @@ async fn replace_vault(
     let mut statements = vec![(
         format!(
             "UPDATE vault_config SET created_at = NULL \
-             WHERE argon2_salt IS NOT ? OR EXISTS ({OTHERS_WITH_SECRETS})"
+             WHERE argon2_salt IS NOT ? OR EXISTS ({})",
+            bound_credentials(is_any_sealed(local, remote).await?)
         ),
         vec![scalar(remote, SALT).await?, ids.clone()],
     )];
+    // `choose_vault` saw that this device has what counts. Stop if there is more.
+    const HISTORY: &str = "SELECT COALESCE(group_concat(id), '') FROM \
+                           (SELECT id FROM credential_history ORDER BY id)";
+    statements.push((
+        format!("UPDATE vault_config SET created_at = NULL WHERE ({HISTORY}) IS NOT ?"),
+        vec![scalar(remote, HISTORY).await?],
+    ));
+    statements.push(("DELETE FROM credential_history".to_string(), vec![]));
     let columns = list_columns(local, "credentials").await?;
     let filter = "WHERE id IN (SELECT value FROM json_each(?))";
     let mut credentials =
@@ -1301,6 +1547,8 @@ async fn open_local(dir: &Path, migrations: &[String]) -> Result<LocalDb, String
         // Returns a row, so it can't go through execute()
         conn.query("PRAGMA journal_mode=WAL", ()).await?.next().await?;
         conn.execute("PRAGMA foreign_keys=ON", ()).await?;
+        // Overwrite what is deleted or replaced. Also returns a row.
+        conn.query("PRAGMA secure_delete=ON", ()).await?.next().await?;
         Ok::<_, libsql::Error>((db, conn))
     };
     let (db, conn) = open
@@ -1316,7 +1564,7 @@ async fn open_local(dir: &Path, migrations: &[String]) -> Result<LocalDb, String
     Ok(LocalDb { db, conn, warning })
 }
 
-async fn is_intact(conn: &Connection) -> bool {
+pub(super) async fn is_intact(conn: &Connection) -> bool {
     // As a SELECT, because libsql sends the plain pragma to the server
     matches!(
         scalar(conn, "SELECT integrity_check FROM pragma_integrity_check(1)").await,
@@ -1326,7 +1574,7 @@ async fn is_intact(conn: &Connection) -> bool {
 
 /// Open the replica that is on disk. Needs no network, so the synced data can
 /// always be read. Its writes go to the server.
-async fn open_existing_replica(
+pub(super) async fn open_existing_replica(
     dir: &Path,
     url: &str,
     token: &str,
@@ -1396,6 +1644,7 @@ async fn open_replica(
     url: &str,
     token: &str,
 ) -> Result<(Database, Connection), String> {
+    super::db_replica::resume(dir, url, token).await?;
     if !dir.join(REPLICA_DB).exists() {
         return download_replica(dir, url, token).await;
     }
@@ -1998,6 +2247,10 @@ pub async fn db_get_sync_status(
 /// Show the folder with the databases and their backups.
 #[tauri::command]
 pub fn open_data_folder(app: tauri::AppHandle) -> Result<(), String> {
+    open_folder(&data_dir(&app)?)
+}
+
+pub fn open_folder(folder: &Path) -> Result<(), String> {
     let opener = if cfg!(target_os = "macos") {
         "open"
     } else if cfg!(target_os = "windows") {
@@ -2006,16 +2259,16 @@ pub fn open_data_folder(app: tauri::AppHandle) -> Result<(), String> {
         "xdg-open"
     };
     std::process::Command::new(opener)
-        .arg(data_dir(&app)?)
+        .arg(folder)
         .spawn()
         .map(|_| ())
-        .map_err(|e| format!("Can't open the data folder: {e}"))
+        .map_err(|e| format!("Can't open the folder: {e}"))
 }
 
 // ── Sync token (keychain) ──────────────────────────────────────────
 
 fn sync_token_entry() -> Result<keyring::Entry, String> {
-    keyring::Entry::new("badami-turso", "auth-token").map_err(|e| format!("Keychain: {e}"))
+    crate::commands::credential::keychain_entry("badami-turso", "auth-token").map_err(|e| format!("Keychain: {e}"))
 }
 
 /// Reads the token back, because a system without a supported keychain accepts
@@ -2176,13 +2429,13 @@ pub async fn turso_create_token(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
-    struct TempDir(PathBuf);
+    pub struct TempDir(pub PathBuf);
 
     impl TempDir {
-        fn new() -> Self {
+        pub fn new() -> Self {
             use std::sync::atomic::{AtomicU32, Ordering};
             static NEXT: AtomicU32 = AtomicU32::new(0);
             let name = format!(
@@ -2203,7 +2456,7 @@ mod tests {
     }
 
     /// The migrations that ship with the app.
-    fn migrations() -> Vec<String> {
+    pub fn migrations() -> Vec<String> {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/db/migrations");
         let mut files: Vec<_> = std::fs::read_dir(dir)
             .unwrap()
@@ -2212,6 +2465,248 @@ mod tests {
             .collect();
         files.sort();
         files.iter().map(|path| std::fs::read_to_string(path).unwrap()).collect()
+    }
+
+    /// What goes wrong with the next transaction.
+    #[derive(Default)]
+    pub struct Faults {
+        /// It fails after this many statements
+        pub fail_after: Option<usize>,
+        /// Another computer writes this just before it
+        pub others: Vec<(String, Vec<Value>)>,
+        /// The connection drops before it is sent
+        pub lose_request: bool,
+        /// The connection drops before the answer comes
+        pub lose_answer: bool,
+        /// The app is killed after it was committed
+        pub abort: bool,
+        /// Nothing can be downloaded. Stays until it is unset.
+        pub offline: bool,
+        /// The same, from the next transaction on
+        pub offline_later: bool,
+        /// Every statement that was sent
+        pub log: Vec<String>,
+    }
+
+    pub async fn before_transaction(
+        state: &DbState,
+        mut statements: Vec<(String, Vec<Value>)>,
+    ) -> Result<Vec<(String, Vec<Value>)>, String> {
+        let (others, fail_after, is_lost) = {
+            let mut faults = state.faults.lock().unwrap();
+            let others = std::mem::take(&mut faults.others);
+            faults.offline |= std::mem::take(&mut faults.offline_later);
+            (others, faults.fail_after.take(), std::mem::take(&mut faults.lose_request))
+        };
+        if !others.is_empty() {
+            let guard = state.inner.lock().await;
+            let inner = guard.as_ref().unwrap();
+            match &inner.server {
+                Some(server) => server.transaction(others, true).await?,
+                None => transaction(&inner.conn, others).await?,
+            };
+        }
+        if is_lost {
+            return Err(MAYBE_SAVED.into());
+        }
+        if let Some(count) = fail_after.filter(|count| *count < statements.len()) {
+            statements.truncate(count);
+            statements.push(("INSERT INTO interrupted VALUES (1)".into(), vec![]));
+        }
+        Ok(statements)
+    }
+
+    pub fn log(state: &DbState, statements: &[(String, Vec<Value>)]) {
+        let line = |(sql, params): &(String, Vec<Value>)| {
+            let sql = sql.split_whitespace().collect::<Vec<_>>().join(" ");
+            match params.first() {
+                Some(Value::Text(key)) if sql.contains("device_settings") => format!("{sql} [{key}]"),
+                _ => sql,
+            }
+        };
+        state.faults.lock().unwrap().log.extend(statements.iter().map(line));
+    }
+
+    /// A synced computer with the schema of version 1.20, on the server too.
+    pub async fn turn_on_old_sync(state: &DbState, dir: &Path, url: &str) -> Result<(), String> {
+        let mut old = migrations();
+        old.pop();
+        let _ = state.migrations.set(old);
+        {
+            let guard = state.inner.lock().await;
+            let local = &guard.as_ref().unwrap().conn;
+            let server = Server::new(url, "").await?;
+            let conn = server.connect()?;
+            run_pending_migrations(&conn, state.migrations()).await?;
+            for (table, _) in list_tables(local).await? {
+                if is_user_table(&table) {
+                    let columns = list_columns(local, &table).await?;
+                    let target = Target::Server(&server);
+                    copy_rows(local, &target, &table, &columns, "INSERT OR REPLACE", "", "").await?;
+                }
+            }
+        }
+        drop(download_replica(dir, url, "").await?);
+        *state.config.lock().unwrap() =
+            Some(SyncConfig { url: url.into(), sync_interval_minutes: 0, local_dev_moved: true });
+        let opened = open_synced(dir, state, "").await?;
+        *state.inner.lock().await = Some(opened);
+        Ok(())
+    }
+
+    /// `badami.db` of version 1.20.
+    pub async fn old_local_database(dir: &Path) -> DbState {
+        let mut old = migrations();
+        old.pop();
+        let local = open_local(dir, &old).await.unwrap();
+        let state = DbState::new();
+        *state.inner.lock().await = Some(DbInner::local(local.db, local.conn));
+        state
+    }
+
+    /// What the app does with a replica at its start: open it, and update the server.
+    pub async fn start_synced(dir: &Path, url: &str) -> DbState {
+        let state = reopen_synced(dir, url).await;
+        // Without a token `pull` asks the keychain
+        let opened = open_synced(dir, &state, "test").await.unwrap();
+        *state.inner.lock().await = Some(opened);
+        pull(dir, &state, SYNC_TIMEOUT).await.unwrap();
+        state
+    }
+
+    /// Every row of every table, as text.
+    pub async fn dump(conn: &Connection) -> Vec<String> {
+        let mut lines = Vec::new();
+        for (table, _) in list_tables(conn).await.unwrap() {
+            let columns = list_columns(conn, &table).await.unwrap();
+            let mut rows = conn.query(&format!("SELECT * FROM \"{table}\""), ()).await.unwrap();
+            while let Some(row) = rows.next().await.unwrap() {
+                let values: Vec<_> = columns
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (name, _))| (name, row.get_value(i as i32).unwrap()))
+                    .filter(|(_, value)| *value != Value::Null)
+                    .map(|(name, value)| format!("{name}={value:?}"))
+                    .collect();
+                lines.push(format!("{table}: {}", values.join(", ")));
+            }
+        }
+        lines.sort();
+        lines
+    }
+
+    /// The dumps of the server and of `badami.db`.
+    pub async fn dumps(state: &DbState) -> (Vec<String>, Vec<String>) {
+        let guard = state.inner.lock().await;
+        let inner = guard.as_ref().unwrap();
+        let server = inner.server.as_ref().unwrap().connect().unwrap();
+        (dump(&server).await, dump(inner.device.as_ref().unwrap()).await)
+    }
+
+    #[track_caller]
+    pub fn use_of_keychain_stops<T>(run: impl FnOnce() -> T) {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run));
+        let panic = result.err().expect("it went on");
+        assert_eq!(panic.downcast_ref::<&str>(), Some(&"a test wants the system keychain"));
+    }
+
+    pub fn sync_token_stops() {
+        use_of_keychain_stops(|| DbState::new().read_token());
+        use_of_keychain_stops(|| save_sync_token("x"));
+        use_of_keychain_stops(delete_sync_token);
+    }
+
+    /// The replica without `badami.db`, as when that can't be opened.
+    pub async fn without_device(state: &DbState) {
+        state.inner.lock().await.as_mut().unwrap().device = None;
+    }
+
+    pub fn after_transaction(state: &DbState, result: &Result<u64, String>) -> Result<(), String> {
+        let mut faults = state.faults.lock().unwrap();
+        if result.is_ok() && faults.abort {
+            std::process::abort();
+        }
+        match result.is_ok() && std::mem::take(&mut faults.lose_answer) {
+            true => Err(MAYBE_SAVED.into()),
+            false => Ok(()),
+        }
+    }
+
+    /// A database in memory with every migration.
+    pub async fn memory_database() -> DbState {
+        let db = Builder::new_local(":memory:").build().await.unwrap();
+        let conn = db.connect().unwrap();
+        run_pending_migrations(&conn, &migrations()).await.unwrap();
+        let state = DbState::new();
+        *state.inner.lock().await = Some(DbInner::local(db, conn));
+        state
+    }
+
+    /// Open the synced database of a folder again, like a new start of the app.
+    pub async fn reopen_synced(dir: &Path, url: &str) -> DbState {
+        let state = DbState::new();
+        let _ = state.migrations.set(migrations());
+        *state.config.lock().unwrap() =
+            Some(SyncConfig { url: url.into(), sync_interval_minutes: 0, local_dev_moved: true });
+        let opened = open_synced(dir, &state, "").await.unwrap();
+        *state.inner.lock().await = Some(opened);
+        state
+    }
+
+    /// `badami.db` as the app shows it when sync is on but the replica is missing.
+    pub async fn stale_copy(dir: &Path) -> DbState {
+        let state = local_database(dir).await;
+        *state.config.lock().unwrap() =
+            Some(SyncConfig { url: "x".into(), sync_interval_minutes: 0, local_dev_moved: true });
+        state
+    }
+
+    /// Use the database of `replica` as if it was synced, next to `badami.db` in `dir`.
+    pub async fn beside_replica(replica: DbState, dir: &Path) -> DbState {
+        let device = open_local(dir, &migrations()).await.unwrap().conn;
+        device.execute("PRAGMA foreign_keys=OFF", ()).await.unwrap();
+        {
+            let mut guard = replica.inner.lock().await;
+            let inner = guard.as_mut().unwrap();
+            inner.sync_enabled = true;
+            inner.device = Some(device);
+        }
+        replica
+    }
+
+    /// `badami.db` in a folder, opened and updated like the app does it.
+    pub async fn local_database(dir: &Path) -> DbState {
+        let local = open_local(dir, &migrations()).await.unwrap();
+        assert_eq!(local.warning, None);
+        let state = DbState::new();
+        *state.inner.lock().await = Some(DbInner::local(local.db, local.conn));
+        state
+    }
+
+    /// Upload `badami.db`, download the replica and switch to it, like
+    /// `enable_sync` without the app.
+    pub async fn turn_on_sync(state: &DbState, dir: &Path, url: &str) -> Result<(), String> {
+        let _ = state.migrations.set(migrations());
+        {
+            let guard = state.inner.lock().await;
+            let server = Server::new(url, "").await?;
+            let conn = server.connect()?;
+            run_pending_migrations(&conn, state.migrations()).await?;
+            merge_data(&guard.as_ref().unwrap().conn, &conn, &Target::Server(&server)).await?;
+        }
+        drop(download_replica(dir, url, "").await?);
+        *state.config.lock().unwrap() =
+            Some(SyncConfig { url: url.into(), sync_interval_minutes: 0, local_dev_moved: true });
+        let opened = open_synced(dir, state, "").await?;
+        *state.inner.lock().await = Some(opened);
+        Ok(())
+    }
+
+    /// Merge a device into a server as turning on sync does.
+    pub async fn merge_into(local: &DbState, server: &DbState) -> Result<(), String> {
+        let (local, server) = (local.inner.lock().await, server.inner.lock().await);
+        let server = &server.as_ref().unwrap().conn;
+        merge_data(&local.as_ref().unwrap().conn, server, &Target::Local(server)).await
     }
 
     async fn connect(path: &Path) -> Connection {

@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, type ReactNode } from "react";
-import { AlertTriangle, ArrowLeftRight, Equal, Plus, Minus, Eye, EyeOff } from "lucide-react";
+import { ArrowLeftRight, Equal, Eye, EyeOff, Minus, EqualNot, Plus, TriangleAlert } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -14,11 +14,12 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { ErrorState, LoadingState } from "@/components/ui/view-state";
 import { useTabActive } from "@/components/layout/TabActive";
 import { decryptStored } from "@/lib/credentialSecret";
-import * as credentialQueries from "@/db/queries/credentials";
+import { readCredential } from "@/lib/vaultItems";
 import type { CredentialRow } from "@/types/db";
 
 interface EnvDiffViewProps {
@@ -36,11 +37,11 @@ interface EnvEntry {
 type Status = "same" | "different" | "left-only" | "right-only" | "unreadable";
 
 async function loadEnvVars(credentialId: string): Promise<EnvEntry[]> {
-  const vars = await credentialQueries.getEnvVarsByCredential(credentialId);
+  const vars = (await readCredential(credentialId))?.envVars ?? [];
   return Promise.all(
     vars.map(async (v) => ({
       key: v.var_key,
-      value: await decryptStored(v.encrypted_value, v.iv),
+      value: await decryptStored(v.secret),
     })),
   );
 }
@@ -114,9 +115,9 @@ export function EnvDiffView({
 
   /** `undefined` when the variable is missing on this side */
   const cell = (value: string | null | undefined): ReactNode => {
-    if (value === undefined) return <span className="italic text-muted-foreground/60">Not set</span>;
-    if (value === null) return <span className="text-yellow-600">Can't decrypt</span>;
-    if (!value) return <span className="italic text-muted-foreground/60">Empty</span>;
+    if (value === undefined) return <span className="font-sans text-muted-foreground">Not set</span>;
+    if (value === null) return <span className="font-sans text-warning-ink">Can't decrypt</span>;
+    if (!value) return <span className="font-sans text-muted-foreground">Empty</span>;
     return showValues ? value : "••••••";
   };
 
@@ -127,17 +128,14 @@ export function EnvDiffView({
         aria-describedby={undefined}
       >
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <ArrowLeftRight className="h-4 w-4" />
-            Compare environment variables
-          </DialogTitle>
+          <DialogTitle>Compare environment variables</DialogTitle>
         </DialogHeader>
 
         {/* Selectors */}
         <div className="flex items-center gap-3">
           <Select value={leftId ?? ""} onValueChange={setLeftId}>
-            <SelectTrigger aria-label="First credential" className="h-8 flex-1 text-xs">
-              <SelectValue placeholder="Select left..." />
+            <SelectTrigger aria-label="First item" className="min-w-0 flex-1">
+              <SelectValue placeholder="Pick the left one" />
             </SelectTrigger>
             <SelectContent>
               {envCredentials.map((c) => (
@@ -150,8 +148,8 @@ export function EnvDiffView({
           </Select>
           <ArrowLeftRight className="h-4 w-4 text-muted-foreground shrink-0" />
           <Select value={rightId ?? ""} onValueChange={setRightId}>
-            <SelectTrigger aria-label="Second credential" className="h-8 flex-1 text-xs">
-              <SelectValue placeholder="Select right..." />
+            <SelectTrigger aria-label="Second item" className="min-w-0 flex-1">
+              <SelectValue placeholder="Pick the right one" />
             </SelectTrigger>
             <SelectContent>
               {envCredentials.map((c) => (
@@ -162,44 +160,46 @@ export function EnvDiffView({
               ))}
             </SelectContent>
           </Select>
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="icon"
             aria-label={showValues ? "Hide values" : "Show values"}
             onClick={() => setShowValues((v) => !v)}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-input text-muted-foreground hover:text-foreground transition-colors"
             title={showValues ? "Hide values" : "Show values"}
           >
-            {showValues ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-          </button>
+            {showValues ? <EyeOff /> : <Eye />}
+          </Button>
         </div>
 
         {/* Stats */}
         {diff.length > 0 && (
-          <div className="flex items-center gap-2 text-[11px]">
-            <Badge variant="outline" className="gap-1 px-1.5 py-0 text-[10px]">
-              <Equal className="h-2.5 w-2.5" />
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Badge variant="secondary">
+              <Equal />
               {stats.same} same
             </Badge>
             {stats.different > 0 && (
-              <Badge variant="outline" className="gap-1 px-1.5 py-0 text-[10px] border-yellow-500/40 text-yellow-600">
+              <Badge variant="warning">
+                <EqualNot />
                 {stats.different} different
               </Badge>
             )}
             {stats.leftOnly > 0 && (
-              <Badge variant="outline" className="gap-1 px-1.5 py-0 text-[10px] border-red-500/40 text-red-600">
-                <Minus className="h-2.5 w-2.5" />
+              <Badge variant="destructive">
+                <Minus />
                 {stats.leftOnly} left only
               </Badge>
             )}
             {stats.rightOnly > 0 && (
-              <Badge variant="outline" className="gap-1 px-1.5 py-0 text-[10px] border-green-500/40 text-green-600">
-                <Plus className="h-2.5 w-2.5" />
+              <Badge variant="success">
+                <Plus />
                 {stats.rightOnly} right only
               </Badge>
             )}
             {stats.unreadable > 0 && (
-              <Badge variant="outline" className="gap-1 px-1.5 py-0 text-[10px] border-yellow-500/40 text-yellow-600">
-                <AlertTriangle className="h-2.5 w-2.5" />
+              <Badge variant="warning">
+                <TriangleAlert />
                 {stats.unreadable} can't compare
               </Badge>
             )}
@@ -207,7 +207,7 @@ export function EnvDiffView({
         )}
 
         {/* Diff table */}
-        <div className="flex-1 overflow-auto rounded-lg border border-border/60">
+        <div className="flex-1 overflow-auto rounded-2xl bg-well">
           {error !== null ? (
             <ErrorState
               title="Couldn't load the variables"
@@ -219,20 +219,20 @@ export function EnvDiffView({
               Add another set of variables to compare
             </p>
           ) : !entries ? (
-            <LoadingState label="Decrypting..." />
+            <LoadingState label="Decrypting" />
           ) : diff.length === 0 ? (
             <p className="py-12 text-center text-sm text-muted-foreground">
-              Both credentials have no variables
+              Neither one has variables
             </p>
           ) : (
-            <table className="w-full text-xs">
+            <table className="w-full text-[13px]">
               <thead>
-                <tr className="border-b border-border/40 bg-muted/30">
-                  <th className="px-3 py-2 text-left font-medium text-muted-foreground w-[30%]">Key</th>
-                  <th className="px-3 py-2 text-left font-medium text-muted-foreground w-[35%]">
+                <tr className="border-b border-border text-xs">
+                  <th className="px-3 py-2 text-left font-semibold text-muted-foreground w-[30%]">Key</th>
+                  <th className="px-3 py-2 text-left font-semibold text-muted-foreground w-[35%]">
                     {leftCred?.name ?? "Left"}
                   </th>
-                  <th className="px-3 py-2 text-left font-medium text-muted-foreground w-[35%]">
+                  <th className="px-3 py-2 text-left font-semibold text-muted-foreground w-[35%]">
                     {rightCred?.name ?? "Right"}
                   </th>
                 </tr>
@@ -242,20 +242,20 @@ export function EnvDiffView({
                   <tr
                     key={row.key}
                     className={cn(
-                      "border-b border-border/20",
+                      "border-b border-border last:border-0",
                       (row.status === "different" || row.status === "unreadable") &&
-                        "bg-yellow-500/5",
-                      row.status === "left-only" && "bg-red-500/5",
-                      row.status === "right-only" && "bg-green-500/5",
+                        "bg-warning-soft",
+                      row.status === "left-only" && "bg-danger-soft",
+                      row.status === "right-only" && "bg-success-soft",
                     )}
                   >
-                    <td className="px-3 py-1.5 font-mono font-semibold text-primary">
+                    <td className="px-3 py-1.5 font-mono font-semibold break-all">
                       {row.key}
                     </td>
-                    <td className="break-all px-3 py-1.5 font-mono text-muted-foreground">
+                    <td className="break-all px-3 py-1.5 font-mono text-ink-2">
                       {cell(row.left)}
                     </td>
-                    <td className="break-all px-3 py-1.5 font-mono text-muted-foreground">
+                    <td className="break-all px-3 py-1.5 font-mono text-ink-2">
                       {cell(row.right)}
                     </td>
                   </tr>

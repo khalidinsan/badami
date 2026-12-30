@@ -10,7 +10,7 @@ export function useMasterPassword() {
   const rekey = async (args: RekeyArgs) => {
     setProcessing(true);
     try {
-      await useCredentialStore.getState().rekeyVault(args);
+      return await useCredentialStore.getState().rekeyVault(args);
     } finally {
       setProcessing(false);
     }

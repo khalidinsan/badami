@@ -1,7 +1,6 @@
 import { v4 as uuidv4 } from "uuid";
 import * as apiQueries from "@/db/queries/api";
 import type { ApiVariable, OwnedVariable, RequestPatch, VariableOwner } from "@/db/queries/api";
-import { getCredentialById, getFieldsByCredential } from "@/db/queries/credentials";
 import { getProjectById } from "@/db/queries/projects";
 import { parseBodyType } from "@/lib/apiRequest";
 import { isSecretValue, MASK, maskRequest, maskText } from "@/lib/apiSecrets";
@@ -9,6 +8,7 @@ import { activeEnvironment, cancelRequest } from "@/lib/apiSend";
 import { flushAutosave } from "@/lib/autosave";
 import { generateCurl } from "@/lib/curlExporter";
 import { emitDataChanged } from "@/lib/dataEvents";
+import { readCredential } from "@/lib/vaultItems";
 import { currentRequest, findRequest, requestSaveKey, sendOptionsOf } from "@/stores/apiStore";
 import type { ApiRequestRow } from "@/types/db";
 import {
@@ -468,12 +468,12 @@ async function linkedCredential(item: ToolArgs) {
   if (typeof credential_id !== "string" || typeof credential_field !== "string") {
     throw new Error("Linking a credential needs both credential_id and credential_field.");
   }
-  const credential = await getCredentialById(credential_id);
-  if (!credential) throw new Error(`No credential has the id "${credential_id}".`);
-  const fields = (await getFieldsByCredential(credential_id)).map((f) => f.field_key);
+  const linked = await readCredential(credential_id);
+  if (!linked) throw new Error(`No credential has the id "${credential_id}".`);
+  const fields = linked.fields.map((f) => f.field_key);
   if (!fields.includes(credential_field)) {
     throw new Error(
-      `"${credential.name}" has no field "${credential_field}". It has: ${fields.join(", ") || "none"}.`,
+      `This credential has no field "${credential_field}". It has: ${fields.join(", ") || "none"}.`,
     );
   }
   return { plain_value: null, credential_id, credential_field };

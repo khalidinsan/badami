@@ -6,18 +6,20 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { routeTree } from "./routeTree.gen";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Loader2 } from "lucide-react";
+import { AppLogo } from "@/components/ui/app-logo";
+import { Art } from "@/components/ui/art";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import { initDatabase } from "@/db/client";
 import { createNotification } from "@/db/queries/notifications";
 import { moveKeysToDevice } from "@/lib/aiProviders";
 import { errorText } from "@/lib/errors";
+import { installInAppDrag } from "@/lib/inAppDrag";
 import { useCredentialStore } from "@/stores/credentialStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { syncNow, useSyncStore, watchSync } from "@/stores/syncStore";
-import { applyTheme, initTheme, useResolvedTheme } from "@/lib/theme";
+import { applyTheme, initTheme } from "@/lib/theme";
 import { CrashScreen, ErrorBoundary } from "@/components/ErrorBoundary";
-import "@fontsource-variable/plus-jakarta-sans";
 import "./index.css";
 
 // Disable native browser right-click context menu globally.
@@ -26,6 +28,7 @@ document.addEventListener("contextmenu", (e) => e.preventDefault());
 
 // Apply theme immediately from localStorage (no db wait needed)
 initTheme();
+installInAppDrag();
 
 const router = createRouter({
   routeTree,
@@ -74,7 +77,7 @@ async function boot(): Promise<string[]> {
         await createNotification({
           type: "ai_keys",
           title: "AI keys no longer sync",
-          body: "They are now kept on one device only. If AI has no provider on another device, add it there under Settings, AI Assistant.",
+          body: "They are now kept on one device only. If AI has no provider on another device, add it there under Settings, AI assistant.",
         });
       }
     } catch (err) {
@@ -120,9 +123,7 @@ function AppWrapper() {
         description="Nothing was deleted. Try again, or restart your computer if another copy of Badami is still running."
         details={errorText(startup.error)}
       >
-        <Button size="sm" onClick={() => setAttempt((n) => n + 1)}>
-          Retry
-        </Button>
+        <Button onClick={() => setAttempt((n) => n + 1)}>Try again</Button>
       </StartupScreen>
     );
   }
@@ -138,9 +139,7 @@ function AppWrapper() {
         description="Your data is still there, but some features may not work. Restart Badami to try again."
         details={startup.problems.join("\n\n")}
       >
-        <Button size="sm" onClick={() => setStartup({ stage: "open", problems: [] })}>
-          Continue
-        </Button>
+        <Button onClick={() => setStartup({ stage: "open", problems: [] })}>Continue</Button>
       </StartupScreen>
     );
   }
@@ -162,10 +161,10 @@ function MissingSyncedData({ onUseOldCopy }: { onUseOldCopy: () => void }) {
       description="It has to be downloaded again, and the sync server can't be used right now. You can look at the local copy from before sync was turned on. It may be old, and changes to it are turned off."
       details={error}
     >
-      <Button size="sm" disabled={syncing} onClick={() => void syncNow()}>
-        {syncing ? "Connecting..." : "Retry"}
+      <Button loading={syncing} onClick={() => void syncNow()}>
+        {syncing ? "Connecting..." : "Try again"}
       </Button>
-      <Button size="sm" variant="outline" onClick={onUseOldCopy}>
+      <Button variant="outline" onClick={onUseOldCopy}>
         View the old copy
       </Button>
     </StartupScreen>
@@ -204,39 +203,34 @@ function StartupScreen({
   };
 
   return (
-    <div
-      role="alert"
-      className="flex h-screen flex-col items-center justify-center gap-4 bg-background p-8 text-center text-foreground"
-    >
-      <div className="max-w-md space-y-1.5">
-        <h1 className="text-sm font-semibold">{title}</h1>
-        <p className="text-xs text-muted-foreground">{description}</p>
-      </div>
-      <div className="flex flex-wrap items-center justify-center gap-2">
-        {children}
-        <Button size="sm" variant="ghost" onClick={() => void openDataFolder()}>
-          Open data folder
-        </Button>
-      </div>
-      {details && (
-        <details className="w-full max-w-md text-xs text-muted-foreground">
-          <summary className="cursor-pointer">Details</summary>
-          <pre className="mt-2 max-h-40 select-text overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted/50 p-2 text-left font-mono text-[11px]">
-            {details}
-          </pre>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="mt-1 h-7 text-xs"
-            onClick={() => void copyDetails()}
-          >
-            Copy details
+    <div role="alert" className="bg-aura h-screen overflow-y-auto text-foreground">
+      <div className="flex min-h-full flex-col items-center justify-center gap-4 p-8 text-center">
+        <Art name="repair" className="size-40" />
+        <div className="max-w-md space-y-1.5">
+          <h1 className="font-display text-2xl font-bold">{title}</h1>
+          <p className="text-sm text-ink-2">{description}</p>
+        </div>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          {children}
+          <Button variant="ghost" onClick={() => void openDataFolder()}>
+            Open data folder
           </Button>
-        </details>
-      )}
-      <p role="status" className="min-h-4 text-xs text-muted-foreground">
-        {note}
-      </p>
+        </div>
+        {details && (
+          <details className="w-full max-w-md text-xs text-muted-foreground">
+            <summary className="cursor-pointer">Details</summary>
+            <pre className="elev-card mt-2 max-h-40 select-text overflow-auto whitespace-pre-wrap break-words rounded-xl bg-card p-3 text-left font-mono text-xs">
+              {details}
+            </pre>
+            <Button size="sm" variant="ghost" className="mt-1" onClick={() => void copyDetails()}>
+              Copy details
+            </Button>
+          </details>
+        )}
+        <p role="status" className="min-h-4 text-xs text-muted-foreground">
+          {note}
+        </p>
+      </div>
     </div>
   );
 }
@@ -244,7 +238,6 @@ function StartupScreen({
 const SLOW_AFTER_MS = 10_000;
 
 function SplashScreen() {
-  const isDark = useResolvedTheme() === "dark";
   const [slow, setSlow] = useState(false);
 
   useEffect(() => {
@@ -255,22 +248,18 @@ function SplashScreen() {
   return (
     <div
       role="status"
-      className="flex h-screen flex-col items-center justify-center gap-4 bg-background text-foreground"
+      className="bg-aura flex h-screen flex-col items-center justify-center gap-5 p-8 text-foreground"
     >
-      <img
-        src={isDark ? "/icon-white.png" : "/icon.png"}
-        width="48"
-        height="48"
-        alt=""
-        className="opacity-90"
-      />
-      <div className="flex flex-col items-center gap-1.5 text-center">
-        <span className="text-[15px] font-semibold tracking-tight">Badami</span>
-        <span className="text-xs text-muted-foreground">
-          {slow ? "Still opening your data. This can take longer after an update." : "Opening..."}
+      <div className="flex flex-col items-center gap-3">
+        <AppLogo tileClassName="size-20" />
+        <span aria-hidden className="font-display text-2xl font-bold">
+          badami
         </span>
       </div>
-      <Loader2 className="h-4 w-4 animate-spin text-primary" aria-hidden />
+      <span className="flex items-center gap-2 text-center text-sm text-ink-2">
+        <Spinner className="text-primary" />
+        {slow ? "Still opening your data. This can take longer after an update." : "Opening your data"}
+      </span>
     </div>
   );
 }

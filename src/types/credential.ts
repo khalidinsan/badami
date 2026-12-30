@@ -11,6 +11,14 @@ export type CredentialType =
 
 export type CredentialEnvironment = "production" | "staging" | "development" | "none";
 
+/** When a saved address counts as the page that asks. The rules are in `vault_items.rs`. */
+export type UrlMatch = "domain" | "host" | "exact" | "never";
+
+export interface ItemUrl {
+  url: string;
+  match: UrlMatch;
+}
+
 export type TotpAlgorithm = "SHA1" | "SHA256" | "SHA512";
 
 export interface Credential {

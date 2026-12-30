@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import dayjs from "dayjs";
 import * as credentialQueries from "@/db/queries/credentials";
 import { getProjectById, getProjects } from "@/db/queries/projects";
@@ -13,13 +14,11 @@ import {
   emptyPatch,
   forgetValues,
   metaOf,
-  readCredential,
   readField,
   savePatch,
   undoPatch,
   type CredentialMeta,
   type CredentialPatch,
-  type StoredCredential,
 } from "@/lib/credentialPatch";
 import {
   copyText,
@@ -31,13 +30,15 @@ import {
   resolveCredentialField,
   type PasswordOptions,
 } from "@/lib/credentialSecret";
-import { CREDENTIAL_FIELD_SCHEMAS } from "@/lib/credentialTypes";
+import { checkTotp, parseTotp, TOTP_ALGORITHMS, type TotpOptions } from "@/lib/credentialTotp";
+import { CREDENTIAL_FIELD_SCHEMAS, customFieldKey } from "@/lib/credentialTypes";
 import { emitDataChanged } from "@/lib/dataEvents";
 import { today } from "@/lib/dateUtils";
 import { isDeviceKeyMissing } from "@/lib/deviceKey";
 import { errorText } from "@/lib/errors";
 import { openTarget } from "@/lib/openTarget";
-import { useCredentialStore, type TotpInput } from "@/stores/credentialStore";
+import { listItems, readCredential, type StoredCredential } from "@/lib/vaultItems";
+import { useCredentialStore } from "@/stores/credentialStore";
 import {
   CREDENTIAL_TYPE_LABELS,
   ENVIRONMENT_LABELS,
@@ -56,7 +57,6 @@ import {
 
 const TYPES = Object.keys(CREDENTIAL_TYPE_LABELS) as CredentialType[];
 const ENVIRONMENTS = Object.keys(ENVIRONMENT_LABELS);
-const ALGORITHMS = ["SHA1", "SHA256", "SHA512"];
 const NOTES_LENGTH = 4000;
 
 const plural = (count: number, one: string, many = `${one}s`) =>
@@ -92,6 +92,14 @@ async function requireUnlocked() {
 async function findCredential(id: string): Promise<StoredCredential> {
   const stored = await readCredential(id);
   if (!stored) throw new Error(`No credential has the id ${id}. list_credentials lists valid ids.`);
+  if (stored.credential.deleted_at) {
+    throw new Error(`"${stored.credential.name}" is in the trash. The user can restore it in Credentials.`);
+  }
+  if (stored.credential.damaged) {
+    throw new Error(
+      "This credential is damaged, so it isn't used. The user can restore or repair it in Credentials.",
+    );
+  }
   return stored;
 }
 
@@ -169,8 +177,8 @@ function unhide(where: string, text: string, saved: string, stored: string[], ke
 /** Decrypted secrets, to find them in notes and other text. Short ones are part of normal words. */
 async function secretsOf({ fields, envVars }: StoredCredential): Promise<string[]> {
   const values = await Promise.all([
-    ...fields.filter((f) => f.encrypted_value).map(readField),
-    ...envVars.map((v) => decryptStored(v.encrypted_value, v.iv)),
+    ...fields.filter((f) => f.secret !== null).map(readField),
+    ...envVars.map((v) => decryptStored(v.secret)),
   ]);
   return values.filter((v): v is string => v !== null && v.length >= 6);
 }
@@ -227,7 +235,7 @@ function fieldsOf(type: CredentialType, stored: StoredCredential | null): Field[
       .map((row) => ({
         key: row.field_key,
         label: row.field_label,
-        secret: row.is_sensitive === 1 || !!row.encrypted_value,
+        secret: row.is_sensitive === 1 || row.secret !== null,
         custom: true,
       })),
   ];
@@ -259,7 +267,7 @@ async function describe(stored: StoredCredential, notesOffset: number) {
   const variables = await Promise.all(
     envVars.map(async (v) => ({
       name: v.var_key,
-      status: statusOf(await decryptStored(v.encrypted_value, v.iv)),
+      status: statusOf(await decryptStored(v.secret)),
     })),
   );
   const notes = hide(credential.notes ?? "", secretValues);
@@ -482,9 +490,7 @@ async function planSave(args: ToolArgs): Promise<SavePlan> {
     }
     let field = existing;
     if (!field) {
-      const base = label.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "field";
-      let key = base;
-      for (let n = 2; fields.some((f) => f.key === key); n++) key = `${base}_${n}`;
+      const key = customFieldKey(label, fields.map((f) => f.key));
       field = { key, label, secret: !!isSecret, custom: true };
       fields.push(field);
     }
@@ -534,7 +540,7 @@ async function planSave(args: ToolArgs): Promise<SavePlan> {
       key: `variable:${name}`,
       label: name,
       generated,
-      stored: row ? statusOf(await decryptStored(row.encrypted_value, row.iv)) : "empty",
+      stored: row ? statusOf(await decryptStored(row.secret)) : "empty",
       fill: (value) => patch.envVars.set(id, { key: name, value }),
     });
   };
@@ -549,7 +555,7 @@ async function planSave(args: ToolArgs): Promise<SavePlan> {
     if (varId && varRow) {
       patch.envVars.set(varId, null);
       cleared.push(name);
-      if ((await decryptStored(varRow.encrypted_value, varRow.iv)) !== null) continue;
+      if ((await decryptStored(varRow.secret)) !== null) continue;
     } else if (field && row) {
       patch.fields.set(
         field.key,
@@ -580,7 +586,7 @@ async function planSave(args: ToolArgs): Promise<SavePlan> {
       label: "TOTP secret (setup key or otpauth:// link)",
       generated: false,
       stored: stored?.totp
-        ? statusOf(await decryptStored(stored.totp.encrypted_secret, stored.totp.iv))
+        ? statusOf(await decryptStored(stored.totp.secret))
         : "empty",
       fill: (value) => {
         patch.totp = parseTotp(value, options);
@@ -608,8 +614,6 @@ async function planSave(args: ToolArgs): Promise<SavePlan> {
   };
 }
 
-type TotpOptions = Partial<Omit<TotpInput, "secret">>;
-
 function checkTotpOptions(value: Record<string, unknown>): TotpOptions {
   const { digits, period, algorithm, ...other } = value;
   if (Object.keys(other).length > 0) {
@@ -624,39 +628,6 @@ function checkTotpOptions(value: Record<string, unknown>): TotpOptions {
 
 const definedOnly = (options: TotpOptions): TotpOptions =>
   Object.fromEntries(Object.entries(options).filter(([, v]) => v != null));
-
-function checkTotp({ digits, period, algorithm }: Omit<TotpInput, "secret">) {
-  if (![6, 7, 8].includes(digits)) throw new Error("TOTP digits must be 6, 7, or 8.");
-  if (!Number.isInteger(period) || period < 1 || period > 300) {
-    throw new Error("The TOTP period must be from 1 to 300 seconds.");
-  }
-  if (!ALGORITHMS.includes(algorithm)) {
-    throw new Error(`The TOTP algorithm must be one of: ${ALGORITHMS.join(", ")}`);
-  }
-}
-
-/** Read what the user typed. The errors don't repeat it. */
-function parseTotp(text: string, options: TotpOptions): TotpInput {
-  const link = /^otpauth:\/\/(\w+)\/[^?]*\?(.*)$/i.exec(text.trim());
-  if (link && link[1].toLowerCase() !== "totp") {
-    throw new Error("That otpauth:// link isn't for TOTP codes.");
-  }
-  const params = new URLSearchParams(link?.[2]);
-  const secret = (link ? (params.get("secret") ?? "") : text).replace(/[\s=-]/g, "").toUpperCase();
-  if (!/^[A-Z2-7]{8,}$/.test(secret)) {
-    throw new Error("The TOTP secret the user typed isn't valid. It has letters and the digits 2-7.");
-  }
-  const totp = {
-    // The backend refuses keys under 16 bytes. HMAC pads keys with zeros, and "A" is
-    // zero, so this gives the same codes.
-    secret: secret.padEnd(26, "A"),
-    digits: Number(params.get("digits") ?? options.digits ?? 6),
-    period: Number(params.get("period") ?? options.period ?? 30),
-    algorithm: (params.get("algorithm") ?? options.algorithm ?? "SHA1").toUpperCase(),
-  };
-  checkTotp(totp);
-  return totp;
-}
 
 async function approveSave(args: ToolArgs): Promise<Approval | null> {
   const plan = await planSave(args);
@@ -691,6 +662,11 @@ async function approveSave(args: ToolArgs): Promise<Approval | null> {
   };
 }
 
+async function moveToTrash(id: string) {
+  await invoke("credential_trash", { ids: [id] });
+  emitDataChanged("credentials", id);
+}
+
 const saveCredential: ToolSpec["run"] = async (args, { inputs, signal }): Promise<ToolOutcome> => {
   const { stored, type, name, patch, secrets, cleared, changed, passwordOptions } =
     await planSave(args);
@@ -708,15 +684,14 @@ const saveCredential: ToolSpec["run"] = async (args, { inputs, signal }): Promis
     ? () => undoPatch(stored, saved, applied)
     : async () => {
         await requireUnlocked();
-        const current = await credentialQueries.getCredentialById(id);
-        if (!current) throw new Error(`"${name}" was already deleted.`);
+        const current = (await readCredential(id))?.credential;
+        if (!current || current.deleted_at) throw new Error(`"${name}" was already deleted.`);
         if (current.updated_at !== saved.credential.updated_at) {
           throw new Error(`"${name}" was changed since then, so adding it can't be undone.`);
         }
         const usage = usageText(await credentialQueries.getCredentialUsage(id));
         if (usage) throw new Error(`"${name}" is now used by ${usage}, so it can't be removed.`);
-        await credentialQueries.deleteCredential(id);
-        emitDataChanged("credentials", id);
+        await moveToTrash(id);
       };
   const generated = secrets.filter((s) => s.generated).map((s) => s.label);
   return {
@@ -762,7 +737,7 @@ export const credentialsTools: ToolModule = {
     {
       name: "list_credentials",
       description:
-        "Search credentials, without secrets. Works while the vault is locked. Sorted by last change, or by expiry with expires_within_days.",
+        "Search credentials, without secrets. Sorted by last change, or by expiry with expires_within_days.",
       properties: {
         query: text("Words in the name, username, URL, service, or tags"),
         type: { type: "string", enum: TYPES },
@@ -778,6 +753,7 @@ export const credentialsTools: ToolModule = {
       },
       busy: "Searching credentials",
       run: async (args) => {
+        await requireUnlocked();
         const { type, project_id, environment, expires_within_days: within } = args;
         const limit = args.limit ?? 50;
         const offset = args.offset ?? 0;
@@ -786,7 +762,7 @@ export const credentialsTools: ToolModule = {
         }
         if (!Number.isInteger(offset) || offset < 0) throw new Error("offset must be 0 or more.");
         const [all, projects] = await Promise.all([
-          credentialQueries.getAllCredentials(),
+          listItems(),
           getProjects(),
         ]);
         if (project_id && project_id !== "none" && !projects.some((p) => p.id === project_id)) {
@@ -796,6 +772,7 @@ export const credentialsTools: ToolModule = {
         const words = (args.query ?? "").toLowerCase().split(/\s+/).filter(Boolean) as string[];
         const wanted = strings(args, "tags").map((t) => t.toLowerCase());
         const found = all.filter((c) => {
+          if (c.damaged) return false;
           const tags = metaOf(c).tags.map((t) => t.toLowerCase());
           const shown = summaryOf(c, projectNames);
           const haystack = [c.name, shown.username, shown.url, shown.service_name, ...tags]
@@ -856,7 +833,7 @@ export const credentialsTools: ToolModule = {
         environment: { type: "string", enum: ENVIRONMENTS },
         tags: names("All tags. Replaces the current ones."),
         expires_at: text("YYYY-MM-DD, or null for no expiry"),
-        notes: text("All notes, or null for none. Not encrypted, so never put secrets in them."),
+        notes: text("All notes, or null for none. Not hidden from you, so never put secrets in them."),
         fields: {
           type: "object",
           description: `Values of fields that aren't secret, by key. Null empties one. Fields by type (* is secret, so it goes in ask_for or generate): ${FIELD_HELP}`,
@@ -904,7 +881,7 @@ export const credentialsTools: ToolModule = {
           properties: {
             digits: { type: "integer", description: "6 by default" },
             period: { type: "integer", description: "Seconds, 30 by default" },
-            algorithm: { type: "string", enum: ALGORITHMS },
+            algorithm: { type: "string", enum: TOTP_ALGORITHMS },
           },
         },
       },
@@ -914,7 +891,7 @@ export const credentialsTools: ToolModule = {
     },
     {
       name: "delete_credential",
-      description: "Delete a credential with all its secrets. This can't be undone.",
+      description: "Move a credential to the trash. The user can restore it there for 30 days.",
       properties: { id },
       required: ["id"],
       busy: "Deleting a credential",
@@ -928,24 +905,31 @@ export const credentialsTools: ToolModule = {
           totp && "its TOTP secret",
         ].filter(Boolean);
         return {
-          title: `Delete "${credential.name}"?`,
+          title: `Move "${credential.name}" to the trash?`,
           description: [
-            `This deletes the credential${contents.length > 0 ? ` with ${contents.join(", ")}` : ""}.`,
-            usage ? `These use it and will stop working: ${usage}.` : "Nothing in Badami uses it.",
-            "You can't undo this.",
+            `The credential${contents.length > 0 ? ` with ${contents.join(", ")}` : ""} can be restored from the trash.`,
+            usage
+              ? `These use it, and work until it is deleted there for good: ${usage}.`
+              : "Nothing in Badami uses it. After 30 days it is deleted for good.",
           ].join(" "),
-          confirmLabel: "Delete credential",
+          confirmLabel: "Move to the trash",
           destructive: true,
         };
       },
       run: async (args) => {
         await requireUnlocked();
         const { credential } = await findCredential(args.id);
-        await credentialQueries.deleteCredential(credential.id);
-        emitDataChanged("credentials", credential.id);
+        await moveToTrash(credential.id);
         return {
-          data: { deleted: credential.id },
-          change: { summary: `Deleted credential "${credential.name}"` },
+          data: { in_trash: credential.id },
+          change: {
+            summary: `Moved credential "${credential.name}" to the trash`,
+            undo: async () => {
+              await requireUnlocked();
+              await invoke("credential_restore", { ids: [credential.id] });
+              emitDataChanged("credentials", credential.id);
+            },
+          },
         };
       },
     },
@@ -970,13 +954,7 @@ export const credentialsTools: ToolModule = {
         let expiresIn: number | undefined;
         if (args.what === "totp_code") {
           if (!totp) throw new Error("This credential has no TOTP secret.");
-          const current = await generateTotpCode({
-            encryptedSecret: totp.encrypted_secret,
-            iv: totp.iv,
-            digits: totp.digits ?? 6,
-            period: totp.period_seconds ?? 30,
-            algorithm: totp.algorithm ?? "SHA1",
-          });
+          const current = await generateTotpCode(totp);
           label = "TOTP code";
           value = current.code;
           expiresIn = current.remaining_seconds;
@@ -990,7 +968,7 @@ export const credentialsTools: ToolModule = {
             throw new Error("There is no variable with that name. get_credential lists the names.");
           }
           label = row.var_key;
-          value = await decryptStored(row.encrypted_value, row.iv);
+          value = await decryptStored(row.secret);
         } else {
           const field = findField(fieldsOf(type, stored), args.name ?? "");
           if (!field) {

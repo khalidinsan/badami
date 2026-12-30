@@ -1,7 +1,9 @@
 use tauri::Manager;
 
 mod app_shell;
+mod browser;
 mod commands;
+mod quick_access;
 
 /// Return a path for a temporary copy of a file, in a new folder of its own:
 /// two files with the same name must not overwrite each other.
@@ -55,6 +57,11 @@ fn open_in_code_editor(path: String) -> Result<(), String> {
     }
 }
 
+/// Does nothing and returns false unless a browser started this process.
+pub fn run_as_browser_host() -> bool {
+    browser::run_as_host()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let mut builder = tauri::Builder::default()
@@ -78,6 +85,8 @@ pub fn run() {
                     tauri_plugin_window_state::StateFlags::POSITION
                         | tauri_plugin_window_state::StateFlags::MAXIMIZED,
                 )
+                // Opens on the screen with the pointer
+                .with_denylist(&[quick_access::WINDOW])
                 .build(),
         )
         .invoke_handler(tauri::generate_handler![
@@ -106,7 +115,9 @@ pub fn run() {
             commands::ssh::ssh_write,
             commands::ssh::ssh_resize,
             commands::ssh::ssh_disconnect,
+            commands::ssh::ssh_acknowledge,
             commands::ssh::ssh_exec_command,
+            commands::ssh::read_clipboard_text,
             commands::sftp::sftp_connect,
             commands::sftp::sftp_disconnect,
             commands::sftp::sftp_list_dir,
@@ -122,6 +133,16 @@ pub fn run() {
             commands::sftp::sftp_upload,
             commands::sftp::sftp_stat,
             commands::sftp::sftp_search_files,
+            commands::sftp::jobs::sftp_run_task,
+            commands::sftp::jobs::sftp_measure,
+            commands::sftp::jobs::sftp_details,
+            commands::sftp::jobs::sftp_checksum,
+            commands::sftp::jobs::sftp_search_content,
+            commands::sftp::jobs::sftp_symlink,
+            commands::sftp::jobs::sftp_read_image,
+            commands::sftp::jobs::sftp_free_space,
+            commands::sftp::folders::sftp_upload_folder,
+            commands::sftp::folders::sftp_download_folder,
             commands::sftp::cancel_transfer,
             commands::sftp::inspect_local_paths,
             commands::ftp::ftp_connect,
@@ -139,12 +160,66 @@ pub fn run() {
             commands::vault::vault_unlock,
             commands::vault::vault_rekey,
             commands::vault::vault_replace_device_key,
+            commands::vault::vault_accept_downgrade,
+            commands::vault_change::vault_upgrade,
+            commands::vault_change::vault_restore,
+            commands::vault_change::vault_check_change,
+            commands::vault_change::vault_pending_change,
+            commands::vault_change::credential_repair,
+            commands::vault_copies::vault_backups,
+            commands::vault_copies::vault_backup_delete,
+            commands::vault_copies::vault_old_copies,
+            commands::vault_copies::vault_old_copies_delete,
+            commands::vault_lock::vault_activity,
+            commands::vault_lock::vault_set_options,
+            commands::vault_biometric::vault_biometric_status,
+            commands::vault_biometric::vault_biometric_enable,
+            commands::vault_biometric::vault_biometric_disable,
+            commands::vault_biometric::vault_biometric_unlock,
+            commands::vault_health::vault_health,
+            commands::vault_health::vault_breach_check,
+            commands::vault_export::vault_export,
+            commands::vault_export::vault_read_export,
+            commands::vault_import::credential_import,
+            commands::credentials::vault_list,
+            commands::credentials::credential_get,
             commands::credentials::credential_save,
+            commands::credentials::credential_history,
+            commands::credentials::credential_trash,
+            commands::credentials::credential_restore,
+            commands::credentials::credential_purge,
+            commands::credentials::credential_favorite,
+            commands::credentials::credential_mark_used,
             commands::credentials::credential_decrypt_field,
             commands::credentials::credential_copy_plain_to_clipboard,
             commands::totp::totp_generate_code,
             commands::totp::totp_validate_secret,
             commands::password_gen::generate_password,
+            commands::password_gen::generate_passphrase,
+            commands::password_gen::password_strength,
+            quick_access::quick_access_view,
+            quick_access::quick_access_search,
+            quick_access::quick_access_run,
+            quick_access::quick_access_hide,
+            quick_access::quick_access_hold,
+            quick_access::quick_access_open,
+            quick_access::quick_access_status,
+            quick_access::quick_access_set_enabled,
+            quick_access::quick_access_set_enter,
+            quick_access::quick_access_set_shortcut,
+            quick_access::quick_access_pause_shortcut,
+            quick_access::quick_access_typing_status,
+            quick_access::quick_access_request_permission,
+            quick_access::quick_access_test,
+            // Browser extension
+            browser::browser_status,
+            browser::browser_set_enabled,
+            browser::browser_set_offer_to_save,
+            browser::browser_forget,
+            browser::browser_answer_pairing,
+            browser::browser_refuse_unlock,
+            browser::browser_extension_folder,
+            browser::browser_show_extension_folder,
             // AI providers
             commands::ai::ai_request,
             commands::ai::ai_cancel,
@@ -265,7 +340,9 @@ pub fn run() {
         .manage(commands::db_connection::DbClientState::new())
         .manage(commands::local_dev::supervisor::LocalDevState::new())
         .manage(app_shell::ShellState::new())
-        .on_menu_event(app_shell::handle_menu_event);
+        .manage(quick_access::QuickAccess::default())
+        .on_menu_event(app_shell::handle_menu_event)
+        .on_page_load(commands::ssh::close_on_page_load);
 
     #[cfg(target_os = "macos")]
     {
@@ -274,12 +351,20 @@ pub fn run() {
 
     #[cfg(debug_assertions)]
     {
-        builder = builder.plugin(tauri_plugin_mcp_bridge::init());
+        // Its default listens on every network, and it controls the whole app.
+        builder = builder.plugin(
+            tauri_plugin_mcp_bridge::Builder::new().bind_address("127.0.0.1").build(),
+        );
     }
 
     builder
         .setup(|app| {
             app_shell::build_tray(app)?;
+            quick_access::setup(app.handle());
+
+            app.state::<commands::vault::VaultState>()
+                .bind(app.handle().clone(), app.path().app_data_dir()?);
+            commands::vault_lock::start(app.handle());
 
             // After window-state restores position, validate it is on-screen.
             // Negative or very large coordinates mean the window ended up on a
@@ -308,6 +393,10 @@ pub fn run() {
                 commands::local_dev::supervisor::spawn_health_loop(app.handle().clone());
             }
 
+            if let Err(e) = browser::start(app.handle()) {
+                eprintln!("[browser] couldn't start: {e}");
+            }
+
             Ok(())
         })
         .on_window_event(app_shell::handle_window_event)
@@ -321,7 +410,11 @@ pub fn run() {
                 tauri::RunEvent::Reopen { .. } => {
                     app_shell::show_main_window(app);
                 }
-                tauri::RunEvent::Exit => app_shell::sync_on_exit(app),
+                tauri::RunEvent::Exit => {
+                    browser::stop(app);
+                    quick_access::clear_on_exit();
+                    app_shell::sync_on_exit(app);
+                }
                 _ => {}
             }
         });

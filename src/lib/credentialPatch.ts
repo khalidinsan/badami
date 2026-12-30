@@ -1,23 +1,15 @@
-import * as credentialQueries from "@/db/queries/credentials";
 import { getProjectById } from "@/db/queries/projects";
 import { decryptStored } from "@/lib/credentialSecret";
 import { CREDENTIAL_FIELD_SCHEMAS, mappedColumns } from "@/lib/credentialTypes";
+import { readCredential, type StoredCredential } from "@/lib/vaultItems";
 import { useCredentialStore, type CredentialInput, type TotpInput } from "@/stores/credentialStore";
-import type { CredentialType } from "@/types/credential";
+import type { CredentialType, ItemUrl } from "@/types/credential";
 import type {
   CredentialEnvVarRow,
   CredentialFieldRow,
   CredentialRow,
   CredentialTotpRow,
 } from "@/types/db";
-
-/** A credential as it is stored, with its secrets still encrypted. */
-export interface StoredCredential {
-  credential: CredentialRow;
-  fields: CredentialFieldRow[];
-  envVars: CredentialEnvVarRow[];
-  totp: CredentialTotpRow | undefined;
-}
 
 export type CredentialMeta = Pick<
   CredentialInput,
@@ -33,6 +25,8 @@ export interface CredentialPatch {
   envVars: Map<string, { key: string; value?: string } | null>;
   /** Null removes the TOTP secret */
   totp?: TotpInput | null;
+  /** All addresses. Changing only the address field replaces the first one. */
+  urls?: ItemUrl[];
 }
 
 export const emptyPatch = (): CredentialPatch => ({
@@ -40,17 +34,6 @@ export const emptyPatch = (): CredentialPatch => ({
   fields: new Map(),
   envVars: new Map(),
 });
-
-export async function readCredential(id: string): Promise<StoredCredential | null> {
-  const credential = await credentialQueries.getCredentialById(id);
-  if (!credential) return null;
-  const [fields, envVars, totp] = await Promise.all([
-    credentialQueries.getFieldsByCredential(id),
-    credentialQueries.getEnvVarsByCredential(id),
-    credentialQueries.getTotpByCredential(id),
-  ]);
-  return { credential, fields, envVars, totp };
-}
 
 export function metaOf(credential: CredentialRow): CredentialMeta {
   const { name, project_id, environment, tags, expires_at, notes } = credential;
@@ -66,21 +49,21 @@ export function metaOf(credential: CredentialRow): CredentialMeta {
 
 /** Null when it can't be decrypted. */
 export async function readField(field: CredentialFieldRow): Promise<string | null> {
-  if (field.encrypted_value && field.iv) return decryptStored(field.encrypted_value, field.iv);
+  if (field.secret !== null) return decryptStored(field.secret);
   return field.plain_value ?? "";
 }
 
 /**
- * Save changes to a stored credential, or a new one of this type. Returns its
- * id. Secrets that are not in the patch are never read or written.
+ * What to save for changes to a stored credential, or a new one of this type.
+ * Secrets that are not in the patch are never read or written.
  */
-export function savePatch(
+export function patchInput(
   stored: StoredCredential | null,
   type: CredentialType,
   patch: CredentialPatch,
   /** Ids of the variables in their order, when it isn't the current one */
   varOrder?: string[],
-): Promise<string> {
+): CredentialInput {
   const schema = CREDENTIAL_FIELD_SCHEMAS[type];
   const rows = new Map(stored?.fields.map((f) => [f.field_key, f]));
   const fields: CredentialInput["fields"] = schema.map(({ key, label, sensitive }) => ({
@@ -121,38 +104,52 @@ export function savePatch(
   const order = varOrder ?? [...envVars.keys()];
   const position = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length);
 
+  const storedUrl = stored?.credential.url ?? null;
+  const columns = mappedColumns(type, values, storedUrl);
+  const urlChanges = schema.some((f) => f.mapTo === "url" && patch.fields.has(f.key));
+  if (stored && !urlChanges) columns.url = storedUrl;
+  let urls = patch.urls;
+  if (!urls && columns.url !== storedUrl) {
+    const [first, ...others] = stored?.credential.urls ?? [];
+    urls = columns.url ? [{ url: columns.url, match: first?.match ?? "domain" }, ...others] : others;
+  }
+
   const meta = stored
     ? metaOf(stored.credential)
     : { project_id: null, environment: "none", tags: [], expires_at: null, notes: null };
-  return useCredentialStore.getState().saveCredential(
-    {
-      id: stored?.credential.id ?? null,
-      type,
-      ...(meta as CredentialMeta),
-      ...patch.meta,
-      ...mappedColumns(type, values),
-      fields,
-      env_vars: [...envVars]
-        .map(([id, v]) => ({ id, ...v }))
-        .sort((a, b) => position(a.id) - position(b.id)),
-      removed_env_vars: [...patch.envVars].flatMap(([id, change]) => (change ? [] : [id])),
-    },
-    patch.totp,
-  );
+  return {
+    id: stored?.credential.id ?? null,
+    type,
+    ...(meta as CredentialMeta),
+    ...patch.meta,
+    ...columns,
+    ...(urls && { urls }),
+    fields,
+    env_vars: [...envVars]
+      .map(([id, v]) => ({ id, ...v }))
+      .sort((a, b) => position(a.id) - position(b.id)),
+    removed_env_vars: [...patch.envVars].flatMap(([id, change]) => (change ? [] : [id])),
+    ...(patch.totp !== undefined && { totp: patch.totp }),
+  };
 }
 
-type Secret = { encrypted: unknown; iv: unknown } | { plain: string | null };
+/** Save changes to a stored credential, or add one. Returns its id. */
+export function savePatch(...args: Parameters<typeof patchInput>): Promise<string> {
+  return useCredentialStore.getState().saveCredential(patchInput(...args));
+}
+
+type Secret = { secret: string | null } | { plain: string | null };
 
 async function sameSecret(a: Secret, b: Secret): Promise<boolean> {
   if (JSON.stringify(a) === JSON.stringify(b)) return true;
-  if (!("encrypted" in a) || !("encrypted" in b)) return false;
+  if (!("secret" in a) || !("secret" in b)) return false;
   // Saving the same value again encrypts it differently
-  const [left, right] = await Promise.all([a, b].map((s) => decryptStored(s.encrypted, s.iv)));
+  const [left, right] = await Promise.all([a, b].map((s) => decryptStored(s.secret)));
   return left !== null && left === right;
 }
 
 const fieldSecret = (f: CredentialFieldRow): Secret =>
-  f.encrypted_value ? { encrypted: f.encrypted_value, iv: f.iv } : { plain: f.plain_value };
+  f.secret !== null ? { secret: f.secret } : { plain: f.plain_value };
 
 const sameField = async (a?: CredentialFieldRow, b?: CredentialFieldRow) =>
   a && b ? sameSecret(fieldSecret(a), fieldSecret(b)) : a === b;
@@ -160,10 +157,7 @@ const sameField = async (a?: CredentialFieldRow, b?: CredentialFieldRow) =>
 const sameVar = async (a?: CredentialEnvVarRow, b?: CredentialEnvVarRow) =>
   a && b
     ? a.var_key === b.var_key &&
-      (await sameSecret(
-        { encrypted: a.encrypted_value, iv: a.iv },
-        { encrypted: b.encrypted_value, iv: b.iv },
-      ))
+      (await sameSecret({ secret: a.secret }, { secret: b.secret }))
     : a === b;
 
 const sameTotp = async (a?: CredentialTotpRow, b?: CredentialTotpRow) =>
@@ -171,10 +165,7 @@ const sameTotp = async (a?: CredentialTotpRow, b?: CredentialTotpRow) =>
     ? a.digits === b.digits &&
       a.period_seconds === b.period_seconds &&
       a.algorithm === b.algorithm &&
-      (await sameSecret(
-        { encrypted: a.encrypted_secret, iv: a.iv },
-        { encrypted: b.encrypted_secret, iv: b.iv },
-      ))
+      (await sameSecret({ secret: a.secret }, { secret: b.secret }))
     : a === b;
 
 /** Drop the secrets from a saved patch, so undo doesn't keep them in memory while the vault is locked. */
@@ -251,7 +242,7 @@ export async function undoPatch(
             key: old.var_key,
             value: keepsValue
               ? undefined
-              : restored(await decryptStored(old.encrypted_value, old.iv)),
+              : restored(await decryptStored(old.secret)),
           }
         : null,
     );
@@ -268,7 +259,7 @@ export async function undoPatch(
     mustMatch(await sameTotp(current.totp, after.totp));
     inverse.totp = before.totp
       ? {
-          secret: restored(await decryptStored(before.totp.encrypted_secret, before.totp.iv)),
+          secret: restored(await decryptStored(before.totp.secret)),
           digits: before.totp.digits ?? 6,
           period: before.totp.period_seconds ?? 30,
           algorithm: before.totp.algorithm ?? "SHA1",

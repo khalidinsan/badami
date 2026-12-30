@@ -81,6 +81,8 @@ beforeEach(async () => {
     "006_server_module",
     "007_server_optional_project",
     "008_credential_module",
+    "023_vault_verifier",
+    "027_vault_v2",
     "009_api_module",
     "016_server_enhancement",
     "017_db_client_module",

@@ -31,6 +31,10 @@ serde_json = "1"
 
 # SSH & SFTP
 ssh2 = "0.9"
+# Waits for an SSH socket or a request from the UI, whichever comes first
+polling = "3.11"
+# Ends connections whose other side is gone, with libc and windows-sys below
+socket2 = { version = "0.6", features = ["all"] }
 
 # FTP & FTPS
 suppaftp = { version = "6", features = ["native-tls", "deprecated"] }
@@ -39,7 +43,7 @@ suppaftp = { version = "6", features = ["native-tls", "deprecated"] }
 keyring = { version = "3", features = ["apple-native", "windows-native"] }
 
 # Encryption for PEM key storage
-aes-gcm = "0.10"
+aes-gcm = { version = "0.10", features = ["zeroize"] }
 rand = "0.8"
 
 # Format & utility
@@ -53,6 +57,9 @@ notify = "6"
 # Async (Tauri already brings tokio, ensure full features)
 tokio = { version = "1", features = ["full"] }
 
+# The data folder, for the browser host that runs without Tauri
+dirs = "6"
+
 # Machine-specific identity
 hostname = "0.4"
 
@@ -60,9 +67,18 @@ hostname = "0.4"
 tauri-plugin-mcp-bridge = "0.10"
 
 # Credential Manager — Phase 10
-argon2 = "0.5"
+argon2 = { version = "0.5", features = ["zeroize"] }
 arboard = "3"
+# Compares tokens in constant time
+subtle = "2"
 totp-rs = { version = "5", features = ["gen_secret", "otpauth"] }
+zeroize = { version = "1", features = ["serde"] }
+url = "2"
+# The Public Suffix List, compiled in
+psl = "2"
+zxcvbn = "3"
+# Only for the range API of haveibeenpwned.com
+sha1 = "0.10"
 
 # REST API Tool — Phase 11
 reqwest = { version = "0.12", features = ["json", "rustls-tls", "cookies", "multipart"] }
@@ -104,3 +120,34 @@ time = "=0.3.47"
 # (transitively via `rcgen`/`rustls`), so this add adds no new graph.
 sha2 = "=0.10.9"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# Touch ID, sleep and screen lock, and the Quick Access window with its typing
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std", "block2", "objc2-core-foundation", "NSApplication", "NSColor", "NSEvent", "NSGraphics",
+    "NSPanel", "NSPasteboard", "NSResponder", "NSRunningApplication", "NSScreen", "NSView",
+    "NSWindow", "NSWorkspace",
+] }
+objc2-foundation = "0.3"
+objc2-local-authentication = { version = "0.3", default-features = false, features = ["std", "block2", "LAContext", "LAError", "LAPublicDefines"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Networking_WinSock",
+  "Win32_Storage_FileSystem",
+  # The browser link: a named pipe that only this user can open
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_System_Threading",
+  # Quick Access: typing, and clearing the clipboard
+  "Win32_System_DataExchange",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_WindowsAndMessaging",
+] }
+# Browsers on Windows find the native host through the registry
+winreg = "0.55"

@@ -9,17 +9,21 @@ import { useWidgetWidth } from "@/components/ai/AiWidget";
 import { Toaster } from "@/components/ui/sonner";
 import { OnboardingDialog } from "@/components/OnboardingDialog";
 import { ConfirmHost } from "@/components/ConfirmHost";
+import { VaultDialogs } from "@/components/credentials/VaultDialogs";
+import { UnlockDialog } from "@/components/credentials/UnlockDialog";
+import { BrowserRequests } from "@/components/settings/BrowserRequests";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { TabActiveProvider } from "@/components/layout/TabActive";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { register, unregisterAll } from "@tauri-apps/plugin-global-shortcut";
+import { register, unregister } from "@tauri-apps/plugin-global-shortcut";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { useAppUpdater } from "@/hooks/useAppUpdater";
 import { useExpiryCheck } from "@/hooks/useExpiryCheck";
 import { useReminderChecker } from "@/hooks/useReminderChecker";
 import { useVaultAutoLock } from "@/hooks/useVaultAutoLock";
+import { useAiWidgetStore } from "@/stores/aiWidgetStore";
 import { acquireServiceEvents, openDoctorEmitter } from "@/stores/localDevStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { toastError } from "@/lib/errors";
@@ -48,6 +52,7 @@ function SecondaryWindow() {
     <>
       <Outlet />
       <ConfirmHost />
+      <UnlockDialog />
     </>
   );
 }
@@ -182,7 +187,8 @@ function MainWindow() {
     // Delay registration slightly to avoid race with HMR cleanup
     const timer = setTimeout(() => {
       if (cancelled) return;
-      unregisterAll().catch(() => {}).finally(() => {
+      // Only this one: Quick Access has its own, registered by Rust
+      unregister(shortcut).catch(() => {}).finally(() => {
         if (cancelled) return;
         register(shortcut, async ({ state }) => {
           if (state !== "Pressed") return;
@@ -216,7 +222,7 @@ function MainWindow() {
     return () => {
       cancelled = true;
       clearTimeout(timer);
-      unregisterAll().catch(() => {});
+      unregister(shortcut).catch(() => {});
     };
   }, []);
 
@@ -224,7 +230,7 @@ function MainWindow() {
   const isRouterTab = activeTab && ROUTER_TAB_TYPES.has(activeTab.type);
 
   return (
-    <MainLayout>
+    <MainLayout onSearch={() => setPaletteOpen(true)}>
       <ErrorBoundary label="app shell">
         {/* Keep-alive tabs — each panel has its own boundary inside TabContentArea */}
         <div className={isRouterTab ? "hidden" : "h-full"}>
@@ -246,7 +252,10 @@ function MainWindow() {
         onNavigate={openTarget}
       />
       <OnboardingDialog />
+      <BrowserRequests />
       <ConfirmHost />
+      <UnlockDialog />
+      <VaultDialogs />
       <AppToaster />
     </MainLayout>
   );
@@ -254,9 +263,12 @@ function MainWindow() {
 
 const TOAST_WIDTH = 356;
 
-/** Beside the AI widget, whose message field is in the same corner. */
+/** Above the round AI button, or beside the open AI widget, whose message field is in the same corner. */
 function AppToaster() {
   const widget = useWidgetWidth();
-  const right = widget === 0 ? "24px" : `clamp(24px, ${widget + 24}px, 100vw - ${TOAST_WIDTH + 24}px)`;
-  return <Toaster richColors position="bottom-right" offset={{ bottom: 24, right }} />;
+  const isOpen = useAiWidgetStore((s) => s.open) && widget > 0;
+  const offset = isOpen
+    ? { bottom: 24, right: `clamp(24px, ${widget + 24}px, 100vw - ${TOAST_WIDTH + 24}px)` }
+    : { bottom: 88, right: 24 };
+  return <Toaster richColors position="bottom-right" offset={offset} />;
 }

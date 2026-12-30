@@ -5,13 +5,16 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import { Search, Key, Lock, Globe, Database, Mail, Server, Smartphone, CreditCard, Settings } from "lucide-react";
-import * as credentialQueries from "@/db/queries/credentials";
+import { ArrowLeft, Search, Key, Lock, Globe, Database, Mail, Server, Smartphone, CreditCard, Settings } from "lucide-react";
 import type { CredentialRow, CredentialFieldRow } from "@/types/db";
 import { CREDENTIAL_FIELD_SCHEMAS } from "@/lib/credentialTypes";
 import { toastError } from "@/lib/errors";
+import { readCredential } from "@/lib/vaultItems";
+import { useVault } from "@/hooks/useVault";
+import { VaultLocked } from "@/components/credentials/VaultLocked";
 import { useCredentialStore } from "@/stores/credentialStore";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state";
 import type { CredentialType } from "@/types/credential";
@@ -39,6 +42,7 @@ export function CredentialPicker({ open, onClose, onSelect }: CredentialPickerPr
   const loaded = useCredentialStore((s) => s.loaded);
   const error = useCredentialStore((s) => s.error);
   const loadAllCredentials = useCredentialStore((s) => s.loadAllCredentials);
+  const locked = !useVault().isOpen;
   const [search, setSearch] = useState("");
   const [selectedCredentialId, setSelectedCredentialId] = useState<string | null>(null);
   const [fields, setFields] = useState<CredentialFieldRow[]>([]);
@@ -50,8 +54,8 @@ export function CredentialPicker({ open, onClose, onSelect }: CredentialPickerPr
     setFields([]);
     if (!id) return;
     try {
-      const rows = await credentialQueries.getFieldsByCredential(id);
-      if (latestId.current === id) setFields(rows);
+      const item = await readCredential(id);
+      if (latestId.current === id) setFields(item?.fields ?? []);
     } catch (err) {
       if (latestId.current === id) toastError("Couldn't load the credential's fields", err);
     }
@@ -64,13 +68,14 @@ export function CredentialPicker({ open, onClose, onSelect }: CredentialPickerPr
     void loadAllCredentials();
   }, [open, loadAllCredentials]);
 
+  const readable = credentials.filter((c) => !c.damaged);
   const filteredCredentials = search
-    ? credentials.filter(
+    ? readable.filter(
         (c) =>
           c.name.toLowerCase().includes(search.toLowerCase()) ||
           (c.service_name ?? "").toLowerCase().includes(search.toLowerCase()),
       )
-    : credentials;
+    : readable;
 
   const selectedCredential = credentials.find((c) => c.id === selectedCredentialId);
 
@@ -102,26 +107,29 @@ export function CredentialPicker({ open, onClose, onSelect }: CredentialPickerPr
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-md p-0">
-        <DialogHeader className="border-b border-border/50 px-4 py-3">
-          <DialogTitle className="text-sm">Link from Credentials</DialogTitle>
+      <DialogContent className="max-w-md gap-3 overflow-hidden p-0" aria-describedby={undefined}>
+        <DialogHeader className="px-5 pt-5">
+          <DialogTitle>Use a saved credential</DialogTitle>
         </DialogHeader>
 
-        <div className="px-4 py-2">
+        <div className="px-5">
           <div className="relative">
-            <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground/50" />
+            <Search className="absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search credentials..."
-              className="h-8 pl-8 text-xs"
+              placeholder="Find a credential"
+              aria-label="Search credentials"
+              className="rounded-full pl-10 md:text-[13px]"
             />
           </div>
         </div>
 
-        <ScrollArea className="max-h-72">
-          <div className="space-y-0.5 px-2 pb-3">
-            {!loaded && error ? (
+        <div className="max-h-72 overflow-y-auto">
+          <div className="space-y-0.5 px-3 pb-4">
+            {locked ? (
+              <VaultLocked text="Your credentials are locked." reason="Unlock the vault to choose a credential." />
+            ) : !loaded && error ? (
               <ErrorState
                 compact
                 title="Couldn't load credentials"
@@ -129,7 +137,7 @@ export function CredentialPicker({ open, onClose, onSelect }: CredentialPickerPr
                 onRetry={() => void loadAllCredentials()}
               />
             ) : !loaded ? (
-              <LoadingState compact label="Loading credentials..." />
+              <LoadingState compact label="Loading credentials" />
             ) : filteredCredentials.length === 0 ? (
               <EmptyState
                 compact
@@ -154,19 +162,19 @@ export function CredentialPicker({ open, onClose, onSelect }: CredentialPickerPr
                   <button
                     key={cred.id}
                     onClick={() => void selectCredential(cred.id)}
-                    className="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left text-xs transition-colors hover:bg-accent"
+                    className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-[13px] transition-colors outline-none hover:bg-well focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    <Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                    <Icon className="size-4 shrink-0 text-muted-foreground" />
                     <div className="min-w-0 flex-1">
                       <p className="truncate font-medium">{cred.name}</p>
                       {cred.service_name && (
-                        <p className="truncate text-[10px] text-muted-foreground">{cred.service_name}</p>
+                        <p className="truncate text-xs text-muted-foreground">{cred.service_name}</p>
                       )}
                     </div>
                     {cred.environment && cred.environment !== "none" && (
-                      <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] capitalize text-muted-foreground">
+                      <Badge variant="secondary" className="capitalize">
                         {cred.environment}
-                      </span>
+                      </Badge>
                     )}
                   </button>
                 );
@@ -174,14 +182,17 @@ export function CredentialPicker({ open, onClose, onSelect }: CredentialPickerPr
             ) : (
               // Step 2: Pick a field from selected credential
               <div>
-                <button
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="mb-1 text-blue-ink"
                   onClick={() => void selectCredential(null)}
-                  className="mb-2 flex items-center gap-1.5 px-2 text-[11px] text-[#007AFF] hover:underline"
                 >
-                  &larr; Back to credentials
-                </button>
-                <p className="mb-1.5 px-2 text-[11px] font-medium text-muted-foreground">
-                  Select field from "{selectedCredential.name}"
+                  <ArrowLeft />
+                  All credentials
+                </Button>
+                <p className="mb-1 px-3 text-xs text-muted-foreground">
+                  Which part of "{selectedCredential.name}"?
                 </p>
                 {getPickableFields().map((field) => (
                   <button
@@ -190,17 +201,17 @@ export function CredentialPicker({ open, onClose, onSelect }: CredentialPickerPr
                       onSelect(selectedCredential, field.key, field.label);
                       onClose();
                     }}
-                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-accent"
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13px] transition-colors outline-none hover:bg-well focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    <Lock className="h-3 w-3 text-muted-foreground/50" />
+                    <Lock className="size-3.5 text-muted-foreground" />
                     <span>{field.label}</span>
-                    <span className="ml-auto text-[10px] text-muted-foreground">{field.key}</span>
+                    <span className="ml-auto font-mono text-xs text-muted-foreground">{field.key}</span>
                   </button>
                 ))}
               </div>
             )}
           </div>
-        </ScrollArea>
+        </div>
       </DialogContent>
     </Dialog>
   );

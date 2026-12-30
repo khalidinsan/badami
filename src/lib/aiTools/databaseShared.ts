@@ -1,5 +1,4 @@
 import { homeDir, join } from "@tauri-apps/api/path";
-import { getCredentialById } from "@/db/queries/credentials";
 import { getConnectionById } from "@/db/queries/dbClient";
 import { getServerById } from "@/db/queries/servers";
 import {
@@ -11,6 +10,7 @@ import {
   usesOwnPassword,
 } from "@/lib/dbConnections";
 import { listDatabases, type DatabaseEntry } from "@/lib/dbApi";
+import { isVaultLocked, readCredential } from "@/lib/vaultItems";
 import { useDbStore, type DbEngine } from "@/stores/dbStore";
 import type { DbConnectionRow } from "@/types/db";
 import { abortable } from "./databaseQuery";
@@ -121,8 +121,14 @@ export async function describeTarget(
 ): Promise<string> {
   const address = await describeAddress(conn);
   if (conn.engine === "sqlite" || !conn.credential_id) return address;
-  const credential = await getCredentialById(conn.credential_id);
-  return `${address}, with the ${conn.credential_field ?? "password"} of the credential "${credential?.name ?? "(deleted)"}"`;
+  const field = conn.credential_field ?? "password";
+  try {
+    const item = await readCredential(conn.credential_id);
+    return `${address}, with the ${field} of the credential "${item?.credential.name ?? "(deleted)"}"`;
+  } catch (err) {
+    if (!isVaultLocked(err)) throw err;
+    return `${address}, with the ${field} of a credential in the locked vault`;
+  }
 }
 
 /** What the user allows to be read. A connection with another target needs a new answer. */

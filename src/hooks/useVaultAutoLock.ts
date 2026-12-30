@@ -1,33 +1,27 @@
 import { useEffect } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { useVault } from "@/hooks/useVault";
-import { useCredentialStore } from "@/stores/credentialStore";
 
 const ACTIVITY_EVENTS = ["mousedown", "keydown", "wheel", "scroll", "touchstart"];
+const REPORT_EVERY_MS = 20_000;
 
-/** Locks the vault after the idle time from the settings. Mount once, in the main window. */
+/** Tells the backend that the user is here. It locks the vault after the time from the settings. */
 export function useVaultAutoLock() {
-  const { vaultStatus, vaultConfig, hasMasterPassword } = useVault();
+  const { vaultStatus, hasMasterPassword } = useVault();
   const enabled = hasMasterPassword && vaultStatus === "unlocked";
-  const idleMs = (vaultConfig?.auto_lock_minutes ?? 15) * 60_000;
 
   useEffect(() => {
     if (!enabled) return;
-    let lastActivity = Date.now();
-    // Compare times instead of using one timeout: timers stop while the computer sleeps.
-    const lockWhenIdle = () => {
-      if (Date.now() - lastActivity < idleMs) return false;
-      useCredentialStore.getState().lockVault();
-      return true;
-    };
+    let reportedAt = 0;
     const onActivity = () => {
-      if (!lockWhenIdle()) lastActivity = Date.now();
+      if (Date.now() - reportedAt < REPORT_EVERY_MS) return;
+      reportedAt = Date.now();
+      invoke("vault_activity").catch((err) => console.error("Couldn't keep the vault open", err));
     };
     const options = { capture: true, passive: true };
     for (const event of ACTIVITY_EVENTS) window.addEventListener(event, onActivity, options);
-    const timer = setInterval(lockWhenIdle, 10_000);
     return () => {
       for (const event of ACTIVITY_EVENTS) window.removeEventListener(event, onActivity, options);
-      clearInterval(timer);
     };
-  }, [enabled, idleMs]);
+  }, [enabled]);
 }

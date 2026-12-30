@@ -1,10 +1,12 @@
 import { DatabaseSync } from "node:sqlite";
 import { readdirSync, readFileSync } from "node:fs";
 import { beforeEach, expect, it, vi } from "vitest";
+import { vaultCommand } from "./fakeVault";
 import type { ToolArgs } from "../types";
 
 let sqlite: DatabaseSync;
 let calls: string[] = [];
+let locked = false;
 const store = new Map<string, string>();
 vi.hoisted(() => {
   (globalThis as any).localStorage = { getItem: () => null, setItem: () => {} };
@@ -16,6 +18,8 @@ vi.mock("@tauri-apps/api/core", () => ({
     if (command === "ld_list_sites") {
       return { sites: [{ name: "shop", url: "http://shop.test", path: "/code/shop" }] };
     }
+    const answer = vaultCommand(sqlite, command, args, locked);
+    if (answer !== undefined) return answer;
     if (!command.startsWith("db_query") && command !== "db_execute") return null;
     const statement = sqlite.prepare(args.sql);
     if (command === "db_query") return statement.all(...args.params).map((row) => ({ ...row }));
@@ -75,6 +79,7 @@ beforeEach(() => {
     }
   }
   calls = [];
+  locked = false;
   store.clear();
   vi.mocked(openTarget).mockClear();
   useSettingsStore.setState({ settings: {}, loaded: true });
@@ -140,6 +145,19 @@ it("takes LIKE wildcards literally", async () => {
   expect((await search({ query: "100%" })).total).toBe(1);
   expect((await search({ query: "%" })).total).toBe(1);
   expect((await search({ query: "Al_ha" })).total).toBe(0);
+});
+
+it("says that credentials are missing while the vault is locked, and still finds the rest", async () => {
+  insert("credentials", { id: "c1", type: "web_login", name: "Alpha mail", ...dated });
+  locked = true;
+  const found = await search({ query: "alpha" });
+  expect(found.results.project.items[0].id).toBe("p1");
+  expect(found.results.credential).toBeUndefined();
+  expect(JSON.stringify(found)).toContain("The vault is locked");
+
+  // A link in the chat opens the page, which asks to unlock
+  await openItem({ kind: "credential", id: "c1" });
+  expect(openTarget).toHaveBeenCalledWith("/credentials?selected=c1");
 });
 
 it("never returns the secrets of a credential or of a URL", async () => {

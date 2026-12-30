@@ -4,6 +4,7 @@ import { db } from "@/db/client";
 import { maskText } from "@/lib/apiSecrets";
 import { errorText } from "@/lib/errors";
 import { isMacOS } from "@/lib/platform";
+import { listItems } from "@/lib/vaultItems";
 import type { ListSitesResult } from "@/types/localDev";
 import { hidePasswords } from "./databaseQuery";
 
@@ -78,8 +79,7 @@ interface Row {
 
 const hideTokens = (text: string) => maskText(text, []);
 
-/** Fields that can hold a secret, such as the notes and values of a credential, are left out. */
-const SOURCES: Record<Exclude<SearchKind, "local_site">, Source> = {
+const SOURCES: Record<Exclude<SearchKind, "local_site" | "credential">, Source> = {
   project: {
     rows: sql`SELECT id, name AS title, ${lines("status", "category")} AS detail,
       ${lines("description")} || ${richText("content")} AS body, NULL AS parent, updated_at
@@ -100,12 +100,6 @@ const SOURCES: Record<Exclude<SearchKind, "local_site">, Source> = {
     rows: sql`SELECT id, name AS title,
       ${lines("protocol", "host", "port", "username", "environment")} AS detail,
       '' AS body, project_id AS parent, updated_at FROM server_credentials`,
-    parent: "project_id",
-  },
-  credential: {
-    rows: sql`SELECT id, name AS title,
-      ${lines("type", "username", "service_name", "url", "environment", "tags")} AS detail,
-      '' AS body, project_id AS parent, updated_at FROM credentials`,
     parent: "project_id",
   },
   api_collection: {
@@ -228,6 +222,35 @@ async function searchSites(query: string, limit: number, offset: number): Promis
   };
 }
 
+/** The notes and values of a credential can hold a secret, so they are left out. */
+async function searchCredentials(query: string, limit: number, offset: number): Promise<KindResult> {
+  const words = query.toLowerCase().split(/\s+/);
+  const inTitle = (hit: SearchHit) => hit.title.toLowerCase().includes(query.toLowerCase());
+  const found = (await listItems())
+    .filter((c) => !c.damaged)
+    .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+    .map((c) =>
+      toHit(
+        {
+          id: c.id,
+          title: c.name,
+          detail: [c.type, c.username, c.service_name, c.url, c.environment, c.tags].filter(Boolean).join("\n"),
+          body: "",
+          parent: c.project_id,
+        },
+        "project_id",
+      ),
+    )
+    .filter((hit) => {
+      const text = `${hit.title}\n${hit.snippet}`.toLowerCase();
+      return words.every((word) => text.includes(word));
+    });
+  return {
+    total: found.length,
+    items: [...found.filter(inTitle), ...found.filter((hit) => !inTitle(hit))].slice(offset, offset + limit),
+  };
+}
+
 /** Find items that contain every word of `query`. One part that fails doesn't hide the rest. */
 export async function searchItems(
   query: string,
@@ -243,7 +266,9 @@ export async function searchItems(
         const result =
           kind === "local_site"
             ? await searchSites(query, limit, offset)
-            : await searchTable(SOURCES[kind], query, limit, offset);
+            : kind === "credential"
+              ? await searchCredentials(query, limit, offset)
+              : await searchTable(SOURCES[kind], query, limit, offset);
         if (result.total > 0) results[kind] = result;
       } catch (err) {
         console.error(`AI search: couldn't search ${kind}`, err);

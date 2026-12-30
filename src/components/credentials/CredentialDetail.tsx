@@ -1,106 +1,98 @@
-import { useState, useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
-  Globe,
-  Smartphone,
-  Key,
-  Database,
-  Mail,
-  CreditCard,
-  Lock,
-  Settings,
-  Server,
   ArrowLeft,
-  Pencil,
-  Trash2,
-  ExternalLink,
   Download,
-  Copy,
+  ExternalLink,
+  FolderInput,
+  History,
+  MoreHorizontal,
+  Pencil,
+  Star,
+  Trash2,
+  Undo2,
 } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Separator } from "@/components/ui/separator";
-import { SensitiveField } from "./SensitiveField";
-import { CopyButton } from "./CopyButton";
-import { ExpiryBadge } from "./ExpiryBadge";
-import { TotpDisplay } from "./TotpDisplay";
-import { confirmDeleteCredential } from "./deleteCredential";
-import { ErrorState, LoadingState } from "@/components/ui/view-state";
-import { copyText, decryptStored, envFileText } from "@/lib/credentialSecret";
-import { CREDENTIAL_FIELD_SCHEMAS } from "@/lib/credentialTypes";
-import { useShowing } from "@/lib/currentView";
-import { useDataChanged } from "@/lib/dataEvents";
-import { toastError } from "@/lib/errors";
-import type { CredentialRow, CredentialFieldRow, CredentialTotpRow, CredentialEnvVarRow } from "@/types/db";
-import type { CredentialType, CredentialEnvironment } from "@/types/credential";
-import {
-  CREDENTIAL_TYPE_LABELS,
-  ENVIRONMENT_LABELS,
-  ENVIRONMENT_COLORS,
-} from "@/types/credential";
-import * as credentialQueries from "@/db/queries/credentials";
+import { motion } from "framer-motion";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
-import { openInOS } from "@/lib/osOpen";
 import { save } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
 import { toast } from "sonner";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Skeleton } from "@/components/ui/skeleton";
+import { ErrorState } from "@/components/ui/view-state";
+import { decryptStored, envFileText, passwordStrength, type PasswordStrength } from "@/lib/credentialSecret";
+import { CREDENTIAL_FIELD_SCHEMAS } from "@/lib/credentialTypes";
+import { useShowing } from "@/lib/currentView";
+import { toastError } from "@/lib/errors";
+import { openWebsite, websiteUrl } from "@/lib/openWebsite";
+import { readCredential, type StoredCredential } from "@/lib/vaultItems";
+import { cn } from "@/lib/utils";
+import { useCredentialStore } from "@/stores/credentialStore";
+import type { CredentialEnvironment, CredentialType } from "@/types/credential";
+import { ENVIRONMENT_LABELS } from "@/types/credential";
+import type { CredentialRow } from "@/types/db";
+import { CopyButton } from "./CopyButton";
+import { ExpiryBadge } from "./ExpiryBadge";
+import { SecretRow } from "./SecretRow";
+import { TotpDisplay } from "./TotpDisplay";
+import { MATCH_META, TYPE_META } from "./credentialMeta";
+import { HistoryDialog } from "./HistoryDialog";
+import { openVaultDialog } from "./credentialsView";
+import { StrengthMeter } from "./StrengthMeter";
+import { confirmPurge, confirmRepair, mainSecretOf, markUsed } from "./itemActions";
+import { itemName, itemTags } from "./itemFilter";
 
 dayjs.extend(relativeTime);
 
-const ICON_MAP: Record<string, React.ComponentType<{ className?: string; style?: React.CSSProperties }>> = {
-  Globe, Smartphone, Key, Database, Mail, CreditCard, Lock, Settings, Server,
-};
-
-const TYPE_ICON_NAMES: Record<CredentialType, string> = {
-  web_login: "Globe",
-  app_account: "Smartphone",
-  api_key: "Key",
-  database: "Database",
-  email: "Mail",
-  license: "CreditCard",
-  secure_note: "Lock",
-  env_vars: "Settings",
-  server_access: "Server",
-};
-
 interface CredentialDetailProps {
   credential: CredentialRow;
+  projectName?: string;
+  /** For narrow pages, where the details replace the list */
   onBack: () => void;
   onEdit: (credential: CredentialRow) => void;
+  onMove: (credentials: CredentialRow[]) => void;
 }
 
-interface Details {
-  fields: CredentialFieldRow[];
-  envVars: CredentialEnvVarRow[];
-  totp: CredentialTotpRow | undefined;
+interface Details extends StoredCredential {
   /** Decrypted values by row id. Null when a value can't be decrypted. */
   secrets: Map<string, string | null>;
 }
 
 async function loadDetails(credentialId: string): Promise<Details> {
-  const [fields, totp, envVars] = await Promise.all([
-    credentialQueries.getFieldsByCredential(credentialId),
-    credentialQueries.getTotpByCredential(credentialId),
-    credentialQueries.getEnvVarsByCredential(credentialId),
-  ]);
-  const encrypted = [...fields.filter((f) => f.encrypted_value && f.iv), ...envVars];
+  const stored = await readCredential(credentialId);
+  if (!stored) throw new Error("The item no longer exists.");
+  const { fields, envVars } = stored;
+  const encrypted = [...fields.filter((f) => f.secret !== null), ...envVars];
   const secrets = await Promise.all(
     encrypted.map(
-      async (row) => [row.id, await decryptStored(row.encrypted_value, row.iv)] as const,
+      async (row) => [row.id, await decryptStored(row.secret)] as const,
     ),
   );
-  return { fields, totp, envVars, secrets: new Map(secrets) };
+  return { ...stored, secrets: new Map(secrets) };
 }
 
 export function CredentialDetail({
   credential,
+  projectName,
   onBack,
   onEdit,
+  onMove,
 }: CredentialDetailProps) {
   const [details, setDetails] = useState<Details | null>(null);
   const [error, setError] = useState<unknown>(null);
   const latestLoad = useRef(0);
-  useShowing({ kind: "credential", id: credential.id, title: credential.name });
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const { trashCredentials, restoreCredentials, setFavorite } = useCredentialStore.getState();
+  const name = itemName(credential);
+  const inTrash = !!credential.deleted_at;
+  useShowing({ kind: "credential", id: credential.id, title: name });
 
   const load = async () => {
     const current = ++latestLoad.current;
@@ -112,7 +104,7 @@ export function CredentialDetail({
     } catch (err) {
       if (current !== latestLoad.current) return;
       setError(err);
-      if (details) toastError("Couldn't refresh this credential", err, load);
+      if (details) toastError("Couldn't refresh this item", err, load);
     }
   };
   useEffect(() => {
@@ -120,17 +112,8 @@ export function CredentialDetail({
     return () => {
       latestLoad.current++;
     };
-  }, [credential.id]);
-  useDataChanged(["credentials"], load);
-
-  const copyEnv = async () => {
-    try {
-      await copyText(await envFileText(details!.envVars));
-      toast.success("Copied as .env", { description: "The clipboard is cleared in 30 seconds." });
-    } catch (err) {
-      toastError("Couldn't copy the variables", err);
-    }
-  };
+    // The store gives a new row after every change, also one from the browser
+  }, [credential]);
 
   const exportEnv = async () => {
     try {
@@ -149,247 +132,301 @@ export function CredentialDetail({
     }
   };
 
-  const type = credential.type as CredentialType;
+  const type = TYPE_META[credential.type as CredentialType];
   const env = (credential.environment ?? "none") as CredentialEnvironment;
-  const envColor = ENVIRONMENT_COLORS[env];
-  const iconName = TYPE_ICON_NAMES[type] ?? "Key";
-  const Icon = ICON_MAP[iconName] ?? Key;
-
-  const tags = credential.tags ? JSON.parse(credential.tags) as string[] : [];
+  const Icon = type.icon;
+  const tags = itemTags(credential);
+  const favorite = credential.favorite === 1;
+  const urlKey = CREDENTIAL_FIELD_SCHEMAS[credential.type as CredentialType].find((f) => f.mapTo === "url")?.key;
+  const mainKey = mainSecretOf(credential.type)?.key;
 
   return (
-    <div className="flex h-full flex-col">
-      {/* Header */}
-      <div className="flex items-center justify-between border-b border-border/40 px-6 py-4">
-        <div className="flex items-center gap-3">
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-7 w-7"
-            aria-label="Back to the list"
-            onClick={onBack}
-          >
-            <ArrowLeft className="h-4 w-4" />
-          </Button>
-          <div
-            className="flex h-9 w-9 items-center justify-center rounded-lg"
-            style={{ backgroundColor: `${envColor}15` }}
-          >
-            <Icon className="h-4.5 w-4.5" style={{ color: envColor }} />
+    <>
+      <div className="flex items-center gap-3 px-5 pt-5 pb-3">
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="-ml-2 @3xl/vault:hidden"
+          aria-label="Back to the list"
+          title="Back to the list"
+          onClick={onBack}
+        >
+          <ArrowLeft />
+        </Button>
+        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-blue-soft text-blue-ink">
+          <Icon className="size-5" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <h2 className="truncate font-display text-xl leading-7 font-bold" title={name}>
+            {name}
+          </h2>
+          <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+            {type.name}
+            {env !== "none" && (
+              <Badge variant={env === "production" ? "almond" : "secondary"}>
+                {ENVIRONMENT_LABELS[env]}
+              </Badge>
+            )}
           </div>
-          <div>
-            <h2 className="text-base font-semibold">{credential.name}</h2>
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-muted-foreground">
-                {CREDENTIAL_TYPE_LABELS[type]}
-              </span>
-              {env !== "none" && (
-                <Badge
-                  variant="outline"
-                  className="text-[10px] px-1.5 py-0"
-                  style={{ borderColor: `${envColor}40`, color: envColor }}
+        </div>
+        {!inTrash && (
+          <>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Favorite"
+              aria-pressed={favorite}
+              title={favorite ? "Take out of the favorites" : "Add to the favorites"}
+              onClick={() => void setFavorite([credential.id], !favorite)}
+            >
+              <Star className={cn(favorite && "fill-almond text-almond-ink")} />
+            </Button>
+            {!credential.damaged && (
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Edit"
+                title="Edit"
+                onClick={() => onEdit(credential)}
+              >
+                <Pencil />
+              </Button>
+            )}
+          </>
+        )}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="icon" aria-label="More actions" title="More actions">
+              <MoreHorizontal />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onClick={() => setHistoryOpen(true)}>
+              <History />
+              Earlier passwords
+            </DropdownMenuItem>
+            {inTrash ? (
+              <>
+                <DropdownMenuItem onClick={() => void restoreCredentials([credential.id])}>
+                  <Undo2 />
+                  Restore
+                </DropdownMenuItem>
+                <DropdownMenuItem variant="destructive" onClick={() => void confirmPurge([credential])}>
+                  <Trash2 />
+                  Delete for good
+                </DropdownMenuItem>
+              </>
+            ) : (
+              <>
+                <DropdownMenuItem onClick={() => onMove([credential])}>
+                  <FolderInput />
+                  Move to a project
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  variant="destructive"
+                  onClick={() => void trashCredentials([credential.id])}
                 >
-                  {ENVIRONMENT_LABELS[env]}
-                </Badge>
-              )}
-            </div>
+                  <Trash2 />
+                  Move to the trash
+                </DropdownMenuItem>
+              </>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+      {inTrash && (
+        <div className="mx-5 mb-3 flex flex-wrap items-center gap-2 rounded-2xl bg-warning-soft py-2 pr-2 pl-3.5 text-[13px] text-warning-ink">
+          <p className="min-w-40 flex-1">
+            In the trash since {dayjs(credential.deleted_at).format("MMM D")}. It is deleted for good after 30
+            days, unless something in Badami still uses it.
+          </p>
+          <Button size="sm" variant="outline" onClick={() => void restoreCredentials([credential.id])}>
+            <Undo2 />
+            Restore
+          </Button>
+        </div>
+      )}
+      {credential.damaged && (
+        <div role="alert" className="mx-5 mb-3 space-y-2.5 rounded-2xl bg-danger-soft px-3.5 py-3 text-[13px] text-danger-ink">
+          <p>
+            <strong className="font-semibold">This item is damaged.</strong> Something other than Badami changed
+            its stored data, so it isn't shown, filled, or used anywhere. Nothing of it was overwritten. A
+            recovery copy from before can bring it back.
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            <Button size="sm" variant="outline" onClick={() => openVaultDialog("backups")}>
+              <History />
+              Recovery copies
+            </Button>
+            {!inTrash && (
+              <Button size="sm" variant="outline" onClick={() => void confirmRepair(credential)}>
+                Keep the readable parts
+              </Button>
+            )}
           </div>
         </div>
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            className="gap-1.5 text-xs"
-            onClick={() => onEdit(credential)}
-          >
-            <Pencil className="h-3.5 w-3.5" />
-            Edit
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            className="gap-1.5 text-xs text-destructive"
-            onClick={() => confirmDeleteCredential(credential)}
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            Delete
-          </Button>
-        </div>
-      </div>
+      )}
 
-      {/* Content */}
-      <div className="flex-1 overflow-auto px-6 py-4 space-y-4">
-        {!details ? (
+      <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-24">
+        {credential.damaged ? null : !details ? (
           error !== null ? (
-            <ErrorState title="Couldn't load this credential" error={error} onRetry={load} />
+            <ErrorState title="Couldn't load this item" error={error} onRetry={load} />
           ) : (
-            <LoadingState label="Decrypting..." />
+            <div role="status" className="view-state-delayed space-y-2.5">
+              <span className="sr-only">Decrypting</span>
+              {[0, 1, 2].map((i) => (
+                <Skeleton key={i} className="h-14 rounded-2xl" />
+              ))}
+            </div>
           )
         ) : (
-        <>
-        {/* Fields */}
-        {details.fields.map((field) => {
-          const encrypted = details.secrets.has(field.id);
-          const value = encrypted ? (details.secrets.get(field.id) ?? null) : (field.plain_value ?? "");
-          return (
-            <div key={field.id} className="space-y-1">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">
-                  {field.field_label}
-                </span>
-                <div className="flex items-center gap-0.5">
-                  {field.field_key === "url" && value && (
-                    <button
-                      type="button"
-                      aria-label="Open URL"
-                      title="Open URL"
-                      onClick={() =>
-                        openInOS(value).catch((err) => toastError("Couldn't open the URL", err))
-                      }
-                      className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:text-foreground transition-colors"
-                    >
-                      <ExternalLink className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                  {value && (
-                    <CopyButton onCopy={() => copyText(value)} label={field.field_label} />
-                  )}
+          <motion.div
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.16, ease: "easeOut" }}
+            className="space-y-2.5"
+          >
+            {credential.urls.map(({ url, match }) => (
+              <div key={url} className="flex min-h-14 items-center gap-2 rounded-2xl bg-well py-2 pr-2 pl-3.5">
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs text-muted-foreground">Website</p>
+                  <p className="text-sm break-all select-text">{url}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {MATCH_META[match].text}
+                    {/^http:\/\//i.test(url) && (
+                      <span className="font-medium text-warning-ink">. Not encrypted (http)</span>
+                    )}
+                  </p>
                 </div>
+                {websiteUrl(url) && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`Open ${url}`}
+                    title="Open website"
+                    onClick={() => void openWebsite(url)}
+                  >
+                    <ExternalLink />
+                  </Button>
+                )}
+                <CopyButton value={url} label="website" />
               </div>
-              {value === null ? (
-                <p className="text-sm text-yellow-600">Can't decrypt this value</p>
-              ) : !value ? (
-                <p className="text-sm text-muted-foreground">Empty</p>
-              ) : encrypted ? (
-                <SensitiveField
-                  name={field.field_label}
+            ))}
+
+            {details.fields.map((field) => {
+              if (field.field_key === urlKey && credential.urls.length > 0) return null;
+              const secret = details.secrets.has(field.id);
+              const value = secret
+                ? (details.secrets.get(field.id) ?? null)
+                : (field.plain_value ?? "");
+              return (
+                <SecretRow
+                  key={field.id}
+                  label={field.field_label}
                   value={value}
-                  multiline={
-                    CREDENTIAL_FIELD_SCHEMAS[type].find((f) => f.key === field.field_key)
-                      ?.inputType === "textarea"
+                  secret={secret}
+                  onCopied={field.field_key === mainKey ? () => markUsed(credential.id) : undefined}
+                  note={
+                    secret && value && field.field_key.includes("password") && <Strength password={value} />
                   }
                 />
-              ) : (
-                <p className="break-all text-sm font-mono">{value}</p>
-              )}
-            </div>
-          );
-        })}
+              );
+            })}
 
-        {/* Env vars */}
-        {credential.type === "env_vars" && details.envVars.length > 0 && (
-          <>
-            <Separator />
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                  Variables
-                </h3>
+            {credential.type === "env_vars" && details.envVars.length > 0 && (
+              <div className="space-y-2">
                 <div className="flex items-center gap-1">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-6 gap-1 text-[10px]"
-                    onClick={copyEnv}
-                  >
-                    <Copy className="h-3 w-3" />
-                    Copy .env
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-6 gap-1 text-[10px]"
-                    onClick={exportEnv}
-                  >
-                    <Download className="h-3 w-3" />
+                  <h3 className="min-w-0 flex-1 font-display text-[17px] font-semibold">Variables</h3>
+                  <CopyButton
+                    value={() => envFileText(details.envVars)}
+                    label=".env"
+                    text="Copy .env"
+                  />
+                  <Button variant="ghost" size="sm" onClick={exportEnv}>
+                    <Download />
                     Export
                   </Button>
                 </div>
-              </div>
-              {details.envVars.map((v) => {
-                const value = details.secrets.get(v.id) ?? null;
-                return (
-                  <div
+                {details.envVars.map((v) => (
+                  <SecretRow
                     key={v.id}
-                    className="flex items-center justify-between gap-3 rounded-lg border border-border/40 px-3 py-2"
-                  >
-                    <span className="shrink-0 text-xs font-mono font-semibold text-primary">
-                      {v.var_key}
-                    </span>
-                    {value === null ? (
-                      <span className="text-xs text-yellow-600">Can't decrypt this value</span>
-                    ) : value ? (
-                      <>
-                        <SensitiveField name={v.var_key} value={value} className="flex-1" />
-                        <CopyButton onCopy={() => copyText(value)} label={v.var_key} />
-                      </>
-                    ) : (
-                      <span className="text-xs text-muted-foreground">Empty</span>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </>
-        )}
+                    label={v.var_key}
+                    value={details.secrets.get(v.id) ?? null}
+                    secret
+                    mono
+                  />
+                ))}
+              </div>
+            )}
 
-        {/* TOTP */}
-        {details.totp && (
-          <>
-            <Separator />
-            <TotpDisplay totp={details.totp} />
-          </>
-        )}
+            {details.totp && <TotpDisplay totp={details.totp} />}
 
-        {/* Tags */}
-        {tags.length > 0 && (
-          <>
-            <Separator />
-            <div className="flex flex-wrap gap-1.5">
-              {tags.map((tag: string) => (
-                <Badge key={tag} variant="secondary" className="text-[10px]">
-                  {tag}
-                </Badge>
-              ))}
-            </div>
-          </>
-        )}
+            {credential.expires_at && (
+              <div className="flex min-h-14 items-center gap-2 rounded-2xl bg-well px-3.5 py-2">
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs text-muted-foreground">Expires on</p>
+                  <p className="text-sm">{dayjs(credential.expires_at).format("MMM D, YYYY")}</p>
+                </div>
+                <ExpiryBadge expiresAt={credential.expires_at} />
+              </div>
+            )}
 
-        {/* Expiry */}
-        {credential.expires_at && (
-          <div className="flex items-center gap-2">
-            <span className="text-[11px] text-muted-foreground">Expires:</span>
-            <ExpiryBadge expiresAt={credential.expires_at} />
-            <span className="text-xs text-muted-foreground">
-              {dayjs(credential.expires_at).format("MMM D, YYYY")}
-            </span>
-          </div>
-        )}
+            {credential.notes && (
+              <div className="rounded-2xl bg-well px-3.5 py-2.5">
+                <p className="text-xs text-muted-foreground">Notes</p>
+                <p className="text-sm break-words whitespace-pre-wrap select-text">{credential.notes}</p>
+              </div>
+            )}
 
-        {/* Notes */}
-        {credential.notes && (
-          <>
-            <Separator />
-            <div className="space-y-1">
-              <span className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">
-                Notes
+            {tags.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {tags.map((tag) => (
+                  <Badge key={tag} variant="secondary">
+                    {tag}
+                  </Badge>
+                ))}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 text-xs text-muted-foreground">
+              {projectName && (
+                <span className="flex items-center gap-2">
+                  Project <Badge>{projectName}</Badge>
+                </span>
+              )}
+              <span>
+                Added {dayjs(credential.created_at).fromNow()}, edited{" "}
+                {dayjs(credential.updated_at).fromNow()},{" "}
+                {credential.last_used_at ? `used ${dayjs(credential.last_used_at).fromNow()}` : "not used yet"}
               </span>
-              <p className="whitespace-pre-wrap text-sm text-muted-foreground">
-                {credential.notes}
-              </p>
             </div>
-          </>
-        )}
-
-        {/* Meta */}
-        <Separator />
-        <div className="text-[11px] text-muted-foreground space-y-0.5">
-          <p>Created {dayjs(credential.created_at).fromNow()}</p>
-          <p>Updated {dayjs(credential.updated_at).fromNow()}</p>
-        </div>
-        </>
+          </motion.div>
         )}
       </div>
+      {historyOpen && <HistoryDialog credential={credential} onClose={() => setHistoryOpen(false)} />}
+    </>
+  );
+}
+
+function Strength({ password }: { password: string }) {
+  const [strength, setStrength] = useState<PasswordStrength | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    setStrength(null);
+    passwordStrength(password).then(
+      (result) => {
+        if (!cancelled) setStrength(result);
+      },
+      (err) => console.error("Couldn't check the strength", err),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [password]);
+  return (
+    <div className="mt-1 min-h-4">
+      {strength && <StrengthMeter score={strength.score} />}
     </div>
   );
 }

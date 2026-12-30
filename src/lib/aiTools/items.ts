@@ -1,12 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCollectionById, getRequestById } from "@/db/queries/api";
-import { getCredentialById } from "@/db/queries/credentials";
 import { getConnectionById } from "@/db/queries/dbClient";
 import { getPageById } from "@/db/queries/pages";
 import { getProjectById } from "@/db/queries/projects";
 import { getServerById } from "@/db/queries/servers";
 import { getTaskById } from "@/db/queries/tasks";
 import { openTarget } from "@/lib/openTarget";
+import { isVaultLocked, readCredential } from "@/lib/vaultItems";
 import { useDbStore } from "@/stores/dbStore";
 import type { ListSitesResult } from "@/types/localDev";
 import { describeTarget, readGrant } from "./databaseShared";
@@ -65,7 +65,17 @@ const TARGETS: Record<OpenableKind, (id: string) => Promise<Target | undefined>>
     return task && { title: task.title, path: selected("tasks", id) };
   },
   server: named("servers", getServerById),
-  credential: named("credentials", getCredentialById),
+  credential: async (id) => {
+    const path = selected("credentials", id);
+    try {
+      const item = await readCredential(id);
+      return item ? { title: item.credential.name, path } : undefined;
+    } catch (err) {
+      // The page asks to unlock, and shows the item after that
+      if (isVaultLocked(err)) return { title: "Credentials", path };
+      throw err;
+    }
+  },
   api_request: named("api", getRequestById),
   api_collection: named("api", getCollectionById),
   db_connection: named("database", getConnectionById),

@@ -20,6 +20,9 @@ export default defineConfig(async () => ({
     },
   },
 
+  // Quick Access is a small page of its own, see src/quick-access.tsx
+  build: { rollupOptions: { input: ["index.html", "quick-access.html"] } },
+
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
   // 1. prevent Vite from obscuring rust errors

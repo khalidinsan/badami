@@ -1,10 +1,16 @@
-import { Plus, Key } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
+import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state";
-import { CredentialCard } from "./CredentialCard";
-import { CredentialShell, useCredentialViews } from "./CredentialShell";
-import { confirmDeleteCredential } from "./deleteCredential";
+import { EmptyState, ErrorState } from "@/components/ui/view-state";
+import { useTabKeydown } from "@/components/layout/TabActive";
 import { useCredentials } from "@/hooks/useCredentials";
+import type { CredentialRow } from "@/types/db";
+import { CredentialRows, CredentialRowsLoading } from "./CredentialRows";
+import { CredentialShell, useCredentialViews } from "./CredentialShell";
+import { ExportDialog } from "./ExportDialog";
+import { sortItems } from "./itemFilter";
+import { SelectionBar } from "./SelectionBar";
+import { handleItemKey, useItemSelection } from "./useItemSelection";
 
 interface CredentialListProps {
   projectId: string;
@@ -12,56 +18,66 @@ interface CredentialListProps {
 
 /** The credentials of one project. */
 export function CredentialList({ projectId }: CredentialListProps) {
-  const { credentials, loaded, error, reload } = useCredentials(projectId);
+  const { credentials: unsorted, loaded, error, reload } = useCredentials(projectId);
+  const credentials = useMemo(() => sortItems(unsorted, "name"), [unsorted]);
   const views = useCredentialViews();
+  const selection = useItemSelection(credentials);
+  const [exporting, setExporting] = useState<CredentialRow[] | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  useTabKeydown((e) => {
+    if (!e.defaultPrevented && handleItemKey(e, listRef, credentials, views, selection)) e.preventDefault();
+    else if (e.key === "Escape") selection.clear();
+  });
+
+  const instead = !loaded ? (
+    error !== null && (
+      <ErrorState title="Couldn't load the items" error={error} onRetry={reload} className="h-full" />
+    )
+  ) : (
+    credentials.length === 0 && (
+      <EmptyState
+        art="vault"
+        title="Nothing in this project yet"
+        description="Keep the passwords, API keys, and variables of this project here. Secrets are encrypted."
+        action={
+          <Button onClick={views.add}>
+            <Plus />
+            Add item
+          </Button>
+        }
+        className="h-full"
+      />
+    )
+  );
 
   return (
-    <CredentialShell views={views} defaultProjectId={projectId}>
-      <div className="flex h-full flex-col">
-        <div className="flex items-center justify-between border-b border-border/40 px-6 py-3">
-          <p className="text-xs text-muted-foreground">
-            {loaded && `${credentials.length} credential${credentials.length !== 1 ? "s" : ""}`}
+    <div className="h-full">
+      <CredentialShell views={views} defaultProjectId={projectId} instead={instead || undefined}>
+        <div className="flex items-center justify-between gap-2 px-4 pt-3 pb-2">
+          <p className="text-[13px] text-muted-foreground">
+            {loaded && `${credentials.length} ${credentials.length === 1 ? "item" : "items"}`}
           </p>
-          <Button size="sm" className="h-7 gap-1.5 text-xs" onClick={views.add}>
-            <Plus className="h-3 w-3" />
-            Add
+          <Button size="sm" variant="secondary" onClick={views.add}>
+            <Plus />
+            Add item
           </Button>
         </div>
-
-        <div className="flex-1 overflow-auto">
-          {!loaded ? (
-            error !== null ? (
-              <ErrorState title="Couldn't load credentials" error={error} onRetry={reload} />
-            ) : (
-              <LoadingState label="Loading credentials..." />
-            )
-          ) : credentials.length === 0 ? (
-            <EmptyState
-              icon={Key}
-              title="No credentials yet"
-              description="Add credentials to store passwords, API keys, and more"
-              action={
-                <Button size="sm" variant="outline" className="gap-1.5" onClick={views.add}>
-                  <Plus className="h-3.5 w-3.5" />
-                  Add credential
-                </Button>
-              }
-            />
+        {selection.items.length > 0 && (
+          <div className="px-3 pb-2">
+            <SelectionBar selection={selection} views={views} inTrash={false} onExport={setExporting} />
+          </div>
+        )}
+        <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-3 pb-24">
+          {loaded ? (
+            <CredentialRows credentials={credentials} views={views} selection={selection} animate={credentials.length < 100} />
           ) : (
-            <div className="grid gap-3 p-6 sm:grid-cols-2 lg:grid-cols-3">
-              {credentials.map((cred) => (
-                <CredentialCard
-                  key={cred.id}
-                  credential={cred}
-                  onEdit={views.edit}
-                  onDelete={confirmDeleteCredential}
-                  onOpen={(c) => views.view(c.id)}
-                />
-              ))}
-            </div>
+            <CredentialRowsLoading />
           )}
         </div>
-      </div>
-    </CredentialShell>
+        {exporting && (
+          <ExportDialog ids={exporting.map((c) => c.id)} onClose={() => setExporting(null)} />
+        )}
+      </CredentialShell>
+    </div>
   );
 }
