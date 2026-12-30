@@ -1,24 +1,14 @@
-//! macOS: a panel that takes the keyboard without activating Badami, and typing
-//! with keyboard events for one process.
+//! macOS: the app in front, the permission to type, and typing with keyboard
+//! events for one process.
 
-use std::cell::RefCell;
 use std::ffi::c_void;
-use std::ptr::NonNull;
 use std::time::{Duration, Instant};
 
-use block2::RcBlock;
 use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::AnyObject;
-use objc2::{define_class, msg_send, ClassType, MainThreadMarker, MainThreadOnly};
-use objc2_app_kit::{
-    NSBackingStoreType, NSColor, NSEvent, NSPanel, NSRunningApplication, NSScreen, NSView,
-    NSWindow, NSWindowAnimationBehavior, NSWindowCollectionBehavior,
-    NSWindowDidResignKeyNotification, NSWindowStyleMask,
-};
-use objc2_foundation::{
-    NSArray, NSDictionary, NSNotification, NSNotificationCenter, NSNumber, NSPoint, NSRect,
-    NSString,
-};
+use objc2::{msg_send, ClassType};
+use objc2_app_kit::NSRunningApplication;
+use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString};
 
 use super::typing::{Keyboard, Stop};
 
@@ -78,139 +68,6 @@ pub fn front_app() -> Option<FrontApp> {
             window: 0,
         })
     })
-}
-
-// ─── The panel ──────────────────────────────────────────────────────
-
-define_class!(
-    // SAFETY: NSPanel has no subclassing requirements, and there is no Drop.
-    #[unsafe(super(NSPanel))]
-    #[thread_kind = MainThreadOnly]
-    #[name = "BadamiQuickAccessPanel"]
-    struct Panel;
-
-    impl Panel {
-        // A window without a title bar refuses the keyboard otherwise
-        #[unsafe(method(canBecomeKeyWindow))]
-        fn can_become_key(&self) -> bool {
-            true
-        }
-
-        #[unsafe(method(canBecomeMainWindow))]
-        fn can_become_main(&self) -> bool {
-            false
-        }
-    }
-);
-
-thread_local! {
-    static PANEL: RefCell<Option<Retained<Panel>>> = const { RefCell::new(None) };
-}
-
-fn panel() -> Option<Retained<Panel>> {
-    PANEL.with_borrow(Clone::clone)
-}
-
-/// Above other windows and the Dock, below input method windows
-const STATUS_WINDOW_LEVEL: isize = 25;
-const CORNER_RADIUS: f64 = 20.0;
-
-/// Move the content of a hidden window into a panel. Only a window that is made
-/// as a non-activating panel leaves the other app in front, and Tauri can't make
-/// one. Main thread only.
-pub fn prepare(ns_window: *mut c_void, on_blur: impl Fn() + 'static) -> Result<(), String> {
-    let mtm = MainThreadMarker::new().ok_or("Not on the main thread")?;
-    // SAFETY: Tauri hands out its living NSWindow
-    let host = unsafe { ns_window.cast::<NSWindow>().as_ref() }.ok_or("No window")?;
-    let content = host.contentView().ok_or("The window has no content")?;
-    let frame = NSRect::new(NSPoint::new(0.0, 0.0), content.frame().size);
-
-    let panel: Retained<Panel> = unsafe {
-        msg_send![
-            Panel::alloc(mtm),
-            initWithContentRect: frame,
-            styleMask: NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel,
-            backing: NSBackingStoreType::Buffered,
-            defer: false,
-        ]
-    };
-    unsafe { panel.setReleasedWhenClosed(false) };
-    panel.setTitle(&NSString::from_str("Quick Access"));
-    panel.setContentView(Some(&content));
-    panel.setLevel(STATUS_WINDOW_LEVEL);
-    panel.setHidesOnDeactivate(false);
-    panel.setCollectionBehavior(
-        NSWindowCollectionBehavior::CanJoinAllSpaces
-            | NSWindowCollectionBehavior::FullScreenAuxiliary
-            | NSWindowCollectionBehavior::Transient
-            | NSWindowCollectionBehavior::IgnoresCycle,
-    );
-    panel.setAnimationBehavior(NSWindowAnimationBehavior::None);
-    panel.setOpaque(false);
-    panel.setBackgroundColor(Some(&NSColor::clearColor()));
-    panel.setHasShadow(true);
-    content.setWantsLayer(true);
-    unsafe {
-        let layer: Option<Retained<AnyObject>> = msg_send![&*content, layer];
-        if let Some(layer) = layer {
-            let _: () = msg_send![&*layer, setCornerRadius: CORNER_RADIUS];
-            let _: () = msg_send![&*layer, setMasksToBounds: true];
-        }
-    }
-
-    let block = RcBlock::new(move |_: NonNull<NSNotification>| on_blur());
-    unsafe {
-        // The panel lives as long as the app, so the observer is never removed
-        NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
-            Some(NSWindowDidResignKeyNotification),
-            Some(&panel),
-            None,
-            &block,
-        );
-    }
-    PANEL.set(Some(panel));
-    Ok(())
-}
-
-/// Show the panel on the screen with the pointer. Main thread only.
-pub fn show() -> bool {
-    let (Some(panel), Some(mtm)) = (panel(), MainThreadMarker::new()) else { return false };
-    let mouse = NSEvent::mouseLocation();
-    let holds_mouse = |screen: &Retained<NSScreen>| {
-        let NSRect { origin, size } = screen.frame();
-        (origin.x..=origin.x + size.width).contains(&mouse.x)
-            && (origin.y..=origin.y + size.height).contains(&mouse.y)
-    };
-    let screen =
-        NSScreen::screens(mtm).iter().find(holds_mouse).or_else(|| NSScreen::mainScreen(mtm));
-    if let Some(screen) = screen {
-        let area = screen.visibleFrame();
-        let size = panel.frame().size;
-        let gap = ((area.size.height - size.height) * 0.4).max(0.0);
-        panel.setFrameOrigin(NSPoint::new(
-            (area.origin.x + (area.size.width - size.width) / 2.0).round(),
-            (area.origin.y + area.size.height - size.height - gap).round(),
-        ));
-    }
-    panel.makeKeyAndOrderFront(None);
-    take_keyboard();
-    true
-}
-
-/// Give the keyboard to the page, such as after a Touch ID question.
-pub fn take_keyboard() {
-    let Some(panel) = panel() else { return };
-    panel.makeKeyWindow();
-    let page: Option<Retained<NSView>> =
-        panel.contentView().and_then(|content| content.subviews().firstObject());
-    panel.makeFirstResponder(page.as_deref().map(|view| &**view));
-}
-
-/// Main thread only.
-pub fn hide() {
-    if let Some(panel) = panel() {
-        panel.orderOut(None);
-    }
 }
 
 // ─── Permission ─────────────────────────────────────────────────────

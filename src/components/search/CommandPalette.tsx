@@ -392,14 +392,15 @@ type CommandPaletteProps =
       onNavigate: (route: string) => void;
       isWindow?: false;
     }
-  | { isWindow: true; onClose: () => void };
+  | { isWindow: true; onClose: () => void; /** Goes up each time the window opens */ shown: number };
 
 export function CommandPalette(props: CommandPaletteProps) {
   if (props.isWindow) {
     return (
-      <div className="bg-aura h-screen overflow-hidden">
+      <div className="h-screen overflow-hidden bg-card">
         <PaletteContent
           isWindow
+          shown={props.shown}
           onOpen={async (route) => {
             await invoke("navigate_main_window", { path: route });
             props.onClose();
@@ -455,11 +456,13 @@ interface Row {
 
 function PaletteContent({
   isWindow = false,
+  shown = 0,
   onOpen,
   onClose,
   onAsk,
 }: {
   isWindow?: boolean;
+  shown?: number;
   onOpen: (route: string) => Promise<void>;
   onClose: () => void;
   /** Not in the Quick Search window, which has no chat */
@@ -493,7 +496,11 @@ function PaletteContent({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [shown]);
+
+  useEffect(() => {
+    if (shown > 0) input.current?.focus();
+  }, [shown]);
 
   useEffect(() => {
     let cancelled = false;
@@ -513,7 +520,7 @@ function PaletteContent({
     return () => {
       cancelled = true;
     };
-  }, [attempt, vaultStatus]);
+  }, [attempt, vaultStatus, shown]);
 
   const pool = useMemo(() => {
     // The Quick Search window has taken the place of the app to type into
@@ -607,6 +614,8 @@ function PaletteContent({
     plate.style.opacity = row ? "1" : "0";
     if (!row) return;
     const { y, height } = offsetIn(row, list.current!);
+    // At once the first time, and in the hidden window, which would glide after it opens
+    plate.style.transitionDuration = !plate.style.height || document.hidden ? "0s" : "";
     plate.style.transform = `translateY(${y}px)`;
     plate.style.height = `${height}px`;
   }, [selectedRow, resultKey, canAsk]);
@@ -763,7 +772,7 @@ function PaletteContent({
               <Command.Group
                 key={label}
                 heading={label}
-                className="animate-[view-state-in_160ms_ease-out] [&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:text-muted-foreground"
+                className={cn(!isWindow && "animate-[view-state-in_160ms_ease-out]", "[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:text-muted-foreground")}
               >
                 {rows.map(renderRow)}
               </Command.Group>

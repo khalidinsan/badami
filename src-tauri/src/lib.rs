@@ -3,7 +3,9 @@ use tauri::Manager;
 mod app_shell;
 mod browser;
 mod commands;
+mod panel;
 mod quick_access;
+mod search_window;
 
 /// Return a path for a temporary copy of a file, in a new folder of its own:
 /// two files with the same name must not overwrite each other.
@@ -86,7 +88,7 @@ pub fn run() {
                         | tauri_plugin_window_state::StateFlags::MAXIMIZED,
                 )
                 // Opens on the screen with the pointer
-                .with_denylist(&[quick_access::WINDOW])
+                .with_denylist(&[quick_access::WINDOW, search_window::WINDOW])
                 .build(),
         )
         .invoke_handler(tauri::generate_handler![
@@ -213,6 +215,9 @@ pub fn run() {
             quick_access::quick_access_typing_status,
             quick_access::quick_access_request_permission,
             quick_access::quick_access_test,
+            search_window::search_window_start,
+            search_window::search_window_hide,
+            search_window::search_window_hold,
             // Browser extension
             browser::browser_status,
             browser::browser_set_enabled,
@@ -344,6 +349,7 @@ pub fn run() {
         .manage(commands::local_dev::supervisor::LocalDevState::new())
         .manage(app_shell::ShellState::new())
         .manage(quick_access::QuickAccess::default())
+        .manage(search_window::SearchWindow::default())
         .on_menu_event(app_shell::handle_menu_event)
         .on_page_load(commands::ssh::close_on_page_load);
 

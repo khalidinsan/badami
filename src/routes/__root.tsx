@@ -18,8 +18,6 @@ import { TabActiveProvider } from "@/components/layout/TabActive";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { register, unregister } from "@tauri-apps/plugin-global-shortcut";
-import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { useAppUpdater } from "@/hooks/useAppUpdater";
 import { useExpiryCheck } from "@/hooks/useExpiryCheck";
 import { useReminderChecker } from "@/hooks/useReminderChecker";
@@ -179,52 +177,9 @@ function MainWindow() {
     return () => document.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  // Register global shortcut (works even when app not focused)
+  // Quick Search opens over any app. Made now, so that it opens at once.
   useEffect(() => {
-    const shortcut = isMacOS() ? "Command+Shift+K" : "Control+Shift+K";
-
-    let cancelled = false;
-
-    // Delay registration slightly to avoid race with HMR cleanup
-    const timer = setTimeout(() => {
-      if (cancelled) return;
-      // Only this one: Quick Access has its own, registered by Rust
-      unregister(shortcut).catch(() => {}).finally(() => {
-        if (cancelled) return;
-        register(shortcut, async ({ state }) => {
-          if (state !== "Pressed") return;
-          // Try to show existing search window
-          const existing = await WebviewWindow.getByLabel("search");
-          if (existing) {
-            await existing.show();
-            await existing.setFocus();
-            return;
-          }
-          // Create new search window
-          const searchWin = new WebviewWindow("search", {
-            url: "/search",
-            title: "Quick Search",
-            width: 560,
-            height: 500,
-            decorations: false,
-            transparent: false,
-            alwaysOnTop: true,
-            resizable: false,
-            center: true,
-            focus: true,
-          });
-          searchWin.once("tauri://created", async () => {
-            await searchWin.setFocus();
-          });
-        }).catch(() => {});
-      });
-    }, 100);
-
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-      unregister(shortcut).catch(() => {});
-    };
+    invoke("search_window_start").catch((err) => console.error("Couldn't prepare Quick Search:", err));
   }, []);
 
   // Is the active tab router-rendered (project detail)?

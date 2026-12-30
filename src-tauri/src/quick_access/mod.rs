@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Listener, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Listener, Manager, State};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tauri_plugin_notification::NotificationExt;
 use zeroize::Zeroizing;
@@ -30,6 +30,7 @@ use crate::app_shell;
 use crate::commands::db::DbState;
 use crate::commands::vault::{query, VaultState};
 use crate::commands::vault_items::{self, VaultItem};
+use crate::panel;
 
 pub use clipboard::{clear_on_exit, copy_secret};
 use platform::FrontApp;
@@ -37,7 +38,13 @@ use rank::{Group, Index};
 use typing::{Plan, Stop};
 
 pub const WINDOW: &str = "quick-access";
-const SIZE: (f64, f64) = (640.0, 440.0);
+const SPEC: panel::Spec = panel::Spec {
+    label: WINDOW,
+    title: "Quick Access",
+    page: "quick-access.html",
+    size: (640.0, 440.0),
+    corner_radius: 20.0,
+};
 const RESULTS: usize = 50;
 const NO_PERMISSION: &str = "NO_PERMISSION";
 /// Letters, signs, and a key that no layout has, for the test in Settings
@@ -132,7 +139,7 @@ pub fn setup(app: &AppHandle) {
 
 /// Make the window ahead of time, so it opens at once, and listen to the shortcut.
 fn turn_on(app: &AppHandle) {
-    if let Err(e) = make_window(app) {
+    if let Err(e) = panel::make(app, &SPEC, close_on_blur) {
         eprintln!("[quick access] couldn't make the window: {e}");
     }
     listen_to_shortcut(app);
@@ -200,52 +207,6 @@ fn unregister(app: &AppHandle, text: &str) {
 
 // ─── Window ─────────────────────────────────────────────────────────
 
-fn make_window(app: &AppHandle) -> Result<(), String> {
-    if app.get_webview_window(WINDOW).is_some() {
-        return Ok(());
-    }
-    let window = WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::App("quick-access.html".into()))
-        .title("Quick Access")
-        .inner_size(SIZE.0, SIZE.1)
-        .decorations(false)
-        .resizable(false)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .visible(false)
-        .focused(false)
-        // It is hidden nearly always, and has to answer at once
-        .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
-        .build()
-        .map_err(|e| e.to_string())?;
-
-    let handle = app.clone();
-    #[cfg(target_os = "macos")]
-    app.run_on_main_thread(move || {
-        let on_blur = {
-            let handle = handle.clone();
-            move || close_on_blur(&handle)
-        };
-        let prepared = window
-            .ns_window()
-            .map_err(|e| e.to_string())
-            .and_then(|ns_window| platform::prepare(ns_window, on_blur));
-        if let Err(e) = prepared {
-            eprintln!("[quick access] couldn't make the panel: {e}");
-        }
-    })
-    .map_err(|e| e.to_string())?;
-    #[cfg(not(target_os = "macos"))]
-    window.on_window_event(move |event| match event {
-        tauri::WindowEvent::Focused(false) => close_on_blur(&handle),
-        tauri::WindowEvent::CloseRequested { api, .. } => {
-            api.prevent_close();
-            hide(&handle);
-        }
-        _ => {}
-    });
-    Ok(())
-}
-
 fn close_on_blur(app: &AppHandle) {
     if !state(app).held.load(Ordering::SeqCst) {
         hide(app);
@@ -262,7 +223,7 @@ fn show(app: &AppHandle) {
         }
         quick.held.store(false, Ordering::SeqCst);
         *quick.target.lock().unwrap() = platform::front_app();
-        if !show_window(app) {
+        if !panel::show(app, WINDOW) {
             quick.visible.store(false, Ordering::SeqCst);
             return;
         }
@@ -271,31 +232,6 @@ fn show(app: &AppHandle) {
     if let Err(e) = shown {
         eprintln!("[quick access] couldn't open: {e}");
     }
-}
-
-#[cfg(target_os = "macos")]
-fn show_window(_app: &AppHandle) -> bool {
-    platform::show()
-}
-
-#[cfg(not(target_os = "macos"))]
-fn show_window(app: &AppHandle) -> bool {
-    let Some(window) = app.get_webview_window(WINDOW) else { return false };
-    let screen = app
-        .cursor_position()
-        .ok()
-        .and_then(|mouse| app.monitor_from_point(mouse.x, mouse.y).ok().flatten())
-        .or_else(|| app.primary_monitor().ok().flatten());
-    if let Some(screen) = screen {
-        let scale = screen.scale_factor();
-        let (width, height) = (SIZE.0 * scale, SIZE.1 * scale);
-        let area = (screen.position(), screen.size());
-        let _ = window.set_position(tauri::PhysicalPosition::new(
-            f64::from(area.0.x) + (f64::from(area.1.width) - width) / 2.0,
-            f64::from(area.0.y) + ((f64::from(area.1.height) - height) * 0.4).max(0.0),
-        ));
-    }
-    window.show().and_then(|()| window.set_focus()).is_ok()
 }
 
 /// Close the window and forget what was in it.
@@ -311,12 +247,7 @@ fn hide(app: &AppHandle) {
         *quick.index.lock().unwrap() = None;
         *quick.target.lock().unwrap() = None;
         let _ = app.emit_to(WINDOW, "quick-access-hidden", ());
-        #[cfg(target_os = "macos")]
-        platform::hide();
-        #[cfg(not(target_os = "macos"))]
-        if let Some(window) = app.get_webview_window(WINDOW) {
-            let _ = window.hide();
-        }
+        panel::hide(app, WINDOW);
     });
 }
 
@@ -433,7 +364,7 @@ pub fn quick_access_hold(app: AppHandle, on: bool) -> Result<(), String> {
         return Ok(());
     }
     #[cfg(target_os = "macos")]
-    return app.run_on_main_thread(platform::take_keyboard).map_err(|e| e.to_string());
+    return app.run_on_main_thread(|| panel::take_keyboard(WINDOW)).map_err(|e| e.to_string());
     #[cfg(not(target_os = "macos"))]
     return match app.get_webview_window(WINDOW) {
         Some(window) => window.set_focus().map_err(|e| e.to_string()),
