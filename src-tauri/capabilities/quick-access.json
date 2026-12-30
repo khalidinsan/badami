@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "quick-access",
+  "description": "The Quick Access window only listens to events. Everything else is a command of Badami.",
+  "windows": ["quick-access"],
+  "permissions": ["core:event:default"]
+}
