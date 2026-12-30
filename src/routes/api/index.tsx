@@ -1,8 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { Globe, PanelLeft } from "lucide-react";
 import { toast } from "sonner";
-import { ApiWorkspace, HistoryButton } from "@/components/api/ApiWorkspace";
+import { ApiWorkspace } from "@/components/api/ApiWorkspace";
 import { getCollectionById, getRequestById } from "@/db/queries/api";
 import { toastError } from "@/lib/errors";
 import { useOpenIntent } from "@/lib/openIntent";
@@ -43,24 +42,7 @@ export function ApiPage() {
   return (
     <ApiWorkspace
       sidebarOpen={sidebarOpen}
-      header={
-        <div className="flex shrink-0 items-center justify-between border-b border-border/50 bg-background/80 px-6 py-3 backdrop-blur-sm">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setSidebarOpen((open) => !open)}
-              className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-              title={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
-              aria-label={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
-            >
-              <PanelLeft className="h-4 w-4" />
-            </button>
-            <Globe className="h-5 w-5 text-[#007AFF]" />
-            <h1 className="text-xl font-bold tracking-tight">API</h1>
-          </div>
-          <HistoryButton />
-        </div>
-      }
+      onToggleSidebar={() => setSidebarOpen((open) => !open)}
     />
   );
 }

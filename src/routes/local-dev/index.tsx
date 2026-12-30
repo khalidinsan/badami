@@ -1,18 +1,16 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect } from "react";
-import {
-  HardDrive,
-  LayoutGrid,
-  Settings2,
-  Stethoscope,
-} from "lucide-react";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { RefreshCw } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { PageHeader } from "@/components/ui/page-header";
+import { Segmented } from "@/components/ui/segmented";
+import { EmptyState } from "@/components/ui/view-state";
 import { ServicesPanel } from "@/components/local-dev/ServicesPanel";
-import { LogViewer } from "@/components/local-dev/LogViewer";
 import { DnsDegradedBanner } from "@/components/local-dev/DnsDegradedBanner";
 import { SitesPanel } from "@/components/local-dev/SitesPanel";
 import { DoctorPanel } from "@/components/local-dev/DoctorPanel";
 import { BinarySettings } from "@/components/local-dev/BinarySettings";
+import { useStackHealth } from "@/components/local-dev/serviceView";
 import {
   acquireServiceEvents,
   acquireStatusPolling,
@@ -30,18 +28,41 @@ export const Route = createFileRoute("/local-dev/")({
   component: () => null,
 });
 
+const TABS: { value: LocalDevTab; label: string }[] = [
+  { value: "services", label: "Services" },
+  { value: "sites", label: "Sites" },
+  { value: "doctor", label: "Doctor" },
+  { value: "settings", label: "Settings" },
+];
+
+/** The state of the stack in a few words, on every tab. */
+function useSubtitle(): string {
+  const run = useLocalDevStore((s) => s.run);
+  const known = useLocalDevStore((s) => s.services.length > 0);
+  const { running, needed, off, alive } = useStackHealth();
+  if (run?.action === "stop") return "Stopping";
+  if (run) {
+    const at = Math.min(run.settled.length + 1, run.ids.length);
+    return run.ids.length > 0 ? `Starting ${at} of ${run.ids.length}` : "Starting";
+  }
+  if (!known) return "Sites, PHP, and databases on this Mac";
+  if (!alive) return "Everything stopped";
+  if (off.length > 0) return `${needed - off.length} of ${needed} running`;
+  return `${running} service${running === 1 ? "" : "s"} running`;
+}
+
 export function LocalDevPage() {
   const mac = isMacOS();
   const discover = useLocalDevStore((s) => s.discover);
   const loadSettings = useLocalDevStore((s) => s.loadSettings);
   const listSites = useLocalDevStore((s) => s.listSites);
   const loadBootstrapStatus = useLocalDevStore((s) => s.loadBootstrapStatus);
+  const refreshStatus = useLocalDevStore((s) => s.refreshStatus);
   const probeDns = useLocalDevStore((s) => s.probeDns);
   const tab = useLocalDevStore((s) => s.tab);
   const setTab = useLocalDevStore((s) => s.setTab);
+  const subtitle = useSubtitle();
   useShowing({ kind: "local_dev_tab", title: tab });
-  /** In the store so a failed service action can reveal the pane on its own. */
-  const logsOpen = useLocalDevStore((s) => s.logsOpen);
   /** Only poll while a local-dev tab is the active (visible) tab — not keep-alive hidden. */
   const localDevActive = useAppTabStore((s) => {
     const t = s.tabs.find((x) => x.id === s.activeTabId);
@@ -58,10 +79,10 @@ export function LocalDevPage() {
     // Sites feed the required-PHP-version set behind the honest service counts,
     // so the Services tab needs them too — not just the Sites tab.
     void listSites();
-    // The infra strip reports DNS and the effective HTTP port from these two:
-    // bootstrap status carries the real listen/bind ports, and the probe is the
-    // only proof that resolution works. Both ask about the configured TLD, so
-    // the settings come first.
+    // The DNS and address rows report from these two: bootstrap status carries
+    // the real listen/bind ports, and the probe is the only proof that
+    // resolution works. Both ask about the configured TLD, so the settings come
+    // first.
     void loadSettings().then(() => {
       void loadBootstrapStatus();
       void probeDns();
@@ -87,7 +108,6 @@ export function LocalDevPage() {
     probeDns,
   ]);
 
-  const openDoctor = useCallback(() => setTab("doctor"), [setTab]);
   const openBootstrap = useCallback(() => setTab("settings"), [setTab]);
 
   // Toast actions emit via `openDoctorEmitter` so the store never imports a
@@ -109,83 +129,50 @@ export function LocalDevPage() {
 
   if (!mac) {
     return (
-      <div className="flex h-full flex-col items-center justify-center px-6 text-center">
-        <HardDrive className="mb-3 h-10 w-10 text-muted-foreground/30" />
-        <h1 className="mb-1 text-lg font-semibold">Local Dev is macOS-only</h1>
-        <p className="max-w-md text-sm text-muted-foreground">
-          The local PHP / nginx / MariaDB stack uses macOS paths and is hidden from
-          the sidebar on other platforms.
-        </p>
-      </div>
+      <EmptyState
+        art="localdev"
+        className="h-full"
+        title="Local Dev needs a Mac"
+        description="It runs nginx, PHP, and databases in a way that only works on macOS."
+      />
     );
   }
 
   return (
     <div className="flex h-full flex-col">
-      {/* Header */}
-      <div className="flex items-center justify-between border-b border-border/40 px-6 py-4">
-        <div>
-          <h1 className="text-lg font-semibold">Local Dev</h1>
-          <p className="text-xs text-muted-foreground">
-            Local nginx, PHP-FPM, MariaDB, Redis, and DNS, separate from remote Servers
-          </p>
-        </div>
-      </div>
+      <PageHeader
+        title="Local Dev"
+        subtitle={subtitle}
+        actions={
+          <>
+            <Segmented label="Local Dev section" value={tab} onChange={setTab} options={TABS} />
+            {tab === "services" && (
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label="Refresh status"
+                title="Refresh status"
+                onClick={() => {
+                  void refreshStatus();
+                  void probeDns();
+                }}
+              >
+                <RefreshCw />
+              </Button>
+            )}
+          </>
+        }
+      />
 
-      {/* The Services tab carries its own always-on DNS strip, so the banner
-          would be redundant there. */}
+      {/* The Services tab has its own DNS row, so the banner would be redundant there. */}
       {tab !== "services" && <DnsDegradedBanner />}
 
-      <Tabs
-        value={tab}
-        onValueChange={(v) => setTab(v as LocalDevTab)}
-        className="flex min-h-0 flex-1 flex-col gap-0"
-      >
-        <div className="border-b border-border/40 px-4 pt-2">
-          <TabsList variant="line" className="h-9">
-            <TabsTrigger value="services" className="gap-1.5 text-xs">
-              <HardDrive className="h-3.5 w-3.5" />
-              Services
-            </TabsTrigger>
-            <TabsTrigger value="sites" className="gap-1.5 text-xs">
-              <LayoutGrid className="h-3.5 w-3.5" />
-              Sites
-            </TabsTrigger>
-            <TabsTrigger value="doctor" className="gap-1.5 text-xs">
-              <Stethoscope className="h-3.5 w-3.5" />
-              Doctor
-            </TabsTrigger>
-            <TabsTrigger value="settings" className="gap-1.5 text-xs">
-              <Settings2 className="h-3.5 w-3.5" />
-              Settings
-            </TabsTrigger>
-          </TabsList>
-        </div>
-
-        <TabsContent value="services" className="mt-0 min-h-0 flex-1 data-[state=inactive]:hidden">
-          <div className="flex h-full min-h-0 flex-col">
-            <div className="min-h-0 flex-1">
-              <ServicesPanel onOpenDoctor={openDoctor} onOpenBootstrap={openBootstrap} />
-            </div>
-            {/* Collapsed: a single header bar. Expanded: takes back its pane. */}
-            <div className={logsOpen ? "min-h-[180px] flex-[2] shrink-0" : "shrink-0"}>
-              <LogViewer className="h-full" active={localDevActive && tab === "services"} />
-            </div>
-          </div>
-        </TabsContent>
-
-        <TabsContent value="sites" className="mt-0 min-h-0 flex-1 data-[state=inactive]:hidden">
-          <SitesPanel />
-        </TabsContent>
-
-        <TabsContent value="doctor" className="mt-0 min-h-0 flex-1 data-[state=inactive]:hidden">
-          <DoctorPanel onOpenBootstrap={openBootstrap} />
-        </TabsContent>
-
-        <TabsContent value="settings" className="mt-0 min-h-0 flex-1 data-[state=inactive]:hidden">
-          <BinarySettings />
-        </TabsContent>
-      </Tabs>
+      <div className="min-h-0 flex-1">
+        {tab === "services" && <ServicesPanel active={localDevActive} />}
+        {tab === "sites" && <SitesPanel />}
+        {tab === "doctor" && <DoctorPanel onOpenBootstrap={openBootstrap} />}
+        {tab === "settings" && <BinarySettings />}
+      </div>
     </div>
   );
 }

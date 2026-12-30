@@ -1,15 +1,7 @@
 import { useState, useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import {
-  Loader2,
-  Eye,
-  EyeOff,
-  Check,
-  AlertCircle,
-  Copy,
-  Rocket,
-  ArrowRight,
-} from "lucide-react";
+import { ArrowRight, Copy, Rocket } from "lucide-react";
+import { Notice } from "@/components/settings/Notice";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -20,8 +12,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Spinner } from "@/components/ui/spinner";
 import { toast } from "sonner";
 import { errorText, toastError } from "@/lib/errors";
+import { SecretInput } from "./SecretInput";
+import { Steps } from "./Steps";
 
 interface TursoDatabaseCreatorProps {
   onUseDatabase: (url: string, token: string) => void;
@@ -39,11 +34,11 @@ interface TursoRegion {
 }
 
 type Step = "token" | "configure" | "created";
+const STEPS: Step[] = ["token", "configure", "created"];
 
 export function TursoDatabaseCreator({ onUseDatabase }: TursoDatabaseCreatorProps) {
   const [step, setStep] = useState<Step>("token");
   const [platformToken, setPlatformToken] = useState("");
-  const [showToken, setShowToken] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -75,7 +70,7 @@ export function TursoDatabaseCreator({ onUseDatabase }: TursoDatabaseCreatorProp
 
       const orgList = orgResult.organizations ?? [];
       if (orgList.length === 0) {
-        setError("No organizations found for this token.");
+        setError("No organizations found for this token. Check it in the Turso dashboard.");
         return;
       }
       setOrgs(orgList);
@@ -120,7 +115,9 @@ export function TursoDatabaseCreator({ onUseDatabase }: TursoDatabaseCreatorProp
       const url = hostname ? `libsql://${hostname}` : "";
 
       if (!url) {
-        setError("Database created but could not get URL. Check Turso dashboard.");
+        setError(
+          "The database was created, but Turso sent no URL. Copy it from the Turso dashboard, then choose I have one.",
+        );
         return;
       }
 
@@ -158,85 +155,71 @@ export function TursoDatabaseCreator({ onUseDatabase }: TursoDatabaseCreatorProp
   };
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-4">
+      <Steps
+        label="Create a database"
+        steps={["Turso token", "Name and place", "Use it"]}
+        current={STEPS.indexOf(step)}
+      />
+
       {error && (
-        <div className="rounded-lg border border-red-500/20 bg-red-500/5 px-3 py-2">
-          <p className="text-xs text-red-500 flex items-center gap-1.5">
-            <AlertCircle className="h-3 w-3 shrink-0" />
-            {error}
-          </p>
-        </div>
+        <Notice
+          tone="danger"
+          title={
+            step === "token"
+              ? "Couldn't check the token"
+              : step === "configure"
+                ? "The database isn't ready"
+                : "One step is left"
+          }
+        >
+          {error}
+        </Notice>
       )}
 
       {step === "token" && (
-        <>
-          <p className="text-xs text-muted-foreground">
+        <form
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!loading) void handleValidateToken();
+          }}
+        >
+          <p className="text-[13px] text-ink-2">
             Create a new Turso database without leaving the app. You need a{" "}
             <span className="font-medium text-foreground">Platform API token</span> from{" "}
-            <span className="font-mono text-primary">turso.tech/app/settings/api-tokens</span>.
+            <span className="font-mono text-foreground">turso.tech/app/settings/api-tokens</span>.
           </p>
-
-          <div>
-            <Label htmlFor="platform-token" className="text-xs">
-              Platform API Token
-            </Label>
-            <div className="relative mt-1">
-              <Input
-                id="platform-token"
-                type={showToken ? "text" : "password"}
-                value={platformToken}
-                onChange={(e) => {
-                  setPlatformToken(e.target.value);
-                  setError("");
-                }}
-                placeholder="tp-xxxxxxxxxxxxxxxx"
-                className="h-8 pr-9 text-sm font-mono"
-              />
-              <button
-                type="button"
-                aria-label={showToken ? "Hide token" : "Show token"}
-                onClick={() => setShowToken(!showToken)}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-              >
-                {showToken ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-              </button>
-            </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="platform-token">Platform API token</Label>
+            <SecretInput
+              id="platform-token"
+              value={platformToken}
+              onChange={(value) => {
+                setPlatformToken(value);
+                setError("");
+              }}
+              placeholder="tp-xxxxxxxxxxxxxxxx"
+            />
           </div>
-
-          <Button
-            size="sm"
-            className="text-xs"
-            onClick={handleValidateToken}
-            disabled={loading || !platformToken.trim()}
-          >
-            {loading ? (
-              <>
-                <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />
-                Verifying...
-              </>
-            ) : (
-              <>
-                Continue
-                <ArrowRight className="ml-1.5 h-3 w-3" />
-              </>
+          <div className="flex items-center gap-3">
+            <Button type="submit" loading={loading} disabled={!platformToken.trim()}>
+              {loading ? "Checking the token" : "Continue"}
+              <ArrowRight />
+            </Button>
+            {!platformToken.trim() && (
+              <span className="text-xs text-muted-foreground">Enter a token first</span>
             )}
-          </Button>
-        </>
+          </div>
+        </form>
       )}
 
       {step === "configure" && (
         <>
-          <div className="flex items-center gap-1.5 text-xs text-green-500">
-            <Check className="h-3 w-3" />
-            Token verified
-          </div>
-
-          <div>
-            <Label htmlFor="org" className="text-xs">
-              Organization
-            </Label>
-            <Select value={selectedOrg} onValueChange={setSelectedOrg}>
-              <SelectTrigger className="mt-1 h-8 text-sm">
+          <div className="space-y-1.5">
+            <Label htmlFor="org">Organization</Label>
+            <Select value={selectedOrg} onValueChange={setSelectedOrg} disabled={creating}>
+              <SelectTrigger id="org" className="w-full">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -250,10 +233,8 @@ export function TursoDatabaseCreator({ onUseDatabase }: TursoDatabaseCreatorProp
             </Select>
           </div>
 
-          <div>
-            <Label htmlFor="db-name" className="text-xs">
-              Database Name
-            </Label>
+          <div className="space-y-1.5">
+            <Label htmlFor="db-name">Database name</Label>
             <Input
               id="db-name"
               value={dbName}
@@ -261,17 +242,17 @@ export function TursoDatabaseCreator({ onUseDatabase }: TursoDatabaseCreatorProp
                 setDbName(e.target.value.replace(/[^a-z0-9-]/g, ""));
                 setError("");
               }}
+              disabled={creating}
               placeholder="badami-sync"
-              className="mt-1 h-8 text-sm font-mono"
+              className="font-mono text-[13px] md:text-[13px]"
             />
+            <p className="text-xs text-muted-foreground">Small letters, numbers, and dashes</p>
           </div>
 
-          <div>
-            <Label htmlFor="region" className="text-xs">
-              Region
-            </Label>
-            <Select value={selectedRegion} onValueChange={setSelectedRegion}>
-              <SelectTrigger className="mt-1 h-8 text-sm">
+          <div className="space-y-1.5">
+            <Label htmlFor="region">Region</Label>
+            <Select value={selectedRegion} onValueChange={setSelectedRegion} disabled={creating}>
+              <SelectTrigger id="region" className="w-full">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -282,34 +263,31 @@ export function TursoDatabaseCreator({ onUseDatabase }: TursoDatabaseCreatorProp
                 ))}
               </SelectContent>
             </Select>
+            <p className="text-xs text-muted-foreground">
+              {regions.length === 0
+                ? "Turso sent no regions. Go back and try again."
+                : "The closest one to you is the fastest"}
+            </p>
           </div>
 
           <div className="flex items-center gap-2">
             <Button
               variant="ghost"
-              size="sm"
-              className="text-xs"
-              onClick={() => setStep("token")}
+              disabled={creating}
+              onClick={() => {
+                setStep("token");
+                setError("");
+              }}
             >
               Back
             </Button>
             <Button
-              size="sm"
-              className="text-xs"
               onClick={handleCreateDatabase}
-              disabled={creating || !dbName.trim() || !selectedRegion}
+              loading={creating}
+              disabled={!dbName.trim() || !selectedRegion}
             >
-              {creating ? (
-                <>
-                  <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />
-                  Creating...
-                </>
-              ) : (
-                <>
-                  <Rocket className="mr-1.5 h-3 w-3" />
-                  Create Database
-                </>
-              )}
+              <Rocket />
+              {creating ? "Creating the database" : "Create database"}
             </Button>
           </div>
         </>
@@ -317,52 +295,37 @@ export function TursoDatabaseCreator({ onUseDatabase }: TursoDatabaseCreatorProp
 
       {step === "created" && (
         <>
-          <div className="flex items-center gap-1.5 text-xs text-green-500 font-medium">
-            <Check className="h-3 w-3" />
-            Database created
-          </div>
+          <Notice tone="success" title="Your database is ready">
+            Test it and turn on sync in the next step.
+          </Notice>
 
-          <div className="space-y-2 rounded-lg border border-border/40 bg-muted/20 p-3">
-            <div>
-              <p className="text-xs text-muted-foreground mb-0.5">Database URL</p>
-              <div className="flex items-center gap-1.5">
-                <code className="flex-1 truncate text-xs font-mono text-foreground">
-                  {createdUrl}
-                </code>
-                <button
-                  aria-label="Copy URL"
-                  onClick={() => void copyToClipboard(createdUrl, "URL")}
-                  className="text-muted-foreground hover:text-foreground"
-                >
-                  <Copy className="h-3 w-3" />
-                </button>
-              </div>
-            </div>
-
+          <dl className="space-y-3 rounded-2xl bg-well px-4 py-3">
+            <CopyRow
+              label="Database URL"
+              text={createdUrl}
+              copyLabel="Copy URL"
+              onCopy={() => void copyToClipboard(createdUrl, "URL")}
+            />
             {createdToken && (
-              <div>
-                <p className="text-xs text-muted-foreground mb-0.5">Auth Token</p>
-                <div className="flex items-center gap-1.5">
-                  <code className="flex-1 truncate text-xs font-mono text-foreground">
-                    {createdToken.slice(0, 32)}...
-                  </code>
-                  <button
-                    aria-label="Copy token"
-                    onClick={() => void copyToClipboard(createdToken, "Token")}
-                    className="text-muted-foreground hover:text-foreground"
-                  >
-                    <Copy className="h-3 w-3" />
-                  </button>
-                </div>
+              <CopyRow
+                label="Auth token"
+                text={`${createdToken.slice(0, 12)}••••••••`}
+                copyLabel="Copy token"
+                onCopy={() => void copyToClipboard(createdToken, "Token")}
+              />
+            )}
+            {creating && (
+              <div role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
+                <Spinner className="size-3.5" />
+                Creating the access token
               </div>
             )}
-          </div>
+          </dl>
 
           <div className="flex items-center gap-2">
             <Button
               variant="ghost"
-              size="sm"
-              className="text-xs"
+              disabled={creating}
               onClick={() => {
                 setStep("token");
                 setPlatformToken("");
@@ -371,20 +334,39 @@ export function TursoDatabaseCreator({ onUseDatabase }: TursoDatabaseCreatorProp
                 setError("");
               }}
             >
-              Start Over
+              Start over
             </Button>
-            <Button
-              size="sm"
-              className="text-xs"
-              onClick={() => onUseDatabase(createdUrl, createdToken)}
-              disabled={creating}
-            >
-              <ArrowRight className="mr-1.5 h-3 w-3" />
-              Use This Database
+            <Button onClick={() => onUseDatabase(createdUrl, createdToken)} disabled={creating}>
+              Use this database
+              <ArrowRight />
             </Button>
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+function CopyRow({
+  label,
+  text,
+  copyLabel,
+  onCopy,
+}: {
+  label: string;
+  text: string;
+  copyLabel: string;
+  onCopy: () => void;
+}) {
+  return (
+    <div className="flex items-center gap-2">
+      <div className="min-w-0 flex-1">
+        <dt className="text-xs text-muted-foreground">{label}</dt>
+        <dd className="truncate font-mono text-[13px]">{text}</dd>
+      </div>
+      <Button variant="ghost" size="icon-sm" aria-label={copyLabel} onClick={onCopy}>
+        <Copy />
+      </Button>
     </div>
   );
 }

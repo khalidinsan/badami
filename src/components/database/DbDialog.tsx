@@ -38,12 +38,12 @@ export function DbDialog({
         showCloseButton={!busy}
         className={cn("flex max-h-[85vh] flex-col gap-0 overflow-hidden p-0", className)}
       >
-        <div className="flex items-center gap-2 border-b border-border px-4 py-3.5">
+        <div className="flex items-center gap-2 px-6 pt-5 pb-2">
           {icon}
-          <DialogTitle className="truncate pr-8 text-sm font-medium">{title}</DialogTitle>
+          <DialogTitle className="truncate pr-8 text-[17px] font-semibold">{title}</DialogTitle>
         </div>
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">{children}</div>
-        <div className="flex items-center justify-end gap-2 border-t border-border px-4 py-3">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-3">{children}</div>
+        <div className="flex items-center justify-end gap-2 px-6 pt-3 pb-5">
           {footer}
         </div>
       </DialogContent>

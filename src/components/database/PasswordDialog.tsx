@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import type { PasswordRequest } from "@/hooks/useDbConnection";
+import { explainFailure } from "@/lib/dbConnections";
 import { useDbStore } from "@/stores/dbStore";
 
 interface PasswordDialogProps {
@@ -27,6 +28,7 @@ export function PasswordDialog({ request, onSubmit, onCancel }: PasswordDialogPr
   const [password, setPassword] = useState("");
   const [visible, setVisible] = useState(false);
   const [saveToKeychain, setSaveToKeychain] = useState(false);
+  const failure = error === null ? null : explainFailure(connection, error);
   const connecting = useDbStore((s) => s.poolActivity[connection.id] === "connecting");
 
   return (
@@ -47,7 +49,7 @@ export function PasswordDialog({ request, onSubmit, onCancel }: PasswordDialogPr
           }}
         >
           <div className="space-y-1.5">
-            <Label htmlFor="db-password" className="text-xs">
+            <Label htmlFor="db-password" className="text-[13px]">
               Password
             </Label>
             <div className="relative">
@@ -57,6 +59,7 @@ export function PasswordDialog({ request, onSubmit, onCancel }: PasswordDialogPr
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 className="pr-9"
+                aria-invalid={failure?.isPassword && !connecting ? true : undefined}
                 autoComplete="off"
                 autoFocus
               />
@@ -66,22 +69,25 @@ export function PasswordDialog({ request, onSubmit, onCancel }: PasswordDialogPr
                 onClick={() => setVisible((v) => !v)}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
               >
-                {visible ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                {visible ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
               </button>
             </div>
           </div>
-          {error && !connecting && (
-            <div role="alert" className="flex items-start gap-1.5 text-xs text-destructive">
-              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              <span className="min-w-0 break-words">Couldn't connect. {error}</span>
+          {failure && !connecting && (
+            <div role="alert" className="flex items-start gap-2 rounded-xl bg-danger-soft px-3 py-2.5 text-danger-ink">
+              <AlertCircle className="mt-0.5 size-4 shrink-0" />
+              <div className="min-w-0 space-y-0.5">
+                <p className="text-[13px] font-semibold">{failure.title}</p>
+                <p className="max-h-24 overflow-y-auto font-mono text-xs break-words select-text">{error}</p>
+              </div>
             </div>
           )}
           <div className="flex items-center justify-between">
             <Label
               htmlFor="db-save-password"
-              className="flex items-center gap-2 text-xs font-normal text-muted-foreground"
+              className="flex items-center gap-2 text-[13px] font-normal text-ink-2"
             >
-              <KeySquare className="h-3.5 w-3.5" />
+              <KeySquare className="size-4" />
               Save to keychain once connected
             </Label>
             <Switch
@@ -92,10 +98,10 @@ export function PasswordDialog({ request, onSubmit, onCancel }: PasswordDialogPr
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onCancel}>
-              Cancel
+              {connecting ? "Stop" : "Cancel"}
             </Button>
-            <Button type="submit" disabled={connecting}>
-              {connecting ? "Connecting..." : "Connect"}
+            <Button type="submit" loading={connecting}>
+              {connecting ? "Connecting" : "Connect"}
             </Button>
           </DialogFooter>
         </form>

@@ -1,26 +1,25 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
   Ban,
-  ChevronLeft,
-  ChevronRight,
   ClipboardCopy,
   Copy,
   Filter,
   Lock,
   Plus,
   RefreshCw,
-  Save,
   Table2,
   Trash2,
   Type,
   Undo2,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { v4 as uuidv4 } from "uuid";
-import { useTabKeydown } from "@/components/layout/TabActive";
+import { useTabActive, useTabKeydown } from "@/components/layout/TabActive";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -30,15 +29,8 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state";
+import { EmptyState, ErrorState } from "@/components/ui/view-state";
 import type { ColumnInfo } from "@/hooks/useDbSchema";
 import { useTableChanged, useTableData, type RowsQuery } from "@/hooks/useTableData";
 import { useTableStructure } from "@/hooks/useTableStructure";
@@ -50,11 +42,12 @@ import {
   type TableChangeError,
 } from "@/lib/dbApi";
 import { quoteIdentifier } from "@/lib/ddlGenerator";
-import { errorText, toastError } from "@/lib/errors";
+import { errorText } from "@/lib/errors";
 import {
   applyEditsToPage,
   buildChanges,
   isBinaryType,
+  isNumberType,
   isTextType,
   parseCellText,
   rowId,
@@ -65,11 +58,18 @@ import {
   type RowEdits,
 } from "@/lib/tableEdits";
 import { cn } from "@/lib/utils";
+import { useActivityStore } from "@/stores/activityStore";
+import { useAppTabStore } from "@/stores/appTabStore";
 import { useDbStore, type DbEngine } from "@/stores/dbStore";
 import { copyText } from "./copyText";
-import { FILTER_LABELS, FilterBar, filterNeedsValue } from "./table/FilterBar";
-import { GridRow, type GridActions } from "./table/GridRow";
+import { AlertStrip } from "./table/AlertStrip";
 import type { AfterEdit } from "./table/CellEditor";
+import { FILTER_LABELS, FilterBar, filterNeedsValue } from "./table/FilterBar";
+import { GridFooter } from "./table/GridFooter";
+import { GridRow, type GridActions, type GridColumn } from "./table/GridRow";
+import { GridSkeleton } from "./table/GridSkeleton";
+import { PendingBar } from "./table/PendingBar";
+import { ReviewChangesDialog } from "./table/ReviewChangesDialog";
 
 interface TableViewerProps {
   poolId: string;
@@ -94,9 +94,16 @@ interface Failure {
   message: string;
   /** The row that caused it, when known */
   rowId: string | null;
+  /** That row in words */
+  row?: string;
 }
 
 const NO_EDITS: RowEdits = new Map();
+/** How long the bar says that something worked */
+const DONE_SHOWN_MS = 1800;
+
+const plural = (n: number, word: string) =>
+  `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
 
 /** What a column gets when a new row leaves it out */
 function columnHint(column: ColumnInfo): string {
@@ -141,7 +148,12 @@ export function TableViewer({
   const [editing, setEditing] = useState<{ id: string; column: string } | null>(null);
   /** The open editor holds text that was typed and not committed */
   const [typed, setTyped] = useState(false);
-  const [busy, setBusy] = useState(false);
+  /** What is being written to the table right now */
+  const [work, setWork] = useState<string | null>(null);
+  const busy = work !== null;
+  /** What just worked, for a moment */
+  const [done, setDone] = useState<string | null>(null);
+  const [reviewing, setReviewing] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
   const [filterOpen, setFilterOpen] = useState(false);
   const [menu, setMenu] = useState<{ line: GridLine; column: number } | null>(null);
@@ -153,7 +165,19 @@ export function TableViewer({
   };
   useTableChanged(poolId, schema, tableName, refresh);
 
-  const columns = page?.columns ?? [];
+  const columns = useMemo<GridColumn[]>(
+    () =>
+      (page?.columns ?? []).map(({ name, type_name }) => ({
+        name,
+        type_name,
+        binary: isBinaryType(type_name),
+        numeric: isNumberType(type_name),
+        primary: page!.primary_key.includes(name),
+      })),
+    [page],
+  );
+  // Of the rows on screen, which stay while the next page loads
+  const firstRow = useMemo(() => (query.page - 1) * query.pageSize + 1, [page]);
   const readOnly = page !== null && page.primary_key.length === 0;
 
   const lines = useMemo<GridLine[]>(() => {
@@ -343,8 +367,54 @@ export function TableViewer({
 
   // ── Saving ──────────────────────────────────────────────────────
 
+  useEffect(() => {
+    if (!done) return;
+    const timer = setTimeout(() => setDone(null), DONE_SHOWN_MS);
+    return () => clearTimeout(timer);
+  }, [done]);
+
+  // The bar in the card says how it went. The Island does when nobody sees the card.
+  const { tabId } = useTabActive();
+  const activityId = `db:${poolId}:${JSON.stringify([schema, tableName])}`;
+  const visible = useRef(isActive);
+  visible.current = isActive;
+  useEffect(() => {
+    if (isActive) useActivityStore.getState().dismissActivity(activityId);
+  }, [isActive, activityId]);
+  useEffect(() => () => useActivityStore.getState().dismissActivity(activityId), [activityId]);
+
+  const succeed = (title: string) => {
+    setDone(title);
+    if (!visible.current) {
+      useActivityStore.getState().finishActivity(activityId, { title, detail: tableName });
+    }
+  };
+  const fail = (next: Failure) => {
+    setFailure(next);
+    if (visible.current) return;
+    const show = () => {
+      if (tabId) useAppTabStore.getState().setActiveTab(tabId);
+      useDbStore.getState().openTab({
+        type: "table",
+        title: tableName,
+        connectionId: poolId,
+        tableName,
+        database,
+      });
+    };
+    useActivityStore.getState().failActivity(activityId, {
+      title: next.title,
+      detail: next.message,
+      onOpen: show,
+      action: { label: "Show", run: show },
+    });
+  };
+
   const applyPending = async () => {
-    setBusy(true);
+    const count = plural(edits.size + newRows.length, "change");
+    setReviewing(false);
+    setWork(`Saving ${count}`);
+    setDone(null);
     setEditing(null);
     setFailure(null);
     try {
@@ -358,29 +428,27 @@ export function TableViewer({
       setPage((shown) => shown && applyEditsToPage(shown, edits));
       setEdits(NO_EDITS);
       setNewRows([]);
-      toast.success(`Changes saved to ${tableName}`);
+      succeed(`${count} saved`);
       void reload();
     } catch (err) {
       const { message, kind, index } =
         typeof err === "object" && err !== null && "kind" in err
           ? (err as TableChangeError)
           : { message: errorText(err), kind: null, index: null };
-      setFailure({
+      const edit = kind === "update" && index !== null ? [...edits][index] : undefined;
+      const newRow = kind === "insert" && index !== null ? newRows[index] : undefined;
+      fail({
         title: kind
           ? "Nothing was saved, because one change failed"
           : "Couldn't save your changes",
         message,
-        rowId:
-          index === null
-            ? null
-            : kind === "update"
-              ? ([...edits.keys()][index] ?? null)
-              : kind === "insert"
-                ? (newRows[index]?.id ?? null)
-                : null,
+        rowId: edit?.[0] ?? newRow?.id ?? null,
+        row: edit
+          ? `Row with ${edit[1].key.map((k) => `${k.column} ${k.value}`).join(", ")}`
+          : newRow && `New row ${index! + 1}`,
       });
     } finally {
-      setBusy(false);
+      setWork(null);
     }
   };
 
@@ -389,7 +457,7 @@ export function TableViewer({
       dirty &&
       !(await confirmAction({
         title: "Discard your changes?",
-        description: `The changes to ${tableName} that you haven't applied will be lost.`,
+        description: `The changes to ${tableName} that you haven't saved will be lost.`,
         confirmLabel: "Discard changes",
         destructive: true,
       }))
@@ -402,7 +470,7 @@ export function TableViewer({
   };
 
   const deleteRows = async (rows: ReadonlyMap<string, ColumnValue[]>) => {
-    const count = rows.size === 1 ? "1 row" : `${rows.size} rows`;
+    const count = plural(rows.size, "row");
     const confirmed = await confirmAction({
       title: `Delete ${count}?`,
       description: `${count} will be deleted from ${database ? `${database}.` : ""}${tableName}. This can't be undone.`,
@@ -410,7 +478,9 @@ export function TableViewer({
       destructive: true,
     });
     if (!confirmed) return;
-    setBusy(true);
+    setWork(`Deleting ${count}`);
+    setDone(null);
+    setFailure(null);
     try {
       await applyTableChanges({
         poolId,
@@ -420,14 +490,14 @@ export function TableViewer({
       });
       setEdits((current) => new Map([...current].filter(([id]) => !rows.has(id))));
       setSelected(new Map());
-      toast.success(`${count} deleted`);
+      succeed(`${count} deleted`);
       void reload();
     } catch (err) {
       const message =
         typeof err === "object" && err !== null && "message" in err ? err.message : err;
-      toastError(`Couldn't delete ${count}`, message);
+      fail({ title: `Couldn't delete ${count}`, message: errorText(message), rowId: null });
     } finally {
-      setBusy(false);
+      setWork(null);
     }
   };
 
@@ -483,86 +553,27 @@ export function TableViewer({
   const menuEditable =
     !!menu && menu.line.id !== null && !!menuColumn && !isBinaryType(menuColumn.type_name) && !busy;
 
+  const range =
+    !page || page.rows.length === 0
+      ? "No rows"
+      : `Rows ${firstRow.toLocaleString()} to ${(firstRow + page.rows.length - 1).toLocaleString()}` +
+        (totalRows === null ? "" : ` of ${totalRows.toLocaleString()}`);
+
   return (
-    <div className="flex h-full flex-col">
-      {/* Toolbar */}
-      <div className="flex items-center gap-2 border-b border-border px-3 py-1.5">
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7"
-              aria-label="Filter"
-              aria-expanded={filterOpen}
-              disabled={columns.length === 0}
-              onClick={() => setFilterOpen(!filterOpen)}
-            >
-              <Filter className={cn("h-3.5 w-3.5", filter && "text-primary")} />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>Filter</TooltipContent>
-        </Tooltip>
-        {filter && !filterOpen && (
-          <button
-            className="max-w-64 truncate rounded bg-primary/10 px-2 py-1 text-[11px] text-primary transition-colors hover:bg-primary/15"
-            onClick={() => setFilterOpen(true)}
-          >
-            {filter.column} {FILTER_LABELS[filter.operator].toLowerCase()}
-            {filterNeedsValue(filter.operator) && ` "${filter.value}"`}
-          </button>
+    <div className="surface-card relative flex h-full flex-col overflow-hidden">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 px-5 pt-4 pb-2">
+        <h2 className="min-w-0 truncate font-display text-[17px] font-semibold">{tableName}</h2>
+        {totalRows !== null && (
+          <span className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">
+            {plural(totalRows, "row")}
+            {filter && " match"}
+          </span>
         )}
-
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7"
-              aria-label="Refresh"
-              onClick={refresh}
-              disabled={loading || busy}
-            >
-              <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>Refresh</TooltipContent>
-        </Tooltip>
-
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7"
-              aria-label="Add row"
-              onClick={() => addRow()}
-              disabled={!page || busy}
-            >
-              <Plus className="h-3.5 w-3.5" />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>Add row</TooltipContent>
-        </Tooltip>
-
-        {selected.size > 0 && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-7 text-xs text-destructive hover:text-destructive"
-            onClick={() => void deleteRows(selected)}
-            disabled={busy}
-          >
-            <Trash2 className="mr-1 h-3 w-3" />
-            Delete ({selected.size})
-          </Button>
-        )}
-
         {readOnly && (
           <Tooltip>
             <TooltipTrigger asChild>
-              <Badge variant="secondary" tabIndex={0} className="gap-1 text-[10px] font-normal">
-                <Lock className="h-3 w-3" />
+              <Badge variant="secondary" tabIndex={0}>
+                <Lock />
                 No primary key: read-only
               </Badge>
             </TooltipTrigger>
@@ -573,150 +584,141 @@ export function TableViewer({
           </Tooltip>
         )}
 
-        {pendingCount > 0 && (
-          <>
-            <div className="mx-1 h-4 w-px bg-border" />
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
+          {loading && (
+            <Button size="sm" variant="ghost" className="view-state-delayed" onClick={cancel}>
+              Stop loading
+            </Button>
+          )}
+          {selected.size > 0 && (
             <Button
+              variant="destructive"
               size="sm"
-              className="h-7 text-xs"
-              onClick={() => void applyPending()}
+              onClick={() => void deleteRows(selected)}
               disabled={busy}
             >
-              <Save className="mr-1 h-3 w-3" />
-              {busy ? "Applying..." : `Apply (${pendingCount})`}
+              <Trash2 />
+              Delete {plural(selected.size, "row")}
             </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              className="h-7 text-xs"
-              onClick={() => void discardPending()}
-              disabled={busy}
-            >
-              <Undo2 className="mr-1 h-3 w-3" />
-              Discard
-            </Button>
-            {hiddenEdits > 0 && (
-              <span className="text-[11px] text-muted-foreground">
-                {hiddenEdits} not on this page
-              </span>
+          )}
+          <AnimatePresence initial={false}>
+            {filter && (
+              <motion.span
+                key="chip"
+                initial={{ opacity: 0, scale: 0.9 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.9 }}
+                transition={{ duration: 0.16, ease: "easeOut" }}
+                className="flex h-8 max-w-80 min-w-0 items-center rounded-full bg-blue-soft pr-1 pl-3 text-[13px] font-medium text-blue-ink"
+              >
+                <button
+                  type="button"
+                  title="Change the filter"
+                  className="flex min-w-0 items-center gap-1.5"
+                  onClick={() => setFilterOpen(true)}
+                >
+                  <Filter className="size-3.5 shrink-0 fill-current" />
+                  <span className="truncate">
+                    {filter.column} {FILTER_LABELS[filter.operator].toLowerCase()}
+                    {filterNeedsValue(filter.operator) && ` "${filter.value}"`}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  aria-label="Remove filter"
+                  title="Remove filter"
+                  className="ml-1 grid size-6 shrink-0 place-items-center rounded-full transition-colors hover:bg-card"
+                  onClick={clearFilter}
+                >
+                  <X className="size-3.5" />
+                </button>
+              </motion.span>
             )}
-          </>
-        )}
-
-        {loading && (
-          <Button
-            size="sm"
-            variant="ghost"
-            className="view-state-delayed h-7 text-xs"
-            onClick={cancel}
-          >
-            Stop loading
-          </Button>
-        )}
-
-        <div className="flex-1" />
-
-        {page && (
-          <span className="whitespace-nowrap text-[11px] text-muted-foreground">
-            {totalRows !== null &&
-              `${totalRows.toLocaleString()} row${totalRows === 1 ? "" : "s"}${filter ? " match" : ""} · `}
-            {page.duration_ms} ms
-          </span>
-        )}
-
-        <div className="flex items-center gap-1">
-          <Select
-            value={String(query.pageSize)}
-            onValueChange={(v) => setQuery((q) => ({ ...q, pageSize: Number(v), page: 1 }))}
-          >
-            <SelectTrigger aria-label="Rows per page" className="h-7 w-[80px] text-xs">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {[50, 100, 500, 1000].map((size) => (
-                <SelectItem key={size} value={String(size)}>
-                  {size}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-7 w-7"
-            aria-label="Previous page"
-            disabled={query.page <= 1}
-            onClick={() => setQuery((q) => ({ ...q, page: q.page - 1 }))}
-          >
-            <ChevronLeft className="h-3.5 w-3.5" />
-          </Button>
-          <span className="text-xs text-muted-foreground">
-            {query.page}
-            {totalPages !== null && `/${totalPages}`}
-          </span>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-7 w-7"
-            aria-label="Next page"
-            disabled={!hasNextPage}
-            onClick={() => setQuery((q) => ({ ...q, page: q.page + 1 }))}
-          >
-            <ChevronRight className="h-3.5 w-3.5" />
+          </AnimatePresence>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Filter"
+                aria-expanded={filterOpen}
+                disabled={columns.length === 0}
+                onClick={() => setFilterOpen(!filterOpen)}
+              >
+                <Filter />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Filter</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Refresh"
+                onClick={refresh}
+                disabled={loading || busy}
+              >
+                <RefreshCw className={cn(loading && "animate-spin")} />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Refresh</TooltipContent>
+          </Tooltip>
+          <Button variant="secondary" size="sm" onClick={() => addRow()} disabled={!page || busy}>
+            <Plus />
+            Add row
           </Button>
         </div>
       </div>
 
-      {filterOpen && (
-        <FilterBar
-          applied={filter}
-          columns={columns.map((c) => c.name)}
-          onApply={(next) => setQuery((q) => ({ ...q, filter: next, page: 1 }))}
-          onClear={clearFilter}
-        />
-      )}
+      <AnimatePresence initial={false}>
+        {filterOpen && (
+          <motion.div
+            key="filter"
+            className="shrink-0"
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.16, ease: "easeOut" }}
+          >
+            <FilterBar
+              applied={filter}
+              columns={columns.map((c) => c.name)}
+              onApply={(next) => setQuery((q) => ({ ...q, filter: next, page: 1 }))}
+              onClear={clearFilter}
+            />
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {failure && (
-        <div
-          role="alert"
-          className="flex items-start gap-3 border-b border-border bg-destructive/10 px-3 py-2 text-xs"
+        <AlertStrip
+          title={failure.title}
+          message={failure.row ? `${failure.row}: ${failure.message}` : failure.message}
         >
-          <div className="min-w-0 flex-1">
-            <p className="font-medium text-destructive">{failure.title}</p>
-            <p className="mt-0.5 break-words text-muted-foreground">{failure.message}</p>
-          </div>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="h-6 text-xs"
-            onClick={() => setFailure(null)}
-          >
+          <Button size="sm" variant="ghost" onClick={() => setFailure(null)}>
             Dismiss
           </Button>
-        </div>
+        </AlertStrip>
       )}
       {page && error && (
-        <div
-          role="alert"
-          className="flex items-center gap-3 border-b border-border bg-destructive/10 px-3 py-2 text-xs"
-        >
-          <p className="min-w-0 flex-1 break-words text-muted-foreground">
-            <span className="font-medium text-destructive">
-              Couldn't load rows. These are the earlier ones.
-            </span>{" "}
-            {error}
-          </p>
-          <Button size="sm" variant="outline" className="h-6 text-xs" onClick={refresh}>
+        <AlertStrip title="Couldn't load rows. These are the earlier ones." message={error}>
+          <Button size="sm" variant="outline" onClick={refresh}>
             Retry
           </Button>
-        </div>
+        </AlertStrip>
       )}
 
       {!page ? (
         error ? (
-          <ErrorState title={`Couldn't load ${tableName}`} error={error} onRetry={refresh} />
+          <ErrorState
+            className="flex-1"
+            title={`Couldn't load ${tableName}`}
+            error={error}
+            onRetry={refresh}
+          />
         ) : (
-          <LoadingState label="Loading rows..." />
+          <GridSkeleton label={`Loading the rows of ${tableName}`} />
         )
       ) : (
         <ContextMenu>
@@ -725,8 +727,8 @@ export function TableViewer({
               ref={scrollRef}
               aria-busy={loading}
               className={cn(
-                "flex-1 overflow-auto transition-opacity duration-200",
-                loading && "opacity-60 delay-200",
+                "min-h-0 flex-1 scroll-pt-10 scroll-pb-24 overflow-auto px-2 pb-24 transition-opacity duration-200",
+                loading && "opacity-70 delay-300",
               )}
               onContextMenu={(e) => {
                 const cell = (e.target as HTMLElement).closest<HTMLElement>("td[data-row]");
@@ -757,15 +759,15 @@ export function TableViewer({
                 }
               }}
             >
-              <table className="w-full border-collapse text-xs">
-                <thead className="sticky top-0 z-30 bg-background">
+              <table className="w-full border-separate border-spacing-0 text-[13px]">
+                <thead className="sticky top-0 z-30 bg-card">
                   <tr>
                     {selectable && (
-                      <th className="w-8 border-b-2 border-r border-b-black/15 border-r-border bg-muted/60 px-2 py-1.5 text-center dark:border-b-white/20">
+                      <th className="w-9 border-b border-border px-2 text-center">
                         <input
                           type="checkbox"
                           aria-label="Select all rows on this page"
-                          className="h-3 w-3 align-middle"
+                          className="size-3.5 align-middle accent-primary dark:[color-scheme:dark]"
                           disabled={storedIds.length === 0 || busy}
                           checked={allSelected}
                           onChange={() =>
@@ -778,7 +780,7 @@ export function TableViewer({
                         />
                       </th>
                     )}
-                    {columns.map(({ name, type_name }) => (
+                    {columns.map(({ name, type_name, numeric, primary }) => (
                       <th
                         key={name}
                         aria-sort={
@@ -788,30 +790,31 @@ export function TableViewer({
                               : "ascending"
                             : undefined
                         }
-                        className={cn(
-                          "border-b-2 border-r border-r-border p-0",
-                          editing?.column === name
-                            ? "border-b-primary bg-primary/10 text-primary"
-                            : "border-b-black/15 bg-muted/60 text-muted-foreground dark:border-b-white/20",
-                        )}
+                        className="border-b border-border p-0"
                       >
                         <button
                           title={type_name}
-                          className="flex w-full items-center gap-1 whitespace-nowrap px-3 py-1.5 text-left text-[10px] font-semibold uppercase tracking-wider transition-colors hover:bg-muted/80"
+                          className={cn(
+                            "group flex w-full items-center gap-1 px-3 py-2 text-xs font-medium whitespace-nowrap transition-colors outline-none hover:text-foreground focus-visible:text-blue-ink focus-visible:underline",
+                            numeric && "justify-end",
+                            editing?.column === name || sort?.column === name
+                              ? "text-blue-ink"
+                              : "text-ink-2",
+                          )}
                           onClick={() => setSort(name)}
                         >
                           {name}
-                          {page.primary_key.includes(name) && (
-                            <Badge className="h-3.5 bg-yellow-500/15 px-1 text-[9px] text-yellow-600">
+                          {primary && (
+                            <Badge variant="secondary" className="px-1 py-0 text-[11px]">
                               PK
                             </Badge>
                           )}
                           {sort?.column !== name ? (
-                            <ArrowUpDown className="h-3 w-3 opacity-20" />
+                            <ArrowUpDown className="size-3 opacity-0 transition-opacity group-hover:opacity-50 group-focus-visible:opacity-50" />
                           ) : sort.descending ? (
-                            <ArrowDown className="h-3 w-3 text-primary" />
+                            <ArrowDown className="size-3" />
                           ) : (
-                            <ArrowUp className="h-3 w-3 text-primary" />
+                            <ArrowUp className="size-3" />
                           )}
                         </button>
                       </th>
@@ -861,7 +864,12 @@ export function TableViewer({
                     icon={Table2}
                     title="This table is empty"
                     action={
-                      <Button size="sm" variant="outline" onClick={() => addRow()} disabled={busy}>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => addRow()}
+                        disabled={busy}
+                      >
                         Add row
                       </Button>
                     }
@@ -968,6 +976,39 @@ export function TableViewer({
             </ContextMenuContent>
           )}
         </ContextMenu>
+      )}
+
+      {page && (
+        <GridFooter
+          range={range}
+          timing={loading ? null : `Loaded in ${page.duration_ms.toLocaleString()} ms`}
+          page={query.page}
+          totalPages={totalPages}
+          hasNextPage={hasNextPage}
+          pageSize={query.pageSize}
+          onPage={(next) => setQuery((q) => ({ ...q, page: next }))}
+          onPageSize={(pageSize) => setQuery((q) => ({ ...q, pageSize, page: 1 }))}
+        />
+      )}
+
+      <PendingBar
+        state={work ? "saving" : done ? "saved" : pendingCount > 0 ? "pending" : null}
+        label={work ?? done ?? `${plural(pendingCount, "change")}, not saved yet`}
+        note={hiddenEdits > 0 && `${hiddenEdits} not on this page`}
+        onReview={() => setReviewing(true)}
+        onUndoAll={() => void discardPending()}
+      />
+      {reviewing && isActive && pendingCount > 0 && (
+        <ReviewChangesDialog
+          target={database ? `${database}.${tableName}` : tableName}
+          edits={edits}
+          newRows={newRows}
+          storedValue={(id, column) =>
+            lines.find((line) => line.id === id)?.row?.[columns.findIndex((c) => c.name === column)]
+          }
+          onSave={() => void applyPending()}
+          onClose={() => setReviewing(false)}
+        />
       )}
     </div>
   );

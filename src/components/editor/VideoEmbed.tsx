@@ -1,6 +1,8 @@
 import { createReactBlockSpec } from "@blocknote/react";
 import { Video, ExternalLink } from "lucide-react";
 import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 
 function getEmbedUrl(url: string): string | null {
   try {
@@ -101,7 +103,7 @@ export const VideoEmbed = createReactBlockSpec(
         return (
           <div className="group relative my-1 w-full">
             {/* 16:9 responsive wrapper */}
-            <div className="relative overflow-hidden rounded-xl" style={{ paddingTop: "56.25%" }}>
+            <div className="relative overflow-hidden rounded-2xl" style={{ paddingTop: "56.25%" }}>
               <iframe
                 src={embedUrl}
                 className="absolute inset-0 h-full w-full border-0"
@@ -119,16 +121,16 @@ export const VideoEmbed = createReactBlockSpec(
                   setInputValue(savedUrl);
                   setIsEditing(true);
                 }}
-                className="rounded-md bg-black/60 px-2 py-1 text-xs text-white backdrop-blur-sm hover:bg-black/80"
+                className="bg-night flex h-7 items-center rounded-full px-3 text-xs font-semibold text-on-night outline-none hover:brightness-125 focus-visible:ring-2 focus-visible:ring-ring"
               >
-                Edit URL
+                Change link
               </button>
               <a
                 href={savedUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label="Open video in browser"
-                className="flex items-center gap-1 rounded-md bg-black/60 px-2 py-1 text-xs text-white backdrop-blur-sm hover:bg-black/80"
+                className="bg-night flex h-7 items-center rounded-full px-3 text-xs font-semibold text-on-night outline-none hover:brightness-125 focus-visible:ring-2 focus-visible:ring-ring"
                 onClick={(e) => e.stopPropagation()}
               >
                 <ExternalLink className="h-3 w-3" />
@@ -145,47 +147,42 @@ export const VideoEmbed = createReactBlockSpec(
       }
 
       return (
-        <div className="my-1 w-full rounded-xl border border-dashed border-border bg-muted/30 p-4">
-          <div className="mb-2 flex items-center gap-2 text-muted-foreground">
+        <div className="my-1 w-full rounded-2xl bg-well p-4">
+          <div className="mb-2.5 flex items-center gap-2 text-ink-2">
             <Video className="h-4 w-4" />
-            <span className="text-sm font-medium">Embed video</span>
+            <span className="text-sm font-semibold">Embed a video</span>
           </div>
 
           <form onSubmit={handleSubmit} className="flex gap-2">
-            <input
-              className="flex-1 rounded-lg border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-ring"
+            <Input
+              className="flex-1"
+              aria-label="Video link"
+              aria-invalid={!!error || undefined}
               value={inputValue}
               onChange={(e) => {
                 setInputValue(e.target.value);
                 setError("");
               }}
-              placeholder="Paste a YouTube, Vimeo, or Dailymotion link…"
+              placeholder="Paste a YouTube, Vimeo, or Dailymotion link"
               type="url"
               autoFocus
             />
-            <button
-              type="submit"
-              className="rounded-lg bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
-            >
-              Embed
-            </button>
+            <Button type="submit">Embed</Button>
             {savedUrl && (
-              <button
-                type="button"
-                onClick={handleCancel}
-                className="rounded-lg border border-input px-3 py-1.5 text-sm transition-colors hover:bg-muted"
-              >
+              <Button type="button" variant="outline" onClick={handleCancel}>
                 Cancel
-              </button>
+              </Button>
             )}
           </form>
 
           {error && (
-            <p className="mt-1.5 text-xs text-destructive">{error}</p>
+            <p role="alert" className="mt-2 text-xs text-danger-ink">
+              {error}
+            </p>
           )}
 
           <p className="mt-2 text-xs text-muted-foreground">
-            Supports YouTube, Vimeo, and Dailymotion
+            Works with YouTube, Vimeo, and Dailymotion.
           </p>
         </div>
       );

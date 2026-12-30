@@ -29,7 +29,7 @@ export function LinkableInput({
 
   return (
     <div className="space-y-1.5">
-      <Label htmlFor={id} className="text-xs">
+      <Label htmlFor={id} className="text-[13px]">
         {label}
       </Label>
       <div className="flex items-center gap-2">
@@ -46,16 +46,15 @@ export function LinkableInput({
             value={value}
             onChange={(e) => onChange(e.target.value)}
             placeholder={placeholder}
-            className="h-8 flex-1 font-mono text-xs"
+            className="flex-1 font-mono md:text-[13px]"
           />
         )}
         <Button
-          variant="outline"
-          size="sm"
-          className="h-8 gap-1.5 text-xs"
+          variant="secondary"
+          title={link ? "Choose another credential" : "Use a saved credential"}
           onClick={() => setPickerOpen(true)}
         >
-          <Link2 className="h-3 w-3" />
+          <Link2 />
           {link ? "Change" : "Link"}
         </Button>
       </div>

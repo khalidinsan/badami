@@ -1,7 +1,9 @@
+import type { ReactNode } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Checkbox } from "@/components/ui/checkbox";
+import { Switch } from "@/components/ui/switch";
+import { cn } from "@/lib/utils";
 import type { KeyValueEntry } from "@/types/api";
 
 interface KeyValueTableProps {
@@ -9,15 +11,23 @@ interface KeyValueTableProps {
   onChange: (items: KeyValueEntry[]) => void;
   keyPlaceholder?: string;
   valuePlaceholder?: string;
+  /** Sits beside Add */
+  extraAction?: ReactNode;
 }
+
+const COLUMNS = "grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)_32px_32px] items-center gap-2";
+/** Looks like text until it is pointed at or edited */
+const FIELD =
+  "h-8 border-transparent bg-transparent px-2.5 md:text-[13px] hover:bg-well focus-visible:bg-card";
 
 const BLANK: KeyValueEntry = { key: "", value: "", enabled: true };
 
 export function KeyValueTable({
   items,
   onChange,
-  keyPlaceholder = "Key",
+  keyPlaceholder = "Name",
   valuePlaceholder = "Value",
+  extraAction,
 }: KeyValueTableProps) {
   const rows = items.length > 0 ? items : [BLANK];
 
@@ -25,64 +35,72 @@ export function KeyValueTable({
     onChange(rows.map((row, i) => (i === index ? { ...row, ...patch } : row)));
 
   return (
-    <div className="space-y-1">
-      <div className="grid grid-cols-[28px_1fr_1fr_28px] gap-1 px-1 text-[11px] font-medium text-muted-foreground">
-        <span />
-        <span>{keyPlaceholder}</span>
-        <span>{valuePlaceholder}</span>
-        <span />
+    <div>
+      <div
+        className={cn(
+          COLUMNS,
+          "border-b border-border pt-1 pb-2 text-xs font-medium text-muted-foreground",
+        )}
+      >
+        <span className="px-2.5">{keyPlaceholder}</span>
+        <span className="px-2.5">{valuePlaceholder}</span>
       </div>
 
-      {rows.map((row, index) => {
-        const name = row.key || `row ${index + 1}`;
-        return (
-          <div
-            key={index}
-            className="group grid grid-cols-[28px_1fr_1fr_28px] items-center gap-1"
-          >
-            <Checkbox
-              checked={row.enabled}
-              onCheckedChange={(checked) => updateRow(index, { enabled: !!checked })}
-              aria-label={`Send ${name}`}
-              className="h-4 w-4"
-            />
-            <Input
-              value={row.key}
-              onChange={(e) => updateRow(index, { key: e.target.value })}
-              placeholder={keyPlaceholder}
-              aria-label={`${keyPlaceholder} ${index + 1}`}
-              className="h-7 border-white/10 bg-white/5 text-xs"
-            />
-            <Input
-              value={row.value}
-              onChange={(e) => updateRow(index, { value: e.target.value })}
-              placeholder={valuePlaceholder}
-              aria-label={`Value of ${name}`}
-              className="h-7 border-white/10 bg-white/5 text-xs"
-            />
-            {items.length > 0 && (
-              <button
-                type="button"
-                onClick={() => onChange(items.filter((_, i) => i !== index))}
-                aria-label={`Remove ${name}`}
-                className="flex h-7 w-7 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:text-destructive focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
-        );
-      })}
+      <div className="py-1">
+        {rows.map((row, index) => {
+          const name = row.key || `row ${index + 1}`;
+          const field = cn(FIELD, !row.enabled && "text-muted-foreground");
+          return (
+            <div key={index} className={cn(COLUMNS, "group rounded-xl py-0.5")}>
+              <Input
+                value={row.key}
+                onChange={(e) => updateRow(index, { key: e.target.value })}
+                placeholder={keyPlaceholder}
+                aria-label={`${keyPlaceholder} ${index + 1}`}
+                className={field}
+              />
+              <Input
+                value={row.value}
+                onChange={(e) => updateRow(index, { value: e.target.value })}
+                placeholder={valuePlaceholder}
+                aria-label={`Value of ${name}`}
+                className={field}
+              />
+              <Switch
+                checked={row.enabled}
+                onCheckedChange={(enabled) => updateRow(index, { enabled })}
+                aria-label={`Send ${name}`}
+                title={row.enabled ? "Sent" : "Not sent"}
+              />
+              {items.length > 0 && (
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  title="Remove"
+                  onClick={() => onChange(items.filter((_, i) => i !== index))}
+                  aria-label={`Remove ${name}`}
+                  className="text-muted-foreground opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 hover:bg-danger-soft hover:text-danger-ink focus-visible:opacity-100"
+                >
+                  <Trash2 className="size-3.5" />
+                </Button>
+              )}
+            </div>
+          );
+        })}
+      </div>
 
-      <Button
-        variant="ghost"
-        size="sm"
-        onClick={() => onChange([...rows, BLANK])}
-        className="h-7 gap-1 text-xs text-muted-foreground"
-      >
-        <Plus className="h-3 w-3" />
-        Add
-      </Button>
+      <div className="flex items-center gap-1">
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => onChange([...rows, BLANK])}
+          className="text-blue-ink"
+        >
+          <Plus />
+          Add
+        </Button>
+        {extraAction}
+      </div>
     </div>
   );
 }

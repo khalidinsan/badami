@@ -74,6 +74,9 @@ export interface RemoteList<T> {
 const EMPTY: RemoteList<never> = { items: null, error: null, loading: false };
 const useLists = create<Record<string, RemoteList<unknown>>>(() => ({}));
 const latestRequest = new Map<string, number>();
+/** Lists that were read a moment ago, while connecting, are not read again when a view opens. */
+const FRESH_MS = 2000;
+const loadedAt = new Map<string, number>();
 
 const databasesKey = (poolId: string) => `${poolId}\0`;
 const tablesKey = (poolId: string, database: string) => `${poolId}\0${database}`;
@@ -85,6 +88,7 @@ async function loadList<T>(key: string, fetchItems: () => Promise<T[]>) {
   let result: Partial<RemoteList<T>>;
   try {
     result = { items: await fetchItems(), error: null };
+    loadedAt.set(key, Date.now());
   } catch (error) {
     result = { error };
   }
@@ -101,6 +105,40 @@ export function refreshTables(poolId: string, database: string): Promise<void> {
   return loadList(tablesKey(poolId, database), () => fetchTables(poolId, database));
 }
 
+/** The database to show: the chosen one while it exists, or else the default one. */
+export function databaseToShow(databases: DatabaseEntry[], chosen: string | undefined) {
+  if (databases.some((d) => d.name === chosen)) return chosen;
+  return (databases.find((d) => d.is_default) ?? databases[0])?.name;
+}
+
+/** Read the databases, and the tables of the one that is shown first. A failure is in the lists. */
+export async function readSchema(poolId: string): Promise<void> {
+  await refreshDatabases(poolId);
+  const databases = useLists.getState()[databasesKey(poolId)]?.items as DatabaseEntry[] | null;
+  const database = databaseToShow(databases ?? [], useDbStore.getState().activeDatabases[poolId]);
+  if (database !== undefined && useDbStore.getState().activePoolIds.has(poolId)) {
+    await refreshTables(poolId, database);
+  }
+}
+
+type Lists = Record<string, RemoteList<unknown>>;
+function countTables(lists: Lists, poolId: string, chosen: string | undefined): number | null {
+  const databases = lists[databasesKey(poolId)]?.items as DatabaseEntry[] | null | undefined;
+  const database = databaseToShow(databases ?? [], chosen);
+  if (database === undefined) return null;
+  return lists[tablesKey(poolId, database)]?.items?.length ?? null;
+}
+
+/** How many tables and views the shown database has. Null when they were not read. */
+export function knownTableCount(poolId: string): number | null {
+  return countTables(useLists.getState(), poolId, useDbStore.getState().activeDatabases[poolId]);
+}
+
+export function useKnownTableCount(poolId: string): number | null {
+  const chosen = useDbStore((s) => s.activeDatabases[poolId]);
+  return useLists((s) => countTables(s, poolId, chosen));
+}
+
 /** The estimated number of rows, when a list on screen already has it. */
 export function knownRowCount(poolId: string, database: string, table: string): number | null {
   const items = useLists.getState()[tablesKey(poolId, database)]?.items as TableInfo[] | null;
@@ -110,7 +148,10 @@ export function knownRowCount(poolId: string, database: string, table: string): 
 /** Drop the lists of a closed connection. */
 export function forgetSchema(poolId: string) {
   const keys = Object.keys(useLists.getState()).filter((key) => key.startsWith(`${poolId}\0`));
-  for (const key of keys) latestRequest.set(key, (latestRequest.get(key) ?? 0) + 1);
+  for (const key of keys) {
+    latestRequest.set(key, (latestRequest.get(key) ?? 0) + 1);
+    loadedAt.delete(key);
+  }
   useLists.setState(
     (s) => Object.fromEntries(Object.entries(s).filter(([key]) => !keys.includes(key))),
     true,
@@ -121,7 +162,8 @@ function useList<T>(poolId: string, key: string | null, load: () => void): Remot
   const connected = useDbStore((s) => s.activePoolIds.has(poolId));
   useEffect(() => {
     // Also runs after a reconnect. Another view may be loading the same list.
-    if (key !== null && connected && !useLists.getState()[key]?.loading) load();
+    if (key === null || !connected || useLists.getState()[key]?.loading) return;
+    if (Date.now() - (loadedAt.get(key) ?? 0) > FRESH_MS) load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, connected]);
   return useLists((s) => (key === null ? EMPTY : (s[key] ?? EMPTY))) as RemoteList<T>;

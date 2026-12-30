@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { TaskCheckbox } from "@/components/tasks/TaskCheckbox";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { X, GripVertical, FileText, LinkIcon, CheckSquare2, RotateCcw } from "lucide-react";
+import { X, GripVertical, LinkIcon, CheckSquare2, Plus, RotateCcw } from "lucide-react";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -25,15 +26,22 @@ import {
   useSortable,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import { formatDuration } from "@/lib/duration";
 import { cn } from "@/lib/utils";
 import type { TaskRow } from "@/types/db";
 import type { TaskStatus } from "@/types/task";
+import { isDoneStatus, SETTLE, TaskTick, TaskTitle } from "./TaskDone";
 
-interface DailyTaskListProps {
-  tasks: TaskRow[];
+interface ItemActions {
   onSetStatus: (taskId: string, status: TaskStatus) => void;
   /** Take a task off this day */
   onRemove: (taskId: string) => void;
+  onOpen: (taskId: string) => void;
+}
+
+interface DailyTaskListProps extends ItemActions {
+  tasks: TaskRow[];
+  projectNames: Map<string, string>;
   onDropTask: (taskId: string) => void;
   onReorder: (tasks: TaskRow[]) => void;
 }
@@ -41,13 +49,11 @@ interface DailyTaskListProps {
 // ── Per-item sortable wrapper ──────────────────────────────────────────────
 function SortableDailyItem({
   task,
+  projectName,
   onSetStatus,
   onRemove,
-}: {
-  task: TaskRow;
-  onSetStatus: (id: string, status: TaskStatus) => void;
-  onRemove: (id: string) => void;
-}) {
+  onOpen,
+}: ItemActions & { task: TaskRow; projectName?: string }) {
   const {
     attributes,
     listeners,
@@ -62,72 +68,86 @@ function SortableDailyItem({
     transition,
   };
 
-  const isLinked = !!task.project_id;
-  const isDone = task.status === "done" || task.status === "cancelled";
+  const isDone = isDoneStatus(task.status);
 
   return (
-    <div ref={setNodeRef} style={style} className={cn(isDragging && "z-50 opacity-50")}>
+    <div ref={setNodeRef} style={style} className={cn("relative", isDragging && "z-50")}>
       <motion.div
-        layout
+        layout="position"
         initial={{ opacity: 0, y: -4 }}
         animate={{ opacity: 1, y: 0 }}
-        exit={{ opacity: 0, height: 0, marginBottom: 0 }}
-        transition={{ duration: 0.15 }}
+        exit={{ opacity: 0, x: 12, transition: { duration: 0.12 } }}
+        transition={SETTLE}
       >
         <ContextMenu>
           <ContextMenuTrigger asChild>
             <div
               className={cn(
-                "group flex items-center gap-2 rounded-lg px-2 py-1.5 transition-colors",
-                "hover:bg-accent/50",
+                "group flex min-h-11 items-center gap-2.5 rounded-xl px-2 py-1.5 transition-colors hover:bg-well",
+                isDragging && "elev-raised bg-card",
               )}
             >
               {/* Drag handle */}
               <button
                 {...attributes}
                 {...listeners}
-                className="shrink-0 cursor-grab text-muted-foreground/0 transition-colors group-hover:text-muted-foreground/40 active:cursor-grabbing"
+                className="shrink-0 cursor-grab text-muted-foreground/50 transition-colors group-hover:text-muted-foreground active:cursor-grabbing"
                 tabIndex={-1}
                 aria-label="Drag to reorder"
               >
-                <GripVertical className="h-3.5 w-3.5" />
+                <GripVertical className="size-3.5" />
               </button>
 
-              <motion.div
-                animate={isDone ? { scale: [1, 1.25, 1] } : { scale: 1 }}
-                transition={{ duration: 0.2 }}
-              >
+              <TaskTick done={isDone}>
                 <TaskCheckbox
                   status={task.status as TaskStatus}
                   onChange={(status) => onSetStatus(task.id, status)}
                   label={task.title}
                 />
-              </motion.div>
+              </TaskTick>
 
-              <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                {isLinked ? (
-                  <LinkIcon className="h-3 w-3 shrink-0 text-primary/50" />
-                ) : (
-                  <FileText className="h-3 w-3 shrink-0 text-muted-foreground/50" />
-                )}
+              <button
+                type="button"
+                className="min-w-0 flex-1 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={() => onOpen(task.id)}
+              >
+                <TaskTitle done={isDone}>{task.title || "Untitled"}</TaskTitle>
+              </button>
+
+              {task.project_id && (
+                <LinkIcon
+                  aria-label={projectName ? `In ${projectName}` : "In a project"}
+                  className={cn("size-3 shrink-0 text-muted-foreground", projectName && "@md:hidden")}
+                />
+              )}
+              {projectName && (
+                <Badge variant="secondary" className="hidden max-w-40 shrink @md:inline-flex">
+                  <span className="truncate">{projectName}</span>
+                </Badge>
+              )}
+              {!!task.estimated_min && (
                 <span
-                  className={cn(
-                    "truncate text-sm transition-all",
-                    isDone && "text-muted-foreground line-through",
-                  )}
+                  title="Estimate"
+                  className="hidden shrink-0 text-xs text-muted-foreground tabular-nums @md:inline"
                 >
-                  {task.title || "Untitled"}
+                  {formatDuration(task.estimated_min)}
                 </span>
-              </div>
+              )}
+              {task.due_time && (
+                <span title="Due time" className="shrink-0 text-xs font-medium text-ink-2 tabular-nums">
+                  {task.due_time}
+                </span>
+              )}
 
               <Button
                 variant="ghost"
-                size="icon"
-                className="h-5 w-5 shrink-0 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100"
+                size="icon-xs"
+                className="opacity-0 focus-visible:opacity-100 group-hover:opacity-100"
                 aria-label="Remove from this day"
+                title="Remove from this day"
                 onClick={() => onRemove(task.id)}
               >
-                <X className="h-3 w-3 text-muted-foreground" />
+                <X />
               </Button>
             </div>
           </ContextMenuTrigger>
@@ -149,8 +169,10 @@ function SortableDailyItem({
 // ── Main component ─────────────────────────────────────────────────────────
 export function DailyTaskList({
   tasks,
+  projectNames,
   onSetStatus,
   onRemove,
+  onOpen,
   onDropTask,
   onReorder,
 }: DailyTaskListProps) {
@@ -174,7 +196,10 @@ export function DailyTaskList({
     e.dataTransfer.dropEffect = "copy";
     setIsDragOver(true);
   };
-  const handleDragLeave = () => setIsDragOver(false);
+  const handleDragLeave = (e: React.DragEvent) => {
+    // Moving on to a row inside the list is not leaving it.
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setIsDragOver(false);
+  };
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setIsDragOver(false);
@@ -182,55 +207,16 @@ export function DailyTaskList({
     if (taskId) onDropTask(taskId);
   };
 
-  if (tasks.length === 0) {
-    return (
-      <div
-        onDragOver={handleDragOver}
-        onDragLeave={handleDragLeave}
-        onDrop={handleDrop}
-        className={cn(
-          "rounded-xl border-2 border-dashed py-10 text-center transition-colors",
-          isDragOver ? "border-primary/50 bg-primary/5" : "border-transparent",
-        )}
-      >
-        <p className="text-sm text-muted-foreground/60">
-          {isDragOver ? "Drop to add" : "No plans for this day"}
-        </p>
-        <p className="mt-1 text-xs text-muted-foreground/40">
-          Drag tasks here or add notes below
-        </p>
-      </div>
-    );
-  }
-
-  const done = tasks.filter(
-    (t) => t.status === "done" || t.status === "cancelled",
-  ).length;
-
   return (
     <div
       className={cn(
-        "space-y-1 rounded-xl border-2 border-dashed p-1 transition-colors",
-        isDragOver ? "border-primary/50 bg-primary/5" : "border-transparent",
+        "@container flex flex-1 flex-col gap-0.5 rounded-xl transition-colors",
+        isDragOver && "bg-blue-soft",
       )}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
-      <div className="mb-2 flex items-center justify-between">
-        <span className="text-xs font-medium text-muted-foreground">
-          {done}/{tasks.length} completed
-        </span>
-        {tasks.length > 0 && (
-          <div className="h-1.5 w-24 overflow-hidden rounded-full bg-muted">
-            <div
-              className="h-full rounded-full bg-primary transition-all"
-              style={{ width: `${(done / tasks.length) * 100}%` }}
-            />
-          </div>
-        )}
-      </div>
-
       <DndContext
         sensors={sensors}
         collisionDetection={closestCenter}
@@ -245,14 +231,31 @@ export function DailyTaskList({
               <SortableDailyItem
                 key={task.id}
                 task={task}
+                projectName={task.project_id ? projectNames.get(task.project_id) : undefined}
                 onSetStatus={onSetStatus}
                 onRemove={onRemove}
+                onOpen={onOpen}
               />
             ))}
           </AnimatePresence>
         </SortableContext>
       </DndContext>
+
+      <div
+        className={cn(
+          "mt-1.5 flex items-center justify-center gap-2 rounded-xl border-[1.5px] border-dashed px-3 text-center text-[13px] transition-colors",
+          tasks.length === 0 ? "min-h-32 flex-1 flex-col" : "min-h-14",
+          isDragOver ? "border-primary text-blue-ink" : "border-input text-muted-foreground",
+        )}
+      >
+        {tasks.length === 0 && !isDragOver && (
+          <span className="font-medium text-foreground">Nothing planned for this day</span>
+        )}
+        <span className="inline-flex items-center gap-2">
+          <Plus className="size-4" />
+          {isDragOver ? "Drop to add it to this day" : "Drop a task here"}
+        </span>
+      </div>
     </div>
   );
 }
-

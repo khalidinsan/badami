@@ -1,6 +1,8 @@
 import type { ComponentType, ReactNode } from "react";
-import { AlertCircle, Loader2, RotateCcw } from "lucide-react";
+import { AlertCircle, RotateCcw } from "lucide-react";
+import { Art, type ArtName } from "@/components/ui/art";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import { errorText } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 
@@ -25,7 +27,7 @@ export function LoadingState({
       role="status"
       className={cn(layout, "view-state-delayed text-muted-foreground", spacing(compact), className)}
     >
-      <Loader2 className="h-5 w-5 animate-spin" aria-hidden />
+      <Spinner className="size-5 text-primary" />
       <p className="text-xs">{label}</p>
     </div>
   );
@@ -33,6 +35,7 @@ export function LoadingState({
 
 /** Loaded, and there is nothing. Never use it for a failed load. */
 export function EmptyState({
+  art,
   icon: Icon,
   title,
   description,
@@ -40,6 +43,8 @@ export function EmptyState({
   compact,
   className,
 }: {
+  /** Picture for a whole empty page. Use `icon` in small panels. */
+  art?: ArtName;
   icon?: ComponentType<{ className?: string }>;
   title: string;
   description?: ReactNode;
@@ -50,13 +55,19 @@ export function EmptyState({
 }) {
   return (
     <div className={cn(layout, spacing(compact), className)}>
-      {Icon && <Icon className={cn("text-muted-foreground/40", compact ? "h-6 w-6" : "h-9 w-9")} />}
+      {art && <Art name={art} className="size-44" />}
+      {!art && Icon && <Icon className={cn("text-muted-foreground/40", compact ? "h-6 w-6" : "h-9 w-9")} />}
       <div className="space-y-1">
-        <p className={cn("font-medium text-muted-foreground", compact ? "text-xs" : "text-sm")}>
+        <p
+          className={cn(
+            art ? "font-display text-2xl font-bold" : "font-medium text-foreground",
+            !art && (compact ? "text-xs" : "text-sm"),
+          )}
+        >
           {title}
         </p>
         {description && (
-          <div className="mx-auto max-w-sm text-xs text-muted-foreground">{description}</div>
+          <div className={cn("mx-auto max-w-md text-muted-foreground", art ? "text-sm" : "text-xs")}>{description}</div>
         )}
       </div>
       {action}

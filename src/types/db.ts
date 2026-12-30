@@ -1,4 +1,5 @@
 import type { ColumnType, Insertable, Selectable, Updateable } from "kysely";
+import type { ItemUrl } from "@/types/credential";
 
 export interface Database {
   projects: ProjectTable;
@@ -16,9 +17,6 @@ export interface Database {
   file_bookmarks: FileBookmarkTable;
   transfer_history: TransferHistoryTable;
   credentials: CredentialTable;
-  credential_fields: CredentialFieldTable;
-  credential_totp: CredentialTotpTable;
-  credential_env_vars: CredentialEnvVarTable;
   vault_config: VaultConfigTable;
   api_collections: ApiCollectionTable;
   api_folders: ApiFolderTable;
@@ -220,39 +218,11 @@ export interface CredentialTable {
   has_totp: ColumnType<number, number | undefined, number>;
   notes: ColumnType<string | null, string | null, string | null>;
   sort_order: ColumnType<number, number | undefined, number>;
+  favorite: ColumnType<number, number | undefined, number>;
+  deleted_at: ColumnType<string | null, string | null | undefined, string | null>;
+  last_used_at: ColumnType<string | null, string | null | undefined, string | null>;
   created_at: string;
   updated_at: string;
-}
-
-export interface CredentialFieldTable {
-  id: string;
-  credential_id: string;
-  field_key: string;
-  field_label: string;
-  encrypted_value: ColumnType<unknown | null, unknown | null, unknown | null>;
-  iv: ColumnType<unknown | null, unknown | null, unknown | null>;
-  plain_value: ColumnType<string | null, string | null, string | null>;
-  is_sensitive: ColumnType<number, number | undefined, number>;
-  field_order: ColumnType<number, number | undefined, number>;
-}
-
-export interface CredentialTotpTable {
-  id: string;
-  credential_id: string;
-  encrypted_secret: unknown;
-  iv: unknown;
-  digits: ColumnType<number, number | undefined, number>;
-  period_seconds: ColumnType<number, number | undefined, number>;
-  algorithm: ColumnType<string, string | undefined, string>;
-}
-
-export interface CredentialEnvVarTable {
-  id: string;
-  credential_id: string;
-  var_key: string;
-  encrypted_value: unknown;
-  iv: unknown;
-  var_order: ColumnType<number, number | undefined, number>;
 }
 
 export interface VaultConfigTable {
@@ -263,23 +233,57 @@ export interface VaultConfigTable {
   verifier: ColumnType<unknown | null, unknown | null | undefined, unknown | null>;
   verifier_iv: ColumnType<unknown | null, unknown | null | undefined, unknown | null>;
   verifier_salt: ColumnType<unknown | null, unknown | null | undefined, unknown | null>;
+  /** 0 locks only when the app closes */
   auto_lock_minutes: ColumnType<number, number | undefined, number>;
+  lock_on_sleep: ColumnType<number, number | undefined, number>;
   created_at: string;
   updated_at: string;
 }
 
 export type NewCredential = Insertable<CredentialTable>;
 export type CredentialUpdate = Updateable<CredentialTable>;
-export type CredentialRow = Selectable<CredentialTable>;
+/**
+ * An item from `vault_list` or `credential_get`. The columns of the table itself are
+ * empty while a master password is set, so never select them with SQL.
+ */
+export type CredentialRow = Selectable<CredentialTable> & {
+  /** With `url` as the first */
+  urls: ItemUrl[];
+  /** Its stored data was changed by something else than this vault, so none of it is used */
+  damaged: boolean;
+};
 
-export type NewCredentialField = Insertable<CredentialFieldTable>;
-export type CredentialFieldRow = Selectable<CredentialFieldTable>;
+// Parts of an item from `credential_get`. A `secret` is an encrypted value that only
+// `credential_decrypt_field` can read, and only for the place it belongs to.
 
-export type NewCredentialTotp = Insertable<CredentialTotpTable>;
-export type CredentialTotpRow = Selectable<CredentialTotpTable>;
+export interface CredentialFieldRow {
+  id: string;
+  credential_id: string;
+  field_key: string;
+  field_label: string;
+  /** Also set for a plain field whose value can't be read. When null, `plain_value` counts. */
+  secret: string | null;
+  plain_value: string | null;
+  is_sensitive: number;
+  field_order: number;
+}
 
-export type NewCredentialEnvVar = Insertable<CredentialEnvVarTable>;
-export type CredentialEnvVarRow = Selectable<CredentialEnvVarTable>;
+export interface CredentialTotpRow {
+  id: string;
+  credential_id: string;
+  secret: string | null;
+  digits: number | null;
+  period_seconds: number | null;
+  algorithm: string | null;
+}
+
+export interface CredentialEnvVarRow {
+  id: string;
+  credential_id: string;
+  var_key: string;
+  secret: string | null;
+  var_order: number;
+}
 
 export type VaultConfigRow = Selectable<VaultConfigTable>;
 

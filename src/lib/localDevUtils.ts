@@ -77,3 +77,38 @@ export function parseDnsUnhealthyError(err: unknown): string | null {
 export function isDnsUnhealthyError(err: unknown): boolean {
   return parseDnsUnhealthyError(err) !== null;
 }
+
+/** Another program holds the port or socket a service needs. */
+export function isPortConflict(reason: string): boolean {
+  return /occupied but not owned|address already in use/i.test(reason);
+}
+
+export function isMissingConfig(reason: string): boolean {
+  return /requires_config missing/i.test(reason);
+}
+
+/**
+ * Why a service failed, in words for the page and the Island. The supervisor
+ * writes for logs; what it isn't known to say is passed on as it is.
+ */
+export function plainReason(reason: string, port: number | null): string {
+  if (isPortConflict(reason)) {
+    return port === null
+      ? "Another program uses its socket."
+      : `Port ${port} is used by another program.`;
+  }
+  if (isMissingConfig(reason)) return "Its config file is missing.";
+  if (/binary missing/i.test(reason)) return "It isn't installed yet.";
+  if (/no PHP-FPM available|PHP-FPM socket missing|required PHP-FPM not running/i.test(reason)) {
+    return "It needs PHP, and no PHP version is running.";
+  }
+  if (/privileged port/i.test(reason)) {
+    return `Port ${port ?? 80} needs your Mac password, and it wasn't entered.`;
+  }
+  if (/failed health checks/i.test(reason)) return "It started but didn't answer in time.";
+  if (/datadir already in use|possible datadir lock/i.test(reason)) {
+    return "Another MariaDB already uses the same database files.";
+  }
+  const output = /failed to start: ([\s\S]+?) \(startup output from [^)]*\)$/.exec(reason);
+  return output ? output[1] : reason;
+}

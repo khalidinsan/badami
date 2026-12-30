@@ -8,7 +8,8 @@ import { EmptyState } from "@/components/ui/view-state";
 import { toastError } from "@/lib/errors";
 import { formatJson } from "@/lib/formatJson";
 import { cn } from "@/lib/utils";
-import { formatBytes, getStatusColor, type SendRequestResponse } from "@/types/api";
+import { formatBytes, type SendRequestResponse } from "@/types/api";
+import { ResponseStatus } from "../badges";
 import { CodeEditor, type CodeLanguage } from "../CodeEditor";
 
 export type ResponseTab = "body" | "headers" | "cookies";
@@ -87,47 +88,31 @@ export const ResponseDetails = memo(function ResponseDetails({
     }
   };
 
-  const tabs: { id: ResponseTab; label: string }[] = [
+  const tabs: { id: ResponseTab; label: string; count?: number }[] = [
     { id: "body", label: "Body" },
-    { id: "headers", label: "Headers" },
-    { id: "cookies", label: "Cookies" },
+    { id: "headers", label: "Headers", count: response.headers.length },
+    { id: "cookies", label: "Cookies", count: response.cookies.length },
   ];
 
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex shrink-0 items-center gap-3 border-b border-white/10 px-3 py-2">
+    // `dark` gives everything on the console its dark colours, also in light mode.
+    <section
+      aria-label="Response"
+      className="dark elev-card @container bg-console flex h-full flex-col overflow-hidden rounded-2xl text-foreground"
+    >
+      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 px-4 pt-4 pb-2 @lg:gap-x-4 @lg:px-5">
+        <ResponseStatus status={response.status} text={response.status_text} />
         <span
-          className="rounded px-2 py-0.5 text-xs font-bold text-white"
-          style={{ backgroundColor: getStatusColor(response.status) }}
+          className="text-[13px] font-medium tabular-nums"
+          title={formatBytes(response.body_size)}
         >
-          {response.status}
+          {response.elapsed_ms} ms
         </span>
-        <span className="truncate text-xs text-muted-foreground">{response.status_text}</span>
-        <span className="text-xs text-muted-foreground">{response.elapsed_ms} ms</span>
-        <span className="text-xs text-muted-foreground">{formatBytes(response.body_size)}</span>
+        <span className="hidden text-[13px] text-[#8fa3d1] tabular-nums @lg:inline">
+          {formatBytes(response.body_size)}
+        </span>
 
-        <div className="ml-auto flex items-center gap-0.5">
-          <button
-            type="button"
-            onClick={handleCopy}
-            disabled={!response.body}
-            title="Copy response body"
-            aria-label="Copy response body"
-            className="rounded p-1 text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
-          >
-            <Copy className="h-3 w-3" />
-          </button>
-          <button
-            type="button"
-            onClick={handleSave}
-            disabled={response.body_size === 0 || (partial && !saveFull)}
-            title="Save response as file"
-            aria-label="Save response as file"
-            className="rounded p-1 text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
-          >
-            <Download className="h-3 w-3" />
-          </button>
-          <div className="mx-1 h-3 w-px bg-white/10" />
+        <div className="ml-auto flex items-center gap-1">
           {tabs.map((tab) => (
             <button
               type="button"
@@ -135,34 +120,55 @@ export const ResponseDetails = memo(function ResponseDetails({
               onClick={() => onTabChange(tab.id)}
               aria-pressed={activeTab === tab.id}
               className={cn(
-                "rounded px-2 py-0.5 text-xs font-medium transition-colors",
+                "h-7 rounded-full px-2 text-[13px] @lg:px-2.5 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 activeTab === tab.id
-                  ? "bg-white/10 text-foreground"
-                  : "text-muted-foreground hover:text-foreground",
+                  ? "bg-white/12 font-semibold text-white"
+                  : "font-medium text-[#8fa3d1] hover:text-white",
               )}
             >
               {tab.label}
-              {tab.id === "cookies" && response.cookies.length > 0 && (
-                <span className="ml-1 text-[10px] text-[#007AFF]">{response.cookies.length}</span>
-              )}
+              {!!tab.count && <span className="ml-1 tabular-nums">{tab.count}</span>}
             </button>
           ))}
+          <div className="mx-1 h-4 w-px bg-white/15" />
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            onClick={handleCopy}
+            disabled={!response.body}
+            title={response.body ? "Copy response body" : "There is no text to copy"}
+            aria-label="Copy response body"
+          >
+            <Copy className="size-3.5" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            onClick={handleSave}
+            disabled={response.body_size === 0 || (partial && !saveFull)}
+            title="Save response as file"
+            aria-label="Save response as file"
+          >
+            <Download className="size-3.5" />
+          </Button>
         </div>
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-auto">
         {activeTab === "body" &&
           (response.body_size === 0 ? (
-            <EmptyState compact title="The response has no body" />
+            <EmptyState compact title="The response has no body" className="m-auto" />
           ) : response.is_binary ? (
             <EmptyState
               compact
               icon={FileQuestion}
               title="Binary response"
               description={saveFull ? "It can't be shown as text. Save it as a file to open it." : partialNote}
+              className="m-auto"
               action={
                 saveFull && (
-                  <Button size="sm" variant="outline" className="h-7 text-xs" onClick={handleSave}>
+                  <Button size="sm" variant="secondary" onClick={handleSave}>
+                    <Download />
                     Save as file
                   </Button>
                 )
@@ -171,7 +177,7 @@ export const ResponseDetails = memo(function ResponseDetails({
           ) : (
             <>
               {notes.length > 0 && (
-                <p className="shrink-0 bg-yellow-500/10 px-3 py-1.5 text-[11px] text-yellow-600">
+                <p className="mx-5 mb-1 shrink-0 rounded-xl bg-warning-soft px-3 py-2 text-xs text-warning-ink">
                   {notes.join(" ")}
                 </p>
               )}
@@ -183,6 +189,7 @@ export const ResponseDetails = memo(function ResponseDetails({
                 ariaLabel="Response body"
                 className="min-h-0 flex-1"
                 height="100%"
+                paddingBottom={96}
               />
             </>
           ))}
@@ -202,19 +209,19 @@ export const ResponseDetails = memo(function ResponseDetails({
           />
         )}
       </div>
-    </div>
+    </section>
   );
 });
 
 function Table({ empty, columns, rows }: { empty: string; columns: string[]; rows: string[][] }) {
-  if (rows.length === 0) return <EmptyState compact title={empty} />;
+  if (rows.length === 0) return <EmptyState compact title={empty} className="m-auto" />;
   return (
-    <div className="p-3">
+    <div className="px-5 pt-1 pb-24">
       <table className="w-full text-xs">
         <thead>
-          <tr className="border-b border-white/10 text-left">
+          <tr className="border-b border-border text-left">
             {columns.map((column) => (
-              <th key={column} className="pb-1 pr-4 font-medium text-muted-foreground">
+              <th key={column} className="pr-4 pb-2 font-medium text-[#8fa3d1]">
                 {column}
               </th>
             ))}
@@ -222,13 +229,13 @@ function Table({ empty, columns, rows }: { empty: string; columns: string[]; row
         </thead>
         <tbody>
           {rows.map((cells, i) => (
-            <tr key={i} className="border-b border-white/5 align-top">
+            <tr key={i} className="border-b border-border align-top last:border-0">
               {cells.map((cell, j) => (
                 <td
                   key={j}
                   className={cn(
-                    "py-1.5 pr-4 font-mono",
-                    j === 0 ? "font-medium text-[#007AFF]" : "break-all text-foreground/80",
+                    "py-2 pr-4 font-mono select-text",
+                    j === 0 ? "text-[#a9cbff]" : "break-all text-[#dce6ff]",
                   )}
                 >
                   {cell}

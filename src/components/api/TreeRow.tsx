@@ -14,6 +14,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { cn } from "@/lib/utils";
 
 export type MenuEntry =
   | {
@@ -28,22 +29,28 @@ interface TreeRowProps {
   /** Name of the item, for the menu button */
   name: string;
   menu: MenuEntry[];
+  selected?: boolean;
   children: ReactNode;
 }
 
 /** A sidebar row with the same menu on right-click and behind its "..." button. */
-export function TreeRow({ name, menu, children }: TreeRowProps) {
+export function TreeRow({ name, menu, selected, children }: TreeRowProps) {
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
-        <div className="group/row flex items-center rounded-md transition-colors hover:bg-accent">
+        <div
+          className={cn(
+            "group/row flex items-center rounded-xl transition-colors",
+            selected ? "bg-blue-soft" : "hover:bg-well",
+          )}
+        >
           {children}
           <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
               <button
                 type="button"
                 aria-label={`Actions for ${name}`}
-                className="sticky right-0 mr-1 shrink-0 rounded bg-accent p-0.5 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-focus-within/row:opacity-100 group-hover/row:opacity-100 data-[state=open]:opacity-100"
+                className="mr-1.5 grid size-6 shrink-0 place-items-center rounded-full text-muted-foreground opacity-0 transition-[opacity,background-color] outline-none hover:bg-track hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring group-focus-within/row:opacity-100 group-hover/row:opacity-100 data-[state=open]:opacity-100"
               >
                 <MoreHorizontal className="h-3.5 w-3.5" />
               </button>
@@ -55,11 +62,10 @@ export function TreeRow({ name, menu, children }: TreeRowProps) {
                 ) : (
                   <DropdownMenuItem
                     key={i}
-                    className="text-xs"
                     variant={entry.destructive ? "destructive" : "default"}
                     onSelect={entry.onSelect}
                   >
-                    <entry.icon className="size-3" />
+                    <entry.icon />
                     {entry.label}
                   </DropdownMenuItem>
                 ),

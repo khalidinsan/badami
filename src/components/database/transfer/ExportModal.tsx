@@ -10,14 +10,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Segmented } from "@/components/ui/segmented";
 import { Textarea } from "@/components/ui/textarea";
 import { ErrorState, LoadingState } from "@/components/ui/view-state";
 import { useDbSchema } from "@/hooks/useDbSchema";
-import { useDbTransfer } from "@/hooks/useDbTransfer";
 import { exportRows, exportSql } from "@/lib/dbApi";
 import { errorText } from "@/lib/errors";
-import { cn } from "@/lib/utils";
 import { DbDialog } from "../DbDialog";
+import { FormatPicker } from "./FormatPicker";
 import {
   summarizeExport,
   TransferError,
@@ -25,13 +25,13 @@ import {
   TransferResult,
   type TransferSummary,
 } from "./TransferProgress";
+import { useTrackedTransfer, type TransferVisibility } from "./useTrackedTransfer";
 
 type ExportFormat = "csv" | "json" | "sql";
 
-interface ExportModalProps {
+interface ExportModalProps extends TransferVisibility {
   poolId: string;
   database?: string;
-  onClose: () => void;
   /** Export all rows of this query, as CSV or JSON */
   initialQuery?: string;
 }
@@ -42,8 +42,19 @@ const FORMATS = [
   { value: "sql", label: "SQL", icon: FileCode },
 ] as const;
 
-export function ExportModal({ poolId, database, onClose, initialQuery }: ExportModalProps) {
-  const { running, cancelling, progress, run, cancel } = useDbTransfer("the running database export");
+export function ExportModal({
+  poolId,
+  database,
+  onClose,
+  initialQuery,
+  hidden,
+  onHiddenChange,
+}: ExportModalProps) {
+  const { running, cancelling, progress, run, cancel } = useTrackedTransfer(
+    "export",
+    "the running database export",
+    { hidden, onHiddenChange, onClose },
+  );
   const { tables, listTables } = useDbSchema();
   const [tablesState, setTablesState] = useState<"loading" | "ready" | { error: string }>(
     "loading",
@@ -79,6 +90,17 @@ export function ExportModal({ poolId, database, onClose, initialQuery }: ExportM
         ? query.trim() !== ""
         : table !== "";
   const allSelected = tables.length > 0 && selectedTables.length === tables.length;
+  const missing = ready
+    ? null
+    : format === "sql"
+      ? "Choose at least one table."
+      : mode === "query"
+        ? "Write a query."
+        : "Choose a table.";
+  const exportTitle =
+    format !== "sql" && mode === "table"
+      ? `Exporting ${table}`
+      : `Exporting${format === "sql" && database ? ` ${database}` : " the query result"}`;
 
   const handleExport = async () => {
     setError(null);
@@ -102,18 +124,21 @@ export function ExportModal({ poolId, database, onClose, initialQuery }: ExportM
       if (!outputPath) return;
 
       const target = { poolId, database: database ?? null, outputPath };
-      const result = await run((operationId) =>
-        format === "sql"
-          ? exportSql({ ...target, tables: selectedTables, withData, compress, operationId })
-          : exportRows({
-              ...target,
-              source:
-                mode === "query" ? { type: "query", sql: query } : { type: "table", table },
-              format,
-              operationId,
-            }),
+      const { summary: outcome } = await run(
+        exportTitle,
+        (operationId) =>
+          format === "sql"
+            ? exportSql({ ...target, tables: selectedTables, withData, compress, operationId })
+            : exportRows({
+                ...target,
+                source:
+                  mode === "query" ? { type: "query", sql: query } : { type: "table", table },
+                format,
+                operationId,
+              }),
+        summarizeExport,
       );
-      setSummary(summarizeExport(result));
+      setSummary(outcome);
     } catch (err) {
       setError(errorText(err));
     }
@@ -121,7 +146,7 @@ export function ExportModal({ poolId, database, onClose, initialQuery }: ExportM
 
   const tablesPlaceholder =
     tablesState === "loading" ? (
-      <LoadingState compact label="Loading tables..." />
+      <LoadingState compact label="Loading tables" />
     ) : tablesState !== "ready" ? (
       <ErrorState
         compact
@@ -133,39 +158,50 @@ export function ExportModal({ poolId, database, onClose, initialQuery }: ExportM
       <p className="p-3 text-center text-xs text-muted-foreground">There are no tables here.</p>
     ) : null;
 
+  if (hidden) return null;
+  const hide = running && onHiddenChange ? () => onHiddenChange(true) : undefined;
   return (
     <DbDialog
       title={`Export data${database ? ` from ${database}` : ""}`}
-      icon={<Download className="h-4 w-4 text-primary" />}
-      busy={running}
-      onClose={onClose}
+      icon={<Download className="size-5 text-primary" />}
+      busy={running && !hide}
+      onClose={hide ?? onClose}
       footer={
         summary ? (
-          <Button size="sm" className="h-8 text-xs" onClick={onClose}>
-            Close
-          </Button>
+          <>
+            {summary.tone !== "success" && (
+              <Button variant="ghost" size="sm" onClick={() => setSummary(null)}>
+                Back to the form
+              </Button>
+            )}
+            <Button size="sm" onClick={onClose}>
+              Close
+            </Button>
+          </>
         ) : running ? (
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-8 text-xs"
-            onClick={() => void cancel()}
-            disabled={cancelling}
-          >
-            {cancelling ? "Cancelling..." : "Cancel export"}
-          </Button>
+          <>
+            <Button
+              variant="destructive"
+              size="sm"
+              onClick={() => void cancel()}
+              loading={cancelling}
+            >
+              {cancelling ? "Stopping" : "Cancel export"}
+            </Button>
+            {hide && (
+              <Button variant="outline" size="sm" onClick={hide}>
+                Hide
+              </Button>
+            )}
+          </>
         ) : (
           <>
-            <Button variant="ghost" size="sm" onClick={onClose} className="h-8 text-xs">
+            {missing && <span className="mr-auto text-xs text-muted-foreground">{missing}</span>}
+            <Button variant="ghost" size="sm" onClick={onClose}>
               Cancel
             </Button>
-            <Button
-              size="sm"
-              onClick={() => void handleExport()}
-              disabled={!ready}
-              className="h-8 gap-1.5 text-xs"
-            >
-              <Download className="h-3 w-3" />
+            <Button size="sm" onClick={() => void handleExport()} disabled={!ready}>
+              <Download />
               Export...
             </Button>
           </>
@@ -175,33 +211,20 @@ export function ExportModal({ poolId, database, onClose, initialQuery }: ExportM
       {summary ? (
         <TransferResult summary={summary} />
       ) : running ? (
-        <TransferProgress label="Exporting..." progress={progress} cancelling={cancelling} />
+        <TransferProgress
+          label={exportTitle}
+          progress={progress}
+          cancelling={cancelling}
+          canHide={!!hide}
+        />
       ) : (
         <>
           {error && <TransferError title="Export failed" error={error} />}
-          <div className="space-y-1.5">
-            <p className="text-xs font-medium text-muted-foreground">Format</p>
-            <div className="flex gap-2">
-              {FORMATS.filter(({ value }) => !initialQuery || value !== "sql").map(
-                ({ value, label, icon: Icon }) => (
-                  <button
-                    key={value}
-                    aria-pressed={format === value}
-                    onClick={() => setFormat(value)}
-                    className={cn(
-                      "flex flex-1 items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs transition-colors",
-                      format === value
-                        ? "border-primary/50 bg-primary/10 text-primary"
-                        : "border-border hover:bg-muted",
-                    )}
-                  >
-                    <Icon className="h-3.5 w-3.5" />
-                    {label}
-                  </button>
-                ),
-              )}
-            </div>
-          </div>
+          <FormatPicker
+            value={format}
+            options={FORMATS.filter(({ value }) => !initialQuery || value !== "sql")}
+            onChange={setFormat}
+          />
 
           {format === "sql" ? (
             <>
@@ -213,18 +236,18 @@ export function ExportModal({ poolId, database, onClose, initialQuery }: ExportM
                   {tables.length > 0 && (
                     <button
                       onClick={() => setSelectedTables(allSelected ? [] : tables.map((t) => t.name))}
-                      className="text-xs text-primary hover:underline"
+                      className="text-xs font-semibold text-blue-ink hover:underline"
                     >
                       {allSelected ? "Select none" : "Select all"}
                     </button>
                   )}
                 </div>
-                <div className="max-h-48 overflow-y-auto rounded-lg border border-border bg-muted/40">
+                <div className="max-h-48 overflow-y-auto rounded-2xl bg-well p-1.5">
                   {tablesPlaceholder ??
                     tables.map((t) => (
                       <label
                         key={t.name}
-                        className="flex cursor-pointer items-center gap-2 px-3 py-1.5 hover:bg-muted"
+                        className="flex cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-1.5 transition-colors hover:bg-track"
                       >
                         <Checkbox
                           checked={selectedTables.includes(t.name)}
@@ -236,8 +259,8 @@ export function ExportModal({ poolId, database, onClose, initialQuery }: ExportM
                             )
                           }
                         />
-                        <span className="text-xs">{t.name}</span>
-                        <span className="ml-auto text-[10px] text-muted-foreground">
+                        <span className="truncate text-[13px]">{t.name}</span>
+                        <span className="ml-auto text-xs whitespace-nowrap text-muted-foreground tabular-nums">
                           {t.row_count != null && `${t.row_count.toLocaleString()} rows`}
                         </span>
                       </label>
@@ -250,15 +273,15 @@ export function ExportModal({ poolId, database, onClose, initialQuery }: ExportM
                     checked={withData}
                     onCheckedChange={(v) => setWithData(v === true)}
                   />
-                  <span className="text-xs">Include data</span>
+                  <span className="text-[13px]">Include data</span>
                 </label>
                 <label className="flex items-center gap-2">
                   <Checkbox
                     checked={compress}
                     onCheckedChange={(v) => setCompress(v === true)}
                   />
-                  <span className="flex items-center gap-1 text-xs">
-                    <Archive className="h-3 w-3" />
+                  <span className="flex items-center gap-1.5 text-[13px]">
+                    <Archive className="size-3.5" />
                     Compress (.gz)
                   </span>
                 </label>
@@ -268,15 +291,15 @@ export function ExportModal({ poolId, database, onClose, initialQuery }: ExportM
             <>
               <div className="space-y-1.5">
                 <p className="text-xs font-medium text-muted-foreground">Source</p>
-                <Select value={mode} onValueChange={(v) => setMode(v as "query" | "table")}>
-                  <SelectTrigger aria-label="Source" className="h-8 text-xs">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="table">Table</SelectItem>
-                    <SelectItem value="query">Query</SelectItem>
-                  </SelectContent>
-                </Select>
+                <Segmented
+                  label="Source"
+                  value={mode}
+                  onChange={setMode}
+                  options={[
+                    { value: "table", label: "Table" },
+                    { value: "query", label: "Query" },
+                  ]}
+                />
               </div>
               {mode === "query" ? (
                 <div className="space-y-1.5">
@@ -290,7 +313,7 @@ export function ExportModal({ poolId, database, onClose, initialQuery }: ExportM
                     id="export-query"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    className="max-h-48 min-h-24 font-mono text-xs"
+                    className="max-h-48 min-h-24 font-mono text-xs md:text-xs"
                     placeholder="SELECT * FROM users WHERE active = 1"
                   />
                   <p className="text-xs text-muted-foreground">
@@ -302,8 +325,8 @@ export function ExportModal({ poolId, database, onClose, initialQuery }: ExportM
                   <div className="space-y-1.5">
                     <p className="text-xs font-medium text-muted-foreground">Table</p>
                     <Select value={table} onValueChange={setTable}>
-                      <SelectTrigger aria-label="Table" className="h-8 text-xs">
-                        <SelectValue placeholder="Choose table..." />
+                      <SelectTrigger aria-label="Table" className="w-full text-[13px]">
+                        <SelectValue placeholder="Choose a table" />
                       </SelectTrigger>
                       <SelectContent>
                         {tables.map((t) => (

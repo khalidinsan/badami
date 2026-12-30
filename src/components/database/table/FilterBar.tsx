@@ -49,15 +49,15 @@ export function FilterBar({
 
   return (
     <form
-      className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-1.5"
+      className="mx-4 mb-2 flex shrink-0 flex-wrap items-center gap-2 rounded-2xl bg-well p-2"
       onSubmit={(e) => {
         e.preventDefault();
         if (complete) onApply(needsValue ? draft : { ...draft, value: "" });
       }}
     >
       <Select value={column} onValueChange={(v) => setDraft({ ...draft, column: v })}>
-        <SelectTrigger aria-label="Column" className="h-7 w-[150px] text-xs">
-          <SelectValue placeholder="Column..." />
+        <SelectTrigger size="sm" aria-label="Column" className="w-[160px] text-[13px]">
+          <SelectValue placeholder="Column" />
         </SelectTrigger>
         <SelectContent>
           {columns.map((name) => (
@@ -71,7 +71,7 @@ export function FilterBar({
         value={operator}
         onValueChange={(v) => setDraft({ ...draft, operator: v as FilterOperator })}
       >
-        <SelectTrigger aria-label="Condition" className="h-7 w-[130px] text-xs">
+        <SelectTrigger size="sm" aria-label="Condition" className="w-[150px] text-[13px]">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -85,17 +85,17 @@ export function FilterBar({
       {needsValue && (
         <Input
           aria-label="Value"
-          className="h-7 w-48 text-xs"
+          className="h-8 w-48 text-[13px] md:text-[13px]"
           value={value}
           onChange={(e) => setDraft({ ...draft, value: e.target.value })}
-          placeholder="Value..."
+          placeholder="Value"
         />
       )}
-      <Button type="submit" size="sm" className="h-7 text-xs" disabled={!complete}>
+      <Button type="submit" size="sm" variant="secondary" disabled={!complete}>
         Apply
       </Button>
       {applied && (
-        <Button type="button" size="sm" variant="ghost" className="h-7 text-xs" onClick={onClear}>
+        <Button type="button" size="sm" variant="ghost" onClick={onClear}>
           Clear
         </Button>
       )}

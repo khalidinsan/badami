@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
-import { Plus, RefreshCw } from "lucide-react";
+import { Boxes, Plus, RefreshCw } from "lucide-react";
+import { SaveMark, SettingsSection } from "@/components/settings/SettingsSection";
+import { useSaved } from "@/components/settings/useSaved";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -11,6 +13,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Spinner } from "@/components/ui/spinner";
 import {
   fetchModels,
   getAiConfig,
@@ -36,15 +39,25 @@ interface ProviderModels {
   error?: string;
 }
 
-function activateModel(ref: string, active: boolean): Promise<void> {
-  return setModelActive(ref, active).catch((err) =>
-    toastError("Couldn't update the active models", err, () => void activateModel(ref, active)),
+/** Resolves to whether it was saved. */
+function activateModel(ref: string, active: boolean): Promise<boolean> {
+  return setModelActive(ref, active).then(
+    () => true,
+    (err) => {
+      toastError("Couldn't update the active models", err, () => void activateModel(ref, active));
+      return false;
+    },
   );
 }
 
-function makeDefault(ref: string): Promise<void> {
-  return setDefaultModel(ref).catch((err) =>
-    toastError("Couldn't change the default model", err, () => void makeDefault(ref)),
+/** Resolves to whether it was saved. */
+function makeDefault(ref: string): Promise<boolean> {
+  return setDefaultModel(ref).then(
+    () => true,
+    (err) => {
+      toastError("Couldn't change the default model", err, () => void makeDefault(ref));
+      return false;
+    },
   );
 }
 
@@ -55,6 +68,10 @@ export function AiModels() {
   const [lists, setLists] = useState<Record<string, ProviderModels>>({});
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
+  const { saved, markSaved } = useSaved();
+  const confirmSaved = async (saving: Promise<boolean>) => {
+    if (await saving) markSaved();
+  };
 
   const load = async (provider: AiProvider, force: boolean) => {
     const source = JSON.stringify(provider);
@@ -85,9 +102,9 @@ export function AiModels() {
 
   if (providers.length === 0) {
     return (
-      <p className="py-4 text-center text-xs text-muted-foreground">
-        Add a provider above to see its models.
-      </p>
+      <SettingsSection title="Models" icon={Boxes}>
+        <p className="text-[13px] text-muted-foreground">Add a provider above to see its models.</p>
+      </SettingsSection>
     );
   }
 
@@ -117,16 +134,19 @@ export function AiModels() {
   const noMatches = groups.every((g) => g.matches.length === 0);
 
   return (
-    <>
-      <p className="text-xs text-muted-foreground">
-        Tick a model to use it in AI Chat and the IDE agent. New chats start with the default.
-      </p>
+    <SettingsSection
+      title="Models"
+      icon={Boxes}
+      desc="Tick a model to use it in AI Chat and the IDE agent. New chats start with the default."
+      actions={<SaveMark saved={saved} />}
+    >
       <div className="flex items-center gap-2">
         <Input
           placeholder="Search models, or type a model ID"
+          aria-label="Search models, or type a model ID"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          className="h-8 min-w-0 flex-1 text-xs"
+          className="h-8 min-w-0 flex-1 rounded-full text-[13px] md:text-[13px]"
         />
         <Select value={selected.length > 0 || activeOnly ? filter : "all"} onValueChange={setFilter}>
           <SelectTrigger size="sm" className="w-[150px] text-xs" aria-label="Filter models">
@@ -144,7 +164,7 @@ export function AiModels() {
         </Select>
       </div>
 
-      <div className="max-h-[420px] overflow-y-auto rounded-lg border border-border/60">
+      <div className="max-h-[420px] overflow-y-auto rounded-2xl bg-well">
         {groups.map(({ provider, list, matches, exists }) => {
           // Typing an ID offers to add it where it is not listed
           const canAdd =
@@ -152,27 +172,35 @@ export function AiModels() {
           if ((query || activeOnly) && matches.length === 0 && !canAdd) return null;
           return (
             <section key={provider.id} aria-label={provider.name}>
-              <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-border/40 bg-muted px-3 py-1.5">
+              <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-border bg-well px-4 py-1.5">
                 <h3 className="min-w-0 truncate text-xs font-semibold">{provider.name}</h3>
                 <span className="flex-1 text-[11px] text-muted-foreground">{matches.length}</span>
                 <Button
                   variant="ghost"
                   size="xs"
-                  className="h-6 text-[11px]"
                   onClick={() => load(provider, true)}
-                  disabled={list?.loading}
+                  loading={list?.loading}
                   aria-label={`Fetch models from ${provider.name}`}
                 >
-                  <RefreshCw className={cn(list?.loading && "animate-spin")} />
-                  Fetch
+                  <RefreshCw />
+                  {list?.loading ? "Fetching" : "Fetch"}
                 </Button>
               </div>
               {list?.error && (
-                <p className="break-words px-3 py-2 text-xs text-destructive">{list.error}</p>
+                <p role="alert" className="px-4 py-2 text-xs break-words text-danger-ink">
+                  Couldn't fetch the models. {list.error}
+                </p>
               )}
               {matches.length === 0 && !canAdd && !list?.error && (
-                <p className="px-3 py-3 text-xs text-muted-foreground">
-                  {list?.loading ? "Loading..." : "No models found. Type a model ID above to add one."}
+                <p className="flex items-center gap-2 px-4 py-3 text-xs text-muted-foreground">
+                  {list?.loading ? (
+                    <>
+                      <Spinner className="size-3.5" />
+                      Loading models
+                    </>
+                  ) : (
+                    "No models found. Type a model ID above to add one."
+                  )}
                 </p>
               )}
               {matches.slice(0, MAX_ROWS).map((model) => {
@@ -181,37 +209,39 @@ export function AiModels() {
                   <ModelRow
                     key={model.id}
                     model={model}
-                    modelRef={ref}
                     isActive={activeModels.includes(ref)}
                     isDefault={ref === defaultModel}
+                    onToggle={(active) => void confirmSaved(activateModel(ref, active))}
+                    onMakeDefault={() => void confirmSaved(makeDefault(ref))}
                   />
                 );
               })}
               {matches.length > MAX_ROWS && (
-                <p className="px-3 py-2 text-[11px] text-muted-foreground">
+                <p className="px-4 py-2 text-[11px] text-muted-foreground">
                   {matches.length - MAX_ROWS} more. Search to narrow the list.
                 </p>
               )}
               {canAdd && (
                 <button
+                  type="button"
                   onClick={() => {
-                    void activateModel(modelRef(provider.id, query), true);
+                    void confirmSaved(activateModel(modelRef(provider.id, query), true));
                     setSearch("");
                   }}
-                  className="flex w-full items-center gap-1.5 px-3 py-2 text-left text-xs text-primary hover:bg-muted/40"
+                  className="flex w-full items-center gap-1.5 px-4 py-2 text-left text-xs font-semibold text-blue-ink hover:bg-track"
                 >
-                  <Plus className="h-3 w-3 shrink-0" />
-                  <span className="truncate">Add &quot;{query}&quot;</span>
+                  <Plus className="size-3 shrink-0" />
+                  <span className="truncate">Add "{query}"</span>
                 </button>
               )}
             </section>
           );
         })}
         {activeOnly && noMatches && !query && (
-          <p className="px-3 py-4 text-center text-xs text-muted-foreground">No active models yet.</p>
+          <p className="px-4 py-4 text-center text-xs text-muted-foreground">No active models yet.</p>
         )}
       </div>
-    </>
+    </SettingsSection>
   );
 }
 
@@ -230,14 +260,16 @@ function formatTokens(count: number): string {
 
 function ModelRow({
   model,
-  modelRef: ref,
   isActive,
   isDefault,
+  onToggle,
+  onMakeDefault,
 }: {
   model: AiModel;
-  modelRef: string;
   isActive: boolean;
   isDefault: boolean;
+  onToggle: (active: boolean) => void;
+  onMakeDefault: () => void;
 }) {
   const details = [
     model.name !== model.id && model.id,
@@ -247,32 +279,28 @@ function ModelRow({
   ].filter(Boolean);
 
   return (
-    <div className="group flex items-center gap-2.5 border-b border-border/20 px-3 py-1.5 last:border-0 hover:bg-muted/30">
+    <div className="group flex items-center gap-2.5 px-4 py-1.5 transition-colors hover:bg-track">
       <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5">
-        <Checkbox
-          checked={isActive}
-          onCheckedChange={(checked) => activateModel(ref, checked === true)}
-        />
+        <Checkbox checked={isActive} onCheckedChange={(checked) => onToggle(checked === true)} />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-xs font-medium">{model.name}</span>
+          <span className="block truncate text-[13px] font-medium">{model.name}</span>
           {details.length > 0 && (
-            <span className="block truncate text-[10px] text-muted-foreground">
+            <span className="block truncate text-[11px] text-muted-foreground">
               {details.join(" · ")}
             </span>
           )}
         </span>
       </label>
       {isDefault ? (
-        <Badge className="text-[10px]">Default</Badge>
+        <Badge>Default</Badge>
       ) : (
         <Button
           variant="ghost"
           size="xs"
           className={cn(
-            "h-6 text-[11px] text-muted-foreground",
             !isActive && "opacity-0 focus-visible:opacity-100 group-hover:opacity-100",
           )}
-          onClick={() => makeDefault(ref)}
+          onClick={onMakeDefault}
         >
           Set default
         </Button>

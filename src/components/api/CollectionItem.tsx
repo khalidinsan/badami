@@ -1,10 +1,9 @@
 import { memo, useEffect, useRef } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import {
-  ChevronDown,
   ChevronRight,
   Copy,
   Download,
-  FolderOpen,
   FolderPlus,
   FolderSymlink,
   Pencil,
@@ -59,24 +58,24 @@ export const CollectionItem = memo(function CollectionItem({
 
   const menu: MenuEntry[] = [
     {
-      label: "New Request",
+      label: "New request",
       icon: Plus,
       onSelect: () => actions.addRequest(collection.id, null),
     },
-    { label: "New Folder", icon: FolderPlus, onSelect: () => actions.addFolder(collection) },
+    { label: "New folder", icon: FolderPlus, onSelect: () => actions.addFolder(collection) },
     "separator",
     { label: "Rename", icon: Pencil, onSelect: () => actions.renameCollection(collection) },
     { label: "Duplicate", icon: Copy, onSelect: () => actions.duplicateCollection(collection) },
-    { label: "Export Postman", icon: Download, onSelect: () => actions.exportCollection(collection) },
+    { label: "Export for Postman", icon: Download, onSelect: () => actions.exportCollection(collection) },
     {
-      label: "Collection Variables",
+      label: "Collection variables",
       icon: Variable,
       onSelect: () => actions.editVariables(collection),
     },
   ];
   if (assignable) {
     menu.push({
-      label: "Assign to Project",
+      label: "Assign to project",
       icon: FolderSymlink,
       onSelect: () => actions.assignToProject(collection),
     });
@@ -96,53 +95,67 @@ export const CollectionItem = memo(function CollectionItem({
           type="button"
           onClick={() => toggleCollapsed(collection.id)}
           aria-expanded={expanded}
-          className="flex flex-1 items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-semibold text-foreground"
+          title={collection.name}
+          className="flex min-w-0 flex-1 items-center gap-1.5 rounded-xl px-1.5 py-1.5 text-sm font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          {expanded ? (
-            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-          ) : (
-            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-          )}
-          <FolderOpen className="h-4 w-4 shrink-0 text-[#007AFF]" />
-          <span className="whitespace-nowrap">{collection.name}</span>
+          <ChevronRight
+            className={cn(
+              "size-3.5 shrink-0 text-muted-foreground transition-transform duration-150",
+              expanded && "rotate-90",
+            )}
+          />
+          <span className="truncate font-display">{collection.name}</span>
         </button>
       </TreeRow>
 
-      {expanded && (
-        <div className="ml-2 space-y-0.5 border-l border-border/40 pl-2">
-          {folders.map((folder) => (
-            <FolderItem
-              key={folder.id}
-              folder={folder}
-              requests={requests.filter((r) => r.folder_id === folder.id)}
-              searching={searching}
-              actions={actions}
-            />
-          ))}
-
-          {/* Requests that are in no folder */}
-          <div
-            {...dropProps}
-            className={cn("rounded", isOver && "bg-[#007AFF]/10 ring-1 ring-[#007AFF]/30")}
+      <AnimatePresence initial={false}>
+        {expanded && (
+          <motion.div
+            initial={{ opacity: 0, y: -4 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.16, ease: "easeOut" }}
+            className="space-y-0.5 pl-2"
           >
-            {rootRequests.map((request) => (
-              <RequestItem key={request.id} request={request} actions={actions} />
+            {folders.map((folder) => (
+              <FolderItem
+                key={folder.id}
+                folder={folder}
+                requests={requests.filter((r) => r.folder_id === folder.id)}
+                searching={searching}
+                actions={actions}
+              />
             ))}
-            {folders.length === 0 && rootRequests.length === 0 && (
-              <button
-                type="button"
-                onClick={() => actions.addRequest(collection.id, null)}
-                className="px-2 py-2 text-[10px] text-muted-foreground transition-colors hover:text-foreground"
-              >
-                No requests yet. Add one
-              </button>
-            )}
-            {folders.length > 0 && rootRequests.length === 0 && isOver && (
-              <p className="px-2 py-1 text-[10px] text-muted-foreground">Move out of the folder</p>
-            )}
-          </div>
-        </div>
-      )}
+
+            {/* Requests that are in no folder */}
+            <div
+              {...dropProps}
+              className={cn("space-y-0.5 rounded-xl", isOver && "bg-blue-soft ring-1 ring-primary/40")}
+            >
+              {rootRequests.map((request) => (
+                <RequestItem key={request.id} request={request} actions={actions} />
+              ))}
+              {folders.length === 0 && rootRequests.length === 0 && (
+                <p className="px-2 py-1.5 text-xs text-muted-foreground">
+                  No requests yet.{" "}
+                  <button
+                    type="button"
+                    onClick={() => actions.addRequest(collection.id, null)}
+                    className="font-semibold text-blue-ink hover:underline"
+                  >
+                    Add one
+                  </button>
+                </p>
+              )}
+              {/* Always there, so a request can be dragged out of its folder. */}
+              {folders.length > 0 && rootRequests.length === 0 && (
+                <p className={cn("px-2 text-xs text-blue-ink", isOver ? "py-1.5" : "h-2")}>
+                  {isOver && "Move out of the folder"}
+                </p>
+              )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 });

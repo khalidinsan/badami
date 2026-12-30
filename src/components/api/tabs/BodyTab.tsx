@@ -19,28 +19,25 @@ interface BodyTabProps {
 
 export function BodyTab({ bodyType, bodyContent, onTypeChange, onContentChange }: BodyTabProps) {
   return (
-    <div className="p-3">
-      <div className="mb-3">
+    <div className="space-y-3 pt-1">
+      <div>
         <Select value={bodyType} onValueChange={(v) => onTypeChange(v as BodyType)}>
-          <SelectTrigger
-            className="h-7 w-40 border-white/10 bg-white/5 text-xs"
-            aria-label="Body type"
-          >
+          <SelectTrigger size="sm" className="w-40" aria-label="Body type">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="none">None</SelectItem>
             <SelectItem value="json">JSON</SelectItem>
-            <SelectItem value="form_data">Form Data</SelectItem>
-            <SelectItem value="urlencoded">URL Encoded</SelectItem>
+            <SelectItem value="form_data">Form data</SelectItem>
+            <SelectItem value="urlencoded">URL encoded</SelectItem>
             <SelectItem value="raw">Raw</SelectItem>
           </SelectContent>
         </Select>
       </div>
 
       {bodyType === "none" && (
-        <p className="py-8 text-center text-sm text-muted-foreground">
-          This request does not have a body
+        <p className="py-4 text-center text-[13px] text-muted-foreground">
+          This request has no body. Choose a type to add one.
         </p>
       )}
 
@@ -51,6 +48,7 @@ export function BodyTab({ bodyType, bodyContent, onTypeChange, onContentChange }
           language={bodyType === "json" ? "json" : "text"}
           ariaLabel="Request body"
           height="160px"
+          className="bg-console rounded-xl"
         />
       )}
 
@@ -59,7 +57,6 @@ export function BodyTab({ bodyType, bodyContent, onTypeChange, onContentChange }
           items={parseRows(bodyContent)}
           onChange={(items) => onContentChange(JSON.stringify(items))}
           keyPlaceholder="Field"
-          valuePlaceholder="Value"
         />
       )}
     </div>

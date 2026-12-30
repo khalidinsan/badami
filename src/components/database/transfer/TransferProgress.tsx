@@ -1,4 +1,7 @@
-import { AlertCircle, CheckCircle2, Loader2, XCircle } from "lucide-react";
+import { motion } from "framer-motion";
+import { CircleAlert, CircleCheck, CircleX } from "lucide-react";
+import { ProgressBar } from "@/components/ui/progress";
+import { Spinner } from "@/components/ui/spinner";
 import type { ExportResult, ImportResult, TransferProgress as Progress } from "@/lib/dbApi";
 import { cn } from "@/lib/utils";
 
@@ -87,62 +90,72 @@ export function summarizeImport(
   };
 }
 
+/** Such as "1,200 of 5,000 rows" */
+export const progressText = ({ done, total, unit }: Progress) =>
+  `${done.toLocaleString()}${total === null ? "" : ` of ${total.toLocaleString()}`} ${unit}`;
+
 export function TransferProgress({
   label,
   progress,
   cancelling,
+  canHide,
 }: {
   label: string;
   progress: Progress | null;
   cancelling: boolean;
+  canHide: boolean;
 }) {
-  const total = progress?.total ?? null;
-  const percent =
-    progress && total ? Math.min(100, Math.round((progress.done / total) * 100)) : null;
+  const value = progress?.total ? Math.min(1, progress.done / progress.total) : undefined;
   return (
-    <div role="status" className="space-y-2 py-2">
-      <div className="flex items-center gap-2 text-sm">
-        <Loader2 className="h-4 w-4 animate-spin text-primary" />
-        {cancelling ? "Cancelling..." : label}
+    <div role="status" className="space-y-3 rounded-2xl bg-well p-4">
+      <div className="flex items-center gap-2.5 text-sm font-semibold">
+        <Spinner className="text-primary" />
+        <span className="min-w-0 flex-1 truncate">{cancelling ? "Stopping" : label}</span>
+        {value !== undefined && (
+          <span className="font-display tabular-nums">{Math.floor(value * 100)}%</span>
+        )}
       </div>
-      {percent !== null && (
-        <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-          <div
-            className="h-full rounded-full bg-primary transition-[width] duration-200"
-            style={{ width: `${percent}%` }}
-          />
-        </div>
-      )}
-      <p className="text-xs text-muted-foreground">
-        {progress
-          ? `${progress.done.toLocaleString()}${total === null ? "" : ` of ${total.toLocaleString()}`} ${progress.unit}`
-          : "Starting..."}
+      <ProgressBar value={value} label={label} />
+      <p className="text-xs text-muted-foreground tabular-nums">
+        {progress ? progressText(progress) : "Starting"}
       </p>
+      {canHide && !cancelling && (
+        <p className="text-xs text-muted-foreground">
+          You can hide this. It goes on, and the top of the window shows how far it is.
+        </p>
+      )}
     </div>
   );
 }
 
 const TONES = {
-  success: { icon: CheckCircle2, color: "text-green-500" },
-  warning: { icon: AlertCircle, color: "text-yellow-500" },
-  error: { icon: XCircle, color: "text-destructive" },
+  success: { icon: CircleCheck, color: "bg-success-soft text-success-ink" },
+  warning: { icon: CircleAlert, color: "bg-warning-soft text-warning-ink" },
+  error: { icon: CircleX, color: "bg-danger-soft text-danger-ink" },
 };
 
 export function TransferResult({ summary }: { summary: TransferSummary }) {
   const { icon: Icon, color } = TONES[summary.tone];
   return (
-    <div className="space-y-3 py-2">
-      <div className="flex items-start gap-2">
-        <Icon className={cn("mt-0.5 h-4 w-4 shrink-0", color)} />
+    <div role={summary.tone === "error" ? "alert" : "status"} className="space-y-3">
+      <div className="flex items-start gap-3">
+        <motion.span
+          initial={{ scale: 0.4 }}
+          animate={{ scale: 1 }}
+          transition={{ type: "spring", stiffness: 480, damping: 18 }}
+          className={cn("grid size-10 shrink-0 place-items-center rounded-2xl", color)}
+        >
+          <Icon className="size-5" />
+        </motion.span>
         <div className="min-w-0 space-y-0.5">
-          <p className="text-sm font-medium">{summary.title}</p>
-          <p className="break-words text-xs text-muted-foreground">{summary.detail}</p>
+          <p className="text-sm font-semibold">{summary.title}</p>
+          <p className="text-[13px] break-words text-ink-2">{summary.detail}</p>
         </div>
       </div>
       {summary.errors.length > 0 && (
-        <div className="max-h-48 space-y-1 overflow-y-auto rounded-lg bg-destructive/10 p-2 text-xs">
+        <div className="max-h-48 space-y-1 overflow-y-auto rounded-2xl bg-well p-3 text-xs">
           {summary.errors.map((error, i) => (
-            <p key={i} className="break-words text-muted-foreground">
+            <p key={i} className="break-words text-ink-2">
               {error}
             </p>
           ))}
@@ -155,9 +168,9 @@ export function TransferResult({ summary }: { summary: TransferSummary }) {
 /** The transfer could not run, or was cut off */
 export function TransferError({ title, error }: { title: string; error: string }) {
   return (
-    <div role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-xs">
-      <p className="font-medium text-destructive">{title}</p>
-      <p className="mt-0.5 break-words text-muted-foreground">{error}</p>
+    <div role="alert" className="rounded-2xl bg-danger-soft px-4 py-3 text-[13px]">
+      <p className="font-semibold text-danger-ink">{title}</p>
+      <p className="mt-0.5 break-words text-ink-2">{error}</p>
     </div>
   );
 }

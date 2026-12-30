@@ -1,18 +1,23 @@
-import { useState, useMemo } from "react";
+import { useMemo, useState, type ReactNode } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import {
-  Plus,
-  Search,
-  Database,
-  Plug,
-  Unplug,
+  ArrowRight,
+  Code2,
+  Copy,
   MoreHorizontal,
   Pencil,
+  Plus,
+  RotateCcw,
+  Search,
   Trash2,
-  Copy,
-  FolderKanban,
+  Unplug,
+  X,
 } from "lucide-react";
+import dayjs from "dayjs";
+import relativeTime from "dayjs/plugin/relativeTime";
+import { AppTile } from "@/components/ui/app-tile";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -20,35 +25,34 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Badge } from "@/components/ui/badge";
-import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state";
+import { Input } from "@/components/ui/input";
+import { PageHeader } from "@/components/ui/page-header";
+import { Segmented } from "@/components/ui/segmented";
+import { Skeleton } from "@/components/ui/skeleton";
+import { StatusPill } from "@/components/ui/status-pill";
+import { EmptyState, ErrorState } from "@/components/ui/view-state";
+import {
+  EnvironmentBadge,
+  placeOf,
+  tunnelServer,
+  useServersById,
+} from "@/components/database/connectionMeta";
+import { SavedQueriesCard } from "@/components/database/SavedQueriesCard";
+import { useKnownTableCount } from "@/hooks/useDbSchema";
+import { ENGINE_LABELS, explainFailure, stopConnecting } from "@/lib/dbConnections";
 import { useDbStore } from "@/stores/dbStore";
-import type { DbConnectionRow } from "@/types/db";
-import { cn } from "@/lib/utils";
-import dayjs from "dayjs";
-import relativeTime from "dayjs/plugin/relativeTime";
+import type { DbConnectionRow, ServerCredentialRow } from "@/types/db";
 
 dayjs.extend(relativeTime);
 
-const ENGINE_LABELS: Record<string, string> = {
-  mysql: "MySQL",
-  mariadb: "MariaDB",
-  postgresql: "PostgreSQL",
-  sqlite: "SQLite",
-};
-
-const ENGINE_COLORS: Record<string, string> = {
-  mysql: "bg-orange-500/15 text-orange-600 dark:text-orange-400",
-  mariadb: "bg-teal-500/15 text-teal-600 dark:text-teal-400",
-  postgresql: "bg-blue-500/15 text-blue-600 dark:text-blue-400",
-  sqlite: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
-};
+const GRID = "grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr))]";
+const engineLabel = (engine: string) => ENGINE_LABELS[engine] ?? engine;
 
 interface ConnectionListProps {
   onNewConnection: () => void;
   onEditConnection: (conn: DbConnectionRow) => void;
-  /** Open the workspace, connecting first when needed */
-  onOpen: (conn: DbConnectionRow) => void;
+  /** Open the workspace, connecting first when needed. With `sql`, in a new query tab. */
+  onOpen: (conn: DbConnectionRow, sql?: string) => void;
   onDisconnect: (conn: DbConnectionRow) => void;
   onDelete: (conn: DbConnectionRow) => void;
   /** Show only the connections of this project */
@@ -64,40 +68,47 @@ export function ConnectionList({
   projectId,
 }: ConnectionListProps) {
   const allConnections = useDbStore((s) => s.connections);
+  const activePoolIds = useDbStore((s) => s.activePoolIds);
   const loaded = useDbStore((s) => s.loaded);
   const loadError = useDbStore((s) => s.loadError);
   const loadConnections = useDbStore((s) => s.loadConnections);
+  const servers = useServersById();
   const [search, setSearch] = useState("");
+  const [chosenEngine, setEngine] = useState("all");
 
   const connections = useMemo(
     () =>
       projectId ? allConnections.filter((c) => c.project_id === projectId) : allConnections,
     [allConnections, projectId],
   );
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return connections;
-    return connections.filter((c) =>
-      [c.name, c.engine, c.host, c.database_name].some((v) => v?.toLowerCase().includes(q)),
-    );
-  }, [connections, search]);
+  const engines = Object.keys(ENGINE_LABELS).filter((e) => connections.some((c) => c.engine === e));
+  // The last connection of an engine can be deleted while it is chosen
+  const engine = engines.includes(chosenEngine) ? chosenEngine : "all";
+  const term = search.trim();
+  const filtered = connections.filter(
+    (c) =>
+      (engine === "all" || c.engine === engine) &&
+      [c.name, c.engine, c.host, c.database_name, tunnelServer(c, servers)?.name].some((v) =>
+        v?.toLowerCase().includes(term.toLowerCase()),
+      ),
+  );
+  const openCount = connections.filter((c) => activePoolIds.has(c.id)).length;
 
-  // Group by project_id
-  const grouped = useMemo(() => {
-    const withProject: DbConnectionRow[] = [];
-    const global: DbConnectionRow[] = [];
-    for (const c of filtered) {
-      if (c.project_id) withProject.push(c);
-      else global.push(c);
-    }
-    return { withProject, global };
-  }, [filtered]);
+  const inProjects = filtered.filter((c) => c.project_id);
+  const global = filtered.filter((c) => !c.project_id);
+  const groups =
+    inProjects.length > 0 && global.length > 0
+      ? [
+          { title: "Project connections", items: inProjects },
+          { title: "Global connections", items: global },
+        ]
+      : [{ title: null, items: filtered }];
 
   const handleDuplicate = async (conn: DbConnectionRow) => {
     const { createConnection } = useDbStore.getState();
     try {
       await createConnection({
-        name: `${conn.name} (Copy)`,
+        name: `${conn.name} (copy)`,
         engine: conn.engine,
         project_id: conn.project_id,
         host: conn.host,
@@ -118,117 +129,137 @@ export function ConnectionList({
         color: conn.color,
       });
     } catch {
-      // toast handled by store
+      // The store told the user
     }
   };
 
-  const renderCard = (conn: DbConnectionRow) => (
-    <ConnectionCard
-      key={conn.id}
-      connection={conn}
-      onOpen={() => onOpen(conn)}
-      onDisconnect={() => onDisconnect(conn)}
-      onEdit={() => onEditConnection(conn)}
-      onDuplicate={() => handleDuplicate(conn)}
-      onDelete={() => onDelete(conn)}
-    />
+  const addButton = (
+    <Button onClick={onNewConnection}>
+      <Plus />
+      Add connection
+    </Button>
   );
+
+  let content: ReactNode;
+  if (!loaded) {
+    content = loadError ? (
+      <ErrorState
+        title="Couldn't load your connections"
+        error={loadError}
+        onRetry={() => void loadConnections()}
+      />
+    ) : (
+      <div className={GRID} role="status" aria-label="Loading connections">
+        {[0, 1, 2].map((i) => (
+          <Skeleton key={i} className="h-[158px] rounded-2xl" />
+        ))}
+      </div>
+    );
+  } else if (connections.length === 0) {
+    content = (
+      <EmptyState
+        art="database"
+        title={projectId ? "No connections in this project yet" : "Add your first connection"}
+        className="min-h-full"
+        description="Open a MySQL, MariaDB, PostgreSQL, or SQLite database to browse its tables and run queries."
+        action={addButton}
+      />
+    );
+  } else if (filtered.length === 0) {
+    content = (
+      <EmptyState
+        art="searchempty"
+        title={term ? `No connections match "${term}"` : "No connections here"}
+        description="Try another word or engine."
+        action={
+          <Button
+            variant="outline"
+            onClick={() => {
+              setSearch("");
+              setEngine("all");
+            }}
+          >
+            Show all connections
+          </Button>
+        }
+      />
+    );
+  } else {
+    content = groups.map(({ title, items }) => (
+      <section key={title ?? "all"}>
+        {title && <h2 className="mb-3 font-display text-[17px] font-semibold">{title}</h2>}
+        <div className={GRID}>
+          <AnimatePresence initial={false} mode="popLayout">
+            {items.map((conn) => (
+              <motion.div
+                key={conn.id}
+                layout="position"
+                initial={{ opacity: 0, scale: 0.97 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.97 }}
+                transition={{ type: "spring", stiffness: 420, damping: 34 }}
+              >
+                <ConnectionCard
+                  connection={conn}
+                  server={tunnelServer(conn, servers)}
+                  onOpen={(sql) => onOpen(conn, sql)}
+                  onDisconnect={() => onDisconnect(conn)}
+                  onEdit={() => onEditConnection(conn)}
+                  onDuplicate={() => void handleDuplicate(conn)}
+                  onDelete={() => onDelete(conn)}
+                />
+              </motion.div>
+            ))}
+          </AnimatePresence>
+        </div>
+      </section>
+    ));
+  }
 
   return (
     <div className="flex h-full flex-col">
-      {/* Header */}
-      <div className="flex items-center justify-between border-b border-white/10 px-6 py-4">
-        <div className="flex items-center gap-3">
-          <Database className="h-6 w-6 text-[#007AFF] dark:text-[#0A84FF]" />
-          <h1 className="text-xl font-semibold">Database</h1>
-          <Badge variant="secondary" className="text-xs">
-            {connections.length}
-          </Badge>
-        </div>
-        <Button size="sm" onClick={onNewConnection}>
-          <Plus className="mr-1.5 h-4 w-4" />
-          New connection
-        </Button>
-      </div>
+      <PageHeader
+        title="Database"
+        subtitle={
+          !loaded
+            ? undefined
+            : connections.length === 0
+            ? "No connections yet"
+            : `${connections.length} ${connections.length === 1 ? "connection" : "connections"}, ${openCount} open`
+        }
+        actions={connections.length > 0 && addButton}
+      />
 
-      {/* Search */}
-      <div className="px-6 pt-4">
-        <div className="relative">
-          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            placeholder="Search connections..."
-            aria-label="Search connections"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="pl-9"
-          />
-        </div>
-      </div>
-
-      {/* Connection cards */}
-      <div className="flex-1 overflow-y-auto px-6 py-4">
-        {!loaded ? (
-          loadError ? (
-            <ErrorState
-              title="Couldn't load your connections"
-              error={loadError}
-              onRetry={() => void loadConnections()}
+      {connections.length > 0 && (
+        <div className="flex shrink-0 flex-wrap items-center gap-3 px-6 pt-1 pb-3">
+          <div className="relative w-full max-w-[280px]">
+            <Search className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              placeholder="Search connections"
+              aria-label="Search connections"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="elev-card h-[34px] rounded-full border-transparent pl-9 text-[13px] md:text-[13px]"
             />
-          ) : (
-            <LoadingState label="Loading connections..." />
-          )
-        ) : filtered.length === 0 ? (
-          search.trim() ? (
-            <EmptyState
-              icon={Search}
-              title={`No connections match "${search.trim()}"`}
-              action={
-                <Button variant="outline" size="sm" onClick={() => setSearch("")}>
-                  Clear search
-                </Button>
-              }
-            />
-          ) : (
-            <EmptyState
-              icon={Database}
-              title={projectId ? "No connections in this project yet" : "No connections yet"}
-              description="Add a MySQL, MariaDB, PostgreSQL, or SQLite database."
-              action={
-                <Button variant="outline" size="sm" onClick={onNewConnection}>
-                  <Plus className="mr-1.5 h-4 w-4" />
-                  Add connection
-                </Button>
-              }
-            />
-          )
-        ) : (
-          <div className="space-y-6">
-            {/* Project connections */}
-            {grouped.withProject.length > 0 && (
-              <div>
-                <div className="mb-2 flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                  <FolderKanban className="h-3.5 w-3.5" />
-                  Project connections
-                </div>
-                <div className="grid gap-3 sm:grid-cols-1 md:grid-cols-2 xl:grid-cols-3">
-                  {grouped.withProject.map(renderCard)}
-                </div>
-              </div>
-            )}
-
-            {/* Global */}
-            {grouped.global.length > 0 && (
-              <div>
-                <div className="mb-2 flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                  <Database className="h-3.5 w-3.5" />
-                  Global connections
-                </div>
-                <div className="grid gap-3 sm:grid-cols-1 md:grid-cols-2 xl:grid-cols-3">
-                  {grouped.global.map(renderCard)}
-                </div>
-              </div>
-            )}
           </div>
+          {engines.length > 1 && (
+            <Segmented
+              label="Engine"
+              value={engine}
+              onChange={setEngine}
+              options={[
+                { value: "all", label: "All" },
+                ...engines.map((value) => ({ value, label: engineLabel(value) })),
+              ]}
+            />
+          )}
+        </div>
+      )}
+
+      <div className="min-h-0 flex-1 space-y-7 overflow-y-auto px-6 pt-2 pb-24">
+        {content}
+        {loaded && !term && engine === "all" && (
+          <SavedQueriesCard connections={connections} onOpen={onOpen} />
         )}
       </div>
     </div>
@@ -239,15 +270,46 @@ export function ConnectionList({
 
 interface ConnectionCardProps {
   connection: DbConnectionRow;
-  onOpen: () => void;
+  /** The server its SSH tunnel goes through */
+  server: ServerCredentialRow | undefined;
+  onOpen: (sql?: string) => void;
   onDisconnect: () => void;
   onEdit: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
 }
 
+function ConnectionStatus({ conn }: { conn: DbConnectionRow }) {
+  const isConnected = useDbStore((s) => s.activePoolIds.has(conn.id));
+  const lostReason = useDbStore((s) => s.lostPools[conn.id]);
+  const activity = useDbStore((s) => s.poolActivity[conn.id]);
+  const error = useDbStore((s) => s.attempts[conn.id]?.error);
+  if (activity === "connecting") return <StatusPill tone="working">Connecting</StatusPill>;
+  if (activity === "stopping") return <StatusPill tone="working">Stopping</StatusPill>;
+  if (activity === "disconnecting") return <StatusPill tone="working">Disconnecting</StatusPill>;
+  if (isConnected) return <StatusPill tone="ok">Connected</StatusPill>;
+  if (error) {
+    return (
+      <span title={error}>
+        <StatusPill tone="failed">
+          {explainFailure(conn, error).isPassword ? "Password refused" : "Didn't connect"}
+        </StatusPill>
+      </span>
+    );
+  }
+  if (lostReason !== undefined) {
+    return (
+      <span title={lostReason}>
+        <StatusPill tone="slow">Connection lost</StatusPill>
+      </span>
+    );
+  }
+  return <StatusPill tone="idle">Not connected</StatusPill>;
+}
+
 function ConnectionCard({
   connection: conn,
+  server,
   onOpen,
   onDisconnect,
   onEdit,
@@ -257,123 +319,113 @@ function ConnectionCard({
   const isConnected = useDbStore((s) => s.activePoolIds.has(conn.id));
   const isLost = useDbStore((s) => conn.id in s.lostPools);
   const activity = useDbStore((s) => s.poolActivity[conn.id]);
-  const status = isConnected ? "Connected" : isLost ? "Connection lost" : "Not connected";
-  const label = ENGINE_LABELS[conn.engine] ?? conn.engine;
-  const colorCls = ENGINE_COLORS[conn.engine] ?? "bg-gray-500/15 text-gray-600";
+  const tableCount = useKnownTableCount(conn.id);
+  const place = server ? `Through ${server.name}` : placeOf(conn);
 
-  const hostDisplay =
-    conn.engine === "sqlite"
-      ? conn.sqlite_file_path?.split("/").pop() ?? "–"
-      : `${conn.host ?? "localhost"}:${conn.port ?? "–"}`;
+  let note = "Never connected";
+  if (isConnected && tableCount !== null) {
+    note = `${tableCount.toLocaleString()} ${tableCount === 1 ? "table" : "tables"}`;
+  } else if (conn.last_connected_at) {
+    note = `Last used ${dayjs(conn.last_connected_at).fromNow()}`;
+  }
 
   return (
-    <div className="glass-card group relative flex flex-col gap-2 rounded-xl border border-white/10 p-4 transition-colors hover:border-white/20">
-      {/* Top row: name + engine badge */}
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex-1 truncate">
-          <div className="flex items-center gap-2">
-            <span
-              role="img"
-              aria-label={status}
-              title={status}
-              className={cn(
-                "h-2 w-2 shrink-0 rounded-full",
-                isConnected ? "bg-green-500" : isLost ? "bg-amber-500" : "bg-gray-400",
-              )}
-            />
-            <span className="truncate text-sm font-semibold">{conn.name}</span>
-          </div>
-          <div className="mt-1 text-xs text-muted-foreground">
-            {hostDisplay}
-            {conn.database_name && ` · ${conn.database_name}`}
-          </div>
-        </div>
-        <Badge className={cn("shrink-0 text-[10px] font-medium", colorCls)}>{label}</Badge>
-      </div>
-
-      {/* Tags row */}
-      <div className="flex flex-wrap gap-1.5">
-        {conn.use_ssh_tunnel === 1 && (
-          <Badge variant="outline" className="text-[10px]">SSH Tunnel</Badge>
-        )}
-        {conn.use_ssl === 1 && (
-          <Badge variant="outline" className="text-[10px]">SSL</Badge>
-        )}
-      </div>
-
-      {/* Last connected */}
-      <div className="text-[11px] text-muted-foreground">
-        {conn.last_connected_at
-          ? `Last connected ${dayjs(conn.last_connected_at).fromNow()}`
-          : "Never connected"}
-      </div>
-
-      {/* Actions */}
-      <div className="mt-1 flex items-center gap-2">
-        <Button
-          size="sm"
-          variant={isConnected ? "secondary" : "default"}
-          className="flex-1"
-          disabled={!!activity}
-          onClick={onOpen}
-        >
-          <Plug className="mr-1.5 h-3.5 w-3.5" />
-          {activity === "connecting"
-            ? "Connecting..."
-            : activity === "disconnecting"
-              ? "Disconnecting..."
-              : isConnected
-                ? "Open"
-                : isLost
-                  ? "Reconnect"
-                  : "Connect"}
-        </Button>
-
-        {(isConnected || isLost) && (
-          <Button
-            size="sm"
-            variant="outline"
-            className="text-red-500 hover:text-red-600"
-            disabled={!!activity}
-            onClick={onDisconnect}
+    <article className="surface-card flex h-full flex-col gap-3 p-[18px]">
+      <div className="flex items-center gap-3">
+        <AppTile name="database" className="size-10" />
+        <div className="min-w-0 flex-1">
+          <h3 className="truncate text-sm font-semibold" title={conn.name}>
+            {conn.name}
+          </h3>
+          <p
+            className="truncate text-xs text-muted-foreground"
+            title={conn.engine === "sqlite" ? (conn.sqlite_file_path ?? undefined) : placeOf(conn)}
           >
-            <Unplug className="mr-1.5 h-3.5 w-3.5" />
-            Disconnect
-          </Button>
+            {place}
+            {conn.database_name && `, ${conn.database_name}`}
+          </p>
+        </div>
+        <ConnectionStatus conn={conn} />
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge>{engineLabel(conn.engine)}</Badge>
+        <EnvironmentBadge server={server} />
+        {conn.use_ssh_tunnel === 1 && <Badge variant="secondary">SSH tunnel</Badge>}
+        {conn.use_ssl === 1 && <Badge variant="secondary">SSL</Badge>}
+        <span className="text-xs text-muted-foreground">{note}</span>
+      </div>
+
+      <div className="mt-auto flex items-center gap-1.5">
+        {activity === "connecting" ? (
+          <>
+            <Button variant="secondary" onClick={() => onOpen()}>
+              <ArrowRight />
+              Show progress
+            </Button>
+            <Button variant="ghost" onClick={() => stopConnecting(conn.id)}>
+              <X />
+              Stop
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button variant="secondary" loading={!!activity} onClick={() => onOpen()}>
+              {isLost ? <RotateCcw /> : <ArrowRight />}
+              {activity === "stopping"
+                ? "Stopping"
+                : activity === "disconnecting"
+                  ? "Disconnecting"
+                  : isLost
+                    ? "Reconnect"
+                    : "Open"}
+            </Button>
+            {!activity && (
+              <Button variant="ghost" onClick={() => onOpen("")}>
+                <Code2 />
+                New query
+              </Button>
+            )}
+          </>
         )}
 
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
               variant="ghost"
-              size="icon"
-              className="h-8 w-8"
+              size="icon-sm"
+              className="ml-auto"
               aria-label={`More actions for ${conn.name}`}
             >
-              <MoreHorizontal className="h-4 w-4" />
+              <MoreHorizontal />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
+            {(isConnected || isLost) && (
+              <>
+                <DropdownMenuItem disabled={!!activity} onClick={onDisconnect}>
+                  <Unplug />
+                  Disconnect
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+              </>
+            )}
             <DropdownMenuItem onClick={onEdit}>
-              <Pencil className="mr-2 h-4 w-4" />
+              <Pencil />
               Edit
             </DropdownMenuItem>
             <DropdownMenuItem onClick={onDuplicate}>
-              <Copy className="mr-2 h-4 w-4" />
+              <Copy />
               Duplicate
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuItem
-              className="text-red-500 focus:text-red-500"
-              disabled={!!activity}
-              onClick={onDelete}
-            >
-              <Trash2 className="mr-2 h-4 w-4" />
+            <DropdownMenuItem variant="destructive" disabled={!!activity} onClick={onDelete}>
+              <Trash2 />
               Delete...
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-    </div>
+    </article>
   );
 }

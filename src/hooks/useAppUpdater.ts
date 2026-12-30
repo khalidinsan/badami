@@ -6,6 +6,7 @@ import { openSettings } from "@/components/settings/openSettings";
 import { errorText } from "@/lib/errors";
 import { detectClientPlatform } from "@/lib/platform";
 import { prepareToQuit } from "@/lib/quit";
+import { useActivityStore } from "@/stores/activityStore";
 
 export type UpdaterStatus =
   | "idle"
@@ -34,6 +35,9 @@ interface UpdaterState {
 // On Windows the installer ends the app right away, so it has to wait until
 // the user restarts. Elsewhere installing only replaces the files on disk.
 const installsOnRestart = detectClientPlatform() === "windows";
+
+const ACTIVITY = "update";
+const showUpdates = () => openSettings("updates");
 
 let update: Update | null = null;
 
@@ -75,7 +79,7 @@ export const useAppUpdater = create<UpdaterState>((set, get) => ({
       if (update && silent) {
         toast.info(`Badami ${update.version} is available`, {
           duration: 10_000,
-          action: { label: "View", onClick: () => openSettings("updates") },
+          action: { label: "View", onClick: showUpdates },
         });
       }
     } catch (err) {
@@ -87,6 +91,15 @@ export const useAppUpdater = create<UpdaterState>((set, get) => ({
   download: async () => {
     if (!update || !["available", "error"].includes(get().status)) return;
     set({ status: "downloading", progress: null, error: null });
+    const { version } = update;
+    const island = useActivityStore.getState();
+    island.startActivity({
+      id: ACTIVITY,
+      title: `Downloading Badami ${version}`,
+      detail: "You can keep working",
+      slowAfterMs: 30_000,
+      onOpen: showUpdates,
+    });
     let total = 0;
     let received = 0;
     const onEvent = (event: DownloadEvent) => {
@@ -96,23 +109,38 @@ export const useAppUpdater = create<UpdaterState>((set, get) => ({
         received += event.data.chunkLength;
         if (total === 0) return;
         const progress = Math.min(100, Math.round((received / total) * 100));
-        if (progress !== get().progress) set({ progress });
+        if (progress === get().progress) return;
+        set({ progress });
+        island.updateActivity(ACTIVITY, { progress: progress / 100, detail: `${progress}%` });
       } else if (!installsOnRestart) {
         set({ status: "installing" });
+        island.updateActivity(ACTIVITY, {
+          title: `Installing Badami ${version}`,
+          detail: undefined,
+          progress: undefined,
+        });
       }
     };
     try {
       if (installsOnRestart) await update.download(onEvent);
       else await update.downloadAndInstall(onEvent);
       set({ status: "ready" });
-      toast.success(`Badami ${update.version} is ready`, {
-        description: "Restart when it suits you.",
-        duration: 10_000,
-        action: { label: "Restart now", onClick: () => void get().restart() },
+      island.finishActivity(ACTIVITY, {
+        title: `Badami ${version} is ready`,
+        detail: "Restart when it suits you",
+        action: { label: "Restart now", run: () => void get().restart() },
+        onOpen: showUpdates,
       });
     } catch (err) {
       console.error("Update failed", err);
-      set({ status: "error", error: describeError(err) });
+      const error = describeError(err);
+      set({ status: "error", error });
+      island.failActivity(ACTIVITY, {
+        title: "The update didn't work",
+        detail: error,
+        action: { label: "Try again", run: () => void get().download() },
+        onOpen: showUpdates,
+      });
     }
   },
 

@@ -11,9 +11,11 @@ import { formatDateTime } from "@/lib/dateUtils";
 import { toastError } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 import { findRequest, useApiStore } from "@/stores/apiStore";
-import { getStatusColor, type KeyValueEntry, type SendRequestResponse } from "@/types/api";
+import type { KeyValueEntry, SendRequestResponse } from "@/types/api";
 import type { ApiHistoryRow } from "@/types/db";
+import { MethodBadge } from "./badges";
 import { ResponseDetails, type ResponseTab } from "./tabs/ResponseDetails";
+import { RequestFailure } from "./tabs/ResponseStates";
 
 /** `Set-Cookie: name=value; Domain=...` as the Cookies tab shows it */
 function parseCookie(header: string) {
@@ -103,94 +105,77 @@ export function HistoryDetail({ entryId, onBack }: HistoryDetailProps) {
   };
 
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex items-center gap-1 border-b border-white/10 px-3 py-2">
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-6 gap-1 text-[11px]"
-          onClick={onBack}
-          autoFocus
-        >
-          <ArrowLeft className="h-3 w-3" />
-          History
-        </Button>
-        <div className="ml-auto flex items-center gap-1">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-6 gap-1 text-[11px] text-muted-foreground"
-            disabled={!entry}
-            onClick={handleCopyCurl}
-          >
-            <Copy className="h-3 w-3" />
-            cURL
+    <div className="flex h-full flex-col gap-4">
+      <section
+        aria-label="Sent request"
+        className="surface-card flex max-h-[45%] shrink-0 flex-col overflow-hidden"
+      >
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5 px-3 pt-3 pb-2">
+          <Button variant="ghost" size="sm" onClick={onBack} autoFocus>
+            <ArrowLeft />
+            History
           </Button>
-          {original && (
+          <div className="ml-auto flex flex-wrap items-center gap-1.5">
             <Button
-              variant="outline"
+              variant="ghost"
               size="sm"
-              className="h-6 gap-1 text-[11px]"
-              onClick={() => selectRequest(original.id)}
+              title="Copy as cURL"
+              disabled={!entry}
+              onClick={handleCopyCurl}
             >
-              <SquareArrowOutUpRight className="h-3 w-3" />
-              Open request
+              <Copy />
+              cURL
             </Button>
-          )}
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-6 gap-1 text-[11px]"
-            disabled={!entry || restoring}
-            onClick={handleRestore}
-          >
-            <RotateCcw className="h-3 w-3" />
-            Restore as new request
-          </Button>
-        </div>
-      </div>
-
-      {error ? (
-        <ErrorState
-          title="Couldn't open the history entry"
-          error={error}
-          onRetry={() => void load()}
-        />
-      ) : !entry || !response ? (
-        <LoadingState label="Loading entry..." />
-      ) : (
-        <>
-          <SentRequest entry={entry} />
-          <div className="min-h-0 flex-1 border-t border-white/10">
-            {entry.status_code ? (
-              <ResponseDetails
-                response={response}
-                activeTab={tab}
-                onTabChange={setTab}
-                partialNote={
-                  response.is_binary
-                    ? "History doesn't keep binary responses."
-                    : "History only keeps the start of large responses."
-                }
-              />
-            ) : (
-              <ErrorState title="Request failed" error={entry.response_body || "Unknown error"} />
+            {original && (
+              <Button variant="secondary" size="sm" onClick={() => selectRequest(original.id)}>
+                <SquareArrowOutUpRight />
+                Open request
+              </Button>
             )}
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={!entry}
+              loading={restoring}
+              onClick={handleRestore}
+            >
+              <RotateCcw />
+              {restoring ? "Restoring" : "Restore as new request"}
+            </Button>
           </div>
-        </>
+        </div>
+        {error ? (
+          <ErrorState
+            title="Couldn't open the history entry"
+            error={error}
+            onRetry={() => void load()}
+          />
+        ) : !entry ? (
+          <LoadingState compact label="Loading entry" />
+        ) : (
+          <SentRequest entry={entry} />
+        )}
+      </section>
+
+      {!error && entry && response && (
+        <div className="min-h-0 flex-1">
+          {entry.status_code ? (
+            <ResponseDetails
+              response={response}
+              activeTab={tab}
+              onTabChange={setTab}
+              partialNote={
+                response.is_binary
+                  ? "History doesn't keep binary responses."
+                  : "History only keeps the start of large responses."
+              }
+            />
+          ) : (
+            <RequestFailure message={entry.response_body || "Unknown error"} />
+          )}
+        </div>
       )}
     </div>
-  );
-}
-
-export function StatusBadge({ status }: { status: number | null }) {
-  return (
-    <span
-      className="shrink-0 rounded px-1 py-0.5 text-[10px] font-bold text-white"
-      style={{ backgroundColor: status ? getStatusColor(status) : "#6b7280" }}
-    >
-      {status || "ERR"}
-    </span>
   );
 }
 
@@ -198,12 +183,13 @@ function SentRequest({ entry }: { entry: ApiHistoryRow }) {
   const bodyType = parseBodyType(requestOfEntry(entry).body_type);
   const isForm = isFormBody(bodyType);
   return (
-    <div className="max-h-[40%] shrink-0 space-y-3 overflow-auto p-3 text-xs">
-      <div className="flex items-start gap-2">
-        <StatusBadge status={entry.status_code} />
-        <span className="font-bold">{entry.method}</span>
-        <span className="min-w-0 flex-1 select-text break-all font-mono">{entry.url}</span>
-        <span className="shrink-0 text-[10px] text-muted-foreground">
+    <div className="min-h-0 space-y-3 overflow-auto px-5 pt-1 pb-4">
+      <div className="flex items-start gap-2.5">
+        <MethodBadge method={entry.method} />
+        <span className="min-w-0 flex-1 font-mono text-[13px] leading-6 break-all select-text">
+          {entry.url}
+        </span>
+        <span className="shrink-0 text-xs leading-6 text-muted-foreground">
           {formatDateTime(entry.sent_at)}
         </span>
       </div>
@@ -212,7 +198,7 @@ function SentRequest({ entry }: { entry: ApiHistoryRow }) {
       {isForm && <Rows title="Form fields" rows={parseRows(entry.request_body)} />}
       {!isForm && entry.request_body && (
         <Section title="Body">
-          <pre className="select-text whitespace-pre-wrap break-all font-mono text-[11px] text-foreground/80">
+          <pre className="font-mono text-xs break-all whitespace-pre-wrap text-ink-2 select-text">
             {entry.request_body}
           </pre>
         </Section>
@@ -223,8 +209,8 @@ function SentRequest({ entry }: { entry: ApiHistoryRow }) {
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div>
-      <p className="mb-1 text-[11px] font-medium text-muted-foreground">{title}</p>
+    <div className="rounded-xl bg-well px-3 py-2">
+      <p className="mb-1 text-[11px] font-semibold text-muted-foreground">{title}</p>
       {children}
     </div>
   );
@@ -238,9 +224,12 @@ function Rows({ title, rows }: { title: string; rows: KeyValueEntry[] }) {
       {named.map((row, i) => (
         <p
           key={i}
-          className={cn("select-text break-all font-mono text-[11px]", !row.enabled && "opacity-50")}
+          className={cn(
+            "font-mono text-xs leading-5 break-all select-text",
+            !row.enabled && "text-muted-foreground",
+          )}
         >
-          <span className="text-[#007AFF]">{row.key}</span>: {row.value}
+          <span className={cn(row.enabled && "text-blue-ink")}>{row.key}</span>: {row.value}
           {!row.enabled && " (not sent)"}
         </p>
       ))}

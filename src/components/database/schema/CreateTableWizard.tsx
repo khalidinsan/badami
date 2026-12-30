@@ -1,6 +1,5 @@
 import { useState } from "react";
-import { ChevronLeft, ChevronRight, Loader2, Play, Plus, Trash2 } from "lucide-react";
-import { toast } from "sonner";
+import { ArrowRight, ChevronLeft, ChevronRight, Play, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -12,7 +11,6 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { confirmAction } from "@/lib/confirm";
-import { executeDdl } from "@/lib/dbApi";
 import {
   defaultForeignKeyName,
   defaultIndexName,
@@ -23,11 +21,12 @@ import {
   type ForeignKeyDef,
   type IndexDef,
 } from "@/lib/ddlGenerator";
-import { errorText } from "@/lib/errors";
 import type { DbEngine } from "@/stores/dbStore";
 import { DbDialog } from "../DbDialog";
 import { ColumnMultiSelect } from "./ColumnMultiSelect";
-import { DdlError } from "./DdlPreviewModal";
+import { DdlError, SqlBlock } from "./DdlPreviewModal";
+import { Stepper } from "./Stepper";
+import { useDdlRun } from "./useDdlRun";
 
 interface CreateTableWizardProps {
   poolId: string;
@@ -38,6 +37,7 @@ interface CreateTableWizardProps {
 }
 
 const STEPS = ["name", "columns", "constraints", "preview"] as const;
+const STEP_LABELS = ["Name", "Columns", "Indexes and keys", "Review"];
 type Step = (typeof STEPS)[number];
 
 function replaceAt<T>(items: T[], index: number, patch: Partial<T>): T[] {
@@ -66,7 +66,7 @@ export function CreateTableWizard({
   ]);
   const [indexDefs, setIndexes] = useState<IndexDef[]>([]);
   const [foreignKeys, setForeignKeys] = useState<ForeignKeyDef[]>([]);
-  const [running, setRunning] = useState(false);
+  const { running, run } = useDdlRun(poolId, database ?? null);
   /** How many statements ran before one failed */
   const [executed, setExecuted] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -116,31 +116,23 @@ export function CreateTableWizard({
   };
 
   const execute = async () => {
-    setRunning(true);
     setError(null);
-    try {
-      const result = await executeDdl({
-        poolId,
-        database: database ?? null,
-        statements: statements.slice(executed),
-      });
-      if (result.error === null) {
-        toast.success(`Table ${tableName} created`);
-        onCreated();
-        return;
-      }
-      setExecuted(executed + result.executed);
-      setError(result.error);
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setRunning(false);
+    const result = await run(statements.slice(executed), {
+      running: `Creating ${tableName}`,
+      done: `Table ${tableName} created`,
+      failed: tableExists ? `Couldn't finish ${tableName}` : `Couldn't create ${tableName}`,
+    });
+    if (result.error === null) {
+      onCreated();
+      return;
     }
+    setExecuted(executed + result.executed);
+    setError(result.error);
   };
 
   return (
     <DbDialog
-      title={`Create table${database ? ` in ${database}` : ""} (step ${stepIndex + 1} of ${STEPS.length})`}
+      title={`Create table${database ? ` in ${database}` : ""}`}
       busy={running}
       onClose={() => void close()}
       className="sm:max-w-2xl"
@@ -149,42 +141,33 @@ export function CreateTableWizard({
           <Button
             variant="ghost"
             size="sm"
-            className="mr-auto gap-1 text-xs"
+            className="mr-auto"
             onClick={() => setStep(STEPS[stepIndex - 1])}
             disabled={stepIndex === 0 || running || tableExists}
           >
-            <ChevronLeft className="h-3.5 w-3.5" />
+            <ChevronLeft />
             Back
           </Button>
           {problem && <span className="text-xs text-muted-foreground">{problem}</span>}
           {step === "preview" ? (
-            <Button
-              size="sm"
-              className="gap-1 text-xs"
-              onClick={() => void execute()}
-              disabled={running}
-            >
-              {running ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Play className="h-3.5 w-3.5" />
-              )}
-              {running ? "Creating..." : tableExists ? "Run the rest again" : "Create table"}
+            <Button size="sm" onClick={() => void execute()} loading={running}>
+              <Play />
+              {running ? "Creating" : tableExists ? "Run the rest again" : "Create table"}
             </Button>
           ) : (
             <Button
               size="sm"
-              className="gap-1 text-xs"
               onClick={() => setStep(STEPS[stepIndex + 1])}
               disabled={!!problem}
             >
               Next
-              <ChevronRight className="h-3.5 w-3.5" />
+              <ChevronRight />
             </Button>
           )}
         </>
       }
     >
+      <Stepper steps={STEP_LABELS} current={stepIndex} />
       {step === "name" && (
         <div className="space-y-2">
           <label
@@ -201,7 +184,6 @@ export function CreateTableWizard({
               if (e.key === "Enter" && !problem) setStep("columns");
             }}
             placeholder="my_table"
-            className="text-sm"
             autoFocus
           />
         </div>
@@ -210,22 +192,22 @@ export function CreateTableWizard({
       {step === "columns" && (
         <div className="space-y-2">
           {columns.map((col, i) => (
-            <div key={i} className="flex items-center gap-1.5 rounded-lg bg-muted/60 p-1.5">
+            <div key={i} className="flex items-center gap-2 rounded-2xl bg-well p-2">
               <Input
                 aria-label="Column name"
                 value={col.name}
                 onChange={(e) => setColumns(replaceAt(columns, i, { name: e.target.value }))}
                 placeholder="name"
-                className="h-7 flex-1 text-xs"
+                className="h-8 flex-1 text-[13px] md:text-[13px]"
               />
               <Input
                 aria-label="Type"
                 value={col.dataType}
                 onChange={(e) => setColumns(replaceAt(columns, i, { dataType: e.target.value }))}
                 placeholder="type"
-                className="h-7 w-32 text-xs"
+                className="h-8 w-32 text-[13px] md:text-[13px]"
               />
-              <label className="flex items-center gap-1 text-[10px] text-muted-foreground">
+              <label className="flex items-center gap-1 text-xs text-ink-2">
                 <Checkbox
                   checked={col.isPrimaryKey}
                   onCheckedChange={(v) =>
@@ -235,7 +217,7 @@ export function CreateTableWizard({
                 PK
               </label>
               {mysql && (
-                <label className="flex items-center gap-1 text-[10px] text-muted-foreground">
+                <label className="flex items-center gap-1 text-xs text-ink-2">
                   <Checkbox
                     checked={col.extra !== null}
                     onCheckedChange={(v) =>
@@ -247,7 +229,7 @@ export function CreateTableWizard({
                   Auto
                 </label>
               )}
-              <label className="flex items-center gap-1 text-[10px] text-muted-foreground">
+              <label className="flex items-center gap-1 text-xs text-ink-2">
                 <Checkbox
                   checked={col.nullable && !col.isPrimaryKey}
                   disabled={col.isPrimaryKey}
@@ -265,7 +247,7 @@ export function CreateTableWizard({
                   setColumns(replaceAt(columns, i, { defaultValue: e.target.value || null }))
                 }
                 placeholder="default"
-                className="h-7 w-24 text-xs"
+                className="h-8 w-24 text-[13px] md:text-[13px]"
               />
               <RemoveButton
                 label="Remove column"
@@ -297,13 +279,13 @@ export function CreateTableWizard({
           <div className="space-y-1.5">
             <div className="text-xs font-medium text-muted-foreground">Indexes</div>
             {indexes.map((idx, i) => (
-              <div key={i} className="flex items-center gap-1.5 rounded-lg bg-muted/60 p-1.5">
+              <div key={i} className="flex items-center gap-2 rounded-2xl bg-well p-2">
                 <Input
                   aria-label="Index name"
                   value={idx.name}
                   onChange={(e) => setIndexes(replaceAt(indexes, i, { name: e.target.value }))}
                   placeholder={defaultIndexName(tableName, idx.columns)}
-                  className="h-7 flex-1 text-xs"
+                  className="h-8 flex-1 text-[13px] md:text-[13px]"
                 />
                 <Select
                   value={idx.type}
@@ -311,7 +293,7 @@ export function CreateTableWizard({
                     setIndexes(replaceAt(indexes, i, { type: v as IndexDef["type"] }))
                   }
                 >
-                  <SelectTrigger aria-label="Index type" className="h-7 w-24 text-xs">
+                  <SelectTrigger size="sm" aria-label="Index type" className="w-28 text-[13px]">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -323,7 +305,7 @@ export function CreateTableWizard({
                   columns={columnNames}
                   value={idx.columns}
                   onChange={(value) => setIndexes(replaceAt(indexes, i, { columns: value }))}
-                  className="h-7 flex-1"
+                  className="flex-1"
                 />
                 <RemoveButton
                   label="Remove index"
@@ -352,18 +334,18 @@ export function CreateTableWizard({
                     setForeignKeys(replaceAt(foreignKeys, i, { [key]: e.target.value }))
                   }
                   placeholder={placeholder}
-                  className="h-7 w-0 flex-1 text-xs"
+                  className="h-8 w-0 flex-1 text-[13px] md:text-[13px]"
                 />
               );
               return (
-                <div key={i} className="flex items-center gap-1.5 rounded-lg bg-muted/60 p-1.5">
+                <div key={i} className="flex items-center gap-2 rounded-2xl bg-well p-2">
                   {field(
                     "name",
                     "Foreign key name",
                     defaultForeignKeyName(tableName, fk.column || "column"),
                   )}
                   {field("column", "Column", "column")}
-                  <span className="text-[10px] text-muted-foreground">→</span>
+                  <ArrowRight aria-label="refers to" className="size-3.5 shrink-0 text-muted-foreground" />
                   {field("refTable", "Referenced table", "table")}
                   {field("refColumn", "Referenced column", "column")}
                   <RemoveButton
@@ -396,15 +378,13 @@ export function CreateTableWizard({
       {step === "preview" && (
         <>
           {tableExists && (
-            <p className="text-xs text-muted-foreground">
+            <p className="text-[13px] text-ink-2">
               The table was created, but not everything after it. Run the rest again, or close and
               finish in the table's structure tab.
             </p>
           )}
           <DdlError error={error} />
-          <pre className="whitespace-pre-wrap break-words rounded-lg bg-muted p-3 font-mono text-xs leading-relaxed text-foreground">
-            {joinStatements(statements.slice(executed))}
-          </pre>
+          <SqlBlock>{joinStatements(statements.slice(executed))}</SqlBlock>
         </>
       )}
     </DbDialog>
@@ -413,8 +393,8 @@ export function CreateTableWizard({
 
 function AddButton({ label, onClick }: { label: string; onClick: () => void }) {
   return (
-    <Button variant="ghost" size="sm" className="h-7 gap-1 text-xs" onClick={onClick}>
-      <Plus className="h-3 w-3" />
+    <Button variant="ghost" size="sm" className="text-blue-ink" onClick={onClick}>
+      <Plus />
       {label}
     </Button>
   );
@@ -423,12 +403,13 @@ function AddButton({ label, onClick }: { label: string; onClick: () => void }) {
 function RemoveButton({ label, onClick }: { label: string; onClick: () => void }) {
   return (
     <button
+      type="button"
       aria-label={label}
       title={label}
       onClick={onClick}
-      className="rounded p-1 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+      className="grid size-7 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-danger-soft hover:text-danger-ink"
     >
-      <Trash2 className="h-3 w-3" />
+      <Trash2 className="size-3.5" />
     </button>
   );
 }

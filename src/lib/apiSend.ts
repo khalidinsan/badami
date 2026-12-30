@@ -2,7 +2,6 @@ import { invoke } from "@tauri-apps/api/core";
 import { v4 as uuidv4 } from "uuid";
 import * as apiQueries from "@/db/queries/api";
 import type { OwnedVariable } from "@/db/queries/api";
-import { getFieldsByCredential } from "@/db/queries/credentials";
 import {
   buildPayload,
   parseBodyType,
@@ -21,16 +20,180 @@ import { flushAutosave } from "@/lib/autosave";
 import { decryptStored } from "@/lib/credentialSecret";
 import { emitDataChanged } from "@/lib/dataEvents";
 import { errorText, toastError } from "@/lib/errors";
+import { readCredential } from "@/lib/vaultItems";
+import { useActivityStore, type Activity } from "@/stores/activityStore";
 import {
   currentRequest,
+  isRequestShown,
+  requestActivityId,
   requestSaveKey,
   sendOptionsOf,
   setRun,
   useApiStore,
   type ApiRun,
 } from "@/stores/apiStore";
-import type { OAuth2AuthConfig, SendRequestPayload, SendRequestResponse } from "@/types/api";
+import { useAppTabStore } from "@/stores/appTabStore";
+import {
+  formatBytes,
+  type OAuth2AuthConfig,
+  type SendRequestPayload,
+  type SendRequestResponse,
+} from "@/types/api";
 import type { ApiEnvironmentRow, ApiRequestRow } from "@/types/db";
+
+/** Shorter work is over before the Island could say something useful. */
+const ISLAND_AFTER_MS = 700;
+const FAILURE_SHOWN_MS = 5000;
+
+/**
+ * Show work in the Island once it takes a while. Call the result when the work
+ * ends. It returns whether the Island shows it, and so has to hear the outcome.
+ */
+function announceIfSlow(
+  id: string,
+  describe: () => Pick<Activity, "title" | "detail" | "onCancel" | "onOpen">,
+  isRunning: () => boolean = () => true,
+): () => boolean {
+  const { startActivity, dismissActivity } = useActivityStore.getState();
+  // What is left of the previous try
+  dismissActivity(id);
+  let announced = false;
+  const timer = setTimeout(() => {
+    if (!isRunning()) return;
+    announced = true;
+    startActivity({ id, ...describe() });
+  }, ISLAND_AFTER_MS);
+  return () => {
+    clearTimeout(timer);
+    return announced;
+  };
+}
+
+function openRequest(id: string) {
+  if (isRequestShown(id)) return;
+  useApiStore.getState().selectRequest(id);
+  useAppTabStore.getState().openPath("/api");
+}
+
+const statusLabel = ({ status, status_text }: SendRequestResponse) =>
+  `${status} ${status_text}`.trim();
+
+/** Tell the Island how a send ended. */
+function reportOutcome(
+  { id, name }: ApiRequestRow,
+  { response, problem }: Partial<ApiRun>,
+  retry: () => void,
+) {
+  const { finishActivity, failActivity } = useActivityStore.getState();
+  const activityId = requestActivityId(id);
+  const onOpen = isRequestShown(id) ? undefined : () => openRequest(id);
+  const show = onOpen && { label: "Show", run: onOpen };
+  if (response) {
+    const numbers = `${response.elapsed_ms} ms, ${formatBytes(response.body_size)}`;
+    const ending = {
+      title: statusLabel(response),
+      detail: onOpen ? `${name}: ${numbers}` : numbers,
+      onOpen,
+    };
+    if (response.status < 400) finishActivity(activityId, ending);
+    else failActivity(activityId, { ...ending, action: show });
+  } else if (problem?.kind === "blocked") {
+    failActivity(activityId, {
+      title: `${name} wasn't sent`,
+      detail: problem.message,
+      onOpen,
+      action: show,
+    });
+  } else if (problem) {
+    failActivity(activityId, {
+      title: explainFailure(problem.message).title,
+      detail: name,
+      onOpen,
+      action: { label: "Try again", run: retry },
+    });
+  }
+  if (onOpen) return;
+  // The page shows a failure too, so it doesn't have to stay in the Island.
+  const failure = useActivityStore
+    .getState()
+    .activities.find((a) => a.id === activityId && a.state === "failed");
+  if (!failure) return;
+  setTimeout(() => {
+    const { activities, dismissActivity } = useActivityStore.getState();
+    if (activities.includes(failure)) dismissActivity(activityId);
+  }, FAILURE_SHOWN_MS);
+}
+
+/** What an error of `api_send_request` means, and what to do about it. */
+export function explainFailure(message: string): { title: string; advice?: string } {
+  // Anything else is about the request itself, and says what to change.
+  if (!/^(Couldn't get a response|Connection closed)/.test(message)) {
+    return { title: "Request failed" };
+  }
+  const has = (pattern: RegExp) => pattern.test(message);
+  const seconds = message.match(/no answer within (\d+) seconds/)?.[1];
+  if (seconds) {
+    return {
+      title: "The server took too long",
+      advice: `There was no full answer within ${seconds} seconds. Try again, or set a longer time limit in the request's options.`,
+    };
+  }
+  if (has(/certificate|UnknownIssuer/i)) {
+    if (has(/expired/i)) {
+      return {
+        title: "The certificate has expired",
+        advice: "The owner of the server has to renew it. Also check the date on this computer.",
+      };
+    }
+    if (has(/not ?valid ?for ?name/i)) {
+      return {
+        title: "The certificate is for another address",
+        advice: "Check the host in the address.",
+      };
+    }
+    return {
+      title: "The certificate isn't trusted",
+      advice: "If you know this server, you can skip certificate checks in the request's options.",
+    };
+  }
+  if (has(/lookup address|dns error|name or service not known|no such host/i)) {
+    return {
+      title: "Address not found",
+      advice: "Check the spelling of the host, and your internet connection.",
+    };
+  }
+  if (has(/refused/i)) {
+    return {
+      title: "Connection refused",
+      advice: "Nothing accepts connections there. Check that the server is running and that the port is right.",
+    };
+  }
+  if (has(/unreachable|no route to host/i)) {
+    return {
+      title: "The server can't be reached",
+      advice: "Check your internet connection, or the VPN if the server needs one.",
+    };
+  }
+  if (has(/InvalidContentType|corrupt message/i)) {
+    return {
+      title: "No secure connection",
+      advice: "The server didn't answer with https. Check the port, or try http:// in the address.",
+    };
+  }
+  if (has(/timed out/i)) {
+    return {
+      title: "The server didn't answer",
+      advice: "Check the address and the port, and whether a firewall is in the way.",
+    };
+  }
+  if (has(/connection closed|connection reset|closed before|broken pipe|unexpected eof/i)) {
+    return {
+      title: "The connection was cut off",
+      advice: "The server closed it before the answer was complete. Try again.",
+    };
+  }
+  return { title: "Request failed" };
+}
 
 /** Send a request as it is on screen, saved or not. The outcome goes to its run. */
 export async function sendRequest(id: string, allowUnresolved = false): Promise<void> {
@@ -40,26 +203,40 @@ export async function sendRequest(id: string, allowUnresolved = false): Promise<
   if (!request || previous?.sending) return;
 
   const runId = uuidv4();
-  setRun(id, { runId, sending: true, response: null, problem: null });
+  const startedAt = Date.now();
+  setRun(id, { runId, startedAt, sending: true, response: null, problem: null });
   /** False after a cancel, a newer run, or deleting the request */
   const isCurrent = () => {
     const run = useApiStore.getState().runs[id];
     return run?.runId === runId && run.sending;
   };
+  let host = "";
+  const waitingFor = () => (host ? `Waiting for ${host}` : "Filling in the variables");
+  const endAnnouncement = announceIfSlow(
+    requestActivityId(id),
+    () => ({
+      title: `Sending ${request.name}`,
+      detail: waitingFor(),
+      onCancel: () => cancelRequest(id),
+      onOpen: () => openRequest(id),
+    }),
+    isCurrent,
+  );
   const finish = (outcome: Partial<ApiRun>) => {
     if (!isCurrent()) return;
-    setRun(id, { runId, sending: false, response: null, problem: null, ...outcome });
+    setRun(id, { runId, startedAt, sending: false, response: null, problem: null, ...outcome });
+    if (endAnnouncement() || !isRequestShown(id)) {
+      reportOutcome(request, outcome, () => void sendRequest(id, allowUnresolved));
+    }
   };
   void flushAutosave(requestSaveKey(id));
 
   const environment = activeEnvironment(request.collection_id);
+  const options = sendOptionsOf(state, id);
   let payload: SendRequestPayload;
   let secrets: string[];
   try {
-    ({ payload, secrets } = await payloadOf(request, environment, {
-      ...sendOptionsOf(state, id),
-      allowUnresolved,
-    }));
+    ({ payload, secrets } = await payloadOf(request, environment, { ...options, allowUnresolved }));
   } catch (err) {
     finish({
       problem: {
@@ -71,6 +248,12 @@ export async function sendRequest(id: string, allowUnresolved = false): Promise<
     return;
   }
   if (!isCurrent()) return;
+  host = hideValues(hostOf(payload.url), secrets);
+  setRun(id, {
+    ...useApiStore.getState().runs[id],
+    sent: { at: Date.now(), host, timeoutSeconds: options.timeoutSeconds },
+  });
+  useActivityStore.getState().updateActivity(requestActivityId(id), { detail: waitingFor() });
 
   let response: SendRequestResponse | null = null;
   let error = "";
@@ -87,6 +270,15 @@ export async function sendRequest(id: string, allowUnresolved = false): Promise<
   }
 
   await addToHistory(request, response, error, secrets);
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    // Sending reports what is wrong with it.
+    return "the server";
+  }
 }
 
 export const activeEnvironment = (collectionId: string): ApiEnvironmentRow | undefined =>
@@ -158,8 +350,8 @@ export async function credentialSecrets(
   }
   const values = await Promise.all(
     [...links.values()].map(async ({ id, field }) => {
-      const saved = (await getFieldsByCredential(id)).find((f) => f.field_key === field);
-      return saved?.encrypted_value ? decryptStored(saved.encrypted_value, saved.iv) : null;
+      const saved = (await readCredential(id))?.fields.find((f) => f.field_key === field);
+      return saved?.secret ? decryptStored(saved.secret) : null;
     }),
   );
   return values.filter((v): v is string => !!v);
@@ -243,8 +435,33 @@ export async function sendUnsaved(
   }
 }
 
+export const tokenActivityId = (requestId: string) => `api:${requestId}:token`;
+
 /** Get a new access token with the client credentials of a request. */
 export async function fetchOAuthToken(request: ApiRequestRow, config: OAuth2AuthConfig) {
+  const activityId = tokenActivityId(request.id);
+  const detail = request.name || undefined;
+  const endAnnouncement = announceIfSlow(activityId, () => ({
+    title: "Getting an access token",
+    detail,
+  }));
+  try {
+    const result = await requestToken(request, config);
+    if (endAnnouncement()) {
+      useActivityStore.getState().finishActivity(activityId, { title: "Access token ready", detail });
+    }
+    return result;
+  } catch (err) {
+    if (endAnnouncement()) {
+      useActivityStore
+        .getState()
+        .failActivity(activityId, { title: "Couldn't get an access token", detail: errorText(err) });
+    }
+    throw err;
+  }
+}
+
+async function requestToken(request: ApiRequestRow, config: OAuth2AuthConfig) {
   const variables = await loadApiVariables(
     request.collection_id,
     activeEnvironment(request.collection_id)?.id ?? null,
@@ -279,6 +496,7 @@ export function cancelRequest(id: string) {
       message: "The server may already have processed the request.",
     },
   });
+  useActivityStore.getState().dismissActivity(requestActivityId(id));
   invoke("api_cancel_request", { runId: run.runId }).catch((err) =>
     toastError("Couldn't stop the request", err),
   );

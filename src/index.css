@@ -4,39 +4,74 @@
 @custom-variant dark (&:is(.dark *));
 @custom-variant hover (&:hover);
 
+/* Badami Glass. The design lives in FigCraft ("Badami Glass"). Matte glass is for
+   things that float (sidebar, bars, menus); everything you read sits on solid cards. */
 @theme {
-  /* macOS Tahoe Blue palette */
-  --color-background: #f5f5f7;
-  --color-foreground: #1d1d1f;
-  --color-card: rgba(255, 255, 255, 0.72);
-  --color-card-foreground: #1d1d1f;
-  --color-popover: rgba(255, 255, 255, 0.85);
-  --color-popover-foreground: #1d1d1f;
-  --color-primary: #007aff;
+  --color-background: #e8effc;
+  --color-foreground: #0c1a36;
+  --color-card: #ffffff;
+  --color-card-foreground: #0c1a36;
+  --color-popover: #ffffff;
+  --color-popover-foreground: #0c1a36;
+  --color-primary: #1f5bff;
+  --color-secondary: #e6edfa;
+  --color-secondary-foreground: #0c1a36;
+  --color-muted: #f3f7fe;
+  --color-muted-foreground: #55658a;
+  --color-accent: #e2ebff;
+  --color-accent-foreground: #1648d6;
+  --color-destructive: #e5484d;
+  --color-border: #0c1a3614;
+  --color-input: #0c1a3626;
+  --color-ring: #1f5bff;
+  --color-well: #f3f7fe;
+  --color-track: #e6edfa;
+  --color-ink-2: #465779;
+  --color-glass: #ffffffd9;
+  --color-sidebar-background: #f6f9ffb8;
+  --color-blue-soft: #e2ebff;
+  --color-blue-ink: #1648d6;
+  --color-ice: #a9d4ff;
+  --color-almond: #efa765;
+  --color-almond-soft: #fcefe2;
+  --color-almond-ink: #8f4f16;
+  --color-success: #14a673;
+  --color-success-soft: #dcf6eb;
+  --color-success-ink: #0a6e4b;
+  --color-warning: #e8a020;
+  --color-warning-soft: #fff2d9;
+  --color-warning-ink: #7f5200;
+  --color-danger: #e5484d;
+  --color-danger-soft: #fde8e9;
+  --color-danger-ink: #b3262c;
   --color-primary-foreground: #ffffff;
-  --color-secondary: rgba(120, 120, 128, 0.12);
-  --color-secondary-foreground: #1d1d1f;
-  --color-muted: rgba(120, 120, 128, 0.08);
-  --color-muted-foreground: #86868b;
-  --color-accent: rgba(0, 122, 255, 0.08);
-  --color-accent-foreground: #007aff;
-  --color-destructive: #ff3b30;
   --color-destructive-foreground: #ffffff;
-  --color-border: rgba(0, 0, 0, 0.08);
-  --color-input: rgba(120, 120, 128, 0.12);
-  --color-ring: #007aff;
-  --color-sidebar-background: rgba(255, 255, 255, 0.6);
-  --color-sidebar-foreground: #86868b;
-  --color-sidebar-primary: #007aff;
-  --color-sidebar-primary-foreground: #ffffff;
-  --color-sidebar-accent: rgba(0, 122, 255, 0.08);
-  --color-sidebar-accent-foreground: #007aff;
-  --color-sidebar-border: rgba(0, 0, 0, 0.06);
-  --color-sidebar-ring: #007aff;
-  --radius-sm: 0.375rem;
-  --radius-md: 0.5rem;
+  --color-night: #17244c;
+  --color-night-deep: #0b1430;
+  --color-on-night: #ffffff;
+  --color-on-night-2: #a9b8dd;
+
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --font-display: ui-rounded, "SF Pro Rounded", -apple-system, "Segoe UI Variable Display", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  --radius-sm: 0.5rem;
+  --radius-md: 0.625rem;
   --radius-lg: 0.75rem;
   --radius-xl: 1rem;
+  --radius-2xl: 1.25rem;
+  --radius-3xl: 1.625rem;
+
+  --ease-spring: cubic-bezier(0.34, 1.4, 0.5, 1);
+}
+
+:root {
+  --elev-card: 0 1px 2px #17357a14, 0 8px 24px #17357a12;
+  --elev-raised: 0 2px 4px #17357a14, 0 18px 48px #17357a24;
+  --elev-pop: 0 24px 64px #0f2a6b3d;
+  --elev-blue: inset 0 1.5px 1px #ffffff66, 0 6px 16px #1f5bff52;
+  --glass-edge: inset 0 1px 0 #ffffffb3;
+  --aura: radial-gradient(60% 55% at 92% -8%, #b9ccff99, transparent 70%), radial-gradient(50% 50% at 18% 108%, #bfe0ff99, transparent 70%), radial-gradient(34% 36% at 88% 100%, #ffe0c280, transparent 70%);
 }
 
 @layer base {
@@ -44,73 +79,102 @@
     @apply border-border;
   }
   body {
-    @apply bg-background text-foreground antialiased;
-    font-family: "Plus Jakarta Sans Variable", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+    @apply bg-background font-sans text-foreground antialiased;
   }
 }
 
 /* Dark mode overrides */
 .dark {
-  --color-background: #000000;
-  --color-foreground: #f5f5f7;
-  --color-card: rgba(28, 28, 30, 0.72);
-  --color-card-foreground: #f5f5f7;
-  --color-popover: rgba(28, 28, 30, 0.85);
-  --color-popover-foreground: #f5f5f7;
-  --color-primary: #0a84ff;
-  --color-primary-foreground: #ffffff;
-  --color-secondary: rgba(120, 120, 128, 0.24);
-  --color-secondary-foreground: #f5f5f7;
-  --color-muted: rgba(120, 120, 128, 0.18);
-  --color-muted-foreground: #98989d;
-  --color-accent: rgba(10, 132, 255, 0.12);
-  --color-accent-foreground: #0a84ff;
-  --color-destructive: #ff453a;
-  --color-destructive-foreground: #ffffff;
-  --color-border: rgba(255, 255, 255, 0.08);
-  --color-input: rgba(120, 120, 128, 0.24);
-  --color-ring: #0a84ff;
-  --color-sidebar-background: rgba(28, 28, 30, 0.6);
-  --color-sidebar-foreground: #98989d;
-  --color-sidebar-primary: #0a84ff;
-  --color-sidebar-primary-foreground: #ffffff;
-  --color-sidebar-accent: rgba(10, 132, 255, 0.12);
-  --color-sidebar-accent-foreground: #0a84ff;
-  --color-sidebar-border: rgba(255, 255, 255, 0.06);
-  --color-sidebar-ring: #0a84ff;
+  --color-background: #070d1c;
+  --color-foreground: #edf3ff;
+  --color-card: #111b33;
+  --color-card-foreground: #edf3ff;
+  --color-popover: #111b33;
+  --color-popover-foreground: #edf3ff;
+  --color-primary: #4c82ff;
+  --color-secondary: #223052;
+  --color-secondary-foreground: #edf3ff;
+  --color-muted: #18243f;
+  --color-muted-foreground: #8c9cc0;
+  --color-accent: #1a2e63;
+  --color-accent-foreground: #9dbcff;
+  --color-destructive: #ff6b70;
+  --color-border: #ffffff17;
+  --color-input: #ffffff2b;
+  --color-ring: #4c82ff;
+  --color-well: #18243f;
+  --color-track: #223052;
+  --color-ink-2: #b0bedb;
+  --color-glass: #17233fe6;
+  --color-sidebar-background: #0d1730b8;
+  --color-blue-soft: #1a2e63;
+  --color-blue-ink: #9dbcff;
+  --color-ice: #5fa8f5;
+  --color-almond: #f2b987;
+  --color-almond-soft: #3a2b20;
+  --color-almond-ink: #f7cda6;
+  --color-success: #3bd39b;
+  --color-success-soft: #123a30;
+  --color-success-ink: #79e6be;
+  --color-warning: #ffc04d;
+  --color-warning-soft: #3a2d12;
+  --color-warning-ink: #ffd27f;
+  --color-danger: #ff6b70;
+  --color-danger-soft: #401d26;
+  --color-danger-ink: #ffa3a7;
+  --elev-card: inset 0 0 0 1px #ffffff0d, 0 8px 24px #00000040;
+  --elev-raised: inset 0 0 0 1px #ffffff12, 0 18px 48px #00000066;
+  --elev-pop: inset 0 0 0 1px #ffffff1a, 0 24px 64px #00000099;
+  --elev-blue: inset 0 1.5px 1px #ffffff40, 0 6px 18px #1f5bff59;
+  --glass-edge: inset 0 1px 0 #ffffff1f;
+  --aura: radial-gradient(60% 55% at 92% -8%, #16308099, transparent 70%), radial-gradient(50% 50% at 18% 108%, #0c3a6b80, transparent 70%), radial-gradient(34% 36% at 88% 100%, #4a2c1866, transparent 70%);
 }
 
-/* Glassmorphism utility classes */
+/* Elevation. Named elev-* so they don't mix with Tailwind's shadow-*. */
+@utility elev-card {
+  box-shadow: var(--elev-card);
+}
+@utility elev-raised {
+  box-shadow: var(--elev-raised);
+}
+@utility elev-pop {
+  box-shadow: var(--elev-pop);
+}
+@utility elev-blue {
+  box-shadow: var(--elev-blue);
+}
+/* The window background, under every page */
+@utility bg-aura {
+  background-color: var(--color-background);
+  background-image: var(--aura);
+}
+/* The lead gradient of primary buttons, selected days, and progress */
+@utility bg-lead {
+  background-image: linear-gradient(135deg, #2c68ff, #1747ea);
+}
+/* The Island and other dark floating bars */
+@utility bg-night {
+  background-image: linear-gradient(180deg, #17244c, #0b1430);
+}
+/* Terminal, logs, and code output */
+@utility bg-console {
+  background-image: linear-gradient(180deg, #111c3d, #0a1229);
+}
+
 @layer utilities {
+  /* Floating controls, menus, and bars. Never on content, never on other glass. */
   .glass {
-    @apply border border-white/20 bg-white/60 backdrop-blur-xl;
+    @apply bg-glass backdrop-blur-2xl;
+    box-shadow: var(--glass-edge), var(--elev-pop);
   }
-  .dark .glass {
-    @apply border-white/10 bg-white/5;
+  /* What you read: solid, soft shadow */
+  .surface-card {
+    @apply rounded-2xl bg-card text-card-foreground;
+    box-shadow: var(--elev-card);
   }
-  .glass-card {
-    @apply rounded-xl border border-white/20 bg-white/72 shadow-sm backdrop-blur-xl;
-  }
-  .dark .glass-card {
-    @apply border-white/10 bg-white/5;
-  }
-  /* Main navigation sidebar — cooler gray, more solid */
-  .glass-sidebar {
-    @apply border-r border-black/[0.06] backdrop-blur-2xl;
-    background-color: rgba(242, 242, 247, 0.92);
-  }
-  .dark .glass-sidebar {
-    @apply border-white/[0.06];
-    background-color: rgba(28, 28, 30, 0.92);
-  }
-  /* Project page sidebar — brighter white, more transparent */
+  .glass-sidebar,
   .glass-page-sidebar {
-    @apply border-r border-black/[0.04] backdrop-blur-xl;
-    background-color: rgba(255, 255, 255, 0.72);
-  }
-  .dark .glass-page-sidebar {
-    @apply border-white/[0.04];
-    background-color: rgba(28, 28, 30, 0.72);
+    @apply border-r border-border bg-sidebar-background backdrop-blur-2xl;
   }
 }
 
@@ -173,34 +237,211 @@
   background: rgba(255, 255, 255, 0.18);
 }
 
-/* BlockNote editor — full-width, use container padding instead of internal inset */
+/* BlockNote. Its own styles load after these, so the selectors here are more specific. */
+.bn-container.bn-mantine[data-color-scheme] {
+  --bn-font-family: var(--font-sans);
+  --bn-border-radius: 0.75rem;
+  --bn-border: 0 solid transparent;
+  --bn-shadow-medium: var(--glass-edge), var(--elev-pop);
+  --bn-shadow-light: var(--elev-card);
+  --bn-colors-editor-text: var(--color-foreground);
+  --bn-colors-editor-background: transparent;
+  --bn-colors-menu-text: var(--color-foreground);
+  --bn-colors-menu-background: transparent;
+  --bn-colors-tooltip-text: var(--color-on-night);
+  --bn-colors-tooltip-background: var(--color-night);
+  --bn-colors-hovered-text: var(--color-accent-foreground);
+  --bn-colors-hovered-background: var(--color-accent);
+  --bn-colors-selected-text: var(--color-blue-ink);
+  --bn-colors-selected-background: var(--color-blue-soft);
+  --bn-colors-disabled-text: var(--color-muted-foreground);
+  --bn-colors-disabled-background: transparent;
+  --bn-colors-border: var(--color-border);
+  --bn-colors-side-menu: var(--color-muted-foreground);
+}
 .bn-editor {
-  /* Extra left padding to give room for the side menu (drag handle + add button ~44px) */
-  padding-inline-start: 3.5rem !important;
-  padding-inline-end: 2rem !important;
+  /* Room for the add button and the drag handle, and the same on the other side */
+  padding-inline: 3.5rem !important;
+  background: transparent !important;
+  box-shadow: none !important;
 }
 .bn-container,
 .bn-editor .ProseMirror {
   width: 100% !important;
   max-width: 100% !important;
 }
-/* Match app font */
-.bn-editor,
-.bn-editor * {
-  font-family: "Plus Jakarta Sans Variable", "Plus Jakarta Sans", system-ui, sans-serif !important;
+.bn-container .bn-editor {
+  font-family: var(--font-sans);
+  font-size: 15px;
 }
-/* Remove blocknote card shadow / background */
-.bn-editor {
-  background: transparent !important;
-  box-shadow: none !important;
+.bn-editor .bn-inline-content code,
+.bn-editor [data-content-type="codeBlock"] pre {
+  font-family: var(--font-mono);
+  font-size: 0.875em;
+}
+.bn-editor .bn-inline-content code {
+  border-radius: 0.375rem;
+  background: var(--color-track);
+  padding: 0.125em 0.35em;
 }
 
-/* Mini BlockNote for sticky note expand — compact, no side menus */
+/* Headings. The handle beside a block is as high as its first line. */
+.bn-editor [data-content-type="heading"] {
+  --level: 1.75em;
+  font-family: var(--font-display);
+}
+.bn-editor [data-content-type="heading"][data-level="2"] {
+  --level: 1.35em;
+}
+.bn-editor [data-content-type="heading"][data-level="3"] {
+  --level: 1.13em;
+}
+.bn-editor [data-prev-level="1"] {
+  --prev-level: 1.75em;
+}
+.bn-editor [data-prev-level="2"] {
+  --prev-level: 1.35em;
+}
+.bn-editor [data-prev-level="3"] {
+  --prev-level: 1.13em;
+}
+.bn-editor .bn-block-outer:not(:first-child):has(> .bn-block > [data-content-type="heading"]) {
+  margin-top: 0.75em;
+}
+.bn-mantine .bn-side-menu[data-block-type="heading"][data-level="1"] {
+  height: 45px;
+}
+.bn-mantine .bn-side-menu[data-block-type="heading"][data-level="2"] {
+  height: 36px;
+}
+.bn-mantine .bn-side-menu[data-block-type="heading"][data-level="3"] {
+  height: 31px;
+}
+
+/* Blocks */
+.bn-editor .bn-block-content[data-content-type="bulletListItem"]::before {
+  color: var(--color-primary);
+}
+.bn-editor .bn-block-content[data-content-type="checkListItem"] > div > input {
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  margin: 2px 10px 2px 0;
+  border: 1.5px solid var(--color-ink-2);
+  border-radius: 9999px;
+  background: center / 12px no-repeat;
+  transition: background-color 0.16s ease-out;
+}
+.bn-editor .bn-block-content[data-content-type="checkListItem"] > div > input:checked {
+  border-color: transparent;
+  background-color: var(--color-primary);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2.5 6.5 2.3 2.3 4.7-5.3'/%3E%3C/svg%3E");
+}
+.bn-editor .bn-block-content[data-content-type="checkListItem"] > div > input:focus-visible {
+  outline: 2px solid var(--color-ring);
+  outline-offset: 2px;
+}
+.bn-editor .bn-block-content[data-content-type="checkListItem"][data-checked="true"] .bn-inline-content {
+  color: var(--color-muted-foreground);
+}
+.bn-editor [data-content-type="quote"] blockquote {
+  border-left: 3px solid var(--color-almond);
+  color: var(--color-ink-2);
+}
+.bn-editor [data-content-type="divider"] hr,
+.bn-editor [data-content-type="pageBreak"] > div {
+  border-color: var(--color-input);
+}
+.bn-editor .bn-block-content[data-content-type="codeBlock"] {
+  border-radius: 1.25rem;
+  background: linear-gradient(180deg, #111c3d, #0a1229);
+  color: #dce6ff;
+}
+.bn-editor [data-content-type="table"] th,
+.bn-editor [data-content-type="table"] td {
+  border-color: var(--color-input);
+}
+.bn-editor [data-content-type="table"] th {
+  background: var(--color-well);
+}
+.bn-editor [data-file-block] .bn-add-file-button {
+  border-radius: 1rem;
+  background: var(--color-well);
+  color: var(--color-ink-2);
+}
+.bn-editor[contenteditable="true"] [data-file-block] .bn-add-file-button:hover,
+.bn-editor [data-file-block] .bn-file-name-with-icon:hover,
+.bn-editor .ProseMirror-selectednode .bn-file-name-with-icon {
+  background: var(--color-track);
+}
+.bn-editor [data-file-block] .bn-visual-media {
+  border-radius: 1rem;
+}
+.bn-mantine .bn-block-group .bn-block:not(:has(.bn-toggle-wrapper)) .bn-block-group .bn-block-outer:not([data-prev-depth-changed])::before {
+  border-left-color: var(--color-border);
+}
+
+/* Menus: the same glass as the other menus of the app */
+.bn-container.bn-mantine .bn-suggestion-menu,
+.bn-container.bn-mantine .bn-grid-suggestion-menu,
+.bn-container.bn-mantine .bn-form-popover,
+.bn-container.bn-mantine .bn-panel,
+.bn-container.bn-mantine .bn-menu-dropdown,
+.bn-container.bn-mantine .mantine-Menu-dropdown {
+  border-radius: 1.25rem;
+  background: var(--color-glass);
+  padding: 6px;
+  backdrop-filter: blur(40px);
+}
+/* Solid, because a blur here would cut off or not reach the menus that open from it. */
+.bn-container.bn-mantine .bn-toolbar,
+.bn-container.bn-mantine .mantine-Menu-dropdown .mantine-Menu-dropdown {
+  background: var(--color-popover);
+}
+.bn-container.bn-mantine .bn-toolbar {
+  border-radius: 9999px;
+  padding: 5px;
+}
+.bn-container.bn-mantine .bn-toolbar .mantine-Button-root,
+.bn-container.bn-mantine .bn-toolbar .mantine-ActionIcon-root {
+  border-radius: 9999px;
+}
+.bn-container.bn-mantine .bn-table-handle,
+.bn-container.bn-mantine .bn-extend-button,
+.bn-container.bn-mantine .bn-table-cell-handle {
+  background: var(--color-popover);
+}
+.bn-container.bn-mantine .bn-suggestion-menu-item,
+.bn-container.bn-mantine .mantine-Menu-item {
+  border-radius: 0.875rem;
+}
+.bn-container.bn-mantine .bn-suggestion-menu-item {
+  height: 48px;
+  padding: 6px 8px;
+}
+.bn-container.bn-mantine .bn-suggestion-menu-label {
+  color: var(--color-muted-foreground);
+  font-size: 11px;
+  font-weight: 600;
+}
+.bn-container.bn-mantine .bn-mt-suggestion-menu-item-title {
+  font-size: 13px;
+}
+.bn-container.bn-mantine .bn-mt-suggestion-menu-item-subtitle {
+  color: var(--color-muted-foreground);
+  font-size: 11px;
+}
+.bn-container.bn-mantine .bn-mt-suggestion-menu-item-section[data-position="left"] {
+  border-radius: 0.625rem;
+  background: var(--color-track);
+  color: var(--color-ink-2);
+}
+
+/* Notes of an open task in the Today window: compact, and sized with the text of the window */
 .sticky-mini-editor .bn-editor {
-  padding-inline-start: 0.5rem !important;
-  padding-inline-end: 0.5rem !important;
-  padding-block: 0.25rem !important;
-  font-size: 11px !important;
+  padding: 0.125rem 0.375rem !important;
+  color: var(--color-ink-2);
+  font-size: 0.75rem !important;
   line-height: 1.5 !important;
 }
 .sticky-mini-editor .bn-editor .bn-block-group > .bn-block-outer {
@@ -209,14 +450,51 @@
 .sticky-mini-editor .bn-editor .bn-block-content {
   padding: 1px 0 !important;
 }
-.sticky-mini-editor .bn-editor .bn-inline-content {
-  font-size: 11px !important;
-}
+.sticky-mini-editor .bn-editor .bn-inline-content,
 .sticky-mini-editor .bn-editor [class*="blockContent"] {
-  font-size: 11px !important;
+  font-size: 0.75rem !important;
 }
 .sticky-mini-editor .bn-container {
   min-height: 0 !important;
+}
+.sticky-mini-editor .bn-editor .bn-block-content[data-content-type="checkListItem"] > div > input {
+  width: 14px;
+  height: 14px;
+  margin: 2px 7px 2px 0;
+  background-size: 9px;
+}
+/* The date picker of the Today window: in a small one there is no room above or below its
+   button, so it goes to the middle, and in a narrow one the shortcuts go above the calendar */
+@media (max-width: 400px), (max-height: 700px) {
+  body:has(.today-window) [data-radix-popper-content-wrapper]:has(.grid-cols-7) {
+    inset: 0 !important;
+    width: fit-content;
+    height: fit-content;
+    margin: auto;
+    transform: none !important;
+  }
+  body:has(.today-window) [data-slot="popover-content"]:has(.grid-cols-7) {
+    max-height: calc(100vh - 8px);
+    overflow-y: auto;
+  }
+}
+@media (max-height: 400px) {
+  /* "No date": the button that opens the picker can clear the date too */
+  body:has(.today-window) [data-slot="popover-content"] > .flex:has(.grid-cols-7) > :first-child > :last-child {
+    display: none;
+  }
+}
+@media (max-width: 400px) {
+  body:has(.today-window) [data-slot="popover-content"] > .flex:has(.grid-cols-7) {
+    flex-direction: column;
+  }
+  body:has(.today-window) [data-slot="popover-content"] > .flex:has(.grid-cols-7) > :first-child {
+    max-width: 15rem;
+    flex-flow: row wrap;
+    border-right: 0;
+    border-bottom-width: 1px;
+    padding-block: 0.25rem;
+  }
 }
 /* Slash menu & suggestion popups — must overlay the whole sticky window */
 .bn-suggestion-menu,
@@ -234,82 +512,124 @@
 
 /* FullCalendar — planning page overrides */
 .planning-calendar .fc {
-  --fc-border-color: rgba(0, 0, 0, 0.08);
+  --fc-border-color: var(--color-border);
   --fc-today-bg-color: transparent;
-  --fc-page-bg-color: transparent;
-  --fc-event-bg-color: var(--color-primary);
+  --fc-page-bg-color: var(--color-card);
+  --fc-neutral-bg-color: var(--color-well);
+  --fc-event-bg-color: var(--color-blue-soft);
+  --fc-event-text-color: var(--color-blue-ink);
   --fc-event-border-color: transparent;
-  font-family: "Plus Jakarta Sans Variable", "Plus Jakarta Sans", system-ui, sans-serif;
-  font-size: 0.85rem;
+  --fc-bg-event-opacity: 1;
+  --fc-now-indicator-color: var(--color-danger);
+  font-family: var(--font-sans);
+  font-size: 13px;
 }
 /* Toolbar buttons */
 .planning-calendar .fc .fc-button {
-  background: rgba(120, 120, 128, 0.08);
-  border: 1px solid rgba(0, 0, 0, 0.08);
-  color: var(--color-foreground);
-  font-size: 0.75rem;
-  padding: 0.2em 0.6em;
-  border-radius: 0.5rem;
+  height: 32px;
+  padding: 0 12px;
+  background: var(--color-well);
+  border: 0;
+  border-radius: 9999px;
   box-shadow: none;
+  color: var(--color-ink-2);
   font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  text-transform: none;
+  transition:
+    background-color 150ms ease-out,
+    color 150ms ease-out,
+    transform 150ms ease-out;
 }
 .planning-calendar .fc .fc-button:hover {
-  background: rgba(0, 122, 255, 0.08);
-  border-color: rgba(0, 122, 255, 0.2);
+  background: var(--color-track);
+  color: var(--color-foreground);
+}
+.planning-calendar .fc .fc-button:active {
+  transform: scale(0.97);
+}
+.planning-calendar .fc .fc-button:focus-visible {
+  outline: 2px solid var(--color-ring);
+  outline-offset: 1px;
 }
 .planning-calendar .fc .fc-button-primary:not(:disabled).fc-button-active,
 .planning-calendar .fc .fc-button-primary:not(:disabled):active {
-  background: var(--color-primary);
-  color: #fff;
-  border-color: var(--color-primary);
+  background: var(--color-blue-soft);
+  color: var(--color-blue-ink);
   box-shadow: none;
+}
+.planning-calendar .fc .fc-button-group {
+  gap: 4px;
+}
+.planning-calendar .fc .fc-button-group > .fc-button {
+  margin: 0;
+  border-radius: 9999px;
 }
 /* Title */
 .planning-calendar .fc .fc-toolbar-title {
-  font-size: 1.2rem;
-  font-weight: 700;
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 600;
   color: var(--color-foreground);
 }
 .planning-calendar .fc .fc-toolbar.fc-header-toolbar {
-  margin-bottom: 0.5em;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+/* The card is the frame */
+.planning-calendar .fc .fc-scrollgrid {
+  border: 0;
+}
+.planning-calendar .fc .fc-scrollgrid > * > tr > *:last-child,
+.planning-calendar .fc .fc-scrollgrid td:last-child {
+  border-right: 0;
 }
 /* Day header row */
 .planning-calendar .fc .fc-col-header-cell-cushion {
-  font-size: 0.65rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+  font-size: 12px;
+  font-weight: 600;
   color: var(--color-muted-foreground);
-  padding: 4px 2px;
+  padding: 6px 2px;
   text-decoration: none;
+}
+.planning-calendar .fc .fc-timegrid-slot-label,
+.planning-calendar .fc .fc-timegrid-axis {
+  font-size: 12px;
+  color: var(--color-muted-foreground);
 }
 /* Day cells — clickable */
 .planning-calendar .fc .fc-daygrid-day {
   cursor: pointer;
+  transition: background-color 150ms ease-out;
 }
 .planning-calendar .fc .fc-daygrid-day:hover {
-  background: rgba(0, 122, 255, 0.04);
+  background: var(--color-well);
 }
 /* Date numbers */
 .planning-calendar .fc .fc-daygrid-day-number {
   padding: 6px 8px;
-  font-size: 0.85rem;
+  font-size: 13px;
   font-weight: 500;
   color: var(--color-foreground);
   text-decoration: none;
 }
-/* Faded out-of-month dates */
+/* Out-of-month dates */
+.planning-calendar .fc .fc-day-other .fc-daygrid-day-top {
+  opacity: 1;
+}
 .planning-calendar .fc .fc-day-other .fc-daygrid-day-number {
   color: var(--color-muted-foreground);
-  opacity: 0.4;
 }
-/* TODAY — solid blue circle */
+/* Today — a circle in the lead gradient */
 .planning-calendar .fc .fc-day-today {
-  background: transparent !important;
+  background: transparent;
 }
 .planning-calendar .fc .fc-day-today .fc-daygrid-day-number {
-  background: var(--color-primary);
-  color: #ffffff !important;
+  background: linear-gradient(135deg, #2c68ff, #1747ea);
+  color: #ffffff;
   border-radius: 9999px;
   width: 28px;
   height: 28px;
@@ -319,25 +639,48 @@
   padding: 0;
   margin: 4px;
   font-weight: 700;
-  font-size: 0.85rem;
 }
 /* Events */
 .planning-calendar .fc .fc-event {
-  border-radius: 4px;
-  font-size: 0.72rem;
+  border-radius: 6px;
+  font-size: 12px;
   font-weight: 500;
-  padding: 1px 4px;
+  padding: 1px 6px;
   cursor: pointer;
 }
 .planning-calendar .fc .fc-event-done .fc-event-title {
   text-decoration: line-through;
-  opacity: 0.5;
 }
-/* Hide title for the selected-bg pseudo-event */
+.planning-calendar .fc .fc-daygrid-more-link {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-blue-ink);
+}
+.planning-calendar .fc .fc-popover {
+  overflow: hidden;
+  border: 0;
+  border-radius: 1rem;
+  background: var(--color-popover);
+  box-shadow: var(--elev-pop);
+}
+/* The selected day */
 .planning-calendar .fc .fc-event-selected-bg {
-  pointer-events: none;
-  height: 100%;
   border-radius: 0;
+  box-shadow: inset 0 0 0 2px var(--color-primary);
+  pointer-events: none;
+}
+
+/* A progress bar whose total isn't known */
+.progress-unknown {
+  animation: progress-unknown 1.4s ease-in-out infinite;
+}
+@keyframes progress-unknown {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
+  }
 }
 
 /* Loading states appear only when the wait is noticeable */

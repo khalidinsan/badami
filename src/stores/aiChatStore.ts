@@ -18,6 +18,7 @@ import {
 } from "@/lib/aiChat";
 import { outputLimit, streamChat, type AiMessage, type AiToolCall } from "@/lib/aiClient";
 import { describeAiError } from "@/lib/aiErrors";
+import { callsToStore, isFromVault, withoutVaultData } from "@/lib/aiPrivacy";
 import { getAiConfig, getCachedModel, parseModelRef, type AiConfig } from "@/lib/aiProviders";
 import { executeTool, toolsFor, type ToolResult } from "@/lib/aiTools";
 import type { Approval } from "@/lib/aiTools/types";
@@ -36,7 +37,7 @@ const MAX_STEPS = 30;
 export interface ChatNotice {
   title: string;
   detail?: string;
-  /** The fix is in Settings → AI Assistant */
+  /** The fix is in Settings → AI assistant */
   settings?: boolean;
   /** Label of the button that runs the reply again, when that can help */
   retryLabel?: string;
@@ -70,6 +71,8 @@ interface ChatRun {
   /** The reply so far. Kept out of `messages`, so new text does not touch the list. */
   text: string;
   approval: PendingApproval | null;
+  /** When the tool that runs now started, without the time it waited for an answer */
+  stepStartedAt: number | null;
 }
 
 export interface Chat {
@@ -149,7 +152,16 @@ interface UndoEntry {
   /** The saved result, which has to tell the model about the undo */
   rowId: string;
   message: AiMessage;
-  change: ToolResult["change"];
+  /** What the saved result says, which can be less than the model got */
+  stored: { content: string; change?: ToolResult["change"] };
+}
+
+/** A turn whose tools are running */
+interface Turn {
+  id: string;
+  calls: AiToolCall[];
+  /** The calls as they are saved, when some of their arguments are left out */
+  stored: AiToolCall[] | null;
 }
 
 const UNDONE = "[The user has undone this change. It is no longer in effect.]";
@@ -220,7 +232,7 @@ export const useAiChatStore = create<AiChatState>((set, get) => {
     const done = new Promise<void>((resolve) => (settle = resolve));
     let notice = get().chats[id].notice;
     patch(id, {
-      run: { controller, done, stopping: false, text: "", approval: null },
+      run: { controller, done, stopping: false, text: "", approval: null, stepStartedAt: null },
       notice: null,
     });
     try {
@@ -278,6 +290,7 @@ export const useAiChatStore = create<AiChatState>((set, get) => {
         if (!answer) return resolve(null);
         if (answer.remember && key) allowed.set(id, (allowed.get(id) ?? new Set()).add(key));
         patchActivity(id, callId, { status: "running" });
+        patchRun(id, signal, { stepStartedAt: Date.now() });
         resolve(answer.inputs);
       });
       patchActivity(id, callId, { status: "waiting" });
@@ -288,7 +301,7 @@ export const useAiChatStore = create<AiChatState>((set, get) => {
   /** Run one call and save its result. Rejects when the reply was stopped. */
   const runCall = async (
     id: string,
-    turn: { id: string; calls: AiToolCall[] },
+    turn: Turn,
     index: number,
     signal: AbortSignal,
     cut: boolean,
@@ -297,6 +310,7 @@ export const useAiChatStore = create<AiChatState>((set, get) => {
     const activity = newActivity(turn.id, index, call, "running");
     const { callId } = activity;
     patchMessage(id, turn.id, (m) => ({ activities: [...(m.activities ?? []), activity] }));
+    patchRun(id, signal, { stepStartedAt: Date.now() });
     const { status, content, change, undo, hasSecret } = cut
       ? CUT_CALL
       : await executeTool(call.function.name, call.function.arguments, {
@@ -305,22 +319,27 @@ export const useAiChatStore = create<AiChatState>((set, get) => {
         });
     const message: AiMessage = { role: "tool", content, tool_call_id: call.id };
     const rowId = uuidv4();
-    if (undo) undos.set(callId, { undo, busy: false, rowId, message, change });
+    const fromVault = isFromVault(call, content);
+    const stored = fromVault ? withoutVaultData(status, change) : { content, change };
+    if (undo) undos.set(callId, { undo, busy: false, rowId, message, stored });
     patchActivity(id, callId, {
       status,
       change,
       canUndo: !!undo,
       error: status === "failed" ? resultError(content) : undefined,
     });
-    if (hasSecret) {
-      call.function.arguments = "{}";
-      await aiQueries.updateMessage(turn.id, { tool_calls: JSON.stringify(turn.calls) });
+    if (hasSecret) call.function.arguments = "{}";
+    const saved = turn.stored;
+    if (hasSecret || (saved && !fromVault)) {
+      // Now it is known that these arguments can be kept, or that they can't
+      if (saved) saved[index] = call;
+      await aiQueries.updateMessage(turn.id, { tool_calls: JSON.stringify(saved ?? turn.calls) });
     }
     await aiQueries.createMessage({
       id: rowId,
       conversation_id: id,
       role: "tool",
-      content: toolRowContent(content, { status, change }),
+      content: toolRowContent(stored.content, { status, change: stored.change }),
       tool_call_id: call.id,
     });
     return message;
@@ -333,7 +352,7 @@ export const useAiChatStore = create<AiChatState>((set, get) => {
   ): Promise<ChatNotice | null> => {
     let text = "";
     /** The turn whose tools are running */
-    let turn: { id: string; calls: AiToolCall[] } | null = null;
+    let turn: Turn | null = null;
     // Before anything else: the user may move on to another page.
     const view = useAiWidgetStore.getState().shareView ? getCurrentView() : null;
     try {
@@ -387,16 +406,17 @@ export const useAiChatStore = create<AiChatState>((set, get) => {
           return cut ? CUT_NOTICE : null;
         }
 
+        const stored = callsToStore(calls);
         await aiQueries.createMessage({
           id: message.id,
           conversation_id: id,
           role: "assistant",
           content: message.content + (cut ? CUT_MARKS.length : ""),
-          tool_calls: JSON.stringify(calls),
+          tool_calls: JSON.stringify(stored ?? calls),
         });
         text = "";
         append(id, signal, { ...message, activities: [] });
-        turn = { id: message.id, calls };
+        turn = { id: message.id, calls, stored };
         history.push({
           role: "assistant",
           content: response.content,
@@ -652,11 +672,15 @@ export const useAiChatStore = create<AiChatState>((set, get) => {
       undos.delete(callId);
       patchActivity(id, callId, { undo: "undone", canUndo: false });
 
-      const { rowId, message, change } = entry;
+      const { rowId, message, stored } = entry;
       // The same object is in the history of a reply that is still running.
       // First, because a long result loses its end when the chat gets too long.
       message.content = `${UNDONE}\n${message.content}`;
-      const content = toolRowContent(message.content, { status: "done", change, undone: true });
+      const content = toolRowContent(`${UNDONE}\n${stored.content}`, {
+        status: "done",
+        change: stored.change,
+        undone: true,
+      });
       const save = (): Promise<void> =>
         aiQueries
           .updateMessage(rowId, { content })

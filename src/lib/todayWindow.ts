@@ -26,9 +26,9 @@ export async function openTodayWindow() {
 
     const win = new WebviewWindow("today", {
       url: "/today",
-      title: "Today — Badami",
-      width: geometry.width ?? 300,
-      height: geometry.height ?? 480,
+      title: "Badami Today",
+      width: geometry.width ?? 320,
+      height: geometry.height ?? 520,
       minWidth: 260,
       minHeight: 360,
       x: geometry.x,

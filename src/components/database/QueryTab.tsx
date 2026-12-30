@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { motion } from "framer-motion";
 import { save } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
 import { toast } from "sonner";
@@ -12,12 +13,12 @@ import { useTabKeydown } from "@/components/layout/TabActive";
 import { useDatabaseList, useTableList } from "@/hooks/useDbSchema";
 import { useQueryEditor } from "@/hooks/useQueryEditor";
 import { useDbStore, type DbEngine, type DbTab } from "@/stores/dbStore";
+import type { StatementResult } from "@/lib/dbApi";
 import { refreshAfterScript } from "@/lib/dbTableActions";
 import { toastError } from "@/lib/errors";
 import { isModKey } from "@/lib/modKey";
 import {
   explainStatements,
-  isReadStatement,
   splitStatements,
   toInsertStatements,
 } from "@/lib/sqlDialect";
@@ -39,9 +40,13 @@ export function QueryTab({ tab, engine, isActive, onDirtyChange }: QueryTabProps
   const editor = useRef<QueryEditorHandle>(null);
   const [sidePanel, setSidePanel] = useState<"history" | "saved" | "save" | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
-  const [exporting, setExporting] = useState<{ sql: string; database?: string } | null>(null);
+  const [exporting, setExporting] = useState<{
+    sql: string;
+    database?: string;
+    hidden: boolean;
+  } | null>(null);
 
-  const { run, runStatements, stop } = useQueryEditor(poolId);
+  const { run, runStatements, stop } = useQueryEditor(poolId, tabId);
   const status = run?.status === "running" || run?.status === "stopping" ? run.status : "idle";
   const isBusy = status !== "idle";
   useEffect(() => onDirtyChange(isBusy), [isBusy, onDirtyChange]);
@@ -93,91 +98,67 @@ export function QueryTab({ tab, engine, isActive, onDirtyChange }: QueryTabProps
     else updateTabSql(tabId, loaded);
   };
 
-  const result = run?.results[selected ?? run.results.length - 1];
-  const statement = run && result ? run.statements[result.index] : "";
-  const exportInserts = async () => {
-    if (!result?.columns) return;
-    const content = toInsertStatements(
-      engine,
-      "table_name",
-      result.columns.map((c) => c.name),
-      result.rows,
-    );
-    try {
-      const path = await save({
-        defaultPath: "query_result.sql",
-        filters: [{ name: "SQL", extensions: ["sql"] }],
-      });
-      if (!path) return;
-      await writeTextFile(path, content);
-      toast.success(`Exported ${result.rows.length.toLocaleString()} rows`, {
-        description: `Saved to ${path}. Replace table_name with your table.`,
-      });
-    } catch (err) {
-      toastError("Couldn't export the rows", err);
-    }
-  };
+  const exportInserts = useCallback(
+    async (result: StatementResult) => {
+      if (!result.columns) return;
+      const content = toInsertStatements(
+        engine,
+        "table_name",
+        result.columns.map((c) => c.name),
+        result.rows,
+      );
+      try {
+        const path = await save({
+          defaultPath: "query_result.sql",
+          filters: [{ name: "SQL", extensions: ["sql"] }],
+        });
+        if (!path) return;
+        await writeTextFile(path, content);
+        toast.success(`Exported ${result.rows.length.toLocaleString()} rows`, {
+          description: `Saved to ${path}. Replace table_name with your table.`,
+        });
+      } catch (err) {
+        toastError("Couldn't export the rows", err);
+      }
+    },
+    [engine],
+  );
+  const ranIn = run?.database ?? undefined;
+  /** A hidden export goes on, so asking again only shows it */
+  const exportAll = useCallback(
+    (statement: string) =>
+      setExporting((current) =>
+        current ? { ...current, hidden: false } : { sql: statement, database: ranIn, hidden: false },
+      ),
+    [ranIn],
+  );
 
   const selectResult = useCallback((position: number) => setSelected(position), []);
 
   return (
-    <div className="flex h-full overflow-hidden">
-      {/* Side panel */}
-      {sidePanel && (
-        <div className="w-72 shrink-0 overflow-hidden border-r border-white/10">
-          {sidePanel === "history" ? (
-            <QueryHistory
-              connectionId={poolId}
-              onSelect={handleLoad}
-              onClose={() => setSidePanel(null)}
-            />
-          ) : (
-            <SavedQueries
-              connectionId={poolId}
-              currentSql={sql}
-              saving={sidePanel === "save"}
-              onSavingChange={(saving) => setSidePanel(saving ? "save" : "saved")}
-              onSelect={handleLoad}
-              onClose={() => setSidePanel(null)}
-            />
-          )}
-        </div>
-      )}
+    <div className="@container relative h-full">
+      <div className="flex h-full gap-4">
+        <div className="flex min-w-0 flex-1 flex-col">
+          <QueryToolbar
+            onRun={handleRun}
+            onRunSelection={handleRunSelection}
+            onStop={() => void stop()}
+            onExplain={handleExplain}
+            onSave={() => setSidePanel("save")}
+            onToggleHistory={() => setSidePanel((p) => (p === "history" ? null : "history"))}
+            onToggleSaved={() =>
+              setSidePanel((p) => (p === "saved" || p === "save" ? null : "saved"))
+            }
+            panel={sidePanel}
+            status={status}
+            startedAt={run?.startedAt}
+            connected={connected}
+            databases={databaseNames}
+            databaseLabel={engine === "postgresql" ? "schema" : "database"}
+            database={database}
+            onDatabaseChange={(name) => updateTabDatabase(tabId, name)}
+          />
 
-      {/* Main area */}
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <QueryToolbar
-          onRun={handleRun}
-          onRunSelection={handleRunSelection}
-          onStop={() => void stop()}
-          onExplain={handleExplain}
-          onSave={() => setSidePanel("save")}
-          onToggleHistory={() => setSidePanel((p) => (p === "history" ? null : "history"))}
-          onToggleSaved={() =>
-            setSidePanel((p) => (p === "saved" || p === "save" ? null : "saved"))
-          }
-          status={status}
-          connected={connected}
-          exportResult={
-            result?.columns && result.rows.length > 0
-              ? {
-                  loadedRows: result.rows.length,
-                  onExportInserts: () => void exportInserts(),
-                  onExportAll: isReadStatement(statement)
-                    ? () =>
-                        setExporting({ sql: statement, database: run?.database ?? undefined })
-                    : undefined,
-                }
-              : null
-          }
-          databases={databaseNames}
-          databaseLabel={engine === "postgresql" ? "schema" : "database"}
-          database={database}
-          onDatabaseChange={(name) => updateTabDatabase(tabId, name)}
-        />
-
-        {/* Editor (top) */}
-        <div className="flex min-h-[120px] flex-1 flex-col">
           <QueryEditor
             ref={editor}
             value={sql}
@@ -186,12 +167,54 @@ export function QueryTab({ tab, engine, isActive, onDirtyChange }: QueryTabProps
             tableNames={tableNames}
             onRun={handleRun}
             onRunSelection={handleRunSelection}
-            className="min-h-0 flex-1"
+            className="min-h-[120px] flex-[2]"
           />
+
+          {run && (
+            <motion.div
+              className="mt-4 min-h-0 flex-[3]"
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ type: "spring", stiffness: 420, damping: 34 }}
+            >
+              <QueryResults
+                run={run}
+                selected={selected}
+                onSelect={selectResult}
+                connected={connected}
+                onExportInserts={exportInserts}
+                onExportAll={exportAll}
+              />
+            </motion.div>
+          )}
         </div>
 
-        {/* Results (bottom) */}
-        {run && <QueryResults run={run} selected={selected} onSelect={selectResult} />}
+        {sidePanel && (
+          <motion.aside
+            // Over the editor when there is no room next to it
+            className="surface-card w-72 max-w-full shrink-0 overflow-hidden @max-3xl:absolute @max-3xl:inset-y-0 @max-3xl:right-0 @max-3xl:z-20 @max-3xl:elev-pop"
+            initial={{ opacity: 0, x: 12 }}
+            animate={{ opacity: 1, x: 0 }}
+            transition={{ type: "spring", stiffness: 420, damping: 34 }}
+          >
+            {sidePanel === "history" ? (
+              <QueryHistory
+                connectionId={poolId}
+                onSelect={handleLoad}
+                onClose={() => setSidePanel(null)}
+              />
+            ) : (
+              <SavedQueries
+                connectionId={poolId}
+                currentSql={sql}
+                saving={sidePanel === "save"}
+                onSavingChange={(saving) => setSidePanel(saving ? "save" : "saved")}
+                onSelect={handleLoad}
+                onClose={() => setSidePanel(null)}
+              />
+            )}
+          </motion.aside>
+        )}
       </div>
 
       {exporting && (
@@ -199,6 +222,8 @@ export function QueryTab({ tab, engine, isActive, onDirtyChange }: QueryTabProps
           poolId={poolId}
           database={exporting.database}
           initialQuery={exporting.sql}
+          hidden={exporting.hidden}
+          onHiddenChange={(hidden) => setExporting((current) => current && { ...current, hidden })}
           onClose={() => setExporting(null)}
         />
       )}

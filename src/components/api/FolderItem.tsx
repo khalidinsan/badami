@@ -1,4 +1,5 @@
-import { ChevronDown, ChevronRight, Folder, Pencil, Plus, Trash2 } from "lucide-react";
+import { AnimatePresence, motion } from "framer-motion";
+import { ChevronRight, Pencil, Plus, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useApiStore } from "@/stores/apiStore";
 import type { ApiFolderRow, ApiRequestRow } from "@/types/db";
@@ -29,7 +30,7 @@ export function FolderItem({ folder, requests, searching, actions }: FolderItemP
         name={folder.name}
         menu={[
           {
-            label: "New Request",
+            label: "New request",
             icon: Plus,
             onSelect: () => actions.addRequest(folder.collection_id, folder.id),
           },
@@ -47,33 +48,44 @@ export function FolderItem({ folder, requests, searching, actions }: FolderItemP
           onClick={() => toggleCollapsed(folder.id)}
           aria-expanded={expanded}
           className={cn(
-            "flex flex-1 items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground",
-            isOver && "bg-[#007AFF]/10 ring-1 ring-[#007AFF]/30",
+            "flex min-w-0 flex-1 items-center gap-1.5 rounded-xl px-1.5 py-1.5 text-[13px] font-semibold transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            isOver && "bg-blue-soft ring-1 ring-primary/40",
           )}
         >
-          {expanded ? (
-            <ChevronDown className="h-3 w-3 shrink-0" />
-          ) : (
-            <ChevronRight className="h-3 w-3 shrink-0" />
-          )}
-          <Folder className="h-3.5 w-3.5 shrink-0 text-[#007AFF]/70" />
-          <span className="whitespace-nowrap">{folder.name}</span>
-          <span className="ml-auto pl-2 text-[10px] text-muted-foreground/50">
+          <ChevronRight
+            className={cn(
+              "size-3.5 shrink-0 text-muted-foreground transition-transform duration-150",
+              expanded && "rotate-90",
+            )}
+          />
+          <span className="truncate" title={folder.name}>
+            {folder.name}
+          </span>
+          <span className="ml-auto pl-2 text-[11px] font-medium text-muted-foreground tabular-nums">
             {requests.length}
           </span>
         </button>
       </TreeRow>
 
-      {expanded && (
-        <div className="ml-3 space-y-0.5 border-l border-border/40 pl-2">
-          {requests.map((request) => (
-            <RequestItem key={request.id} request={request} actions={actions} />
-          ))}
-          {requests.length === 0 && (
-            <p className="py-1 text-[10px] text-muted-foreground/50">No requests</p>
-          )}
-        </div>
-      )}
+      <AnimatePresence initial={false}>
+        {expanded && (
+          <motion.div
+            initial={{ opacity: 0, y: -4 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.16, ease: "easeOut" }}
+            className="space-y-0.5 pb-1 pl-2"
+          >
+            {requests.map((request) => (
+              <RequestItem key={request.id} request={request} actions={actions} />
+            ))}
+            {requests.length === 0 && (
+              <p className="px-2 py-1.5 text-xs text-muted-foreground">
+                No requests. Drag one here, or add one from the menu.
+              </p>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

@@ -39,15 +39,15 @@ export function CellEditor({
   };
 
   return (
-    <div className="relative h-7 min-w-32">
+    <div className="relative h-9 min-w-32">
       <textarea
         autoFocus
         aria-label={label}
         rows={1}
         spellCheck={false}
         className={cn(
-          "absolute left-0 top-0 z-20 resize-none bg-background px-3 py-1.5 text-xs outline-none ring-2 ring-inset ring-primary",
-          large ? "h-36 w-80 resize rounded-b-md shadow-lg" : "h-full w-full overflow-hidden",
+          "absolute top-0 left-0 z-20 resize-none rounded-md bg-card px-3 py-2 font-sans text-[13px] leading-5 text-foreground outline-2 -outline-offset-2 outline-primary",
+          large ? "elev-raised h-36 w-80 resize rounded-xl" : "h-full w-full overflow-hidden",
         )}
         value={text}
         onFocus={(e) => e.currentTarget.setSelectionRange(text.length, text.length)}
@@ -78,7 +78,7 @@ export function CellEditor({
         }}
       />
       {multiline && (
-        <span className="pointer-events-none absolute left-2 top-[8.25rem] z-20 rounded bg-muted px-1.5 text-[10px] leading-4 text-muted-foreground">
+        <span className="pointer-events-none absolute top-[7.5rem] left-2 z-20 rounded-md bg-track px-1.5 text-[11px] leading-4 text-ink-2">
           Cmd/Ctrl+Enter to finish
         </span>
       )}

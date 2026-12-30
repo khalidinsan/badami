@@ -1,34 +1,45 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { toast } from "sonner";
+import { useTabActive } from "@/components/layout/TabActive";
 import { useDbStore } from "@/stores/dbStore";
 import { confirmAction } from "@/lib/confirm";
 import { useDataChanged } from "@/lib/dataEvents";
 import {
   closeConnection,
+  ConnectionStopped,
   deleteConnection,
   describeDeletion,
+  dismissFailure,
   openConnection,
   PasswordNeeded,
+  stopConnecting,
 } from "@/lib/dbConnections";
 import { errorText, toastError } from "@/lib/errors";
 import type { DbConnectionRow } from "@/types/db";
 
-export interface PasswordRequest {
-  connection: DbConnectionRow;
+export interface PasswordRequest extends Opening {
   /** Why the previous password was refused */
   error: string | null;
 }
 
-/** The connection the user asked for last. A slower one must not take over the view. */
-let latestOpen = "";
+/** What to show once a connection is open */
+interface Opening {
+  connection: DbConnectionRow;
+  /** Start a query tab with this SQL */
+  sql?: string;
+}
 
 /**
  * Opening, closing, and deleting connections, with the questions that come with
- * it. Render `PasswordDialog` with `passwordRequest`.
+ * it. Render `PasswordDialog` with `passwordRequest`, and `ConnectPanel` with
+ * `opening`.
  */
 export function useDbConnection(onOpened?: () => void) {
   const [passwordRequest, setPasswordRequest] = useState<PasswordRequest | null>(null);
+  /** The connection the user asked for last. A slower one must not take over the view. */
+  const [opening, setOpening] = useState<Opening | null>(null);
+  const { isActive } = useTabActive();
   const onOpenedRef = useRef(onOpened);
   onOpenedRef.current = onOpened;
 
@@ -40,26 +51,45 @@ export function useDbConnection(onOpened?: () => void) {
     void useDbStore.getState().loadConnections();
   });
 
-  const show = useCallback((connectionId: string) => {
-    if (latestOpen !== connectionId) return;
-    useDbStore.getState().openWorkspace(connectionId);
+  const show = useCallback(({ connection, sql }: Opening) => {
+    const { openWorkspace, openQueryTab } = useDbStore.getState();
+    openWorkspace(connection.id);
+    if (sql !== undefined) openQueryTab(connection.id, { sql });
+    setOpening(null);
     onOpenedRef.current?.();
   }, []);
 
-  /** Open the workspace, connecting first when needed. */
+  const openingId = opening?.connection.id ?? "";
+  // It can be edited after it failed
+  const openingRow = useDbStore((s) => s.connections.find((c) => c.id === openingId));
+  const attempt = useDbStore((s) => s.attempts[openingId]);
+  const isOpen = useDbStore((s) => s.activePoolIds.has(openingId));
+  useEffect(() => {
+    // Someone who went to another page is not pulled back
+    if (!opening || attempt || passwordRequest || !isActive) return;
+    if (isOpen) show(opening);
+    // Stopped, or no password was given
+    else setOpening(null);
+  }, [opening, attempt, isOpen, passwordRequest, isActive, show]);
+
+  /** Open the workspace, connecting first when needed. With `sql`, in a new query tab. */
   const open = useCallback(
-    async (conn: DbConnectionRow) => {
-      const { activePoolIds, poolActivity } = useDbStore.getState();
-      latestOpen = conn.id;
-      if (activePoolIds.has(conn.id)) return show(conn.id);
-      if (poolActivity[conn.id]) return;
+    async (connection: DbConnectionRow, sql?: string) => {
+      const { activePoolIds, attempts, poolActivity } = useDbStore.getState();
+      const { id } = connection;
+      if (activePoolIds.has(id) && !attempts[id]) return show({ connection, sql });
+      if (poolActivity[id] === "stopping" || poolActivity[id] === "disconnecting") return;
+      setOpening({ connection, sql });
+      // Already on its way: only show it
+      if (activePoolIds.has(id) || poolActivity[id]) return;
       try {
-        if (await openConnection(conn)) show(conn.id);
+        await openConnection(connection);
       } catch (err) {
         if (err instanceof PasswordNeeded) {
-          setPasswordRequest({ connection: conn, error: err.reason });
-        } else {
-          toastError(`Couldn't connect to ${conn.name}`, err, () => void open(conn));
+          setPasswordRequest({ connection, sql, error: err.reason });
+        } else if (!(err instanceof ConnectionStopped)) {
+          // The Island and the attempt in the store tell the user
+          console.error(`Couldn't connect to ${connection.name}`, err);
         }
       }
     },
@@ -71,29 +101,49 @@ export function useDbConnection(onOpened?: () => void) {
     async (password: string, saveToKeychain: boolean) => {
       const conn = passwordRequest?.connection;
       if (!conn || useDbStore.getState().poolActivity[conn.id]) return;
-      latestOpen = conn.id;
+      setOpening({ connection: conn, sql: passwordRequest?.sql });
       try {
         if (!(await openConnection(conn, password))) return;
       } catch (err) {
+        if (err instanceof ConnectionStopped) return;
         // Null when the dialog was closed in the meantime
         setPasswordRequest((r) => r && { ...r, error: errorText(err) });
         return;
       }
       setPasswordRequest(null);
-      show(conn.id);
       if (saveToKeychain) {
         invoke("save_db_password", { connectionId: conn.id, password }).catch((err) =>
           toastError("Connected, but the password wasn't saved to the keychain", err),
         );
       }
     },
-    [passwordRequest, show],
+    [passwordRequest],
   );
 
   const cancelPassword = useCallback(() => {
-    latestOpen = "";
+    if (passwordRequest) stopConnecting(passwordRequest.connection.id);
     setPasswordRequest(null);
-  }, []);
+  }, [passwordRequest]);
+
+  /** Ask for the password again, after it was refused and the dialog was closed. */
+  const askPassword = useCallback(() => {
+    if (openingRow) setPasswordRequest({ connection: openingRow, sql: opening?.sql, error: null });
+  }, [opening, openingRow]);
+
+  const retryOpening = useCallback(() => {
+    if (openingRow) void open(openingRow, opening?.sql);
+  }, [open, opening, openingRow]);
+
+  /** Don't wait until the tables are read. */
+  const openNow = useCallback(() => {
+    if (opening) show(opening);
+  }, [opening, show]);
+
+  /** Go back to the list. A connection on its way continues, a failed one is forgotten. */
+  const closeOpening = useCallback(() => {
+    if (openingId) dismissFailure(openingId);
+    setOpening(null);
+  }, [openingId]);
 
   const disconnect = useCallback(async (conn: DbConnectionRow) => {
     const { tabs, confirmLoss, poolActivity } = useDbStore.getState();
@@ -139,6 +189,12 @@ export function useDbConnection(onOpened?: () => void) {
     open,
     disconnect,
     remove,
+    /** The connection that is on its way or that failed, for `ConnectPanel` */
+    opening: attempt && openingRow ? openingRow : null,
+    closeOpening,
+    retryOpening,
+    openNow,
+    askPassword,
     passwordRequest,
     submitPassword,
     cancelPassword,

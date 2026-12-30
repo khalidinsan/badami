@@ -90,14 +90,14 @@ export function ImportProjectMenu({ date }: { date: string }) {
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button
-            variant="ghost"
-            size="icon"
-            className="h-7 w-7"
-            disabled={busy}
+            variant="secondary"
+            size="sm"
+            loading={busy && !open}
             aria-label="Import tasks from a project"
             title="Import tasks from a project"
           >
-            <Download className="h-3.5 w-3.5 text-muted-foreground" />
+            <Download />
+            {busy && !open ? "Loading tasks" : "Import"}
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="max-h-80 max-w-64">
@@ -139,12 +139,12 @@ export function ImportProjectMenu({ date }: { date: string }) {
               <Button variant="outline" disabled={busy} onClick={() => setOpen(false)}>
                 Cancel
               </Button>
-              <Button disabled={busy || selected.length === 0} onClick={handleImport}>
+              <Button loading={busy} disabled={selected.length === 0} onClick={handleImport}>
                 {busy
-                  ? "Importing..."
+                  ? "Importing"
                   : selected.length > 0
                     ? `Import ${countTasks(selected.length)}`
-                    : "Import"}
+                    : "Nothing to import"}
               </Button>
             </DialogFooter>
           </DialogContent>

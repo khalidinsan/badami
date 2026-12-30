@@ -20,7 +20,7 @@ export const FileMention = createReactInlineContentSpec(
 
       return (
         <span
-          className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-primary/10 px-1.5 py-0.5 text-xs font-medium text-primary hover:bg-primary/20"
+          className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-blue-soft px-1.5 py-0.5 text-xs font-medium text-blue-ink transition-[filter] hover:brightness-95 dark:hover:brightness-125"
           onClick={() => {
             if (path) openInOS(path).catch((err) => toastError(`Couldn't open ${name || path}`, err));
           }}

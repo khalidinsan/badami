@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from "react";
-import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import {
@@ -71,7 +70,7 @@ export function ProjectLinkDialog({ site, onClose }: { site: SiteInfo; onClose: 
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Link to project · {site.name}</DialogTitle>
+          <DialogTitle>Link {site.name} to a project</DialogTitle>
           <DialogDescription>
             The site appears on the project&apos;s Local sites tab.
           </DialogDescription>
@@ -84,21 +83,19 @@ export function ProjectLinkDialog({ site, onClose }: { site: SiteInfo; onClose: 
             onRetry={() => void load()}
           />
         ) : projects === null ? (
-          <LoadingState compact label="Loading projects..." />
+          <LoadingState compact label="Loading projects" />
         ) : projects.length === 0 ? (
           <EmptyState compact title="No active projects" description="Create a project first." />
         ) : (
           <div className="space-y-2">
-            <Label htmlFor="site-project" className="text-xs">
-              Project
-            </Label>
+            <Label htmlFor="site-project">Project</Label>
             <Select value={selectedId} onValueChange={setSelectedId} disabled={busy}>
-              <SelectTrigger id="site-project" className="w-full text-xs">
-                <SelectValue placeholder="Choose a project…" />
+              <SelectTrigger id="site-project" className="w-full">
+                <SelectValue placeholder="Choose a project" />
               </SelectTrigger>
               <SelectContent>
                 {projects.map((p) => (
-                  <SelectItem key={p.id} value={p.id} className="text-xs">
+                  <SelectItem key={p.id} value={p.id}>
                     {p.name}
                   </SelectItem>
                 ))}
@@ -109,8 +106,7 @@ export function ProjectLinkDialog({ site, onClose }: { site: SiteInfo; onClose: 
         <DialogFooter className="flex-wrap gap-2">
           {linkedId && (
             <Button
-              variant="outline"
-              size="sm"
+              variant="ghost"
               disabled={busy}
               onClick={() => void save(null)}
             >
@@ -118,12 +114,11 @@ export function ProjectLinkDialog({ site, onClose }: { site: SiteInfo; onClose: 
             </Button>
           )}
           <Button
-            size="sm"
-            disabled={busy || !selectedId || selectedId === linkedId}
+            disabled={!selectedId || selectedId === linkedId}
+            loading={busy}
             onClick={() => void save(selectedId)}
           >
-            {busy && <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />}
-            Link to project
+            {busy ? "Saving" : "Link to project"}
           </Button>
         </DialogFooter>
       </DialogContent>

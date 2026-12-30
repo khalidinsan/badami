@@ -151,33 +151,9 @@ export interface SendRequestResponse {
   cookies: { name: string; value: string; domain: string }[];
 }
 
-// ─── Method Colors ───────────────────────────────────────────────────
-
-export const METHOD_COLORS: Record<HttpMethod, string> = {
-  GET: "#3b82f6",     // blue
-  POST: "#22c55e",    // green
-  PUT: "#eab308",     // yellow
-  PATCH: "#f97316",   // orange
-  DELETE: "#ef4444",  // red
-  HEAD: "#6b7280",    // gray
-  OPTIONS: "#6b7280", // gray
-};
-
 export const HTTP_METHODS: HttpMethod[] = [
   "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS",
 ];
-
-export const STATUS_COLORS: Record<string, string> = {
-  "2": "#22c55e", // green
-  "3": "#3b82f6", // blue
-  "4": "#eab308", // yellow
-  "5": "#ef4444", // red
-};
-
-export function getStatusColor(status: number): string {
-  const firstDigit = String(status).charAt(0);
-  return STATUS_COLORS[firstDigit] || "#6b7280";
-}
 
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;

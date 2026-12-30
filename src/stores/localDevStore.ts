@@ -25,6 +25,7 @@ import type {
   ReloadNginxResult,
   RegisterMariaDbResult,
   SecureSiteCommandResult,
+  RuntimeServiceStatus,
   ServiceCrashedEvent,
   ServiceGroupId,
   ServiceRateLimitedEvent,
@@ -76,8 +77,9 @@ import {
 } from "@/db/queries/localDev";
 import { registerLocalMariaDbConnection } from "@/lib/localDevMariaDb";
 import { openInOS } from "@/lib/osOpen";
-import { parseDnsUnhealthyError } from "@/lib/localDevUtils";
+import { isMissingConfig, isPortConflict, parseDnsUnhealthyError, plainReason } from "@/lib/localDevUtils";
 import { errorText as errMessage, toastError } from "@/lib/errors";
+import { useActivityStore } from "@/stores/activityStore";
 import { useAppTabStore } from "@/stores/appTabStore";
 
 const POLL_MS = 2500;
@@ -105,7 +107,7 @@ export interface RecentServiceEvent {
   at: string;
 }
 
-/** How an action ended. The action has already told the user with a toast. */
+/** How an action ended. The action has already told the user. */
 export interface ActionOutcome {
   /** Why it failed, or null */
   error: string | null;
@@ -167,10 +169,21 @@ interface LocalDevState {
   tlsStatus: TlsStatus | null;
   settings: Record<string, string>;
   stackBusy: boolean;
-  /** Service ids currently starting/stopping via UI action */
-  serviceBusy: Record<string, boolean>;
+  /** Services with a UI action in flight, and which one. */
+  serviceBusy: Record<string, GroupAction>;
   /** Groups (web/data/dns) with a group-level action in flight. */
   groupBusy: Partial<Record<ServiceGroupId, boolean>>;
+  /** The action on several services that runs now. */
+  run: LocalDevRun | null;
+  /**
+   * Why the last start of a service failed. Kept here because the supervisor
+   * forgets it at its next health check. Gone once the service runs.
+   */
+  startErrors: Record<string, string>;
+  /** `Date.now()` of starts seen by this window. */
+  startedAt: Record<string, number>;
+  /** Seconds the last start of the whole stack took. */
+  startedIn: number | null;
   /** True only while the site list itself is being fetched. */
   sitesLoading: boolean;
   /** Per-action busy map — see `siteActionKey` / `parkActionKey`. */
@@ -234,6 +247,10 @@ interface LocalDevState {
   restartGroup: (group: ServiceGroupId) => Promise<ActionOutcome>;
   startStack: () => Promise<ActionOutcome>;
   stopStack: () => Promise<ActionOutcome>;
+  restartStack: () => Promise<ActionOutcome>;
+  /** Don't start the services that are still waiting in `run`. */
+  cancelRun: () => void;
+  dismissStartError: (serviceId: string) => void;
   fetchLogs: (serviceId: string, lines?: number) => Promise<void>;
 
   /**
@@ -256,7 +273,8 @@ interface LocalDevState {
   applyHttpPort: (port: number) => Promise<void>;
 
   // Doctor fix actions
-  generateConfigs: () => Promise<void>;
+  /** False when it failed. */
+  generateConfigs: () => Promise<boolean>;
   installRuntimeResources: () => Promise<void>;
   revealLogsDir: () => Promise<void>;
 
@@ -302,8 +320,8 @@ interface LocalDevState {
   shellIntegrationBusy: boolean;
   provisionPlan: ProvisionItem[];
   provisionBusy: boolean;
-  /** Role currently being provisioned, for per-row spinners. */
-  provisionActiveRole: string | null;
+  /** What is being installed, such as "PHP 8.5". */
+  installing: string | null;
   migrationPreflight: MigrationPreflight | null;
   migrationResult: MigrationResult | null;
   migrationBusy: boolean;
@@ -370,12 +388,15 @@ function defaultLogService(services: ServiceStatusReport[]): string | null {
 }
 
 function applyServices(services: ServiceStatusReport[]) {
-  const prev = useLocalDevStore.getState().selectedServiceId;
+  const { selectedServiceId: prev, startErrors, startedAt } = useLocalDevStore.getState();
   const selectedStillValid = prev != null && services.some((s) => s.id === prev);
   const selectedServiceId = selectedStillValid ? prev : defaultLogService(services);
+  const running = new Set(services.filter((s) => isServiceRunning(s.status)).map((s) => s.id));
   return {
     services,
     selectedServiceId,
+    startErrors: Object.fromEntries(Object.entries(startErrors).filter(([id]) => !running.has(id))),
+    startedAt: Object.fromEntries(Object.entries(startedAt).filter(([id]) => running.has(id))),
     error: null as string | null,
   };
 }
@@ -446,7 +467,7 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
   shellIntegrationBusy: false,
   provisionPlan: [],
   provisionBusy: false,
-  provisionActiveRole: null,
+  installing: null,
   migrationPreflight: null,
   migrationResult: null,
   migrationBusy: false,
@@ -455,6 +476,10 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
   stackBusy: false,
   serviceBusy: {},
   groupBusy: {},
+  run: null,
+  startErrors: {},
+  startedAt: {},
+  startedIn: null,
   sitesLoading: false,
   siteBusy: {},
   doctorBusy: false,
@@ -548,142 +573,10 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
     }
   },
 
-  startService: async (serviceId) => {
-    const label = serviceLabel(serviceId);
-    // Ignore double-clicks while this service (or stack) is busy.
-    if (get().serviceBusy[serviceId] || get().stackBusy) return failed(BUSY);
-    set((s) => ({
-      serviceBusy: { ...s.serviceBusy, [serviceId]: true },
-    }));
-    let outcome = done();
-    try {
-      const result = await invoke<ServiceActionResult>("ld_service_start", {
-        serviceId,
-      });
-      if (result.status.status === "error" || result.status.status === "unavailable") {
-        outcome = failed(result.message || serviceStatusMsg(result.status));
-        toast.error(`Failed to start ${label}`, {
-          description: outcome.error,
-          action: viewLogAction(serviceId),
-        });
-        get().revealServiceLog(serviceId);
-      } else if (result.message?.includes("already running")) {
-        toast.success(`${label} already running`);
-      } else {
-        toast.success(`${label} started`);
-      }
-      await get().refreshStatus();
-      return outcome;
-    } catch (err) {
-      toast.error(`Failed to start ${label}`, {
-        description: errMessage(err),
-        action: viewLogAction(serviceId),
-      });
-      get().revealServiceLog(serviceId);
-      // Always refresh so card leaves a stale "stopped" if process actually started.
-      await get().refreshStatus().catch(() => undefined);
-      return failed(err);
-    } finally {
-      set((s) => {
-        const next = { ...s.serviceBusy };
-        delete next[serviceId];
-        return { serviceBusy: next };
-      });
-    }
-  },
-
-  stopService: async (serviceId) => {
-    const label = serviceLabel(serviceId);
-    if (get().serviceBusy[serviceId] || get().stackBusy) return failed(BUSY);
-    set((s) => ({
-      serviceBusy: { ...s.serviceBusy, [serviceId]: true },
-    }));
-    let outcome = done();
-    try {
-      const result = await invoke<ServiceActionResult>("ld_service_stop", {
-        serviceId,
-      });
-      if (result.status.status === "error") {
-        outcome = failed(result.message || serviceStatusMsg(result.status));
-        toast.error(`Failed to stop ${label}`, {
-          description: outcome.error,
-          action: viewLogAction(serviceId),
-        });
-        get().revealServiceLog(serviceId);
-      } else if (result.status.status === "unhealthy") {
-        // After refresh we may still flip to stopped — avoid scaring the user.
-        toast.message(`${label}: ${result.message || "stop incomplete"}`, {
-          description: result.notes?.slice(0, 2).join(" · ") || undefined,
-        });
-      } else if (
-        result.status.status === "stopped" ||
-        result.message?.includes("already stopped")
-      ) {
-        toast.success(`${label} stopped`);
-      } else {
-        toast.success(`${label} stopped`);
-      }
-      await get().refreshStatus();
-      if (result.status.status === "unhealthy") {
-        const { status } = get().services.find((s) => s.id === serviceId) ?? result;
-        if (status.status !== "stopped") outcome = failed(serviceStatusMsg(result.status));
-      }
-      return outcome;
-    } catch (err) {
-      toast.error(`Failed to stop ${label}`, { description: errMessage(err) });
-      await get().refreshStatus().catch(() => undefined);
-      return failed(err);
-    } finally {
-      set((s) => {
-        const next = { ...s.serviceBusy };
-        delete next[serviceId];
-        return { serviceBusy: next };
-      });
-    }
-  },
-
-  /**
-   * Restart a single service — the action a dev actually reaches for after
-   * editing php.ini or an nginx conf. `ld_service_restart` already sequenced
-   * stop → settle → start in Rust; this just wires it up.
-   */
-  restartService: async (serviceId) => {
-    const label = serviceLabel(serviceId);
-    if (get().serviceBusy[serviceId] || get().stackBusy) return failed(BUSY);
-    set((s) => ({ serviceBusy: { ...s.serviceBusy, [serviceId]: true } }));
-    let outcome = done();
-    try {
-      const result = await invoke<ServiceActionResult>("ld_service_restart", {
-        serviceId,
-      });
-      if (result.status.status === "error" || result.status.status === "unavailable") {
-        outcome = failed(result.message || serviceStatusMsg(result.status));
-        toast.error(`Failed to restart ${label}`, {
-          description: outcome.error,
-          action: viewLogAction(serviceId),
-        });
-        get().revealServiceLog(serviceId);
-      } else {
-        toast.success(`${label} restarted`);
-      }
-      await get().refreshStatus();
-      return outcome;
-    } catch (err) {
-      toast.error(`Failed to restart ${label}`, {
-        description: errMessage(err),
-        action: viewLogAction(serviceId),
-      });
-      get().revealServiceLog(serviceId);
-      await get().refreshStatus().catch(() => undefined);
-      return failed(err);
-    } finally {
-      set((s) => {
-        const next = { ...s.serviceBusy };
-        delete next[serviceId];
-        return { serviceBusy: next };
-      });
-    }
-  },
+  startService: (serviceId) => runServiceAction(serviceId, "start"),
+  stopService: (serviceId) => runServiceAction(serviceId, "stop"),
+  /** What a dev reaches for after editing php.ini or an nginx conf. */
+  restartService: (serviceId) => runServiceAction(serviceId, "restart"),
 
   /**
    * Start every required member of a group, in dependency order.
@@ -692,71 +585,19 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
    * without a pool answers 502 on every request, so the group is the smallest
    * unit worth exposing as a control.
    */
-  startGroup: (group) => runGroupAction(set, get, group, "start"),
+  startGroup: (group) => runGroupAction(group, "start"),
 
   /** Stop every *running* member — including non-required extras, so "Stop" leaves nothing behind. */
-  stopGroup: (group) => runGroupAction(set, get, group, "stop"),
+  stopGroup: (group) => runGroupAction(group, "stop"),
 
-  restartGroup: (group) => runGroupAction(set, get, group, "restart"),
+  restartGroup: (group) => runGroupAction(group, "restart"),
 
-  startStack: async () => {
-    if (stackActionBlocked(get())) return failed(BUSY);
-    set({ stackBusy: true });
-    try {
-      const result = await invoke<StackActionResult>("ld_stack_start");
-      if (result.partial_failure) {
-        toast.warning("Stack started with partial failures", {
-          description: result.notes.slice(0, 3).join(" · ") || undefined,
-        });
-        // dnsmasq is best-effort in ld_stack_start and never sets
-        // partial_failure, so the first bad result here is a real failure.
-        const culprit = result.results.find(
-          (r) => r.status.status === "error" || r.status.status === "unavailable",
-        );
-        if (culprit) get().revealServiceLog(culprit.service_id);
-      } else {
-        toast.success("Local Dev stack started");
-      }
-      await get().refreshStatus();
-      const problems = result.results.filter(
-        (r) => r.status.status === "error" || r.status.status === "unavailable",
-      );
-      return result.partial_failure
-        ? failed(resultProblems(problems) || result.notes.join(" "))
-        : done(problems.length > 0 ? [resultProblems(problems)] : []);
-    } catch (err) {
-      toast.error("Stack start failed", { description: errMessage(err) });
-      return failed(err);
-    } finally {
-      set({ stackBusy: false });
-    }
-  },
-
-  stopStack: async () => {
-    if (stackActionBlocked(get())) return failed(BUSY);
-    set({ stackBusy: true });
-    try {
-      const result = await invoke<StackActionResult>("ld_stack_stop");
-      if (result.partial_failure) {
-        toast.warning("Stack stop completed with errors", {
-          description: result.notes.slice(0, 3).join(" · ") || undefined,
-        });
-      } else {
-        toast.success("Local Dev stack stopped");
-      }
-      await get().refreshStatus();
-      if (!result.partial_failure) return done();
-      const problems = result.results.filter(
-        (r) => r.status.status === "error" || r.status.status === "unhealthy",
-      );
-      return failed(resultProblems(problems) || result.notes.join(" "));
-    } catch (err) {
-      toast.error("Stack stop failed", { description: errMessage(err) });
-      return failed(err);
-    } finally {
-      set({ stackBusy: false });
-    }
-  },
+  startStack: () => runStackAction("start"),
+  stopStack: () => runStackAction("stop"),
+  restartStack: () => runStackAction("restart"),
+  cancelRun: () => patchRun({ cancelled: true }),
+  dismissStartError: (serviceId) =>
+    set((s) => ({ startErrors: without(s.startErrors, serviceId) })),
 
   fetchLogs: async (serviceId, lines = 200) => {
     const isLatest = beginRequest("logs");
@@ -819,16 +660,13 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
    * must not re-emit unrelated config behind the user's back.
    */
   fixDnsPortMismatch: async () => {
-    if (get().fixBusy.dns) return;
-    set((s) => ({ fixBusy: { ...s.fixBusy, dns: true } }));
-    try {
+    await runFix("dns", "Repairing DNS", "Couldn't repair DNS", get().fixDnsPortMismatch, async (job) => {
       await get().loadBootstrapStatus();
       const bootstrap = get().bootstrapStatus;
-      if (!bootstrap) throw new Error("could not read bootstrap status");
+      if (!bootstrap) throw new Error("The DNS setup could not be read.");
+      const setUp = { label: "Set up DNS", run: () => openTab("settings") };
       if (!bootstrap.resolver_present) {
-        toast.error("No resolver file", {
-          description: `${bootstrap.resolver_path} is missing — run DNS setup first`,
-        });
+        job.fail("DNS isn't set up yet", `${bootstrap.resolver_path} is missing.`, setUp);
         return;
       }
 
@@ -837,21 +675,15 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
         // :53 cannot be bound unprivileged, so matching it means a LaunchDaemon
         // rather than a conf rewrite. Say so instead of writing a conf that
         // will fail to start.
-        toast.error(`Resolver points at privileged port ${port}`, {
-          description:
-            "Binding it needs the DNS LaunchDaemon (Settings → bootstrap), not a config change",
-        });
+        job.fail("DNS needs the admin setup", `Only an admin helper can use port ${port}.`, setUp);
         return;
       }
 
       const settings = get().settings;
-      const result = await invoke<GenerateConfigsResult>("ld_generate_dnsmasq_conf", {
+      await invoke<GenerateConfigsResult>("ld_generate_dnsmasq_conf", {
         tld: settings.tld || get().sitesResult?.tld || null,
         loopback: settings.loopback || get().sitesResult?.loopback || null,
         dnsPort: port,
-      });
-      toast.success(`dnsmasq.conf now binds :${port}`, {
-        description: result.written.join(" · ") || undefined,
       });
 
       // Before touching the service: the cached spec still holds the old port,
@@ -862,23 +694,31 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
       // Restart rather than start: a dnsmasq left over on the old port would
       // keep its socket and silently keep failing to answer.
       const dns = get().services.find((s) => s.id === "dnsmasq");
-      if (dns && isServiceRunning(dns.status)) {
-        await get().restartService("dnsmasq");
-      } else {
-        await get().startService("dnsmasq");
+      job.update("Starting DNS");
+      setServiceBusy("dnsmasq", "start");
+      const { failure, timedOut } = await runServiceCommand(
+        dns && isServiceRunning(dns.status) ? "restart" : "start",
+        "dnsmasq",
+      ).finally(() => setServiceBusy("dnsmasq", null));
+      if (failure) {
+        reportStartFailure(job, "dnsmasq", failure);
+        if (timedOut) return;
       }
+      await get().refreshStatus();
       await get().probeDns();
       await get().loadBootstrapStatus();
+      if (!failure) {
+        if (get().dnsProbe?.healthy) {
+          job.succeed("DNS works again", `It answers on port ${port}.`);
+        } else {
+          job.fail("DNS runs, but addresses don't resolve yet", get().dnsProbe?.error, {
+            label: "Open Doctor",
+            run: () => openTab("doctor"),
+          });
+        }
+      }
       await get().runDoctor({ force: true });
-    } catch (err) {
-      toast.error("DNS repair failed", { description: errMessage(err) });
-    } finally {
-      set((s) => {
-        const next = { ...s.fixBusy };
-        delete next.dns;
-        return { fixBusy: next };
-      });
-    }
+    });
   },
 
   // ── HTTP port switch (Mode A :8080 ↔ Mode B :80) ───────────────────
@@ -889,52 +729,41 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
 
   // ── Doctor fix actions (turn hints into buttons) ───────────────────
 
-  generateConfigs: async () => {
-    if (get().fixBusy.configs) return;
-    set((s) => ({ fixBusy: { ...s.fixBusy, configs: true } }));
-    try {
-      await get().loadBootstrapStatus();
-      const { written, failedSites } = await writeConfigs(currentStackConfig(get()));
-      if (failedSites.length > 0) {
-        toast.warning(`${failedSites.length} site config(s) not updated`, {
-          description: failedSites.slice(0, 2).join(" · "),
-        });
-      } else {
-        toast.success("Configs regenerated", {
-          description: `${written.length} file(s) written · reload nginx to apply`,
-        });
-      }
-      await get().refreshSpecs();
-      await get().runDoctor({ force: true });
-    } catch (err) {
-      toast.error("Generate configs failed", { description: errMessage(err) });
-    } finally {
-      set((s) => {
-        const next = { ...s.fixBusy };
-        delete next.configs;
-        return { fixBusy: next };
-      });
-    }
-  },
+  generateConfigs: () =>
+    runFix(
+      "configs",
+      "Rebuilding the configs",
+      "Couldn't rebuild the configs",
+      get().generateConfigs,
+      async (job) => {
+        await get().loadBootstrapStatus();
+        const { written, failedSites } = await writeConfigs(currentStackConfig(get()));
+        await get().refreshSpecs();
+        if (failedSites.length > 0) {
+          job.fail(
+            `${plural(failedSites.length, "site config")} not updated`,
+            failedSites.slice(0, 2).join(", "),
+            { label: "Try again", run: () => void get().generateConfigs() },
+          );
+        } else {
+          job.succeed("Configs rebuilt", `${plural(written.length, "file")}. Reload nginx to use them.`);
+        }
+        await get().runDoctor({ force: true });
+      },
+    ),
 
   installRuntimeResources: async () => {
-    if (get().fixBusy.resources) return;
-    set((s) => ({ fixBusy: { ...s.fixBusy, resources: true } }));
-    try {
-      const result = await invoke<InstallResourcesResult>("ld_install_runtime_resources");
-      toast.success("Runtime resources installed", {
-        description: `${result.copied_files} file(s) under local-dev`,
-      });
-      await get().runDoctor({ force: true });
-    } catch (err) {
-      toast.error("Install runtime resources failed", { description: errMessage(err) });
-    } finally {
-      set((s) => {
-        const next = { ...s.fixBusy };
-        delete next.resources;
-        return { fixBusy: next };
-      });
-    }
+    await runFix(
+      "resources",
+      "Installing the runtime files",
+      "Couldn't install the runtime files",
+      get().installRuntimeResources,
+      async (job) => {
+        const result = await invoke<InstallResourcesResult>("ld_install_runtime_resources");
+        job.succeed("Runtime files installed", `${plural(result.copied_files, "file")} copied`);
+        await get().runDoctor({ force: true });
+      },
+    );
   },
 
   revealLogsDir: async () => {
@@ -1267,45 +1096,48 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
 
   ensureTlsCa: async () => {
     set({ tlsBusy: true });
+    const job = startJob("Creating the certificate authority", { open: "settings" });
     try {
       const tlsStatus = await invoke<TlsStatus>("ld_tls_ensure_ca");
-      set({ tlsStatus, tlsBusy: false });
-      toast.success("Local CA ready", {
-        description: tlsStatus.ca_trusted
-          ? "Already trusted in the System keychain."
-          : "Trust the CA to open https://*.test without warnings.",
-      });
+      set({ tlsStatus });
+      job.succeed(
+        "Certificate authority ready",
+        tlsStatus.ca_trusted ? "Your Mac already trusts it" : "Trust it next to avoid warnings",
+      );
     } catch (err) {
+      job.fail("Couldn't create the certificate authority", err, {
+        label: "Try again",
+        run: () => void get().ensureTlsCa(),
+      });
+    } finally {
       set({ tlsBusy: false });
-      toast.error("Could not create local CA", { description: errMessage(err) });
     }
   },
 
   trustTlsCa: async (options) => {
     const run = options?.run ?? false;
     set({ tlsBusy: true });
+    // Without `run` it only returns the command, for the user to confirm.
+    const job = run
+      ? startJob("Trusting the certificate authority", { slowDetail: PASSWORD_WAIT, open: "settings" })
+      : null;
+    const retry = { label: "Try again", run: () => void get().trustTlsCa({ run: true }) };
     try {
       const result = await invoke<TrustCaResult>("ld_tls_trust_ca", { run });
-      set({ tlsBusy: false });
-      if (!run) {
-        // Dry-run only: UI will show the step/argv for confirmation.
-        return result;
-      }
+      if (!job) return result;
       if (result.executed) {
-        toast.success("Local CA trusted", {
-          description: "https://*.test will now show as valid in the system.",
-        });
+        job.succeed("Certificate authority trusted", "https sites open without warnings now");
       } else {
-        toast.warning("Trust CA was not confirmed", {
-          description: result.notes.slice(0, 2).join(" · ") || undefined,
-        });
+        job.fail("The certificate authority isn't trusted yet", result.notes.slice(0, 2).join(" "), retry);
       }
       await get().loadTlsStatus();
       return result;
     } catch (err) {
-      set({ tlsBusy: false });
-      toast.error("Trust CA failed", { description: errMessage(err) });
+      if (job) job.fail("Couldn't trust the certificate authority", err, retry);
+      else toastError("Couldn't prepare the certificate step", err);
       return null;
+    } finally {
+      set({ tlsBusy: false });
     }
   },
 
@@ -1333,34 +1165,36 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
   },
 
   provisionRuntime: async (roles) => {
-    set({ provisionBusy: true, provisionActiveRole: null });
+    set({ provisionBusy: true });
+    const job = startJob("Installing the runtime", { slowDetail: "Copying large files", open: "settings" });
+    const retry = { label: "Try again", run: () => void get().provisionRuntime(roles) };
     try {
-      // Provisioning copies large binaries, so this blocks until the Rust side
-      // finishes; the busy flag drives the progress affordance.
       const report = await invoke<ProvisionReport>("ld_provision_runtime", {
         roles: roles ?? null,
       });
       const failed = report.outcomes.filter((o) => !o.ok);
-      if (failed.length === 0) {
-        toast.success("Runtime provisioned", {
-          description: `${report.outcomes.length} component${report.outcomes.length === 1 ? "" : "s"} now live under Badami.`,
-        });
-      } else {
-        toast.warning(`${failed.length} component${failed.length === 1 ? "" : "s"} failed`, {
-          description: failed
+      await get().loadProvisionPlan();
+      const notes = await syncRuntimeChange();
+      if (failed.length > 0) {
+        job.fail(
+          `${plural(failed.length, "part")} not installed`,
+          failed
             .map((o) => `${o.role} ${o.version}: ${o.error ?? "unknown error"}`)
             .slice(0, 2)
-            .join(" · "),
-        });
+            .join(", "),
+          retry,
+        );
+      } else if (notes.length > 0) {
+        job.fail("Installed, but the configs weren't updated", notes[0], rebuildConfigs);
+      } else {
+        job.succeed("Runtime installed", plural(report.outcomes.length, "part"));
       }
-      set({ provisionBusy: false, provisionActiveRole: null });
-      await get().loadProvisionPlan();
-      await syncRuntimeChange();
       return report;
     } catch (err) {
-      set({ provisionBusy: false, provisionActiveRole: null });
-      toast.error("Provisioning failed", { description: errMessage(err) });
+      job.fail("Couldn't install the runtime", err, retry);
       return null;
+    } finally {
+      set({ provisionBusy: false });
     }
   },
 
@@ -1418,10 +1252,15 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
         );
         const notes = await syncRuntimeChange();
         const restart = restartAction(role, version);
-        toast.success(`${role} ${version} selected`, {
-          description: restart ? "Restart the service to run it." : undefined,
-          action: restart,
-        });
+        const title = `${roleName(role)} ${version} selected`;
+        if (notes.length > 0) {
+          toast.warning(title, { description: notes.join(" "), action: restart });
+        } else {
+          toast.success(title, {
+            description: restart ? "Restart the service to run it." : undefined,
+            action: restart,
+          });
+        }
         return done(notes);
       } catch (err) {
         toastError("Couldn't switch version", err);
@@ -1444,33 +1283,43 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
 
   migrateDatadir: async (options) => {
     set({ migrationBusy: true });
+    const job = startJob("Moving the MariaDB data", { slowDetail: "Copying and checking files", open: "settings" });
     try {
       const migrationResult = await invoke<MigrationResult>("ld_datadir_migrate", {
         source: options?.source ?? null,
         confirm: options?.confirm ?? false,
       });
-      set({ migrationBusy: false, migrationResult });
-      if (migrationResult.ok) {
-        toast.success("MariaDB data moved into Badami", {
-          description: migrationResult.cloned
-            ? `Cloned in ${(migrationResult.elapsed_ms / 1000).toFixed(1)}s.`
-            : `Copied in ${(migrationResult.elapsed_ms / 1000).toFixed(1)}s.`,
-        });
-        // The wrapper my.cnf has to point at the new datadir before MariaDB
-        // starts again.
-        await get().generateConfigs();
-        await get().loadProvisionStatus();
-        await get().discover();
+      set({ migrationResult });
+      if (!migrationResult.ok) {
+        job.fail(
+          "Some database files didn't verify",
+          `${plural(migrationResult.failed_files.length, "file")} to check`,
+          { label: "Show files", run: () => openTab("settings") },
+        );
+        return migrationResult;
+      }
+      // The wrapper my.cnf has to point at the new datadir before MariaDB
+      // starts again.
+      job.update("Updating the configs");
+      const notes = await syncRuntimeChange();
+      if (notes.length > 0) {
+        job.fail("Data moved, but the configs weren't updated", notes[0], rebuildConfigs);
       } else {
-        toast.error("Data move finished with mismatches", {
-          description: `${migrationResult.failed_files.length} file(s) did not verify.`,
-        });
+        const seconds = (migrationResult.elapsed_ms / 1000).toFixed(1);
+        job.succeed(
+          "MariaDB data moved",
+          `${migrationResult.cloned ? "Cloned" : "Copied"} in ${seconds} seconds`,
+        );
       }
       return migrationResult;
     } catch (err) {
-      set({ migrationBusy: false });
-      toast.error("Could not move MariaDB data", { description: errMessage(err) });
+      job.fail("Couldn't move the MariaDB data", err, {
+        label: "Try again",
+        run: () => void get().migrateDatadir(options),
+      });
       return null;
+    } finally {
+      set({ migrationBusy: false });
     }
   },
 
@@ -1486,25 +1335,35 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
 
   installRuntimeFromUpstream: async (sourceId) => {
     if (get().provisionBusy) return failed(BUSY);
-    set({ provisionBusy: true });
+    const source = get().updateSources?.find((s) => s.id === sourceId);
+    const name = source ? `${roleName(source.role)} ${source.version}` : "the new version";
+    set({ provisionBusy: true, installing: name });
+    const job = startJob(`Installing ${name}`, {
+      detail: "Downloading and checking",
+      slowDetail: "Large downloads can take a few minutes",
+      open: "settings",
+    });
     try {
       const { role, version } = await invoke<RuntimeComponent>("ld_runtime_install", {
         sourceId,
       });
+      job.update("Updating the configs");
       const notes = await syncRuntimeChange();
       const restart = restartAction(role, version);
-      toast.success(`${role} ${version} installed`, {
-        description: restart
-          ? "Restart the service to run it."
-          : "It is selected and ready to start from Services.",
-        action: restart,
-      });
+      const title = `${roleName(role)} ${version} is installed`;
+      if (notes.length > 0) job.fail(title, notes[0], rebuildConfigs);
+      else if (restart) {
+        job.ask(title, "Restart the service to use it", { label: restart.label, run: restart.onClick });
+      } else job.succeed(title, "Ready to start");
       return done(notes);
     } catch (err) {
-      toastError("Couldn't install this version", err);
+      job.fail(`Couldn't install ${name}`, err, {
+        label: "Try again",
+        run: () => void get().installRuntimeFromUpstream(sourceId),
+      });
       return failed(err);
     } finally {
-      set({ provisionBusy: false });
+      set({ provisionBusy: false, installing: null });
     }
   },
 
@@ -1519,7 +1378,9 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
           s.provisionStatus ? { provisionStatus: { ...s.provisionStatus, manifest } } : {},
         );
         const notes = await syncRuntimeChange();
-        toast.success(`Removed ${role} ${version}`);
+        const title = `Removed ${roleName(role)} ${version}`;
+        if (notes.length > 0) toast.warning(title, { description: notes.join(" ") });
+        else toast.success(title);
         return done(notes);
       } catch (err) {
         toastError("Couldn't remove this version", err);
@@ -1586,6 +1447,9 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
   bootstrapInstall: async (request) => {
     if (get().bootstrapBusy) return;
     set({ bootstrapBusy: true });
+    const what = SETUP_NAMES[request.package] ?? "Local Dev";
+    const job = startJob(`Setting up ${what}`, { slowDetail: PASSWORD_WAIT, open: "settings" });
+    const retry = { label: "Try again", run: () => void get().bootstrapInstall(request) };
     try {
       const bootstrapResult = await invoke<BootstrapInstallResult>("ld_bootstrap_install", {
         request: {
@@ -1600,25 +1464,28 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
         },
       });
       set({ bootstrapResult });
+      const { notes } = bootstrapResult;
       if (bootstrapResult.dry_run) {
-        toast.success("Bootstrap scaffold written (dry-run)", {
-          description: `${bootstrapResult.written.length} file(s) under local-dev/launchd`,
-        });
+        job.succeed("Setup files written", "Nothing was installed yet");
       } else if (bootstrapResult.privileged_ok) {
-        toast.success("Privileged bootstrap install completed");
+        job.succeed(`${what} set up`);
       } else if (bootstrapResult.privileged_attempted) {
-        toast.warning("Privileged install attempted", {
-          description: bootstrapResult.notes.slice(0, 2).join(" · ") || undefined,
-        });
+        const cancelled = notes.some((n) => n.includes("(-128)"));
+        job.fail(
+          `Couldn't set up ${what}`,
+          cancelled ? "You cancelled the password prompt." : notes.slice(0, 2).join(" "),
+          retry,
+        );
       } else {
-        toast.success("Bootstrap files written", {
-          description: "Complete install with admin auth using the printed command",
+        job.ask("One step left", "Run the command shown in Settings", {
+          label: "Show it",
+          run: () => openTab("settings"),
         });
       }
       await get().loadBootstrapStatus(request.tld ?? undefined);
       void get().probeDns();
     } catch (err) {
-      toast.error("Bootstrap install failed", { description: errMessage(err) });
+      job.fail(`Couldn't set up ${what}`, err, retry);
     } finally {
       set({ bootstrapBusy: false });
     }
@@ -1628,6 +1495,7 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
     if (get().bootstrapBusy || get().settingsBusy) return null;
     set({ bootstrapBusy: true });
     const dryRun = request.dry_run ?? false;
+    const job = startJob("Removing the setup", { slowDetail: PASSWORD_WAIT, open: "settings" });
     // Read before the uninstall takes nginx down.
     const nginxRunning = get().services.some(
       (s) => s.id === "nginx" && isServiceRunning(s.status),
@@ -1644,13 +1512,9 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
       set({ bootstrapUninstallResult: result });
 
       if (result.dry_run) {
-        toast.message("Uninstall dry-run", {
-          description: `${result.steps.length} step(s) planned — nothing executed`,
-        });
+        job.succeed("Nothing removed yet", `${plural(result.steps.length, "step")} planned`);
       } else if (result.executed) {
-        toast.success("Uninstalled", {
-          description: result.labels.join(" · ") || undefined,
-        });
+        job.succeed("Setup removed", result.labels.join(", "));
         if (request.package !== "http_80") {
           await setLocalDevSetting("dns_bootstrap_complete", "false");
           set((s) => ({ settings: { ...s.settings, dns_bootstrap_complete: "false" } }));
@@ -1662,13 +1526,16 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
         }
       } else if (result.resolver_refused) {
         // The caller asks whether to remove the file anyway.
+        job.drop();
       } else if (result.steps.length === 0) {
-        toast.message("Nothing to remove", { description: result.notes[0] });
+        job.succeed("Nothing to remove", result.notes[0]);
       } else if (result.notes.some((n) => n.includes("(-128)"))) {
-        toast.message("Uninstall cancelled", { description: "Nothing was changed." });
+        job.drop();
+        toast.message("Removal cancelled", { description: "Nothing was changed." });
       } else {
-        toast.error("Uninstall didn't finish", {
-          description: result.notes.slice(0, 2).join(" · ") || undefined,
+        job.fail("The setup wasn't fully removed", result.notes.slice(0, 2).join(" "), {
+          label: "Show steps",
+          run: () => openTab("settings"),
         });
       }
       await Promise.all([
@@ -1678,7 +1545,7 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
       ]);
       return result;
     } catch (err) {
-      toastError("Couldn't uninstall", err);
+      job.fail("Couldn't remove the setup", err, { label: "Open Settings", run: () => openTab("settings") });
       return null;
     } finally {
       set({ bootstrapBusy: false });
@@ -1792,7 +1659,265 @@ function markSiteBusy(key: string, busy: boolean) {
   });
 }
 
-type GroupAction = "start" | "stop" | "restart";
+export type GroupAction = "start" | "stop" | "restart";
+
+/** One action on several services. */
+export interface LocalDevRun {
+  action: GroupAction;
+  /** In the order they are handled */
+  ids: string[];
+  /** Null while the supervisor handles all of them at once */
+  current: string | null;
+  settled: string[];
+  /** The current service takes longer than usual */
+  slow: boolean;
+  /** Asked to stop after the current service */
+  cancelled: boolean;
+}
+
+const newRun = (action: GroupAction, ids: string[]): LocalDevRun => ({
+  action,
+  ids,
+  current: null,
+  settled: [],
+  slow: false,
+  cancelled: false,
+});
+
+function patchRun(changes: Partial<LocalDevRun>) {
+  useLocalDevStore.setState((s) => (s.run ? { run: { ...s.run, ...changes } } : {}));
+}
+
+function without<T>(record: Record<string, T>, key: string): Record<string, T> {
+  const next = { ...record };
+  delete next[key];
+  return next;
+}
+
+function setServiceBusy(serviceId: string, action: GroupAction | null) {
+  useLocalDevStore.setState((s) => ({
+    serviceBusy: action
+      ? { ...s.serviceBusy, [serviceId]: action }
+      : without(s.serviceBusy, serviceId),
+  }));
+}
+
+const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+
+const ROLE_NAMES: Record<string, string> = { php: "PHP", mariadb: "MariaDB", redis: "Redis", dnsmasq: "DNS" };
+const roleName = (role: string) => ROLE_NAMES[role] ?? role;
+const SETUP_NAMES: Record<string, string> = {
+  dns_only: "DNS",
+  dns_high_port: "DNS",
+  http_80: "port 80",
+  full: "DNS and port 80",
+  resync: "the port 80 copy",
+};
+const PASSWORD_WAIT = "macOS may be waiting for your password";
+
+/** Name of a service in a sentence. */
+export function serviceName(service: ServiceStatusReport): string {
+  const php = phpVersionOf(service);
+  if (php) return `PHP ${php}`;
+  return service.id === "dnsmasq" ? "DNS" : service.label;
+}
+function nameOf(serviceId: string): string {
+  const service = useLocalDevStore.getState().services.find((s) => s.id === serviceId);
+  return service ? serviceName(service) : serviceId;
+}
+
+/** TCP port a service listens on. PHP pools use a socket instead. */
+export function servicePort(
+  s: Pick<LocalDevState, "bootstrapStatus" | "sitesResult" | "doctorReport">,
+  serviceId: string,
+): number | null {
+  switch (serviceId) {
+    case "nginx":
+      return s.bootstrapStatus?.nginx_listen_port ?? s.sitesResult?.http_port ?? null;
+    case "dnsmasq":
+      return s.bootstrapStatus?.dnsmasq_conf_port ?? null;
+    case "mariadb":
+      return s.doctorReport?.mariadb?.port ?? 3306;
+    case "redis":
+      return 6379;
+    default:
+      return null;
+  }
+}
+
+function openTab(tab: LocalDevTab) {
+  useLocalDevStore.getState().setTab(tab);
+  useAppTabStore.getState().openPath("/local-dev");
+}
+
+// ── Island ──────────────────────────────────────────────────────────
+
+interface JobAction {
+  label: string;
+  run: () => void;
+}
+
+/** One activity in the Island. End it exactly once. */
+interface Job {
+  update: (detail: string, progress?: number) => void;
+  succeed: (title: string, detail?: string) => void;
+  fail: (title: string, reason: unknown, action: JobAction) => void;
+  /** Finished, and the user has one thing left to do. */
+  ask: (title: string, detail: string, action: JobAction) => void;
+  drop: () => void;
+}
+
+const runningJobs = new Set<string>();
+let jobCount = 0;
+
+function startJob(
+  title: string,
+  options: { detail?: string; slowDetail?: string; onCancel?: () => void; open?: LocalDevTab } = {},
+): Job {
+  const island = useActivityStore.getState();
+  if (runningJobs.size === 0) {
+    // How an earlier action ended no longer matters.
+    for (const { id } of island.activities) {
+      if (id === "localdev" || id.startsWith("localdev:")) island.dismissActivity(id);
+    }
+  }
+  // An install can run beside a service action, and neither may end the other.
+  const id = runningJobs.has("localdev") ? `localdev:${++jobCount}` : "localdev";
+  runningJobs.add(id);
+  const { open = "services", ...activity } = options;
+  const onOpen = () => openTab(open);
+  island.startActivity({ id, title, onOpen, ...activity });
+  return {
+    update: (detail, progress) =>
+      island.updateActivity(id, progress === undefined ? { detail } : { detail, progress }),
+    succeed: (endTitle, detail) => {
+      runningJobs.delete(id);
+      island.finishActivity(id, { title: endTitle, detail, onOpen });
+    },
+    fail: (endTitle, reason, action) => {
+      runningJobs.delete(id);
+      console.error(endTitle, reason);
+      const detail = reason ? errMessage(reason) : undefined;
+      island.failActivity(id, { title: endTitle, detail, action, onOpen });
+    },
+    ask: (endTitle, detail, action) => {
+      runningJobs.delete(id);
+      island.askActivity(id, { title: endTitle, detail, action, onOpen });
+    },
+    drop: () => {
+      runningJobs.delete(id);
+      island.dismissActivity(id);
+    },
+  };
+}
+
+const rebuildConfigs: JobAction = {
+  label: "Rebuild configs",
+  run: () => void useLocalDevStore.getState().generateConfigs(),
+};
+
+/** Run one repair at a time per key. `work` ends the job, or throws. */
+async function runFix(
+  key: string,
+  title: string,
+  failTitle: string,
+  retry: () => unknown,
+  work: (job: Job) => Promise<void>,
+): Promise<boolean> {
+  const { getState: get, setState: set } = useLocalDevStore;
+  if (get().fixBusy[key]) return false;
+  set((s) => ({ fixBusy: { ...s.fixBusy, [key]: true } }));
+  const job = startJob(title);
+  try {
+    await work(job);
+    return true;
+  } catch (err) {
+    job.fail(failTitle, err, { label: "Try again", run: () => void retry() });
+    return false;
+  } finally {
+    set((s) => ({ fixBusy: without(s.fixBusy, key) }));
+  }
+}
+
+/** The repair Badami has for a service that didn't start, if there is one. */
+export function repairFor(serviceId: string, reason: string): JobAction | null {
+  const get = useLocalDevStore.getState;
+  if (serviceId === "nginx" && isPortConflict(reason)) {
+    if (servicePort(get(), "nginx") === 8080) {
+      return { label: "Change port", run: () => openTab("settings") };
+    }
+    return {
+      label: "Use port 8080",
+      run: async () => {
+        const { error } = await get().applySettings({ port: 8080 });
+        if (!error) await get().startService("nginx");
+      },
+    };
+  }
+  if (isMissingConfig(reason)) {
+    return {
+      label: "Rebuild configs",
+      run: async () => {
+        if (await get().generateConfigs()) await get().startService(serviceId);
+      },
+    };
+  }
+  if (/binary missing/i.test(reason)) {
+    return { label: "Add a version", run: () => openTab("settings") };
+  }
+  if (/privileged port/i.test(reason)) {
+    return { label: "Set up port 80", run: () => openTab("settings") };
+  }
+  if (serviceId === "dnsmasq" && get().bootstrapStatus?.dns_port_mismatch) {
+    return { label: "Repair DNS", run: () => void get().fixDnsPortMismatch() };
+  }
+  return null;
+}
+
+function showLog(serviceId: string): JobAction {
+  return { label: "Show log", run: () => useLocalDevStore.getState().openServiceLog(serviceId) };
+}
+
+function reportStartFailure(job: Job, serviceId: string, reason: string) {
+  const state = useLocalDevStore.getState();
+  // The log view then opens on the service that needs a look.
+  state.setSelectedServiceId(serviceId);
+  job.fail(
+    `${nameOf(serviceId)} couldn't start`,
+    plainReason(reason, servicePort(state, serviceId)),
+    repairFor(serviceId, reason) ?? showLog(serviceId),
+  );
+}
+
+// ── Running service commands ────────────────────────────────────────
+
+/** Seconds to wait. Long enough for a password prompt and a slow database. */
+const WAIT_LIMIT: Record<GroupAction | "stack_stop", number> = {
+  start: 90,
+  stop: 120,
+  restart: 180,
+  stack_stop: 240,
+};
+const SLOW_SERVICE_MS = 6000;
+
+class NoAnswer extends Error {}
+
+/** The supervisor can't be interrupted, so this only stops waiting for it. */
+function withLimit<T>(work: Promise<T>, seconds: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () =>
+        reject(
+          new NoAnswer(
+            `No answer after ${seconds} seconds. Check if macOS is waiting for your password, then look at the log.`,
+          ),
+        ),
+      seconds * 1000,
+    );
+  });
+  return Promise.race([work, limit]).finally(() => clearTimeout(timer));
+}
 
 /**
  * Dependency order within a group.
@@ -1811,43 +1936,275 @@ function groupStartOrder(members: ServiceStatusReport[]): ServiceStatusReport[] 
   return [...members].sort((a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id));
 }
 
-/** Run one supervisor command without a toast. Returns why it failed, or null. */
-async function runServiceCommand(action: GroupAction, serviceId: string): Promise<string | null> {
+/** Same order as `stack_start_order` in the supervisor: nginx needs its pools. */
+function stackStartOrder(services: ServiceStatusReport[]): string[] {
+  const rank = (s: ServiceStatusReport): number => {
+    if (s.id === "dnsmasq") return 0;
+    if (s.id === "mariadb" || s.id === "mysql") return 1;
+    if (s.id === "redis") return 2;
+    if (phpVersionOf(s)) return 3;
+    return s.id === "nginx" ? 5 : 4;
+  };
+  return [...services]
+    .sort((a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id))
+    .map((s) => s.id);
+}
+
+/** Show a status at once, before the next poll. */
+function patchStatus(serviceId: string, status: RuntimeServiceStatus) {
+  useLocalDevStore.setState((s) =>
+    applyServices(s.services.map((x) => (x.id === serviceId ? { ...x, status } : x))),
+  );
+}
+
+interface CommandResult {
+  /** Why it failed, or null */
+  failure: string | null;
+  /** The supervisor may still be busy with it, so it can't answer anything else */
+  timedOut: boolean;
+  status: RuntimeServiceStatus | null;
+}
+
+/** Run one supervisor command without telling the user. */
+async function runServiceCommand(action: GroupAction, serviceId: string): Promise<CommandResult> {
+  const { getState: get, setState: set } = useLocalDevStore;
+  set((s) => ({ startErrors: without(s.startErrors, serviceId) }));
+  const remember = (failure: string) => {
+    if (action === "stop") return;
+    set((s) => ({ startErrors: { ...s.startErrors, [serviceId]: failure } }));
+  };
   try {
-    const { status, message } = await invoke<ServiceActionResult>(`ld_service_${action}`, {
-      serviceId,
-    });
-    const failed =
+    const { status, message } = await withLimit(
+      invoke<ServiceActionResult>(`ld_service_${action}`, { serviceId }),
+      WAIT_LIMIT[action],
+    );
+    patchStatus(serviceId, status);
+    const bad =
       status.status === "error" ||
       status.status === "unavailable" ||
       (action !== "stop" && status.status === "unhealthy");
-    return failed ? message || serviceStatusMsg(status) : null;
+    const failure = bad ? message || serviceStatusMsg(status) : null;
+    if (failure) remember(failure);
+    else if (action !== "stop" && !message?.includes("already running")) {
+      set((s) => ({ startedAt: { ...s.startedAt, [serviceId]: Date.now() } }));
+    }
+    return { failure, timedOut: false, status };
   } catch (err) {
-    return errMessage(err);
+    const failure = errMessage(err);
+    // The supervisor sends no event for a command that failed.
+    handleStatusEvent({
+      service_id: serviceId,
+      from: get().services.find((s) => s.id === serviceId)?.status.status ?? "stopped",
+      to: "error",
+      pid: null,
+      reason: failure,
+      at: new Date().toISOString(),
+      level: "error",
+      message: failure,
+    });
+    remember(failure);
+    return { failure, timedOut: err instanceof NoAnswer, status: null };
+  }
+}
+
+/** nginx on a low port asks for the password until its helper is installed. */
+function slowWords(serviceId: string): string {
+  const port = servicePort(useLocalDevStore.getState(), serviceId);
+  return serviceId === "nginx" && port !== null && port < 1024
+    ? PASSWORD_WAIT
+    : `${nameOf(serviceId)} takes longer than usual`;
+}
+
+const DOING: Record<GroupAction, string> = {
+  start: "Starting",
+  stop: "Stopping",
+  restart: "Restarting",
+};
+
+async function runServiceAction(serviceId: string, action: GroupAction): Promise<ActionOutcome> {
+  const { getState: get } = useLocalDevStore;
+  // Ignore double-clicks while this service (or stack) is busy.
+  if (get().serviceBusy[serviceId] || get().stackBusy) return failed(BUSY);
+  setServiceBusy(serviceId, action);
+  const name = nameOf(serviceId);
+  const job = startJob(`${DOING[action]} ${name}`, { slowDetail: slowWords(serviceId) });
+  try {
+    const { failure, timedOut, status } = await runServiceCommand(action, serviceId);
+    if (timedOut) void get().refreshStatus();
+    else await get().refreshStatus();
+    if (action !== "stop") {
+      if (failure) {
+        reportStartFailure(job, serviceId, failure);
+        return failed(failure);
+      }
+      job.succeed(`${name} is running`);
+      return done();
+    }
+    // An incomplete stop can still finish on its own right after.
+    const now = get().services.find((s) => s.id === serviceId)?.status ?? status;
+    const stopFailure =
+      failure ??
+      (status?.status === "unhealthy" && now?.status !== "stopped" ? serviceStatusMsg(status) : null);
+    if (stopFailure) {
+      job.fail(`${name} didn't stop`, plainReason(stopFailure, null), showLog(serviceId));
+      return failed(stopFailure);
+    }
+    job.succeed(`${name} stopped`);
+    return done();
+  } finally {
+    setServiceBusy(serviceId, null);
+  }
+}
+
+interface ServiceFailure {
+  id: string;
+  reason: string;
+}
+const failureText = (failures: ServiceFailure[]) =>
+  failures.map((f) => `${serviceLabel(f.id)}: ${f.reason}`).join(" · ");
+
+/**
+ * Run a command for each service in turn, in `run`. One at a time, so the user
+ * sees which one it is and can stop before the next.
+ */
+async function runInTurn(
+  action: GroupAction,
+  ids: string[],
+  job: Job,
+  stopOnFailure: boolean,
+): Promise<{ failures: ServiceFailure[]; cancelled: boolean; timedOut: boolean }> {
+  const get = useLocalDevStore.getState;
+  const failures: ServiceFailure[] = [];
+  patchRun({ action, ids, settled: [] });
+  for (const [i, id] of ids.entries()) {
+    if (get().run?.cancelled) return { failures, cancelled: true, timedOut: false };
+    const place = `${i + 1} of ${ids.length}`;
+    patchRun({ current: id, slow: false });
+    setServiceBusy(id, action);
+    job.update(`${nameOf(id)}, ${place}`, i / ids.length);
+    const slowTimer = setTimeout(() => {
+      patchRun({ slow: true });
+      job.update(`${slowWords(id)}, ${place}`);
+    }, SLOW_SERVICE_MS);
+    const { failure, timedOut } = await runServiceCommand(action, id);
+    clearTimeout(slowTimer);
+    setServiceBusy(id, null);
+    patchRun({ settled: ids.slice(0, i + 1) });
+    if (!failure) continue;
+    failures.push({ id, reason: failure });
+    if (timedOut) return { failures, cancelled: false, timedOut };
+    if (stopOnFailure) break;
+  }
+  return { failures, cancelled: false, timedOut: false };
+}
+
+const CANCELLED = "Stopped before every service was started.";
+
+/**
+ * Start, stop, or restart the whole stack.
+ *
+ * Starting goes service by service instead of through `ld_stack_start`, which
+ * reports nothing until all of them are done. Same order, and like there a
+ * failure doesn't keep the rest from starting.
+ */
+async function runStackAction(action: GroupAction): Promise<ActionOutcome> {
+  const { getState: get, setState: set } = useLocalDevStore;
+  if (stackActionBlocked(get())) return failed(BUSY);
+  const alive = get()
+    .services.filter((s) => s.status.status !== "stopped" && s.status.status !== "unavailable")
+    .map((s) => s.id);
+  set({
+    stackBusy: true,
+    startErrors: {},
+    startedIn: null,
+    run: newRun(action === "restart" ? "stop" : action, action === "start" ? [] : alive),
+  });
+  const job = startJob(`${DOING[action]} Local Dev`, {
+    slowDetail: action === "start" ? undefined : "Databases can take a while to close",
+    onCancel: action === "stop" ? undefined : get().cancelRun,
+  });
+  const began = Date.now();
+  let stopFailures: ServiceFailure[] = [];
+  try {
+    if (action !== "start") {
+      const result = await withLimit(
+        invoke<StackActionResult>("ld_stack_stop"),
+        WAIT_LIMIT.stack_stop,
+      );
+      for (const r of result.results) patchStatus(r.service_id, r.status);
+      if (result.partial_failure) {
+        stopFailures = result.results
+          .filter((r) => r.status.status === "error" || r.status.status === "unhealthy")
+          .map((r) => ({ id: r.service_id, reason: serviceStatusMsg(r.status) }));
+      }
+    }
+    if (action === "stop") {
+      await get().refreshStatus();
+      if (stopFailures.length === 0) {
+        job.succeed("Local Dev is off", "Everything stopped");
+        return done();
+      }
+      const [first] = stopFailures;
+      job.fail(`${nameOf(first.id)} didn't stop`, plainReason(first.reason, null), showLog(first.id));
+      return failed(failureText(stopFailures));
+    }
+
+    await withLimit(get().refreshSpecs(), 30);
+    const ids = stackStartOrder(get().services);
+    if (ids.length === 0) {
+      throw new Error(get().error ?? "No services were found. Add a version in Settings first.");
+    }
+    const { failures, cancelled, timedOut } = await runInTurn("start", ids, job, false);
+    if (timedOut) void get().refreshStatus();
+    else await get().refreshStatus();
+    if (cancelled) {
+      job.drop();
+      return failed(CANCELLED);
+    }
+    // Sites also work without DNS, so it never fails the whole start.
+    const dns = failures.filter((f) => f.id === "dnsmasq" && !timedOut);
+    const real = failures.filter((f) => !dns.includes(f));
+    if (real.length > 0) {
+      reportStartFailure(job, real[0].id, real[0].reason);
+      return failed(failureText([...stopFailures, ...real]));
+    }
+    if (stopFailures.length > 0) {
+      const [first] = stopFailures;
+      job.fail(`${nameOf(first.id)} didn't restart`, plainReason(first.reason, null), showLog(first.id));
+      return failed(failureText(stopFailures));
+    }
+    const seconds = Math.round((Date.now() - began) / 100) / 10;
+    if (action === "start") set({ startedIn: seconds });
+    job.succeed(
+      "Local Dev is running",
+      dns.length > 0 ? "DNS didn't start" : `Ready in ${seconds} seconds`,
+    );
+    return done(dns.length > 0 ? [failureText(dns)] : []);
+  } catch (err) {
+    void get().refreshStatus();
+    job.fail(`Couldn't ${action} Local Dev`, err, {
+      label: "Open Doctor",
+      run: () => openTab("doctor"),
+    });
+    return failed(err);
+  } finally {
+    set({ stackBusy: false, run: null });
   }
 }
 
 /**
- * Run a group-level action as one user-visible operation.
- *
- * Per-service toasts are suppressed in favour of a single summary — starting a
- * web group can touch 3-4 services and four toasts for one button press is
- * noise. Ordering is sequential on purpose: nginx must not race its pools.
+ * Run a group-level action as one user-visible operation. Sequential on
+ * purpose: nginx must not race its pools.
  */
-async function runGroupAction(
-  set: (partial: Partial<LocalDevState>) => void,
-  get: () => LocalDevState,
-  group: ServiceGroupId,
-  action: GroupAction,
-): Promise<ActionOutcome> {
+async function runGroupAction(group: ServiceGroupId, action: GroupAction): Promise<ActionOutcome> {
+  const { getState: get, setState: set } = useLocalDevStore;
   const state = get();
-  if (state.stackBusy || state.groupBusy[group]) return failed(BUSY);
+  if (state.stackBusy || state.run) return failed(BUSY);
 
   const members = state.services.filter((s) => serviceGroupOf(s) === group);
   if (members.length === 0) return failed(`${GROUP_LABELS[group]} has no services.`);
 
-  const health = stackHealthOf(state);
-  const required = health.requiredIds;
+  const required = stackHealthOf(state).requiredIds;
 
   // start → only required members that are not already up.
   // stop  → every member that is up or stuck, so nothing is left behind.
@@ -1862,44 +2219,43 @@ async function runGroupAction(
           return required.has(s.id) && !isServiceRunning(s.status);
         });
 
+  const label = `${GROUP_LABELS[group]} services`;
   if (targets.length === 0) {
-    if (action === "start") {
-      toast.success(`${GROUP_LABELS[group]} already running`);
-    } else {
-      toast.message(`${GROUP_LABELS[group]} already stopped`);
-    }
+    toast.message(`${label} are already ${action === "start" ? "running" : "stopped"}`);
     return done();
   }
 
-  set({ groupBusy: { ...state.groupBusy, [group]: true } });
-  const failures: Array<{ id: string; text: string }> = [];
+  const ids = targets.map((s) => s.id);
+  set({ groupBusy: { ...state.groupBusy, [group]: true }, run: newRun(action, ids) });
+  const job = startJob(`${DOING[action]} the ${label}`, {
+    onCancel: action === "stop" ? undefined : get().cancelRun,
+  });
   try {
-    for (const service of targets) {
-      const failure = await runServiceCommand(action, service.id);
-      if (!failure) continue;
-      failures.push({ id: service.id, text: `${service.label}: ${failure}` });
-      // A failed FPM pool means nginx would only serve 502s — stop here so
-      // the user sees the real cause instead of a second, derived error.
-      if (action !== "stop" && group === "web") break;
+    // A failed FPM pool means nginx would only serve 502s, so a web group stops
+    // there and the user sees the real cause instead of a second, derived error.
+    const { failures, cancelled, timedOut } = await runInTurn(
+      action,
+      ids,
+      job,
+      action !== "stop" && group === "web",
+    );
+    if (timedOut) void get().refreshStatus();
+    else await get().refreshStatus();
+    if (cancelled) {
+      job.drop();
+      return failed(CANCELLED);
     }
-
     if (failures.length === 0) {
-      toast.success(`${GROUP_LABELS[group]} ${action === "stop" ? "stopped" : `${action}ed`}`);
-    } else {
-      toast.error(`${GROUP_LABELS[group]} ${action} failed`, {
-        description: failures.slice(0, 2).map((f) => f.text).join(" · "),
-        action: viewLogAction(failures[0].id),
-      });
-      // Reveal the *first* failure — in a web group the later ones are usually
-      // consequences of it (nginx failing because its pool never came up).
-      get().revealServiceLog(failures[0].id);
+      job.succeed(`${label} ${action === "stop" ? "stopped" : `${action}ed`}`);
+      return done();
     }
-    await get().refreshStatus();
-    return failures.length > 0 ? failed(failures.map((f) => f.text).join(" · ")) : done();
+    const [first] = failures;
+    if (action === "stop") {
+      job.fail(`${nameOf(first.id)} didn't stop`, plainReason(first.reason, null), showLog(first.id));
+    } else reportStartFailure(job, first.id, first.reason);
+    return failed(failureText(failures));
   } finally {
-    const next = { ...get().groupBusy };
-    delete next[group];
-    set({ groupBusy: next });
+    set({ groupBusy: without(get().groupBusy, group), run: null });
   }
 }
 
@@ -1980,6 +2336,7 @@ async function applyStackConfig(
   const { getState: get, setState: set } = useLocalDevStore;
   if (get().settingsBusy) return failed(BUSY);
   set({ settingsBusy: true });
+  const job = startJob("Applying the settings", { detail: "Writing configs", open: "settings" });
   try {
     if (!get().sitesResult) await get().listSites();
     // What the config on disk says, which is what DNS was set up for.
@@ -2011,7 +2368,8 @@ async function applyStackConfig(
     const problems = failedSites.map((site) => `Config not updated for ${site}.`);
     const failedServices: string[] = [];
     const run = async (action: GroupAction, id: string) => {
-      const failure = await runServiceCommand(action, id);
+      job.update(`${DOING[action]} ${nameOf(id)}`);
+      const { failure } = await runServiceCommand(action, id);
       if (!failure) return;
       failedServices.push(id);
       problems.push(`${serviceLabel(id)} didn't ${action}: ${failure}`);
@@ -2054,6 +2412,8 @@ async function applyStackConfig(
       );
     }
     if (problems.length > 0) {
+      // It needs more words than the Island has room for.
+      job.drop();
       const resync = {
         label: "Resync",
         onClick: () =>
@@ -2073,11 +2433,14 @@ async function applyStackConfig(
             : undefined,
       });
     } else {
-      toast.success("Settings applied", { description: `Sites use *.${tld} on port ${port}.` });
+      job.succeed("Settings applied", `Sites use *.${tld} on port ${port}`);
     }
     return done(problems);
   } catch (err) {
-    toastError("Couldn't apply the settings", err);
+    job.fail("Couldn't apply the settings", err, {
+      label: "Try again",
+      run: () => void get().applySettings(changes),
+    });
     return failed(err);
   } finally {
     set({ settingsBusy: false });
@@ -2121,7 +2484,7 @@ async function syncRuntimeChange(): Promise<string[]> {
     await get().loadBootstrapStatus();
     await writeConfigs(currentStackConfig(get()));
   } catch (err) {
-    toastError("Couldn't update the service configs", err);
+    console.error("updating the service configs failed", err);
     problems.push(`The service configs were not updated: ${errMessage(err)}`);
   }
   await get().refreshSpecs();
@@ -2187,9 +2550,6 @@ export function stackHealthOf(state: LocalDevState): StackHealth {
       DEFAULT_LOCAL_DEV_SETTINGS.default_php_version,
   });
 }
-
-const resultProblems = (results: ServiceActionResult[]) =>
-  results.map((r) => `${serviceLabel(r.service_id)}: ${serviceStatusMsg(r.status)}`).join(" · ");
 
 function serviceStatusMsg(status: ServiceActionResult["status"]): string {
   if (status.status === "error") return status.message;
@@ -2402,14 +2762,47 @@ function stripFpmSuffix(id: string): string {
 }
 
 /** Append a row to `local_dev_events`; swallows failures. */
-function logEvent(
+async function logEvent(
   level: "info" | "warn" | "error" | "debug",
   serviceId: string | null,
   message: string,
-): void {
-  dbAddEvent({ service_id: serviceId, level, message }).catch((err) => {
+): Promise<void> {
+  try {
+    await dbAddEvent({ service_id: serviceId, level, message });
+  } catch (err) {
     console.error("local_dev_events insert failed", err);
-  });
+  }
+}
+
+function statusOf({ to, pid, reason }: ServiceStatusEvent): RuntimeServiceStatus {
+  switch (to) {
+    case "running":
+      return { status: to, pid: pid ?? 0 };
+    case "unhealthy":
+      return { status: to, pid, reason };
+    case "error":
+      return { status: to, message: reason };
+    case "unavailable":
+      return { status: to, reason };
+    default:
+      return { status: to };
+  }
+}
+
+/** What a status change means, for the event list. */
+function statusSentence({ service_id: id, to, reason, message }: ServiceStatusEvent): string {
+  const name = nameOf(id);
+  switch (to) {
+    case "running":
+      return `${name} is running`;
+    case "stopped":
+      return `${name} stopped`;
+    case "starting":
+    case "stopping":
+      return `${name} is ${to}`;
+    default:
+      return `${name}: ${plainReason(reason || message, servicePort(useLocalDevStore.getState(), id))}`;
+  }
 }
 
 /**
@@ -2517,9 +2910,10 @@ function handleStatusEvent(payload: ServiceStatusEvent): void {
     topic: "serviceStatus",
     service_id: payload.service_id,
     level: payload.level,
-    message,
+    message: statusSentence(payload),
     at: payload.at,
   });
+  patchStatus(payload.service_id, statusOf(payload));
   logEvent(payload.level, payload.service_id, `${label}: ${message}`);
   // Transitions update the DB mirror. `last_started_at` only on the entry
   // into `running` so repeated running→running (no-op) events don't rewrite it.
@@ -2549,7 +2943,7 @@ function handleCrashedEvent(payload: ServiceCrashedEvent): void {
     topic: "serviceCrashed",
     service_id: payload.service_id,
     level: "error",
-    message: payload.message || payload.reason || "crashed",
+    message: `${nameOf(payload.service_id)} crashed`,
     at: payload.at,
   });
   logEvent("error", payload.service_id, `${label} crashed: ${payload.reason || payload.message}`);
@@ -2575,11 +2969,16 @@ function handleRestartedEvent(payload: ServiceRestartedEvent): void {
     topic: "serviceRestarted",
     service_id: payload.service_id,
     level: payload.level,
-    message,
+    message:
+      payload.status === "running"
+        ? `${nameOf(payload.service_id)} crashed and started again by itself`
+        : `${nameOf(payload.service_id)}: ${message}`,
     at: payload.at,
   });
   logEvent(payload.level, payload.service_id, `${label} auto-restart: ${message}`);
   if (payload.status === "running") {
+    const at = Date.now();
+    useLocalDevStore.setState((s) => ({ startedAt: { ...s.startedAt, [payload.service_id]: at } }));
     toast.success(`${label} auto-restarted`, {
       description: message,
       duration: 5000,
@@ -2599,7 +2998,7 @@ function handleRestartFailedEvent(payload: ServiceRestartFailedEvent): void {
     topic: "serviceRestartFailed",
     service_id: payload.service_id,
     level: "error",
-    message: payload.message,
+    message: `${nameOf(payload.service_id)} couldn't start again by itself: ${plainReason(payload.message, null)}`,
     at: payload.at,
   });
   logEvent("error", payload.service_id, `${label} auto-restart failed: ${payload.message}`);
@@ -2617,7 +3016,7 @@ function handleRateLimitedEvent(payload: ServiceRateLimitedEvent): void {
     topic: "serviceRateLimited",
     service_id: payload.service_id,
     level: "warn",
-    message: payload.message,
+    message: `${nameOf(payload.service_id)} keeps crashing, so Badami stopped restarting it`,
     at: payload.at,
   });
   logEvent("warn", payload.service_id, `${label} rate limited: ${payload.message}`);

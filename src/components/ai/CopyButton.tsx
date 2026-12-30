@@ -4,7 +4,7 @@ import { toastError } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 
 export const iconButton =
-  "rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground disabled:pointer-events-none disabled:opacity-40";
+  "rounded-full p-1.5 text-muted-foreground transition-colors hover:bg-track hover:text-foreground disabled:pointer-events-none disabled:opacity-40";
 
 export function CopyButton({
   text,
@@ -41,7 +41,7 @@ export function CopyButton({
       aria-label={copied ? "Copied" : label}
       title={label}
     >
-      {copied ? <Check className="h-3 w-3 text-green-500" /> : <Copy className="h-3 w-3" />}
+      {copied ? <Check className="h-3 w-3 text-success" /> : <Copy className="h-3 w-3" />}
     </button>
   );
 }

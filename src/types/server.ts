@@ -55,16 +55,83 @@ export interface TransferHistoryEntry {
   transferred_at: string;
 }
 
+export type FileKind = "file" | "directory" | "symlink";
+
 export interface FileEntry {
   name: string;
   path: string;
   size: number;
   size_formatted: string;
-  kind: "file" | "directory" | "symlink";
+  kind: FileKind;
   permissions: string;
+  /** Permission bits, such as 0o755. Null when the server doesn't tell. */
+  mode: number | null;
+  /** Name when the server tells it, else the numeric id. Empty when unknown. */
   owner: string;
+  group: string;
+  /** Seconds since 1970, 0 when unknown */
+  modified: number;
   modified_at: string;
   is_hidden: boolean;
+}
+
+/** What to do with names that are taken. "fail" changes nothing and rejects with the names. */
+export type FileConflict = "fail" | "replace" | "skip" | "keepBoth";
+
+/** Long work that the server does by itself. */
+export type FileTask =
+  | { kind: "copy" | "move"; paths: string[]; toDir: string; conflict: FileConflict }
+  | { kind: "delete"; paths: string[] }
+  /** The name of the archive decides the format */
+  | { kind: "compress"; paths: string[]; archive: string }
+  /** Creates `toDir` when it's missing. "replace" merges folders. */
+  | { kind: "extract"; archive: string; toDir: string; conflict: "fail" | "replace" }
+  | {
+      kind: "permissions";
+      paths: string[];
+      mode?: number;
+      owner?: string;
+      group?: string;
+      recursive: boolean;
+    }
+  | { kind: "downloadUrl"; url: string; toDir: string; name?: string; replace: boolean };
+
+export interface FileTaskResult {
+  created: string[];
+  /** Names that were taken, or links that were left out */
+  skipped: string[];
+}
+
+export interface FileMeasure {
+  path: string;
+  size: number;
+  files: number;
+  folders: number;
+  /** What couldn't be read, so it isn't counted */
+  skipped: number;
+}
+
+export interface FileDetails {
+  path: string;
+  kind: string;
+  linkTarget: string | null;
+  /** What a link leads to. Null when it leads nowhere. */
+  targetKind: string | null;
+  realPath: string | null;
+  size: number;
+  mode: number | null;
+  owner: string;
+  group: string;
+  uid: number | null;
+  gid: number | null;
+  modified: number;
+  accessed: number;
+}
+
+export interface ContentMatch {
+  path: string;
+  line: number;
+  text: string;
 }
 
 export const ENVIRONMENT_COLORS: Record<ServerEnvironment, string> = {

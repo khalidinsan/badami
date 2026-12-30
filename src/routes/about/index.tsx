@@ -1,81 +1,61 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { ExternalLink } from "lucide-react";
-import { useEffect, useState } from "react";
-import { getVersion } from "@tauri-apps/api/app";
-import logoImg from "/logo.png";
+import { Download, ExternalLink, UserRound } from "lucide-react";
+import { SettingsRow, SettingsSection } from "@/components/settings/SettingsSection";
+import { AppLogo } from "@/components/ui/app-logo";
+import { Button } from "@/components/ui/button";
+import { HeroCard, PageHeader } from "@/components/ui/page-header";
 import { UpdateChecker } from "@/components/updater/UpdateChecker";
+import { useAppVersion } from "@/components/updater/useAppVersion";
 
 export const Route = createFileRoute("/about/")({
   component: () => null,
 });
 
-export function AboutPage() {
-  const [version, setVersion] = useState<string>("");
+const LINKS = [
+  { label: "GitHub", url: "https://github.com/khalidinsan" },
+  { label: "Instagram", url: "https://instagram.com/khalidinsan" },
+];
 
-  useEffect(() => {
-    getVersion().then(setVersion).catch(() => {});
-  }, []);
+export function AboutPage() {
+  const version = useAppVersion();
 
   return (
-    <div className="flex min-h-full flex-col items-center justify-center px-8 py-8">
-      <div className="w-full max-w-sm space-y-8">
-        {/* App identity */}
-        <div className="text-center">
-          <img
-            src={logoImg}
-            alt="Badami"
-            className="mx-auto mb-4 h-14 w-auto"
+    <div className="flex h-full flex-col">
+      <PageHeader title="About" />
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-1 pb-24">
+        <div className="max-w-[720px] space-y-4">
+          <HeroCard
+            art={<AppLogo tileClassName="size-24" />}
+            title="Badami"
+            description={
+              <>
+                {version && <p className="font-medium text-foreground">Version {version}</p>}
+                <p>
+                  Tasks, planning, notes, server management, credentials, and REST API tools in one
+                  place.
+                </p>
+              </>
+            }
           />
-          {version && (
-            <p className="mt-1 text-sm font-medium text-muted-foreground">Version {version}</p>
-          )}
-        </div>
 
-        {/* Description */}
-        <p className="text-center text-sm leading-relaxed text-muted-foreground">
-          A personal productivity desktop app — tasks, planning, notes, server
-          management, credentials, and REST API tools in one place.
-        </p>
+          <SettingsSection title="Updates" icon={Download}>
+            <UpdateChecker />
+          </SettingsSection>
 
-        {/* Updates */}
-        <div className="rounded-xl border border-border/60 bg-card/50 p-4">
-          <p className="mb-3 text-center text-xs font-medium uppercase tracking-widest text-muted-foreground/60">
-            Updates
-          </p>
-          <UpdateChecker />
-        </div>
-
-        {/* Divider */}
-        <div className="border-t border-border/50" />
-
-        {/* Author */}
-        <div className="space-y-3">
-          <p className="text-center text-xs font-medium uppercase tracking-widest text-muted-foreground/60">
-            Made by
-          </p>
-          <p className="text-center text-base font-semibold">Khalid</p>
-
-          <div className="flex items-center justify-center gap-2">
-            <a
-              href="https://github.com/khalidinsan"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-            >
-              <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-              <span>GitHub</span>
-            </a>
-            <div className="h-4 w-px bg-border" />
-            <a
-              href="https://instagram.com/khalidinsan"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-            >
-              <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-              <span>Instagram</span>
-            </a>
-          </div>
+          <SettingsSection title="Made by" icon={UserRound}>
+            <SettingsRow label="Khalid" desc="Find me here">
+              <div className="flex flex-wrap justify-end gap-2">
+                {LINKS.map(({ label, url }) => (
+                  <Button key={url} asChild size="sm" variant="secondary">
+                    <a href={url} target="_blank" rel="noopener noreferrer">
+                      <ExternalLink />
+                      {label}
+                    </a>
+                  </Button>
+                ))}
+              </div>
+            </SettingsRow>
+          </SettingsSection>
         </div>
       </div>
     </div>

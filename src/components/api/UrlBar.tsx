@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Send, Loader2 } from "lucide-react";
+import { motion } from "framer-motion";
+import { Send, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -11,7 +12,8 @@ import {
 } from "@/components/ui/select";
 import { splitVariables } from "@/lib/apiVariables";
 import type { HttpMethod } from "@/types/api";
-import { HTTP_METHODS, METHOD_COLORS } from "@/types/api";
+import { HTTP_METHODS } from "@/types/api";
+import { MethodBadge } from "./badges";
 
 export interface VariableInfo {
   source: "environment" | "collection";
@@ -31,17 +33,18 @@ interface UrlBarProps {
   onCancel: () => void;
 }
 
+/** See-through, so that the text cursor below them stays visible */
 const TOKEN_COLORS = {
-  environment: "bg-green-500/20 text-green-400",
-  collection: "bg-purple-500/20 text-purple-400",
-  credential: "bg-blue-500/20 text-blue-400",
-  unresolved: "bg-red-500/20 text-red-400",
-  loading: "bg-muted text-muted-foreground",
+  environment: "bg-primary/15 text-blue-ink",
+  collection: "bg-foreground/10 text-foreground",
+  credential: "bg-almond/25 text-almond-ink",
+  unresolved: "bg-danger/15 text-danger-ink",
+  loading: "bg-foreground/5 text-muted-foreground",
 };
 
 function describeVariable(name: string, variables: UrlBarProps["variables"]) {
   if (name.startsWith("CRED:")) return { kind: "credential", label: "Linked credential" } as const;
-  if (!variables) return { kind: "loading", label: "Loading variables..." } as const;
+  if (!variables) return { kind: "loading", label: "Loading variables" } as const;
   const info = variables.get(name);
   return info
     ? ({ kind: info.source, label: info.label } as const)
@@ -72,7 +75,7 @@ export function UrlBar({
         <span
           key={i}
           data-label={label}
-          className={`-mx-0.5 rounded px-0.5 ${TOKEN_COLORS[kind]}`}
+          className={`-mx-0.5 rounded-sm px-0.5 ${TOKEN_COLORS[kind]}`}
         >
           {text}
         </span>
@@ -105,11 +108,10 @@ export function UrlBar({
   };
 
   return (
-    <div className="flex items-center gap-2">
+    <div className="elev-card flex h-14 shrink-0 items-center gap-1 rounded-full bg-card px-2.5 transition-shadow focus-within:ring-2 focus-within:ring-ring/40">
       <Select value={method} onValueChange={(v) => onMethodChange(v as HttpMethod)}>
         <SelectTrigger
-          className="h-9 w-[110px] shrink-0 border-white/10 bg-white/5 text-xs font-bold"
-          style={{ color: METHOD_COLORS[method] }}
+          className="shrink-0 gap-1 rounded-full border-transparent bg-transparent pr-2 pl-1.5 hover:bg-well dark:bg-transparent"
           aria-label="HTTP method"
         >
           <SelectValue />
@@ -117,9 +119,7 @@ export function UrlBar({
         <SelectContent>
           {HTTP_METHODS.map((m) => (
             <SelectItem key={m} value={m}>
-              <span className="font-bold" style={{ color: METHOD_COLORS[m] }}>
-                {m}
-              </span>
+              <MethodBadge method={m} />
             </SelectItem>
           ))}
         </SelectContent>
@@ -131,7 +131,7 @@ export function UrlBar({
           <div
             ref={overlayRef}
             aria-hidden
-            className="pointer-events-none absolute inset-x-3 inset-y-0 flex items-center overflow-hidden whitespace-pre font-mono text-sm text-transparent"
+            className="pointer-events-none absolute inset-x-2 inset-y-0 flex items-center overflow-hidden font-mono text-[13px] whitespace-pre text-transparent"
           >
             <span>{segments}</span>
           </div>
@@ -152,12 +152,12 @@ export function UrlBar({
           spellCheck={false}
           autoCapitalize="off"
           autoCorrect="off"
-          className="h-9 w-full rounded-md border border-white/10 bg-white/5 px-3 font-mono text-sm outline-none focus:ring-1 focus:ring-[#007AFF]"
+          className="h-9 w-full bg-transparent px-2 font-mono text-[13px] outline-none placeholder:text-muted-foreground"
         />
         {tooltip &&
           createPortal(
             <span
-              className="pointer-events-none fixed z-[9999] max-w-[260px] -translate-y-full truncate rounded bg-popover px-2 py-1 text-[11px] text-popover-foreground shadow-lg ring-1 ring-border/50"
+              className="elev-pop pointer-events-none fixed z-[9999] max-w-[260px] -translate-y-full truncate rounded-lg bg-popover px-2.5 py-1 text-xs text-popover-foreground"
               style={{ top: tooltip.top, left: tooltip.left }}
             >
               {tooltip.label}
@@ -166,26 +166,26 @@ export function UrlBar({
           )}
       </div>
 
-      {sending ? (
-        <Button
-          size="sm"
-          variant="destructive"
-          className="h-9 gap-1.5 px-4"
-          onClick={onCancel}
+      {sending && (
+        <motion.div
+          initial={{ opacity: 0, x: 8 }}
+          animate={{ opacity: 1, x: 0 }}
+          transition={{ duration: 0.16, ease: "easeOut" }}
         >
-          <Loader2 className="h-4 w-4 animate-spin" />
-          Cancel
-        </Button>
-      ) : (
-        <Button
-          size="sm"
-          className="h-9 gap-1.5 bg-[#007AFF] px-4 text-white hover:bg-[#0066DD]"
-          onClick={onSend}
-        >
-          <Send className="h-4 w-4" />
-          Send
-        </Button>
+          <Button variant="destructive" onClick={onCancel}>
+            <Square className="size-3 fill-current" />
+            Stop
+          </Button>
+        </motion.div>
       )}
+      <Button
+        loading={sending}
+        onClick={onSend}
+        className="ml-1 min-w-[84px] disabled:opacity-100"
+      >
+        <Send />
+        {sending ? "Sending" : "Send"}
+      </Button>
     </div>
   );
 }

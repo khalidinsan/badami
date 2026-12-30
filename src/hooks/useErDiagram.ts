@@ -102,10 +102,10 @@ export function useErDiagram(poolId: string, connectionId: string, database?: st
               sourceHandle: fk.column,
               targetHandle: fk.ref_column,
               type: "smoothstep",
-              animated: true,
               label: `${fk.column} → ${fk.ref_column}`,
-              style: { stroke: "#007AFF", strokeWidth: 1.5 },
-              labelStyle: { fontSize: 10, fill: "#888" },
+              style: { stroke: "var(--color-primary)", strokeWidth: 1.5 },
+              labelStyle: { fontSize: 11, fill: "var(--color-muted-foreground)" },
+              labelBgStyle: { fill: "var(--color-card)" },
             }),
           ),
       );

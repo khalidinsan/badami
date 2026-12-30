@@ -5,20 +5,26 @@ import {
   useParams,
 } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FolderKanban, PanelLeft } from "lucide-react";
+import { AnimatePresence, motion } from "framer-motion";
+import { PanelLeft } from "lucide-react";
 import { ProjectApiPanel } from "@/components/api/ProjectApiPanel";
 import { CredentialList } from "@/components/credentials/CredentialList";
 import { ProjectDatabasePanel } from "@/components/database/ProjectDatabasePanel";
 import { ProjectSitePanel } from "@/components/local-dev/ProjectSitePanel";
+import { DocumentSkeleton } from "@/components/projects/DocumentCard";
 import { ProjectFormDialog } from "@/components/projects/ProjectFormDialog";
 import { ProjectPagesContext } from "@/components/projects/ProjectPagesContext";
 import { ProjectPageSidebar } from "@/components/projects/ProjectPageSidebar";
 import { ProjectTasks, useProjectTasks } from "@/components/projects/ProjectTasks";
 import { RenamePageDialog } from "@/components/projects/RenamePageDialog";
 import { confirmDeleteProject } from "@/components/projects/confirmDeleteProject";
+import { PROJECT_SECTIONS } from "@/components/projects/projectSections";
 import { ServerList } from "@/components/server/ServerList";
 import { Button } from "@/components/ui/button";
-import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state";
+import { PageHeader } from "@/components/ui/page-header";
+import { Segmented } from "@/components/ui/segmented";
+import { Skeleton } from "@/components/ui/skeleton";
+import { EmptyState, ErrorState } from "@/components/ui/view-state";
 import * as pageQueries from "@/db/queries/pages";
 import type { PageListItem } from "@/db/queries/pages";
 import { hasPendingAutosave } from "@/lib/autosave";
@@ -27,27 +33,16 @@ import { pageTitleKey, unsavedDraft } from "@/lib/contentDrafts";
 import { useShowing } from "@/lib/currentView";
 import { emitDataChanged, useDataChanged } from "@/lib/dataEvents";
 import { toastError } from "@/lib/errors";
-import { isMacOS } from "@/lib/platform";
 import { changePage, deletePage as removePage } from "@/lib/projectPages";
 import { cn } from "@/lib/utils";
 import { useAppTabStore } from "@/stores/appTabStore";
 import { renameProjectTab, useProjectStore } from "@/stores/projectStore";
-import { useProjectView, type ProjectSection } from "@/stores/projectViewStore";
+import { useProjectView } from "@/stores/projectViewStore";
 import type { ProjectRow } from "@/types/db";
 
 export const Route = createFileRoute("/projects/$projectId")({
   component: ProjectLayout,
 });
-
-const SECTIONS: { value: ProjectSection; label: string }[] = [
-  { value: "content", label: "Content" },
-  { value: "tasks", label: "Tasks" },
-  { value: "servers", label: "Servers" },
-  { value: "credentials", label: "Credentials" },
-  { value: "api", label: "API" },
-  { value: "database", label: "Database" },
-  ...(isMacOS() ? [{ value: "local-sites" as const, label: "Local sites" }] : []),
-];
 
 function ProjectLayout() {
   // Soft params: avoid "Invariant failed" if match is briefly missing during
@@ -70,16 +65,15 @@ function ProjectLayout() {
   if (!loaded && error && !loading) {
     return <ErrorState title="Couldn't load this project" error={error} onRetry={loadProjects} />;
   }
-  if (!loaded) return <LoadingState label="Loading project..." />;
+  if (!loaded) return <ProjectSkeleton />;
   return (
     <EmptyState
-      icon={FolderKanban}
+      art="projects"
       title="Project not found"
       description="It may have been deleted."
       action={
         <Button
           variant="outline"
-          size="sm"
           onClick={() => {
             const { closeProjectTabs, openPath } = useAppTabStore.getState();
             closeProjectTabs(projectId);
@@ -90,6 +84,28 @@ function ProjectLayout() {
         </Button>
       }
     />
+  );
+}
+
+function ProjectSkeleton() {
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex min-h-14 flex-col justify-center gap-2 px-6">
+        <Skeleton className="h-4 w-44" />
+        <Skeleton className="h-3 w-24" />
+      </div>
+      <div className="flex min-h-0 flex-1 gap-4 px-6 pt-1 pb-5">
+        <div className="surface-card w-56 shrink-0 space-y-4 p-4">
+          <Skeleton className="h-8 w-4/5" />
+          {[70, 55, 80, 60, 65].map((width) => (
+            <Skeleton key={width} className="h-4" style={{ width: `${width}%` }} />
+          ))}
+        </div>
+        <div className="min-w-0 flex-1">
+          <DocumentSkeleton label="Loading project" />
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -140,11 +156,13 @@ function ProjectView({ project }: { project: ProjectRow }) {
   const navigate = useNavigate();
   const { updateProject, setArchived } = useProjectStore();
   const [{ section, sidebarOpen }, updateView] = useProjectView(projectId);
+  const sectionLabel = PROJECT_SECTIONS.find((s) => s.value === section)?.label;
+  const pageId = useParams({ from: "/projects/$projectId/pages/$pageId", shouldThrow: false })?.pageId;
   useShowing({
     kind: "project",
     id: projectId,
     title: project.name,
-    details: { section: SECTIONS.find((s) => s.value === section)?.label },
+    details: { section: sectionLabel },
   });
   const { pages, error: pagesError, reload: reloadPages, patchPage } = usePageList(projectId);
   const projectTasks = useProjectTasks(projectId);
@@ -205,88 +223,115 @@ function ProjectView({ project }: { project: ProjectRow }) {
     [pages, projectId],
   );
 
+  const createPageRef = useRef(handleCreatePage);
+  createPageRef.current = handleCreatePage;
+  const createPage = useCallback(() => void createPageRef.current(), []);
+  const isNew = pages?.length === 0 && projectTasks.tasks?.length === 0;
+
   const pagesContext = useMemo(
-    () => ({ pages: pages ?? [], patchPage, deletePage }),
-    [pages, patchPage, deletePage],
+    () => ({ pages: pages ?? [], patchPage, deletePage, createPage, creating: creatingPage, isNew }),
+    [pages, patchPage, deletePage, createPage, creatingPage, isNew],
   );
 
   const openTaskCount =
     projectTasks.tasks?.filter((t) => t.status !== "done" && t.status !== "cancelled").length ?? 0;
 
-  return (
-    <div className="flex h-full">
-      <ProjectPageSidebar
-        project={project}
-        pages={pages}
-        error={pagesError}
-        onRetry={reloadPages}
-        creating={creatingPage}
-        onCreatePage={handleCreatePage}
-        onRenamePage={setRenamingPage}
-        onDeletePage={deletePage}
-        onEdit={() => setEditOpen(true)}
-        onArchive={() => setArchived(projectId, project.status !== "archived")}
-        onDelete={handleDelete}
-      />
+  const onOverview = section === "content" && !pageId;
+  const title = onOverview
+    ? project.name
+    : section === "content"
+      ? pages?.find((p) => p.id === pageId)?.title || "Page"
+      : sectionLabel;
 
-      {/* Main Content */}
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        {/* Persistent header: project title + section switcher */}
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/50 px-4 py-3">
-          <div className="flex min-w-0 items-center gap-2">
-            <button
-              type="button"
-              onClick={() => updateView((view) => ({ sidebarOpen: !view.sidebarOpen }))}
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-              aria-label={sidebarOpen ? "Hide pages" : "Show pages"}
-              aria-expanded={sidebarOpen}
-              title={sidebarOpen ? "Hide pages" : "Show pages"}
-            >
-              <PanelLeft className="h-4 w-4" />
-            </button>
-            <h1 className="truncate text-xl font-bold tracking-tight">{project.name}</h1>
-          </div>
-          <div className="flex shrink-0 items-center gap-0.5 rounded-lg border border-border/60 bg-muted/40 p-0.5">
-            {SECTIONS.map(({ value, label }) => (
-              <button
-                key={value}
-                type="button"
-                aria-pressed={section === value}
-                onClick={() => updateView({ section: value })}
-                className={cn(
-                  "flex h-7 items-center rounded-md px-3 text-xs font-medium transition-all",
-                  section === value
-                    ? "bg-background shadow-sm text-foreground"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {label}
-                {value === "tasks" && openTaskCount > 0 && (
-                  <span className="ml-1.5 rounded-full bg-primary/15 px-1.5 py-px text-[10px] font-semibold text-primary">
-                    {openTaskCount}
-                  </span>
-                )}
-              </button>
-            ))}
-          </div>
+  return (
+    <div className="flex h-full flex-col">
+      <PageHeader
+        title={title}
+        subtitle={onOverview ? "Overview" : project.name}
+        actions={
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            onClick={() => updateView((view) => ({ sidebarOpen: !view.sidebarOpen }))}
+            aria-label={sidebarOpen ? "Hide pages" : "Show pages"}
+            aria-expanded={sidebarOpen}
+            title={sidebarOpen ? "Hide pages" : "Show pages"}
+          >
+            <PanelLeft />
+          </Button>
+        }
+      />
+      {/* The sidebar has these too, so this is only for when it is hidden. */}
+      {!sidebarOpen && (
+        <div className="shrink-0 overflow-x-auto px-6 pt-1 pb-3">
+          <Segmented
+            value={section}
+            onChange={(value) => updateView({ section: value })}
+            options={PROJECT_SECTIONS.map(({ value, label }) => ({
+              value,
+              label:
+                value === "tasks" && openTaskCount > 0 ? (
+                  <>
+                    {label}
+                    <span className="text-[11px] font-semibold text-muted-foreground">{openTaskCount}</span>
+                  </>
+                ) : (
+                  label
+                ),
+            }))}
+            label="Project section"
+          />
         </div>
+      )}
+
+      <div className="flex min-h-0 flex-1 gap-4 px-6 pt-1 pb-5">
+        <AnimatePresence initial={false}>
+          {sidebarOpen && (
+            <ProjectPageSidebar
+              key="sidebar"
+              project={project}
+              pages={pages}
+              pageId={pageId}
+              openTaskCount={openTaskCount}
+              error={pagesError}
+              onRetry={reloadPages}
+              creating={creatingPage}
+              onCreatePage={createPage}
+              onRenamePage={setRenamingPage}
+              onDeletePage={deletePage}
+              onEdit={() => setEditOpen(true)}
+              onArchive={() => setArchived(projectId, project.status !== "archived")}
+              onDelete={handleDelete}
+            />
+          )}
+        </AnimatePresence>
 
         {/* Stays mounted, so undo history survives a look at another section. */}
-        <div className={cn("min-h-0 flex-1", section !== "content" && "hidden")}>
+        <div className={cn("min-w-0 flex-1", section !== "content" && "hidden")}>
           <ProjectPagesContext.Provider value={pagesContext}>
             <Outlet />
           </ProjectPagesContext.Provider>
         </div>
 
         {section !== "content" && (
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <motion.div
+            key={section}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.16, ease: "easeOut" }}
+            className={cn(
+              "flex min-w-0 flex-1 flex-col overflow-hidden",
+              // The other sections bring their own cards and the space around them.
+              section === "tasks" ? "surface-card" : cn("-mr-6 -mb-5", sidebarOpen ? "-ml-4" : "-ml-6"),
+            )}
+          >
             {section === "tasks" && <ProjectTasks projectId={projectId} {...projectTasks} />}
             {section === "servers" && <ServerList projectId={projectId} />}
             {section === "credentials" && <CredentialList projectId={projectId} />}
             {section === "api" && <ProjectApiPanel projectId={projectId} />}
             {section === "database" && <ProjectDatabasePanel projectId={projectId} />}
             {section === "local-sites" && <ProjectSitePanel projectId={projectId} />}
-          </div>
+          </motion.div>
         )}
       </div>
 

@@ -1,5 +1,4 @@
-import { Info, Variable } from "lucide-react";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useVariableDraft } from "@/hooks/useVariableDraft";
 import { useApiStore } from "@/stores/apiStore";
 import { VariableTable } from "./VariableTable";
@@ -25,21 +24,15 @@ export function CollectionVariablesEditor({
         if (!next && (await draft.confirmLeave("the variables"))) onClose();
       }}
     >
-      <DialogContent className="gap-0 p-0 sm:max-w-2xl" aria-describedby={undefined}>
-        <DialogHeader className="border-b border-border/50 px-4 py-3">
-          <DialogTitle className="flex items-center gap-2 pr-6 text-sm">
-            <Variable className="h-4 w-4 shrink-0" />
-            <span className="truncate">Collection variables of {name}</span>
-          </DialogTitle>
+      <DialogContent className="gap-0 overflow-hidden p-0 sm:max-w-2xl">
+        <DialogHeader className="px-5 pt-5 pb-3">
+          <DialogTitle className="truncate pr-8">Variables of {name}</DialogTitle>
+          <DialogDescription className="text-[13px]">
+            Every request in the collection can use them as{" "}
+            <code className="rounded-md bg-track px-1 font-mono text-xs">{"{{NAME}}"}</code>. When an
+            environment has a variable with the same name, that one is used.
+          </DialogDescription>
         </DialogHeader>
-        <div className="mx-4 my-3 flex items-start gap-2 rounded-lg bg-[#007AFF]/10 px-3 py-2">
-          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#007AFF]" />
-          <p className="text-[11px] leading-relaxed text-muted-foreground">
-            Collection variables are always active and used as{" "}
-            <code className="rounded bg-muted px-1">{"{{variable}}"}</code> in URLs, headers, and
-            body. Environment variables override these if the same key exists.
-          </p>
-        </div>
         <VariableTable title="Variables" draft={draft} onClose={onClose} />
       </DialogContent>
     </Dialog>

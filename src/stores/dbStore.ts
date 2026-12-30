@@ -28,6 +28,23 @@ export interface DbTab {
 
 const MAX_CLOSED_QUERIES = 20;
 
+/** What the app does to open a connection. The backend opens an SSH tunnel and signs in as one step. */
+export const CONNECT_STAGES = ["prepare", "connect", "read"] as const;
+export type ConnectStage = (typeof CONNECT_STAGES)[number];
+
+/** Opening a connection, from the click until its tables were read or it failed. */
+export interface ConnectAttempt {
+  stage: ConnectStage;
+  startedAt: number;
+  stageStartedAt: number;
+  /** How long the finished stages took, in ms */
+  took: Partial<Record<ConnectStage, number>>;
+  /** Why it failed, as the server said it */
+  error: string | null;
+}
+
+type PoolActivity = "connecting" | "stopping" | "disconnecting";
+
 // ── State ───────────────────────────────────────────────────────────
 
 interface DbClientState {
@@ -37,8 +54,10 @@ interface DbClientState {
   loadError: unknown;
   /** Pool ids that are connected in the backend. A pool has the id of its connection. */
   activePoolIds: Set<string>;
-  /** Connections that are being opened or closed */
-  poolActivity: Record<string, "connecting" | "disconnecting">;
+  /** Connections that are being opened or closed. "stopping" is an attempt the user gave up. */
+  poolActivity: Record<string, PoolActivity>;
+  /** Connections that are being opened, or that failed to */
+  attempts: Record<string, ConnectAttempt>;
   /** Connections that dropped by themselves, with the reason */
   lostPools: Record<string, string>;
   /** The connection shown in the workspace */
@@ -70,7 +89,8 @@ interface DbClientState {
   openWorkspace: (connectionId: string) => void;
 
   // Actions — pool tracking
-  setPoolActivity: (poolId: string, activity: "connecting" | "disconnecting" | null) => void;
+  setPoolActivity: (poolId: string, activity: PoolActivity | null) => void;
+  setAttempt: (poolId: string, attempt: ConnectAttempt | null) => void;
   markPoolConnected: (poolId: string) => void;
   markPoolDisconnected: (poolId: string) => void;
   markPoolLost: (poolId: string, error: string) => void;
@@ -115,6 +135,7 @@ export const useDbStore = create<DbClientState>((set, get) => ({
   loadError: null,
   activePoolIds: new Set(),
   poolActivity: {},
+  attempts: {},
   lostPools: {},
   activeConnectionId: null,
   activeDatabases: {},
@@ -224,6 +245,11 @@ export const useDbStore = create<DbClientState>((set, get) => ({
       poolActivity: activity
         ? { ...s.poolActivity, [poolId]: activity }
         : without(s.poolActivity, poolId),
+    })),
+
+  setAttempt: (poolId, attempt) =>
+    set((s) => ({
+      attempts: attempt ? { ...s.attempts, [poolId]: attempt } : without(s.attempts, poolId),
     })),
 
   markPoolConnected: (poolId) =>

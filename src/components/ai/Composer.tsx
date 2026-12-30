@@ -1,8 +1,9 @@
 import { useLayoutEffect, useRef, type RefObject } from "react";
-import { ChevronDown, Eye, EyeOff, Loader2, Send, Settings, StopCircle } from "lucide-react";
+import { ArrowUp, ChevronDown, EyeOff, Settings, Square, X } from "lucide-react";
 import { useTabActive } from "@/components/layout/TabActive";
 import { openSettings } from "@/components/settings/openSettings";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -19,11 +20,11 @@ import {
   parseModelRef,
   type AiConfig,
 } from "@/lib/aiProviders";
-import { useCurrentViewLabel } from "@/lib/currentView";
 import { cn } from "@/lib/utils";
 import { resolveModel, useAiChatStore } from "@/stores/aiChatStore";
 import { useAiWidgetStore } from "@/stores/aiWidgetStore";
 import { useSettingsStore } from "@/stores/settingsStore";
+import { useOpenView, type OpenView } from "./openView";
 
 /** The same chat can be on its page and in the widget at once. */
 export function useComposerId(id: string) {
@@ -55,10 +56,9 @@ export function SettingsButton() {
     <Button
       size="sm"
       variant="outline"
-      className="h-7 gap-1.5 text-xs"
       onClick={() => openSettings("ai")}
     >
-      <Settings className="h-3 w-3" />
+      <Settings />
       Open AI settings
     </Button>
   );
@@ -74,6 +74,7 @@ export function Composer({ id, compact }: { id: string; compact?: boolean }) {
   const { config, model, problem } = useChatModel(id);
   const canSend = !!draft.trim() && !running && !blocked && !problem;
 
+  const view = useOpenView();
   const inputRef = useRef<HTMLTextAreaElement>(null);
   useAutoHeight(inputRef, draft, 120);
 
@@ -84,15 +85,21 @@ export function Composer({ id, compact }: { id: string; compact?: boolean }) {
   };
 
   return (
-    <div className={cn("shrink-0 border-t border-border/40", compact ? "p-3" : "px-4 py-3")}>
-      <ViewChip />
+    <div className={cn("shrink-0", compact && "p-3.5 pt-2")}>
       {problem && (
-        <div className="mb-2 flex items-center justify-between gap-3 text-xs text-muted-foreground">
+        <div className="mb-2 flex items-center justify-between gap-3 rounded-2xl bg-warning-soft px-3.5 py-2.5 text-xs text-warning-ink">
           <span>{problem}. Set it up in Settings to start chatting.</span>
           <SettingsButton />
         </div>
       )}
-      <div className="flex items-end gap-2">
+      <div
+        className={cn(
+          "transition-[border-color] duration-150",
+          compact
+            ? "rounded-2xl border border-input bg-card p-2 focus-within:border-ring"
+            : "glass rounded-3xl p-2.5",
+        )}
+      >
         <textarea
           ref={inputRef}
           id={composerId}
@@ -106,68 +113,68 @@ export function Composer({ id, compact }: { id: string; compact?: boolean }) {
             }
           }}
           placeholder={
-            compact ? "Ask Badami AI" : "Type a message (Enter to send, Shift+Enter for a new line)"
+            running
+              ? "Write your next message"
+              : view?.shared
+                ? "Ask about this page"
+                : "Ask, or say what to do"
           }
           aria-label="Message"
-          className="flex-1 resize-none rounded-lg border border-border/60 bg-background px-3 py-2 text-sm outline-none placeholder:text-muted-foreground/40 focus:border-primary/50 focus:ring-1 focus:ring-primary/20"
+          className="block w-full resize-none bg-transparent px-2 py-1.5 text-sm outline-none placeholder:text-muted-foreground"
           rows={1}
           autoFocus
         />
-        {running ? (
+        <div className="mt-1 flex items-center gap-2">
+          {view && <ViewChip view={view} />}
+          {model && <ModelPicker id={id} config={config} model={model} />}
+          {!compact && (
+            <span className="ml-auto hidden truncate text-xs text-muted-foreground lg:block">
+              Enter to send, Shift+Enter for a new line
+            </span>
+          )}
           <Button
             size="icon"
-            variant="outline"
-            className="h-9 w-9 shrink-0"
-            onClick={() => stop(id)}
-            disabled={stopping}
-            aria-label={stopping ? "Stopping" : "Stop generating"}
+            className={cn("shrink-0", compact ? "ml-auto" : "max-lg:ml-auto")}
+            onClick={running ? () => stop(id) : handleSend}
+            disabled={running ? stopping : !canSend}
+            aria-label={running ? (stopping ? "Stopping" : "Stop generating") : "Send message"}
+            title={running ? (stopping ? "Stopping" : "Stop") : "Send"}
           >
-            {stopping ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <StopCircle className="h-4 w-4 text-destructive" />
-            )}
+            {!running ? <ArrowUp /> : stopping ? <Spinner /> : <Square className="size-3.5" />}
           </Button>
-        ) : (
-          <Button
-            size="icon"
-            className="h-9 w-9 shrink-0"
-            onClick={handleSend}
-            disabled={!canSend}
-            aria-label="Send message"
-          >
-            <Send className="h-4 w-4" />
-          </Button>
-        )}
+        </div>
       </div>
-      {model && <ModelPicker id={id} config={config} model={model} />}
     </div>
   );
 }
 
 /** Shows what the assistant is told about the screen, and turns it off. */
-function ViewChip() {
-  const label = useCurrentViewLabel();
-  const shared = useAiWidgetStore((s) => s.shareView);
-  if (!label) return null;
-  const Icon = shared ? Eye : EyeOff;
+function ViewChip({ view: { shared, name, icon: Icon } }: { view: OpenView }) {
   return (
     <button
       type="button"
       aria-pressed={shared}
+      aria-label={shared ? `Sharing ${name}` : "Share what you have open"}
       onClick={() => useAiWidgetStore.getState().setShareView(!shared)}
       title={
         shared
-          ? "The assistant knows that you have this open. Click to stop sharing it."
+          ? `The assistant knows that you have ${name} open. Click to stop sharing it.`
           : "The assistant doesn't know what you have open. Click to share it."
       }
       className={cn(
-        "mb-2 flex max-w-full items-center gap-1.5 rounded-full border border-border/60 px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground",
-        !shared && "border-dashed opacity-70",
+        "flex h-7 max-w-[50%] min-w-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-[color,background-color,transform] duration-150 active:scale-[0.97]",
+        shared
+          ? "bg-blue-soft text-blue-ink"
+          : "bg-track text-muted-foreground hover:text-foreground",
       )}
     >
-      <Icon className="h-3 w-3 shrink-0" />
-      <span className="truncate">{shared ? label : "Not sharing what you have open"}</span>
+      {shared ? (
+        <Icon className="size-3.5 shrink-0" aria-hidden />
+      ) : (
+        <EyeOff className="size-3.5 shrink-0" aria-hidden />
+      )}
+      <span className="truncate">{shared ? name : "Not shared"}</span>
+      {shared && <X className="size-3 shrink-0 opacity-70" aria-hidden />}
     </button>
   );
 }
@@ -178,12 +185,10 @@ function ModelPicker({ id, config, model }: { id: string; config: AiConfig; mode
     <DropdownMenu>
       <DropdownMenuTrigger
         aria-label={`Model: ${modelLabel(model)}`}
-        className="mt-2 flex max-w-full items-center gap-1 text-[10px] text-muted-foreground/80 transition-colors hover:text-muted-foreground"
+        title={`${findProvider(config, model)?.name}: ${modelLabel(model)}`}
+        className="flex h-7 min-w-0 items-center gap-1 rounded-full px-2 text-xs font-medium text-ink-2 transition-colors outline-none hover:bg-track hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
       >
-        <span className="truncate">
-          {findProvider(config, model)?.name}:{" "}
-          <span className="font-medium text-muted-foreground">{modelLabel(model)}</span>
-        </span>
+        <span className="truncate">{modelLabel(model)}</span>
         <ChevronDown className="h-3 w-3 shrink-0" />
       </DropdownMenuTrigger>
       <DropdownMenuContent side="top" align="start" className="max-h-[320px] w-[240px]">
@@ -195,7 +200,7 @@ function ModelPicker({ id, config, model }: { id: string; config: AiConfig; mode
             if (models.length === 0) return null;
             return (
               <div key={provider.id}>
-                <DropdownMenuLabel className="truncate py-1 text-[10px] text-muted-foreground">
+                <DropdownMenuLabel className="truncate py-1 text-[11px] font-semibold text-muted-foreground">
                   {provider.name}
                 </DropdownMenuLabel>
                 {models.map((ref) => (
@@ -203,7 +208,6 @@ function ModelPicker({ id, config, model }: { id: string; config: AiConfig; mode
                     key={ref}
                     value={ref}
                     title={parseModelRef(ref).model}
-                    className="text-xs"
                   >
                     <span className="truncate">{modelLabel(ref)}</span>
                   </DropdownMenuRadioItem>

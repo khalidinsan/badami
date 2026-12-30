@@ -1,7 +1,13 @@
 import type { ProjectRow, ProjectCategoryRow } from "@/types/db";
 import { cn } from "@/lib/utils";
 import { useAppTabStore } from "@/stores/appTabStore";
+import { Badge } from "@/components/ui/badge";
+import { ProgressBar } from "@/components/ui/progress";
+import { StatusPill } from "@/components/ui/status-pill";
+import { ActionMenuButton, type MenuAction } from "./ActionMenu";
+import { editedAgo } from "./editedAgo";
 import { projectStatus } from "./projectStatus";
+import type { ProjectSummary } from "./useProjectSummaries";
 import {
   Folder,
   Rocket,
@@ -17,15 +23,16 @@ import {
   Zap,
 } from "lucide-react";
 
+/** The colours a user can give a project, as the background of its plate */
 export const PROJECT_ICON_COLORS: Record<string, string> = {
-  red:    "bg-red-500/15 text-red-600",
-  orange: "bg-orange-500/15 text-orange-600",
-  yellow: "bg-yellow-500/15 text-yellow-600",
-  green:  "bg-green-500/15 text-green-600",
-  blue:   "bg-blue-500/15 text-blue-600",
-  purple: "bg-purple-500/15 text-purple-600",
-  pink:   "bg-pink-500/15 text-pink-600",
-  indigo: "bg-indigo-500/15 text-indigo-600",
+  red: "bg-linear-to-br from-red-400 to-red-600",
+  orange: "bg-linear-to-br from-orange-300 to-orange-500",
+  yellow: "bg-linear-to-br from-yellow-400 to-yellow-600",
+  green: "bg-linear-to-br from-emerald-400 to-emerald-600",
+  blue: "bg-lead",
+  purple: "bg-linear-to-br from-purple-400 to-purple-600",
+  pink: "bg-linear-to-br from-pink-400 to-pink-600",
+  indigo: "bg-linear-to-br from-indigo-400 to-indigo-600",
 };
 
 export const PROJECT_ICONS: Record<
@@ -46,70 +53,115 @@ export const PROJECT_ICONS: Record<
   zap: Zap,
 };
 
+/** The icon of a project on its own colour */
+export function ProjectPlate({
+  icon,
+  color,
+  className,
+}: Pick<ProjectRow, "icon" | "color"> & { className?: string }) {
+  const Icon = PROJECT_ICONS[icon ?? ""] ?? Folder;
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        "grid size-10 shrink-0 place-items-center rounded-xl text-white shadow-[inset_0_1px_0_#ffffff59] [&_svg]:size-[45%]",
+        PROJECT_ICON_COLORS[color ?? ""] ?? "bg-linear-to-br from-slate-500 to-slate-700",
+        className,
+      )}
+    >
+      <Icon />
+    </span>
+  );
+}
+
+/** The description as text. Older projects have a BlockNote document in it. */
+export function projectDescription({ description }: Pick<ProjectRow, "description">): string {
+  if (!description) return "";
+  try {
+    const blocks = JSON.parse(description);
+    if (!Array.isArray(blocks)) return "";
+    return blocks
+      .map((b: { content?: { text?: string }[] }) =>
+        Array.isArray(b.content) ? b.content.map((c) => c.text ?? "").join("") : "",
+      )
+      .join(" ")
+      .trim();
+  } catch {
+    return description;
+  }
+}
+
 interface ProjectCardProps {
   project: ProjectRow;
   categories: ProjectCategoryRow[];
+  /** Missing while it loads */
+  summary?: ProjectSummary;
+  actions: MenuAction[];
 }
 
-export function ProjectCard({ project, categories }: ProjectCardProps) {
-  const iconColor = PROJECT_ICON_COLORS[project.color ?? ""] ?? "bg-muted text-muted-foreground";
-  const IconComponent = PROJECT_ICONS[project.icon ?? ""] ?? Folder;
+export function ProjectCard({ project, categories, summary, actions }: ProjectCardProps) {
   const categoryName = categories.find((c) => c.id === project.category)?.name;
-
-  // Extract plain text from BlockNote JSON description
-  let plainText = "";
-  if (project.description) {
-    try {
-      const blocks = JSON.parse(project.description);
-      plainText = Array.isArray(blocks)
-        ? blocks
-            .map((b: { content?: { text?: string }[] }) =>
-              Array.isArray(b.content)
-                ? b.content.map((c) => c.text ?? "").join("")
-                : "",
-            )
-            .join(" ")
-            .trim()
-        : "";
-    } catch {
-      plainText = project.description;
-    }
-  }
-
+  const description = projectDescription(project);
   const status = projectStatus(project.status);
+  const editedAt =
+    summary && summary.editedAt > project.updated_at ? summary.editedAt : project.updated_at;
 
   return (
-    <button
-      type="button"
-      onClick={() => useAppTabStore.getState().openPath(`/projects/${project.id}`, project.name)}
-      className="flex h-full min-h-[88px] w-full cursor-pointer flex-col gap-3 rounded-xl border border-border/60 bg-card p-4 text-left outline-none transition-all hover:border-border/80 hover:shadow-sm focus-visible:ring-2 focus-visible:ring-ring"
-    >
-      {/* Top row: icon + name + status */}
-      <span className="flex w-full items-start gap-3">
-        <span className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-lg", iconColor)}>
-          <IconComponent className="h-4 w-4" />
-        </span>
-        <span className="min-w-0 flex-1 pt-0.5">
-          <span className="block truncate text-sm font-semibold leading-tight">{project.name}</span>
-          {categoryName && (
-            <span className="mt-0.5 block truncate text-[10px] font-medium uppercase tracking-wider text-muted-foreground/70">
-              {categoryName}
-            </span>
-          )}
-        </span>
-        <span className="flex shrink-0 items-center gap-1.5 pt-0.5">
-          <span className={cn("h-1.5 w-1.5 rounded-full", status.dot)} />
-          <span className="text-[10px] text-muted-foreground">{status.label}</span>
-        </span>
-      </span>
+    <div className="surface-card relative flex h-full min-h-[186px] flex-col p-[18px] transition-[box-shadow,transform] duration-150 ease-out hover:elev-raised has-[h2_button:active]:scale-[0.985]">
+      <div className="flex items-start gap-2">
+        <ProjectPlate icon={project.icon} color={project.color} />
+        <span className="flex-1" />
+        {project.status !== "active" && <StatusPill tone={status.tone}>{status.label}</StatusPill>}
+        <ActionMenuButton
+          label={`Actions for ${project.name}`}
+          actions={actions}
+          className="relative z-10 -mt-1 -mr-1.5"
+        />
+      </div>
 
-      {/* Description — always takes space so cards are uniform height */}
-      <span className={cn(
-        "line-clamp-2 text-xs leading-relaxed",
-        plainText ? "text-muted-foreground/70" : "text-muted-foreground/50 italic",
-      )}>
-        {plainText || "No description"}
-      </span>
-    </button>
+      <h2 className="mt-3 min-w-0 font-display text-[17px] leading-6 font-semibold">
+        {/* Covers the card, so a click anywhere opens the project. */}
+        <button
+          type="button"
+          onClick={() => useAppTabStore.getState().openPath(`/projects/${project.id}`, project.name)}
+          className="block w-full truncate text-left outline-none after:absolute after:inset-0 after:rounded-2xl focus-visible:after:ring-2 focus-visible:after:ring-ring"
+        >
+          {project.name}
+        </button>
+      </h2>
+      <p className="truncate text-xs text-muted-foreground">
+        {editedAgo(editedAt)}
+        {categoryName && `, ${categoryName}`}
+      </p>
+      {description && <p className="mt-1.5 line-clamp-2 text-[13px] leading-[18px] text-ink-2">{description}</p>}
+
+      {!!summary?.links.length && (
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {summary.links.map((link) => (
+            <Badge key={link} variant="secondary">
+              {link}
+            </Badge>
+          ))}
+        </div>
+      )}
+
+      {/* At the bottom, so it is on one line across a row of cards */}
+      <div className="mt-auto flex items-center gap-3 pt-3.5">
+        {summary && summary.tasks > 0 ? (
+          <ProgressBar
+            value={summary.tasksDone / summary.tasks}
+            label={`Tasks done in ${project.name}`}
+            className="flex-1"
+          />
+        ) : (
+          <div className="h-1.5 flex-1 rounded-full bg-track" />
+        )}
+        {summary && (
+          <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+            {summary.tasks > 0 ? `${summary.tasksDone} of ${summary.tasks} tasks` : "No tasks yet"}
+          </span>
+        )}
+      </div>
+    </div>
   );
 }

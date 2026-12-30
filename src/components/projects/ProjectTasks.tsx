@@ -1,11 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import {
   AlertCircle,
   AlertTriangle,
   ArrowUp,
   Calendar,
   CalendarDays,
-  CheckSquare2,
   Flame,
   LayoutGrid,
   List,
@@ -17,7 +16,11 @@ import { TaskBoard } from "@/components/tasks/TaskBoard";
 import { TaskCheckbox } from "@/components/tasks/TaskCheckbox";
 import { TaskDetailDrawer } from "@/components/tasks/TaskDetailDrawer";
 import { TaskTree } from "@/components/tasks/TaskTree";
-import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Segmented } from "@/components/ui/segmented";
+import { Skeleton } from "@/components/ui/skeleton";
+import { EmptyState, ErrorState } from "@/components/ui/view-state";
 import * as taskQueries from "@/db/queries/tasks";
 import type { CalendarEventData } from "@/db/queries/planning";
 import { useDataChanged } from "@/lib/dataEvents";
@@ -25,27 +28,39 @@ import { formatDate } from "@/lib/dateUtils";
 import { toastError } from "@/lib/errors";
 import { setTaskStatus } from "@/lib/taskActions";
 import { cn } from "@/lib/utils";
-import { useProjectView } from "@/stores/projectViewStore";
+import { useProjectView, type ProjectTaskView } from "@/stores/projectViewStore";
 import { useTaskStore } from "@/stores/taskStore";
-import type { TaskRow } from "@/types/db";
+import type { ProjectRow, TaskRow } from "@/types/db";
 import type { TaskStatus } from "@/types/task";
 
 const PRIORITY_CONFIG: Record<
   string,
-  { icon: React.ComponentType<{ className?: string }>; color: string }
+  { icon: ComponentType<{ className?: string }>; color: string; label: string }
 > = {
-  urgent: { icon: Flame, color: "text-red-500" },
-  high:   { icon: ArrowUp, color: "text-orange-500" },
-  medium: { icon: AlertTriangle, color: "text-yellow-500" },
-  low:    { icon: AlertCircle, color: "text-blue-400" },
-  none:   { icon: Minus, color: "text-muted-foreground/30" },
+  urgent: { icon: Flame, color: "text-danger", label: "Urgent" },
+  high: { icon: ArrowUp, color: "text-almond", label: "High priority" },
+  medium: { icon: AlertTriangle, color: "text-warning", label: "Medium priority" },
+  low: { icon: AlertCircle, color: "text-primary", label: "Low priority" },
+  none: { icon: Minus, color: "text-muted-foreground", label: "No priority" },
 };
 
+const view = (value: ProjectTaskView, label: string, Icon: ComponentType<{ className?: string }>) => ({
+  value,
+  label: (
+    <>
+      <Icon className="size-3.5" />
+      {label}
+    </>
+  ),
+});
 const VIEWS = [
-  { value: "list", label: "List", icon: List },
-  { value: "board", label: "Board", icon: LayoutGrid },
-  { value: "calendar", label: "Calendar", icon: CalendarDays },
-] as const;
+  view("list", "List", List),
+  view("board", "Board", LayoutGrid),
+  view("calendar", "Calendar", CalendarDays),
+];
+
+/** The board names the project on each card, which says nothing inside one. */
+const NO_PROJECTS: ProjectRow[] = [];
 
 /** The project's root tasks. `tasks` is null until the first load succeeds. */
 export function useProjectTasks(projectId: string) {
@@ -149,9 +164,9 @@ export function ProjectTasks({
   return (
     <>
       {/* Toolbar */}
-      <div className="flex items-center justify-between gap-3 border-b border-border/40 px-6 py-3">
-        <div className="flex flex-1 items-center gap-2 rounded-lg border border-dashed border-border/60 bg-muted/20 px-3 py-1.5 focus-within:border-primary/40 focus-within:bg-background">
-          <Plus className="h-3.5 w-3.5 shrink-0 text-muted-foreground/40" />
+      <div className="flex shrink-0 flex-wrap items-center gap-3 px-4 pt-4 pb-2">
+        <div className="flex h-9 min-w-48 flex-1 items-center gap-2 rounded-full bg-well pr-1 pl-3.5 focus-within:ring-2 focus-within:ring-ring">
+          <Plus className="size-4 shrink-0 text-ink-2" />
           <input
             ref={taskInputRef}
             value={newTaskTitle}
@@ -163,47 +178,53 @@ export function ProjectTasks({
             aria-label="New task"
             placeholder={
               taskView === "calendar" && calendarDate
-                ? `Add task for ${formatDate(calendarDate)}...`
-                : "Add a task... press Enter"
+                ? `Add a task for ${formatDate(calendarDate)}`
+                : "Add a task"
             }
-            className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground/40"
+            className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
           />
+          {newTaskTitle.trim() && (
+            <Button size="sm" className="h-7" onClick={() => void handleAddTask()} loading={adding}>
+              {adding ? "Adding" : "Add"}
+            </Button>
+          )}
         </div>
-        <div className="flex items-center gap-0.5 rounded-lg border border-border/60 bg-muted/30 p-0.5">
-          {VIEWS.map(({ value, label, icon: Icon }) => (
-            <button
-              key={value}
-              type="button"
-              aria-label={`${label} view`}
-              aria-pressed={taskView === value}
-              title={label}
-              onClick={() => updateView({ taskView: value })}
-              className={cn(
-                "flex h-7 w-7 items-center justify-center rounded-md transition-colors",
-                taskView === value
-                  ? "bg-background shadow-sm text-foreground"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              <Icon className="h-3.5 w-3.5" />
-            </button>
-          ))}
-        </div>
+        <Segmented
+          value={taskView}
+          onChange={(value) => updateView({ taskView: value })}
+          options={VIEWS}
+          label="Task view"
+          className="bg-well shadow-none!"
+        />
       </div>
 
       {!tasks ? (
         error ? (
           <ErrorState title="Couldn't load tasks" error={error} onRetry={reload} />
         ) : (
-          <LoadingState label="Loading tasks..." />
+          <div role="status" className="view-state-delayed space-y-5 px-6 py-5">
+            <span className="sr-only">Loading tasks</span>
+            {["w-2/3", "w-1/2", "w-3/5", "w-2/5"].map((width) => (
+              <div key={width} className="flex items-center gap-2">
+                <Skeleton className="size-5 rounded-full" />
+                <Skeleton className={cn("h-4", width)} />
+              </div>
+            ))}
+          </div>
         )
       ) : taskView === "list" ? (
-        <div className="flex-1 overflow-auto p-6">
+        <div className="min-h-0 flex-1 overflow-auto px-4 pt-2 pb-24">
           {tasks.length === 0 ? (
             <EmptyState
-              icon={CheckSquare2}
+              art="focus"
               title="No tasks yet"
-              description="Add the first one in the field above."
+              description="Write down the first thing to do for this project."
+              action={
+                <Button onClick={() => taskInputRef.current?.focus()}>
+                  <Plus />
+                  Add a task
+                </Button>
+              }
             />
           ) : (
             <TaskTree
@@ -214,17 +235,19 @@ export function ProjectTasks({
           )}
         </div>
       ) : taskView === "board" ? (
-        <div className="flex-1 overflow-auto p-6">
+        <div className="mx-4 mt-2 mb-4 min-h-0 flex-1 overflow-auto rounded-2xl bg-well px-4 pt-2 pb-24">
           <TaskBoard
             tasks={tasks}
+            projects={NO_PROJECTS}
             selectedTaskId={selectedTaskId}
             onSelectTask={setSelectedTaskId}
-            onMoveTask={(id, status) => changeStatus(id, status as TaskStatus)}
+            onMoveTask={(id, status) => void changeStatus(id, status)}
+            onAddTask={() => taskInputRef.current?.focus()}
           />
         </div>
       ) : (
         <div className="flex flex-1 overflow-hidden">
-          <div className="flex-1 overflow-hidden p-6">
+          <div className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-4 pt-2 pb-4">
             <CalendarView
               selectedDate={calendarDate}
               calendarEvents={calendarEvents}
@@ -232,15 +255,15 @@ export function ProjectTasks({
             />
           </div>
           {calendarDate && (
-            <div className="flex w-64 shrink-0 flex-col border-l border-border/50">
-              <div className="flex items-center gap-2 border-b border-border/40 px-4 py-3">
-                <Calendar className="h-3.5 w-3.5 text-muted-foreground" />
-                <span className="text-xs font-semibold">{formatDate(calendarDate)}</span>
+            <div className="mr-4 mb-4 flex w-64 shrink-0 flex-col rounded-2xl bg-well">
+              <div className="flex items-center gap-2 px-4 pt-3.5 pb-1.5">
+                <Calendar className="size-4 text-ink-2" />
+                <span className="font-display text-[15px] font-semibold">{formatDate(calendarDate)}</span>
               </div>
-              <div className="flex-1 overflow-auto p-3">
+              <div className="flex-1 overflow-auto p-2 pb-24">
                 {calendarDateTasks.length === 0 ? (
                   <p className="py-6 text-center text-xs text-muted-foreground">
-                    No tasks due this day
+                    No tasks due this day. Add one in the field above.
                   </p>
                 ) : (
                   <div className="space-y-0.5">
@@ -277,24 +300,26 @@ function CalendarTaskRow({
   onSelect: () => void;
 }) {
   const isDone = task.status === "done" || task.status === "cancelled";
-  const { icon: PriorityIcon, color } = PRIORITY_CONFIG[task.priority] ?? PRIORITY_CONFIG.none;
+  const { icon: PriorityIcon, color, label } = PRIORITY_CONFIG[task.priority] ?? PRIORITY_CONFIG.none;
 
   return (
-    <div className="flex items-center gap-2.5 rounded-md px-2 py-1.5 hover:bg-muted/50">
+    <div className="flex items-center gap-2.5 rounded-xl px-2 py-1.5 transition-colors hover:bg-card">
       <TaskCheckbox status={task.status as TaskStatus} onChange={onStatusChange} />
-      <PriorityIcon className={cn("h-3 w-3 shrink-0", color)} />
+      <span title={label} role="img" aria-label={label}>
+        <PriorityIcon className={cn("size-3.5 shrink-0", color)} />
+      </span>
       <button
         type="button"
         onClick={onSelect}
         className={cn(
           "min-w-0 flex-1 truncate text-left text-sm",
-          isDone && "text-muted-foreground/60 line-through",
+          isDone && "text-muted-foreground line-through",
         )}
       >
         {task.title}
       </button>
       {task.status === "in_progress" && (
-        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-blue-500" />
+        <Badge>Doing</Badge>
       )}
     </div>
   );

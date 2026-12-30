@@ -1,3 +1,4 @@
+import { sql } from "kysely";
 import { db } from "@/db/client";
 import { v4 as uuidv4 } from "uuid";
 import { now } from "@/lib/dateUtils";
@@ -143,6 +144,8 @@ export async function getProjectUsage(id: string): Promise<ProjectUsage> {
         .selectFrom(table)
         .select(db.fn.countAll<number>().as("count"))
         .where("project_id", "=", id)
+        // Not the ones in the trash
+        .$if(table === "credentials", (qb) => qb.where(sql<boolean>`deleted_at IS NULL`))
         .executeTakeFirst();
       return [name, Number(row?.count ?? 0)];
     }),

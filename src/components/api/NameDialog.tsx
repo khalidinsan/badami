@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import {
   Dialog,
   DialogContent,
@@ -62,7 +62,7 @@ export function NameDialog({
       >
         <form onSubmit={handleSubmit} className="space-y-4">
           <DialogHeader>
-            <DialogTitle className="text-sm">{title}</DialogTitle>
+            <DialogTitle>{title}</DialogTitle>
           </DialogHeader>
           <div className="space-y-1.5">
             <Input
@@ -72,24 +72,38 @@ export function NameDialog({
               placeholder="Name"
               aria-label="Name"
               aria-invalid={!!error}
-              className="h-8 text-sm"
             />
             {error && (
-              <p role="alert" className="text-xs text-destructive">
+              <p role="alert" className="text-xs text-danger-ink">
                 Couldn't save. {error}
               </p>
             )}
           </div>
           <DialogFooter>
-            <Button type="button" variant="ghost" size="sm" onClick={onClose} disabled={saving}>
+            <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
               Cancel
             </Button>
-            <Button type="submit" size="sm" disabled={!trimmed || saving}>
-              {saving ? "Saving..." : confirmLabel}
+            <Button type="submit" loading={saving} disabled={!trimmed}>
+              {saving ? "Saving" : confirmLabel}
             </Button>
           </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>
   );
+}
+
+/** Ask for names. Returns a stable function, and the dialog to render. */
+export function useNameDialog() {
+  /** The latest question. It stays while its dialog closes. */
+  const [asked, setAsked] = useState<{ key: number; request: NameRequest } | null>(null);
+  const [open, setOpen] = useState(false);
+  const askName = useCallback((request: NameRequest) => {
+    setAsked((previous) => ({ key: (previous?.key ?? 0) + 1, request }));
+    setOpen(true);
+  }, []);
+  const dialog = asked && (
+    <NameDialog key={asked.key} {...asked.request} open={open} onClose={() => setOpen(false)} />
+  );
+  return [askName, dialog] as const;
 }

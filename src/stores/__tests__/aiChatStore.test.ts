@@ -38,6 +38,10 @@ vi.mock("@/stores/settingsStore", () => ({
   useSettingsStore: { getState: () => ({ getSetting: () => "" }) },
 }));
 vi.mock("@/lib/errors", () => ({ errorText: String, toastError: vi.fn() }));
+const vault = { has_master_password: 0 };
+vi.mock("@/stores/credentialStore", () => ({
+  useCredentialStore: { getState: () => ({ vaultConfig: vault }) },
+}));
 vi.mock("@/db/queries/ai", () => ({
   getConversations: vi.fn(async () => []),
   getConversationById: vi.fn(async (): Promise<AiConversationRow | undefined> => undefined),
@@ -109,6 +113,7 @@ async function ask(text: string) {
 beforeEach(() => {
   rows.length = 0;
   streams.length = 0;
+  vault.has_master_password = 0;
   vi.clearAllMocks();
 });
 
@@ -369,6 +374,96 @@ it("does not keep the arguments of a call that was refused for a secret in them"
     "{}",
     '{"id":"x"}',
   ]);
+});
+
+describe("what comes from a vault with a master password", () => {
+  const vaultCall = (id: string, name: string, args: object) => ({
+    id,
+    type: "function",
+    function: { name, arguments: JSON.stringify(args) },
+  });
+  /** Every value that was ever written, also ones that were replaced later */
+  const written = () =>
+    JSON.stringify([
+      rows,
+      vi.mocked(aiQueries.createMessage).mock.calls,
+      vi.mocked(aiQueries.updateMessage).mock.calls,
+    ]);
+  async function run(calls: ReturnType<typeof vaultCall>[], results: ToolResult[]) {
+    for (const result of results) vi.mocked(executeTool).mockResolvedValueOnce(result);
+    const { id, sent, stream } = await ask("go");
+    stream.resolve({ content: null, tool_calls: calls });
+    const next = await nextStream(2);
+    next.resolve({ content: "ok" });
+    await sent;
+    return { id, next };
+  }
+
+  it("reaches the model for this reply, and is never saved", async () => {
+    vault.has_master_password = 1;
+    const undo = vi.fn(async () => {});
+    const change = { summary: 'Changed "NAME-1"', item: { kind: "credential" as const, id: "c", title: "NAME-1" } };
+    const { id, next } = await run(
+      [
+        vaultCall("1", "list_credentials", { query: "NAME-1" }),
+        vaultCall("2", "save_credential", { name: "NAME-1" }),
+        vaultCall("3", "search_all", { query: "NAME-1" }),
+        vaultCall("4", "get_credential", { id: "NAME-1" }),
+      ],
+      [
+        { status: "done", content: '{"name":"NAME-1"}' },
+        { status: "done", content: '{"name":"NAME-1"}', change, undo },
+        { status: "done", content: '{"results":{"credential":{"items":[{"title":"NAME-1"}]}}}' },
+        { status: "failed", content: '{"error":"NAME-1 is in the trash"}' },
+      ],
+    );
+    expect(JSON.stringify(next.messages)).toContain("NAME-1");
+    expect(written()).not.toContain("NAME-1");
+
+    const activities = chatOf(id).messages[1].activities!;
+    await store().undoChange(id, activities[1].callId);
+    expect(undo).toHaveBeenCalled();
+    expect(written()).not.toContain("NAME-1");
+    await store().loadMessages(id);
+    expect(chatOf(id).messages[1].activities).toMatchObject([
+      { status: "done" },
+      { status: "done", undo: "undone", change: { summary: "Used Credentials" } },
+      { status: "done" },
+      { status: "failed" },
+    ]);
+  });
+
+  it("keeps a search that found nothing in the vault, with its words", async () => {
+    vault.has_master_password = 1;
+    const args = { query: "invoice" };
+    await run(
+      [vaultCall("1", "search_all", args), vaultCall("2", "list_tasks", args)],
+      [
+        { status: "done", content: '{"results":{"task":{"items":[{"title":"invoice"}]}}}' },
+        { status: "done", content: '{"tasks":["invoice"]}' },
+      ],
+    );
+    expect(JSON.parse(rows[1].tool_calls!).map((c: any) => c.function.arguments)).toEqual([
+      JSON.stringify(args),
+      JSON.stringify(args),
+    ]);
+    expect(rows[2].content).toContain("invoice");
+  });
+
+  it("leaves no arguments behind when the app closes while the tool runs", async () => {
+    vault.has_master_password = 1;
+    vi.mocked(executeTool).mockImplementationOnce(() => new Promise(() => {}));
+    const { stream } = await ask("go");
+    stream.resolve({ content: null, tool_calls: [vaultCall("1", "search_all", { query: "NAME-1" })] });
+    await vi.waitFor(() => expect(executeTool).toHaveBeenCalled());
+    expect(written()).not.toContain("NAME-1");
+  });
+
+  it("is saved as before without a master password", async () => {
+    await run([vaultCall("1", "list_credentials", { query: "A" })], [{ status: "done", content: '{"total":1}' }]);
+    expect(rows[2].content).toContain('{"total":1}');
+    expect(rows[1].tool_calls).toContain("query");
+  });
 });
 
 describe("asking again", () => {

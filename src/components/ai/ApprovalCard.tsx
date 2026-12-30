@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type ClipboardEvent } from "react";
-import { ShieldQuestion, TriangleAlert } from "lucide-react";
+import { Check, ShieldAlert, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -30,7 +30,6 @@ export function ApprovalCard({
   const answered = useRef(false);
   const fieldId = useId();
   const missing = inputs.some(({ key, optional }) => !optional && !values[key]?.trim());
-  const Icon = destructive ? TriangleAlert : ShieldQuestion;
 
   const answer = (result: ApprovalAnswer) => {
     if (answered.current) return;
@@ -50,22 +49,23 @@ export function ApprovalCard({
         e.preventDefault();
         if (!destructive) allow();
       }}
-      className={cn(
-        "space-y-3 rounded-lg border bg-card px-3.5 py-3 text-card-foreground shadow-sm",
-        destructive ? "border-destructive/50" : "border-primary/40",
-      )}
+      className="elev-card space-y-3 rounded-2xl border-[1.5px] border-almond bg-card p-3.5 text-card-foreground"
     >
-      <div role="alert" className="flex gap-2.5">
-        <Icon
-          className={cn("mt-0.5 h-4 w-4 shrink-0", destructive ? "text-destructive" : "text-primary")}
-          aria-hidden
-        />
-        <div className="min-w-0 space-y-1">
-          <p id={`${fieldId}-title`} className="break-words text-sm font-medium">
+      <div role="alert" className="flex items-center gap-3">
+        <span
+          className={cn(
+            "grid size-9 shrink-0 place-items-center self-start rounded-xl",
+            destructive ? "bg-danger-soft text-danger-ink" : "bg-almond-soft text-almond-ink",
+          )}
+        >
+          <ShieldAlert className="size-[18px]" aria-hidden />
+        </span>
+        <div className="min-w-0 space-y-0.5">
+          <p id={`${fieldId}-title`} className="text-sm font-semibold break-words">
             {title}
           </p>
           {description && (
-            <p className="whitespace-pre-wrap break-words text-xs text-muted-foreground">
+            <p className="text-xs break-words whitespace-pre-wrap text-muted-foreground">
               {description}
             </p>
           )}
@@ -76,7 +76,7 @@ export function ApprovalCard({
         <pre
           tabIndex={0}
           aria-label="What will run"
-          className="max-h-64 overflow-y-auto whitespace-pre-wrap rounded-md border border-border/60 bg-muted/40 px-3 py-2 font-mono text-xs leading-relaxed [overflow-wrap:anywhere]"
+          className="max-h-64 overflow-y-auto whitespace-pre-wrap bg-console rounded-xl px-3.5 py-2.5 font-mono text-xs text-[#dce6ff] leading-relaxed [overflow-wrap:anywhere]"
         >
           {code}
         </pre>
@@ -114,21 +114,25 @@ export function ApprovalCard({
         </label>
       )}
 
-      <div className="flex flex-wrap justify-end gap-2">
-        <Button type="button" size="sm" variant="outline" onClick={() => answer(null)}>
-          Refuse
-        </Button>
+      <div className="flex flex-wrap items-center gap-2">
         <Button
           type={destructive ? "button" : "submit"}
-          size="sm"
           variant={destructive ? "destructive" : "default"}
           onClick={destructive ? allow : undefined}
           disabled={missing}
-          className="h-auto min-h-8 max-w-full whitespace-normal"
+          className="h-auto min-h-9 max-w-full whitespace-normal"
         >
+          <Check aria-hidden />
           {confirmLabel}
         </Button>
+        <Button type="button" variant="ghost" onClick={() => answer(null)}>
+          <X aria-hidden />
+          Not now
+        </Button>
       </div>
+      {missing && (
+        <p className="text-xs text-muted-foreground">Fill in what is asked above to continue.</p>
+      )}
     </form>
   );
 }

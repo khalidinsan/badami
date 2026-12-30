@@ -61,6 +61,12 @@ const FILENAME_LANGUAGE_MAP: Record<string, string> = {
   "nginx.conf": "ini",
   "docker-compose.yml": "yaml",
   "docker-compose.yaml": "yaml",
+  artisan: "php",
+  ".bashrc": "shell",
+  ".bash_profile": "shell",
+  ".bash_aliases": "shell",
+  ".profile": "shell",
+  ".zshrc": "shell",
 };
 
 export function detectLanguage(filename: string): string {
@@ -71,16 +77,4 @@ export function detectLanguage(filename: string): string {
 
   const ext = filename.split(".").pop()?.toLowerCase() ?? "";
   return EXT_LANGUAGE_MAP[ext] ?? "plaintext";
-}
-
-/** Returns true if the file extension suggests a text file that can be edited */
-export function isTextFile(filename: string): boolean {
-  const ext = filename.split(".").pop()?.toLowerCase() ?? "";
-  const textExts = new Set([
-    ...Object.keys(EXT_LANGUAGE_MAP),
-    "txt", "log", "cfg", "env", "gitignore", "dockerignore",
-    "editorconfig", "htaccess", "properties", "lock", "pid",
-    "csv", "tsv", "rst", "tex", "bib",
-  ]);
-  return textExts.has(ext) || FILENAME_LANGUAGE_MAP[filename] !== undefined;
 }

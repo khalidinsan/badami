@@ -30,30 +30,28 @@ export function HeadersTab({ headers, onChange }: HeadersTabProps) {
   };
 
   return (
-    <div className="p-3">
-      <div className="mb-2 flex items-center justify-end">
+    <KeyValueTable
+      items={headers}
+      onChange={onChange}
+      keyPlaceholder="Header"
+      extraAction={
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="sm" className="h-6 gap-1 text-[11px] text-muted-foreground">
-              Presets <ChevronDown className="h-3 w-3" />
+            <Button variant="ghost" size="sm">
+              Common headers
+              <ChevronDown />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="max-h-60 overflow-y-auto">
+          <DropdownMenuContent align="start" className="max-h-60 overflow-y-auto">
             {PRESET_HEADERS.map((p, i) => (
-              <DropdownMenuItem key={i} onClick={() => addPreset(p)} className="text-xs">
-                <span className="font-medium">{p.key}:</span>&nbsp;
-                <span className="text-muted-foreground">{p.value}</span>
+              <DropdownMenuItem key={i} onClick={() => addPreset(p)}>
+                <span className="font-medium">{p.key}</span>
+                <span className="font-mono text-xs text-muted-foreground">{p.value}</span>
               </DropdownMenuItem>
             ))}
           </DropdownMenuContent>
         </DropdownMenu>
-      </div>
-      <KeyValueTable
-        items={headers}
-        onChange={onChange}
-        keyPlaceholder="Header"
-        valuePlaceholder="Value"
-      />
-    </div>
+      }
+    />
   );
 }

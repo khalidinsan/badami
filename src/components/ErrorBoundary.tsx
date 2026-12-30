@@ -1,9 +1,11 @@
 import { Component, Fragment, useState, type ErrorInfo, type ReactNode } from "react";
-import { AlertTriangle, Home, RefreshCw, RotateCcw } from "lucide-react";
+import { Home, RefreshCw, RotateCcw } from "lucide-react";
+import { Art } from "@/components/ui/art";
 import { Button } from "@/components/ui/button";
 import { flushAllAutosaves } from "@/lib/autosave";
 import { errorText } from "@/lib/errors";
 import { useAppTabStore } from "@/stores/appTabStore";
+import { cn } from "@/lib/utils";
 
 interface Props {
   children: ReactNode;
@@ -101,8 +103,11 @@ export function CrashScreen({
     window.location.reload();
   };
 
-  const handleGoHome = () => {
-    useAppTabStore.getState().openPath("/planning");
+  // Going to the page that just crashed would not help
+  const crashedOnHome = useAppTabStore((s) => s.tabs.find((t) => t.id === s.activeTabId)?.type === "home");
+
+  const handleLeave = () => {
+    useAppTabStore.getState().openPath(crashedOnHome ? "/planning" : "/home");
     // The view that crashed gets a fresh start when the user comes back
     onRetry();
   };
@@ -110,46 +115,41 @@ export function CrashScreen({
   return (
     <div
       role="alert"
-      className={
-        compact
-          ? "flex h-full flex-col items-center justify-center gap-4 p-6 text-center"
-          : "flex h-full min-h-[240px] flex-col items-center justify-center gap-4 p-8 text-center"
-      }
+      className={cn(
+        "flex h-full flex-col items-center gap-4 overflow-y-auto text-center [justify-content:safe_center]",
+        compact ? "p-6" : "min-h-[240px] p-8",
+      )}
     >
-      <div className="flex h-12 w-12 items-center justify-center rounded-full bg-destructive/10">
-        <AlertTriangle className="h-6 w-6 text-destructive" />
-      </div>
+      <Art name="repair" className={compact ? "size-32" : "size-40"} />
       <div className="max-w-md space-y-1.5">
-        <h2 className="text-sm font-semibold text-foreground">
+        <h2 className="font-display text-xl font-bold text-foreground">
           {label ? `Something went wrong in ${label}` : "Something went wrong"}
         </h2>
-        <p className="text-xs text-muted-foreground">
+        <p className="text-sm text-ink-2">
           {unsaved
             ? "Some recent edits could not be saved. They are lost when you reload."
             : "Try again first. If that doesn't help, reload the app. Your saved data is safe."}
         </p>
-        <p className="mt-2 break-all rounded-md bg-muted/50 px-2 py-1.5 font-mono text-[10px] text-muted-foreground/80">
+        <p className="mt-3 max-h-32 overflow-y-auto rounded-xl bg-well px-3 py-2 font-mono text-xs break-words text-muted-foreground select-text">
           {errorText(error)}
         </p>
       </div>
       <div className="flex flex-wrap items-center justify-center gap-2">
-        <Button size="sm" className="gap-1.5" onClick={onRetry}>
-          <RotateCcw className="h-3.5 w-3.5" />
+        <Button onClick={onRetry}>
+          <RotateCcw />
           Try again
         </Button>
         <Button
-          size="sm"
           variant={unsaved ? "destructive" : "outline"}
-          className="gap-1.5"
-          disabled={saving}
+          loading={saving}
           onClick={() => void handleReload()}
         >
-          <RefreshCw className="h-3.5 w-3.5" />
+          <RefreshCw />
           {saving ? "Saving edits..." : unsaved ? "Reload anyway" : "Reload app"}
         </Button>
-        <Button size="sm" variant="ghost" className="gap-1.5" onClick={handleGoHome}>
-          <Home className="h-3.5 w-3.5" />
-          Go to Planning
+        <Button variant="ghost" onClick={handleLeave}>
+          <Home />
+          {crashedOnHome ? "Go to Planning" : "Go to Home"}
         </Button>
       </div>
     </div>

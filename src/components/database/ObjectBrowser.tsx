@@ -7,7 +7,7 @@ import {
   Columns3,
   Eraser,
   Trash2,
-  PlusSquare,
+  Plus,
   ArrowUpDown,
   ArrowUp,
   ArrowDown,
@@ -20,13 +20,15 @@ import {
   ContextMenuItem,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
-import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state";
+import { Segmented } from "@/components/ui/segmented";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
+import { EmptyState, ErrorState } from "@/components/ui/view-state";
 import { refreshTables, useTableList, type TableInfo } from "@/hooks/useDbSchema";
 import { useDbStore, type DbEngine } from "@/stores/dbStore";
 import { confirmDropTable, confirmTruncateTable } from "@/lib/dbTableActions";
 import { CreateTableWizard } from "@/components/database/schema/CreateTableWizard";
 import { errorText } from "@/lib/errors";
-import { cn } from "@/lib/utils";
 
 interface ObjectBrowserProps {
   poolId: string;
@@ -130,91 +132,67 @@ export function ObjectBrowser({ poolId, engine }: ObjectBrowserProps) {
   const viewCount = tables.filter((t) => t.table_type === "view").length;
 
   const SortIcon = ({ field }: { field: SortField }) => {
-    if (sortField !== field) return <ArrowUpDown className="h-3 w-3 opacity-30" />;
-    return sortDir === "asc" ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />;
+    if (sortField !== field) return <ArrowUpDown className="size-3 opacity-30" />;
+    return sortDir === "asc" ? <ArrowUp className="size-3 text-primary" /> : <ArrowDown className="size-3 text-primary" />;
   };
 
   return (
-    <div className="flex h-full flex-col">
-      {/* Toolbar */}
-      <div className="flex items-center gap-2 border-b border-border/40 px-4 py-2.5">
-        {/* Filter tabs */}
-        <div className="flex items-center gap-0.5 rounded-md bg-muted/50 p-0.5">
-          <button
-            className={cn(
-              "flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors",
-              activeFilter === "tables"
-                ? "bg-background text-foreground shadow-sm"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-            onClick={() => setActiveFilter("tables")}
-          >
-            <Table2 className="h-3 w-3" />
-            Tables
-            <span className="ml-0.5 text-[10px] text-muted-foreground">{tableCount}</span>
-          </button>
-          <button
-            className={cn(
-              "flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors",
-              activeFilter === "views"
-                ? "bg-background text-foreground shadow-sm"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-            onClick={() => setActiveFilter("views")}
-          >
-            <Eye className="h-3 w-3" />
-            Views
-            <span className="ml-0.5 text-[10px] text-muted-foreground">{viewCount}</span>
-          </button>
-        </div>
-
-        {/* Search */}
-        <div className="relative flex-1 max-w-xs">
-          <Search className="absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground" />
+    <div className="surface-card flex h-full flex-col overflow-hidden">
+      <div className="flex shrink-0 flex-wrap items-center gap-2.5 px-5 pt-4 pb-3">
+        <h2 className="max-w-60 truncate font-display text-[17px] font-semibold">{db ?? "Tables"}</h2>
+        <Segmented
+          label="Show"
+          value={activeFilter}
+          onChange={setActiveFilter}
+          options={[
+            { value: "tables", label: <>Tables <Count n={tableCount} /></> },
+            { value: "views", label: <>Views <Count n={viewCount} /></> },
+          ]}
+          className="bg-well shadow-none"
+        />
+        <div className="relative min-w-40 max-w-xs flex-1">
+          <Search className="absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
-            placeholder="Filter objects..."
+            placeholder={`Find a ${activeFilter === "tables" ? "table" : "view"}`}
             aria-label="Filter objects"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="h-7 pl-7 text-xs"
+            className="h-8 rounded-full border-transparent bg-well pl-8 text-[13px] md:text-[13px]"
           />
         </div>
-
         <div className="ml-auto flex items-center gap-1">
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            onClick={refresh}
+            disabled={!connected || loading}
+            aria-label={loading ? "Refreshing" : "Refresh"}
+            title={loading ? "Refreshing" : "Refresh"}
+          >
+            {loading ? <Spinner /> : <RefreshCw />}
+          </Button>
           {activeFilter === "tables" && (
             <Button
-              variant="ghost"
+              variant="secondary"
               size="sm"
-              className="h-7 gap-1.5 text-xs"
               onClick={() => setShowCreateTable(true)}
               disabled={!connected || !db}
             >
-              <PlusSquare className="h-3 w-3" />
+              <Plus />
               Create table
             </Button>
           )}
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-7 w-7"
-            onClick={refresh}
-            disabled={!connected || loading}
-            aria-label="Refresh"
-            title="Refresh"
-          >
-            <RefreshCw className={cn("h-3 w-3", loading && "animate-spin")} />
-          </Button>
         </div>
       </div>
 
       {error && items && connected && !loading ? (
-        <p role="status" className="bg-amber-500/10 px-4 py-1.5 text-xs text-amber-600 dark:text-amber-400">
+        <p role="status" className="mx-5 mb-2 rounded-xl bg-warning-soft px-3 py-2 text-xs text-warning-ink">
           Couldn't refresh, so this list may be out of date. {errorText(error)}
         </p>
       ) : null}
 
       {/* Table content */}
-      <div className="flex-1 overflow-auto">
+      <div className="min-h-0 flex-1 overflow-auto px-2 pb-24">
         {items === null ? (
           error && !loading ? (
             <ErrorState
@@ -223,7 +201,13 @@ export function ObjectBrowser({ poolId, engine }: ObjectBrowserProps) {
               onRetry={connected ? refresh : undefined}
             />
           ) : (
-            connected && db && <LoadingState label="Loading tables..." />
+            connected && db && (
+              <div role="status" aria-label="Loading tables" className="space-y-4 px-6 py-4">
+                {[0, 1, 2, 3, 4, 5].map((i) => (
+                  <Skeleton key={i} className="h-5" />
+                ))}
+              </div>
+            )
           )
         ) : filteredItems.length === 0 ? (
           <EmptyState
@@ -233,16 +217,16 @@ export function ObjectBrowser({ poolId, engine }: ObjectBrowserProps) {
             }
             action={
               search && (
-                <Button variant="outline" size="sm" className="h-8 text-xs" onClick={() => setSearch("")}>
+                <Button variant="outline" size="sm" onClick={() => setSearch("")}>
                   Clear filter
                 </Button>
               )
             }
           />
         ) : (
-          <table className="w-full text-xs">
-            <thead className="sticky top-0 z-10 bg-background/95 backdrop-blur">
-              <tr className="border-b border-border/40">
+          <table className="w-full text-[13px]">
+            <thead className="sticky top-0 z-10 bg-card text-xs shadow-[inset_0_-1px_0_var(--color-border)]">
+              <tr>
                 <th className="whitespace-nowrap px-3 py-2 text-left font-medium text-muted-foreground">
                   <button className="flex items-center gap-1" onClick={() => handleSort("name")}>
                     Name <SortIcon field="name" />
@@ -255,7 +239,7 @@ export function ObjectBrowser({ poolId, engine }: ObjectBrowserProps) {
                 </th>
                 <th className="whitespace-nowrap px-3 py-2 text-right font-medium text-muted-foreground">
                   <button className="ml-auto flex items-center gap-1" onClick={() => handleSort("data_length")}>
-                    Data Length <SortIcon field="data_length" />
+                    Size <SortIcon field="data_length" />
                   </button>
                 </th>
                 <th className="whitespace-nowrap px-3 py-2 text-left font-medium text-muted-foreground">
@@ -290,15 +274,15 @@ export function ObjectBrowser({ poolId, engine }: ObjectBrowserProps) {
                 <ContextMenu key={item.name}>
                   <ContextMenuTrigger asChild>
                     <tr
-                      className="cursor-pointer border-b border-border/20 transition-colors hover:bg-white/5"
+                      className="h-10 cursor-pointer transition-colors hover:bg-well"
                       onClick={() => handleOpenTable(item)}
                     >
                       <td className="whitespace-nowrap px-3 py-2">
                         <div className="flex items-center gap-2">
                           {item.table_type === "table" ? (
-                            <Table2 className="h-3.5 w-3.5 shrink-0 text-blue-400" />
+                            <Table2 className="size-3.5 shrink-0 text-muted-foreground" />
                           ) : (
-                            <Eye className="h-3.5 w-3.5 shrink-0 text-purple-400" />
+                            <Eye className="size-3.5 shrink-0 text-muted-foreground" />
                           )}
                           <button
                             className="rounded font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
@@ -312,35 +296,35 @@ export function ObjectBrowser({ poolId, engine }: ObjectBrowserProps) {
                         </div>
                       </td>
                       <td className="whitespace-nowrap px-3 py-2 text-right text-muted-foreground">
-                        {item.row_count != null ? formatNumber(item.row_count) : "—"}
+                        {item.row_count != null ? formatNumber(item.row_count) : "–"}
                       </td>
                       <td className="whitespace-nowrap px-3 py-2 text-right text-muted-foreground">
-                        {item.data_length != null ? formatBytes(item.data_length) : "—"}
+                        {item.data_length != null ? formatBytes(item.data_length) : "–"}
                       </td>
                       <td className="whitespace-nowrap px-3 py-2 text-muted-foreground">
-                        {item.engine ?? "—"}
+                        {item.engine ?? "–"}
                       </td>
                       <td className="whitespace-nowrap px-3 py-2 text-muted-foreground">
-                        {item.created_at ? formatDate(item.created_at) : "—"}
+                        {item.created_at ? formatDate(item.created_at) : "–"}
                       </td>
                       <td className="whitespace-nowrap px-3 py-2 text-muted-foreground">
-                        {item.updated_at ? formatDate(item.updated_at) : "—"}
+                        {item.updated_at ? formatDate(item.updated_at) : "–"}
                       </td>
                       <td className="whitespace-nowrap px-3 py-2 text-muted-foreground">
-                        {item.collation ?? "—"}
+                        {item.collation ?? "–"}
                       </td>
                       <td className="whitespace-nowrap px-3 py-2 text-muted-foreground max-w-[200px] truncate">
-                        {item.comment || "—"}
+                        {item.comment || "–"}
                       </td>
                     </tr>
                   </ContextMenuTrigger>
                   <ContextMenuContent>
                     <ContextMenuItem onClick={() => handleOpenTable(item)}>
-                      <Table2 className="mr-2 h-3.5 w-3.5" />
+                      <Table2 />
                       Open data
                     </ContextMenuItem>
                     <ContextMenuItem onClick={() => handleOpenStructure(item.name)}>
-                      <Columns3 className="mr-2 h-3.5 w-3.5" />
+                      <Columns3 />
                       View structure
                     </ContextMenuItem>
                     {item.table_type === "table" && (
@@ -348,17 +332,17 @@ export function ObjectBrowser({ poolId, engine }: ObjectBrowserProps) {
                         <ContextMenuItem
                           disabled={!connected}
                           onClick={() => void confirmTruncateTable(target(item))}
-                          className="text-orange-400 focus:text-orange-400"
+                          variant="destructive"
                         >
-                          <Eraser className="mr-2 h-3.5 w-3.5" />
+                          <Eraser />
                           Delete all rows...
                         </ContextMenuItem>
                         <ContextMenuItem
                           disabled={!connected}
                           onClick={() => void confirmDropTable(target(item))}
-                          className="text-red-400 focus:text-red-400"
+                          variant="destructive"
                         >
-                          <Trash2 className="mr-2 h-3.5 w-3.5" />
+                          <Trash2 />
                           Drop table...
                         </ContextMenuItem>
                       </>
@@ -386,6 +370,10 @@ export function ObjectBrowser({ poolId, engine }: ObjectBrowserProps) {
       )}
     </div>
   );
+}
+
+function Count({ n }: { n: number }) {
+  return <span className="text-[11px] font-normal text-muted-foreground tabular-nums">{n}</span>;
 }
 
 function formatNumber(n: number): string {

@@ -1,6 +1,8 @@
-import { useState } from "react";
-import { ArrowUpRight, Ban, Check, CircleAlert, CircleHelp, Loader2, Undo2 } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { AnimatePresence, motion } from "framer-motion";
+import { ArrowUpRight, Ban, Check, ChevronDown, CircleAlert, ShieldAlert, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import type { ToolActivity } from "@/lib/aiChat";
 import { errorText } from "@/lib/errors";
 import { cn } from "@/lib/utils";
@@ -8,6 +10,20 @@ import { useAiChatStore } from "@/stores/aiChatStore";
 import { ApprovalCard, type ApprovalAnswer } from "./ApprovalCard";
 import { useComposerId } from "./Composer";
 import { showItem } from "./ItemLink";
+import { doneLabel, toolIcon } from "./toolLook";
+
+const SPRING = { type: "spring", stiffness: 420, damping: 34 } as const;
+/** More finished lines than this fold into one */
+const MAX_LINES = 4;
+
+interface Line {
+  activity: ToolActivity;
+  /** How often the same step was done */
+  count: number;
+}
+
+/** A step that only read something */
+const isPlain = ({ status, change }: ToolActivity) => status === "done" && !change;
 
 /** What the assistant did in one turn, below its text. */
 export function ToolActivities({
@@ -17,51 +33,32 @@ export function ToolActivities({
   chatId: string;
   activities: ToolActivity[];
 }) {
-  // Steps that only read something share one line.
-  const plain = activities.filter((a) => a.status === "done" && !a.change);
-  const counts = new Map<string, number>();
-  for (const { label } of plain) counts.set(label, (counts.get(label) ?? 0) + 1);
-
-  return (
-    <div className="ml-10 space-y-1.5">
-      {plain.length > 0 && (
-        <p className="flex items-start gap-1.5 text-[11px] text-muted-foreground">
-          <Check className="mt-0.5 h-3 w-3 shrink-0" aria-label="Done" />
-          <span>
-            {[...counts].map(([label, n]) => (n > 1 ? `${label} (${n}×)` : label)).join(" · ")}
-          </span>
-        </p>
-      )}
-      {activities.map((activity) =>
-        activity.change ? (
-          <ChangeCard key={activity.callId} chatId={chatId} activity={activity} />
-        ) : (
-          activity.status !== "done" && (
-            <ActivityRow key={activity.callId} chatId={chatId} activity={activity} />
-          )
-        ),
-      )}
-    </div>
-  );
-}
-
-const STATES = {
-  running: { icon: Loader2, text: "", color: "animate-spin text-primary" },
-  waiting: { icon: CircleHelp, text: "waiting for your answer", color: "text-amber-500" },
-  failed: { icon: CircleAlert, text: "failed", color: "text-destructive" },
-  rejected: { icon: Ban, text: "you refused", color: "" },
-  stopped: { icon: Ban, text: "stopped", color: "" },
-};
-
-function ActivityRow({ chatId, activity }: { chatId: string; activity: ToolActivity }) {
-  const { callId, status, label, error } = activity;
-  const approval = useAiChatStore((s) => {
-    const pending = status === "waiting" ? s.chats[chatId]?.run?.approval : null;
-    return pending?.callId === callId ? pending.approval : null;
+  const [expanded, setExpanded] = useState(false);
+  const pending = useAiChatStore((s) => {
+    const approval = s.chats[chatId]?.run?.approval;
+    return approval && activities.some((a) => a.callId === approval.callId) ? approval : null;
   });
   const composerId = useComposerId(chatId);
-  if (status === "done") return null;
-  const { icon: Icon, text, color } = STATES[status];
+
+  // The same plain steps share one line.
+  const lines: Line[] = [];
+  const plain = new Map<string, Line>();
+  for (const activity of activities) {
+    if (activity.callId === pending?.callId) continue; // its card says it all
+    const same = isPlain(activity) ? plain.get(activity.label) : undefined;
+    if (same) {
+      same.count++;
+      continue;
+    }
+    const line = { activity, count: 1 };
+    lines.push(line);
+    if (isPlain(activity)) plain.set(activity.label, line);
+  }
+
+  const folds = plain.size > MAX_LINES;
+  const shown = folds && !expanded ? lines.filter((l) => !isPlain(l.activity)) : lines;
+  let steps = 0;
+  for (const { count } of plain.values()) steps += count;
 
   const handleAnswer = (answer: ApprovalAnswer) => {
     useAiChatStore.getState().answerApproval(chatId, answer);
@@ -70,89 +67,200 @@ function ActivityRow({ chatId, activity }: { chatId: string; activity: ToolActiv
   };
 
   return (
-    <div className="space-y-1.5">
-      <div className="flex items-start gap-1.5 text-[11px] text-muted-foreground">
-        <Icon className={cn("mt-0.5 h-3 w-3 shrink-0", color)} aria-hidden />
-        <div className="min-w-0">
-          <p>
-            {label}
-            {status === "running" ? "..." : `: ${text}`}
-          </p>
-          {status === "failed" && error && (
-            <p className="line-clamp-2 break-words opacity-80" title={error}>
-              {error}
-            </p>
+    <div className="space-y-2.5">
+      {lines.length > 0 && (
+        <div className="surface-card p-1.5">
+          {folds && (
+            <button
+              type="button"
+              aria-expanded={expanded}
+              onClick={() => setExpanded(!expanded)}
+              className="flex w-full items-center gap-2.5 rounded-xl p-1.5 text-left text-[13px] font-medium transition-colors outline-none hover:bg-well focus-visible:ring-2 focus-visible:ring-ring/50"
+            >
+              <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-blue-soft text-blue-ink">
+                <Check className="size-3.5" aria-hidden />
+              </span>
+              <span className="min-w-0 flex-1">{steps} steps done</span>
+              <span className="text-xs text-muted-foreground">{expanded ? "Hide" : "Show"}</span>
+              <ChevronDown
+                className={cn(
+                  "mr-1 size-3.5 text-muted-foreground transition-transform duration-150",
+                  expanded && "rotate-180",
+                )}
+                aria-hidden
+              />
+            </button>
           )}
+          <AnimatePresence initial={false}>
+            {shown.map(({ activity, count }) => (
+              <motion.div
+                key={activity.callId}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={SPRING}
+              >
+                <ActivityLine chatId={chatId} activity={activity} count={count} />
+              </motion.div>
+            ))}
+          </AnimatePresence>
         </div>
-      </div>
-      {approval && <ApprovalCard key={callId} approval={approval} onAnswer={handleAnswer} />}
+      )}
+      {pending && (
+        <motion.div
+          key={pending.callId}
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={SPRING}
+        >
+          <ApprovalCard approval={pending.approval} onAnswer={handleAnswer} />
+        </motion.div>
+      )}
     </div>
   );
 }
 
-function ChangeCard({ chatId, activity }: { chatId: string; activity: ToolActivity }) {
-  const { callId, change, canUndo, undo } = activity;
-  const [error, setError] = useState<string | null>(null);
-  if (!change) return null;
-  const { summary, item } = change;
+function DoneMark() {
+  return (
+    <span className="grid size-4 shrink-0 place-items-center rounded-full bg-success text-white dark:text-night-deep">
+      <Check className="size-2.5" strokeWidth={3.5} role="img" aria-label="Done" />
+    </span>
+  );
+}
+
+function Elapsed({ chatId }: { chatId: string }) {
+  const since = useAiChatStore((s) => s.chats[chatId]?.run?.stepStartedAt ?? null);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  if (since === null) return null;
+  const seconds = Math.max(0, Math.floor((now - since) / 1000));
+  return (
+    <span className="tabular-nums">
+      {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}
+    </span>
+  );
+}
+
+function ActivityLine({
+  chatId,
+  activity,
+  count,
+}: {
+  chatId: string;
+  activity: ToolActivity;
+  count: number;
+}) {
+  const { callId, name, status, label, change, canUndo, undo, error } = activity;
+  const [undoError, setUndoError] = useState<string | null>(null);
+  // Only a step that ends in front of the user gets the bounce.
+  const [wasDone] = useState(status === "done");
   const undone = undo === "undone";
+  const Icon = toolIcon(name);
 
   const handleUndo = async () => {
-    setError(null);
+    setUndoError(null);
     try {
       await useAiChatStore.getState().undoChange(chatId, callId);
     } catch (err) {
       console.error("Couldn't undo an AI change", err);
-      setError(errorText(err));
+      setUndoError(errorText(err));
     }
   };
 
+  let result: ReactNode = null;
+  let mark: ReactNode;
+  if (undone) {
+    result = "Undone";
+    mark = <Undo2 className="size-4 shrink-0" aria-hidden />;
+  } else if (status === "done") {
+    result = count > 1 && `${count} times`;
+    mark = (
+      <motion.span
+        initial={wasDone ? false : { scale: 0.3 }}
+        animate={{ scale: 1 }}
+        transition={{ type: "spring", stiffness: 480, damping: 18 }}
+      >
+        <DoneMark />
+      </motion.span>
+    );
+  } else if (status === "running") {
+    result = <Elapsed chatId={chatId} />;
+    mark = <Spinner className="text-primary" />;
+  } else if (status === "waiting") {
+    result = "Waiting for you";
+    mark = <ShieldAlert className="size-4 shrink-0 text-almond-ink" aria-hidden />;
+  } else if (status === "failed") {
+    result = <span className="text-danger-ink">Failed</span>;
+    mark = <CircleAlert className="size-4 shrink-0 text-danger" aria-hidden />;
+  } else {
+    result = status === "rejected" ? "You said no" : "Stopped";
+    mark = <Ban className="size-4 shrink-0" aria-hidden />;
+  }
+
+  const item = !undone && change?.item;
+  const problem = undoError && !undone ? `Couldn't undo: ${undoError}` : status === "failed" && error;
+
   return (
-    <div className="max-w-[calc(80%+2.5rem)] rounded-lg border border-border/60 bg-card px-3 py-2">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-        <p
-          className={cn(
-            "flex min-w-[160px] flex-1 items-start gap-2 text-xs",
-            undone && "text-muted-foreground",
+    <div className="flex items-start gap-2.5 p-1.5 text-[13px]">
+      <span
+        className={cn(
+          "grid size-7 shrink-0 place-items-center rounded-lg",
+          status === "failed" ? "bg-danger-soft text-danger-ink" : "bg-blue-soft text-blue-ink",
+        )}
+      >
+        <Icon className="size-3.5" aria-hidden />
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="flex min-h-7 flex-wrap items-center gap-x-2.5 gap-y-1">
+          <p
+            className={cn(
+              "min-w-[120px] flex-1 font-medium break-words",
+              undone && "text-muted-foreground line-through",
+            )}
+          >
+            {change?.summary ?? (status === "done" ? doneLabel(label) : label)}
+          </p>
+          {(item || (canUndo && !undone)) && (
+            <div className="flex items-center">
+              {item && (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => void showItem(item)}
+                  aria-label={`Open ${item.title}`}
+                >
+                  <ArrowUpRight />
+                  Open
+                </Button>
+              )}
+              {canUndo && !undone && (
+                <Button size="xs" variant="ghost" onClick={handleUndo} loading={undo === "undoing"}>
+                  <Undo2 />
+                  {undo === "undoing" ? "Undoing" : undoError ? "Try again" : "Undo"}
+                </Button>
+              )}
+            </div>
           )}
-        >
-          {undone ? (
-            <Undo2 className="mt-0.5 h-3 w-3 shrink-0" aria-hidden />
-          ) : (
-            <Check className="mt-0.5 h-3 w-3 shrink-0 text-green-500" aria-hidden />
-          )}
-          <span className={cn("min-w-0 break-words", undone && "line-through")}>{summary}</span>
-        </p>
-        <div className="flex items-center gap-1" role="status">
-          {undone && <span className="text-[11px] text-muted-foreground">Undone</span>}
+          <span
+            role={change ? "status" : undefined}
+            className="flex items-center gap-2 pr-1 text-xs text-muted-foreground"
+          >
+            {result}
+            {mark}
+          </span>
         </div>
-        {!undone && (
-          <div className="flex items-center gap-1">
-            {item && (
-              <Button
-                size="xs"
-                variant="ghost"
-                onClick={() => void showItem(item)}
-                aria-label={`Open ${item.title}`}
-              >
-                <ArrowUpRight />
-                Open
-              </Button>
-            )}
-            {canUndo && (
-              <Button size="xs" variant="ghost" onClick={handleUndo} disabled={undo === "undoing"}>
-                {undo === "undoing" ? <Loader2 className="animate-spin" /> : <Undo2 />}
-                {undo === "undoing" ? "Undoing..." : error ? "Try again" : "Undo"}
-              </Button>
-            )}
-          </div>
+        {problem && (
+          <p
+            role={undoError ? "alert" : undefined}
+            title={problem}
+            className="line-clamp-3 pb-1 text-xs break-words text-danger-ink"
+          >
+            {problem}
+          </p>
         )}
       </div>
-      {error && !undone && (
-        <p role="alert" className="mt-1 break-words text-xs text-destructive">
-          Couldn't undo: {error}
-        </p>
-      )}
     </div>
   );
 }

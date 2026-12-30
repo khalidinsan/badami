@@ -1,10 +1,10 @@
-import { toast } from "sonner";
 import { refreshDatabases, refreshTables } from "@/hooks/useDbSchema";
 import { notifyTableChanged } from "@/hooks/useTableData";
 import { confirmAction } from "@/lib/confirm";
 import { dropTable, truncateTable } from "@/lib/dbApi";
-import { toastError } from "@/lib/errors";
+import { errorText } from "@/lib/errors";
 import { changesSchema, isReadStatement } from "@/lib/sqlDialect";
+import { useActivityStore } from "@/stores/activityStore";
 import { useDbStore } from "@/stores/dbStore";
 
 interface TableTarget {
@@ -18,17 +18,28 @@ interface TableTarget {
 const running = new Set<string>();
 
 /** Run once per table at a time, and refresh every table list afterwards. */
-async function runOnTable(target: TableTarget, busyTitle: string, run: () => Promise<string>) {
-  const key = [target.poolId, target.database, target.table].join("\0");
+async function runOnTable(
+  target: TableTarget,
+  words: { running: string; done: string; failed: string },
+  run: () => Promise<void>,
+) {
+  const key = JSON.stringify([target.poolId, target.database, target.table]);
   if (running.has(key)) return;
   running.add(key);
-  const id = toast.loading(busyTitle);
+  const id = `db:${key}`;
+  const { startActivity, finishActivity, failActivity } = useActivityStore.getState();
+  startActivity({ id, title: words.running, detail: target.database });
   try {
-    toast.success(await run(), { id });
+    await run();
+    finishActivity(id, { title: words.done, detail: target.database });
     void refreshTables(target.poolId, target.database);
   } catch (err) {
-    toast.dismiss(id);
-    toastError(`${busyTitle.replace("...", "")} failed`, err);
+    console.error(words.failed, err);
+    failActivity(id, {
+      title: words.failed,
+      detail: errorText(err),
+      action: { label: "Try again", run: () => void runOnTable(target, words, run) },
+    });
   } finally {
     running.delete(key);
   }
@@ -52,10 +63,15 @@ export async function confirmTruncateTable(target: TableTarget) {
     destructive: true,
   });
   if (!confirmed) return;
-  await runOnTable(target, `Emptying ${table}...`, async () => {
-    await emptyTable(target);
-    return `All rows in ${table} deleted`;
-  });
+  await runOnTable(
+    target,
+    {
+      running: `Emptying ${table}`,
+      done: `All rows in ${table} deleted`,
+      failed: `Couldn't empty ${table}`,
+    },
+    () => emptyTable(target),
+  );
 }
 
 export async function confirmDropTable(target: TableTarget) {
@@ -67,10 +83,15 @@ export async function confirmDropTable(target: TableTarget) {
     destructive: true,
   });
   if (!confirmed) return;
-  await runOnTable(target, `Dropping ${table}...`, async () => {
-    await removeTable(target);
-    return `Table ${table} dropped`;
-  });
+  await runOnTable(
+    target,
+    {
+      running: `Dropping ${table}`,
+      done: `Table ${table} dropped`,
+      failed: `Couldn't drop ${table}`,
+    },
+    () => removeTable(target),
+  );
 }
 
 type TableName = Omit<TableTarget, "rowCount">;

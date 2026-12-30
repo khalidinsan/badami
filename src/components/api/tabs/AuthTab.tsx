@@ -21,25 +21,25 @@ interface AuthTabProps {
 
 export function AuthTab({ request, config, onTypeChange, onConfigChange }: AuthTabProps) {
   return (
-    <div className="p-3">
-      <div className="mb-4">
+    <div className="space-y-4 pt-1">
+      <div>
         <Select value={request.auth_type} onValueChange={(v) => onTypeChange(v as AuthType)}>
-          <SelectTrigger className="h-7 w-48 text-xs" aria-label="Authorization type">
+          <SelectTrigger size="sm" className="w-48" aria-label="Authorization type">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="none">No Auth</SelectItem>
-            <SelectItem value="bearer">Bearer Token</SelectItem>
-            <SelectItem value="basic">Basic Auth</SelectItem>
-            <SelectItem value="api_key">API Key</SelectItem>
+            <SelectItem value="none">No auth</SelectItem>
+            <SelectItem value="bearer">Bearer token</SelectItem>
+            <SelectItem value="basic">Basic auth</SelectItem>
+            <SelectItem value="api_key">API key</SelectItem>
             <SelectItem value="oauth2">OAuth 2.0</SelectItem>
           </SelectContent>
         </Select>
       </div>
 
       {!config && (
-        <p className="py-6 text-center text-sm text-muted-foreground">
-          This request does not use any authorization
+        <p className="py-4 text-center text-[13px] text-muted-foreground">
+          This request is sent without auth. Choose a type to add it.
         </p>
       )}
       {config?.type === "bearer" && <BearerAuth config={config} onChange={onConfigChange} />}

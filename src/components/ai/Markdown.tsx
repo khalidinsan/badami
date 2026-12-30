@@ -77,12 +77,12 @@ function CodeBlock({ children }: { children?: ReactNode }) {
     : {};
   const text = typeof code === "string" ? code.replace(/\n$/, "") : "";
   return (
-    <div className="not-prose my-2 overflow-hidden rounded-lg border border-border/60 bg-background">
-      <div className="flex items-center justify-between border-b border-border/60 bg-muted/40 py-0.5 pl-3 pr-1 text-[11px] text-muted-foreground">
+    <div className="not-prose my-2 overflow-hidden bg-console rounded-xl text-[#dce6ff]">
+      <div className="flex items-center justify-between border-b border-white/10 py-0.5 pl-3 pr-1 text-[11px] text-[#8fa3d1]">
         <span>{/language-(\S+)/.exec(className)?.[1] ?? "text"}</span>
-        <CopyButton text={text} label="Copy code" />
+        <CopyButton text={text} label="Copy code" className="text-[#8fa3d1] hover:bg-white/12 hover:text-white" />
       </div>
-      <pre className="overflow-x-auto px-3 py-2 font-mono text-xs leading-relaxed text-foreground">
+      <pre className="overflow-x-auto px-3 py-2 font-mono text-xs leading-relaxed">
         <code>{text}</code>
       </pre>
     </div>
@@ -123,7 +123,7 @@ export function Markdown({ text, streaming }: { text: string; streaming?: boolea
   return (
     <div
       className={cn(
-        "prose prose-sm dark:prose-invert max-w-none break-words prose-p:my-1 prose-headings:my-2 prose-ul:my-1 prose-ol:my-1 prose-li:my-0.5 prose-code:text-[12px] prose-code:before:content-none prose-code:after:content-none prose-table:my-2 prose-table:text-xs",
+        "prose prose-sm text-foreground dark:prose-invert max-w-none break-words prose-p:my-1 prose-headings:my-2 prose-ul:my-1 prose-ol:my-1 prose-li:my-0.5 prose-li:marker:text-muted-foreground prose-code:text-[12px] prose-code:before:content-none prose-code:after:content-none prose-table:my-2 prose-table:text-xs",
         streaming &&
           "[&>p:last-child]:after:ml-0.5 [&>p:last-child]:after:inline-block [&>p:last-child]:after:h-4 [&>p:last-child]:after:w-1.5 [&>p:last-child]:after:animate-pulse [&>p:last-child]:after:bg-primary/60 [&>p:last-child]:after:align-middle [&>p:last-child]:after:content-['']",
       )}

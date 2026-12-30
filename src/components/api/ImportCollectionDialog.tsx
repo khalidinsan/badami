@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { readTextFile } from "@tauri-apps/plugin-fs";
+import { motion } from "framer-motion";
 import { FileJson } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -12,6 +13,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import { useTabActive } from "@/components/layout/TabActive";
 import { errorText } from "@/lib/errors";
 import { parsePostman } from "@/lib/postmanImporter";
@@ -109,18 +111,18 @@ export function ImportCollectionDialog({ open, onClose, projectId }: ImportColle
 
   return (
     <Dialog open={open} onOpenChange={(next) => !next && !importing && onClose()}>
-      <DialogContent className="sm:max-w-sm">
+      <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle className="text-sm">Import Collection</DialogTitle>
-          <DialogDescription className="text-xs">
-            {imported ? imported.summary : "Postman collections, exported as v2.0 or v2.1 JSON."}
+          <DialogTitle>{imported ? "Imported, with some notes" : "Import a collection"}</DialogTitle>
+          <DialogDescription>
+            {imported ? imported.summary : "From Postman, exported as a v2.0 or v2.1 JSON file."}
           </DialogDescription>
         </DialogHeader>
 
         {imported ? (
           <div className="min-w-0 space-y-1.5">
-            <p className="text-xs font-medium">Not imported, or needs your attention:</p>
-            <ul className="max-h-60 list-disc space-y-1 overflow-auto pl-4 text-xs text-muted-foreground">
+            <p className="text-[13px] font-semibold">Not imported, or needs your attention:</p>
+            <ul className="max-h-60 list-disc space-y-1 overflow-auto rounded-2xl bg-well py-3 pr-4 pl-8 text-[13px] text-ink-2">
               {imported.warnings.map((warning, i) => (
                 <li key={i} className="break-words">
                   {warning}
@@ -135,32 +137,37 @@ export function ImportCollectionDialog({ open, onClose, projectId }: ImportColle
               disabled={importing}
               onClick={() => fileRef.current?.click()}
               className={cn(
-                "flex flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed px-6 py-10 transition-colors disabled:opacity-60",
+                "flex flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed px-6 py-10 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 dragOver
-                  ? "border-[#007AFF] bg-[#007AFF]/10"
-                  : "border-border hover:border-muted-foreground/40 hover:bg-muted/30",
+                  ? "border-primary bg-blue-soft"
+                  : "border-input bg-well hover:border-primary/50",
               )}
             >
               {importing ? (
-                <span className="h-6 w-6 animate-spin rounded-full border-2 border-[#007AFF] border-t-transparent" />
+                <Spinner className="size-7 text-primary" />
               ) : (
-                <FileJson
-                  className={cn(
-                    "h-10 w-10 transition-colors",
-                    dragOver ? "text-[#007AFF]" : "text-muted-foreground/40",
-                  )}
-                />
+                <motion.span
+                  animate={{ scale: dragOver ? 1.12 : 1 }}
+                  transition={{ type: "spring", stiffness: 480, damping: 18 }}
+                >
+                  <FileJson
+                    className={cn(
+                      "size-9 transition-colors",
+                      dragOver ? "text-primary" : "text-muted-foreground",
+                    )}
+                  />
+                </motion.span>
               )}
-              <span className="text-sm font-medium">
+              <span className="text-sm font-semibold">
                 {importing
-                  ? "Importing..."
+                  ? "Importing"
                   : dragOver
                     ? "Drop to import"
-                    : "Drop a file here, or click to browse"}
+                    : "Drop a file here, or click to choose one"}
               </span>
             </button>
             {error && (
-              <p role="alert" className="break-words text-xs text-destructive">
+              <p role="alert" className="rounded-xl bg-danger-soft px-3 py-2 text-[13px] break-words text-danger-ink">
                 Nothing was imported. {error}
               </p>
             )}
@@ -183,7 +190,6 @@ export function ImportCollectionDialog({ open, onClose, projectId }: ImportColle
         <DialogFooter>
           <Button
             variant={imported ? "default" : "ghost"}
-            size="sm"
             disabled={importing}
             onClick={onClose}
           >

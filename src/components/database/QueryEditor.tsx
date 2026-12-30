@@ -3,13 +3,13 @@ import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLi
 import { EditorState, Compartment } from "@codemirror/state";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { sql, type SQLConfig } from "@codemirror/lang-sql";
-import { oneDark } from "@codemirror/theme-one-dark";
 import { autocompletion, closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
-import { syntaxHighlighting, defaultHighlightStyle, bracketMatching, foldGutter, indentOnInput } from "@codemirror/language";
+import { bracketMatching, foldGutter, indentOnInput } from "@codemirror/language";
 import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
 import { lintGutter } from "@codemirror/lint";
+import { consoleEditor } from "@/components/database/editorTheme";
 import { getSqlDialect } from "@/lib/sqlDialect";
-import { useResolvedTheme } from "@/lib/theme";
+import { cn } from "@/lib/utils";
 import type { DbEngine } from "@/stores/dbStore";
 
 export interface QueryEditorHandle {
@@ -37,7 +37,7 @@ export function QueryEditor({
   tableNames,
   onRun,
   onRunSelection,
-  className = "",
+  className,
 }: QueryEditorProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -49,11 +49,9 @@ export function QueryEditor({
   onRunSelectionRef.current = onRunSelection;
   /** What the editor last reported, to tell changes from outside apart */
   const reported = useRef(value);
-  const isDark = useResolvedTheme() === "dark";
 
-  // Compartments for dynamic reconfiguration
+  // Reconfigured when the engine or its tables change
   const sqlLangCompartment = useRef(new Compartment());
-  const themeCompartment = useRef(new Compartment());
 
   // Build SQL config for CodeMirror
   const sqlConfig = useMemo<SQLConfig>(() => {
@@ -107,8 +105,7 @@ export function QueryEditor({
         autocompletion(),
         highlightSelectionMatches(),
         lintGutter(),
-        syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
-        themeCompartment.current.of(isDark ? oneDark : []),
+        consoleEditor,
         sqlLangCompartment.current.of(sql(sqlConfig)),
         runKeymap,
         keymap.of([
@@ -128,10 +125,10 @@ export function QueryEditor({
           "&": {
             height: "100%",
             fontSize: "13px",
-            fontFamily: '"JetBrains Mono", "Fira Code", "Menlo", "Courier New", monospace',
           },
-          ".cm-scroller": { overflow: "auto" },
-          ".cm-content": { padding: "8px 0" },
+          ".cm-scroller": { overflow: "auto", fontFamily: "var(--font-mono)", lineHeight: "1.65" },
+          ".cm-content": { padding: "14px 0" },
+          ".cm-gutters": { paddingLeft: "6px" },
         }),
       ],
     });
@@ -159,12 +156,6 @@ export function QueryEditor({
     });
   }, [sqlConfig]);
 
-  useEffect(() => {
-    viewRef.current?.dispatch({
-      effects: themeCompartment.current.reconfigure(isDark ? oneDark : []),
-    });
-  }, [isDark]);
-
   // Take over changes from outside, such as a loaded query
   useEffect(() => {
     const view = viewRef.current;
@@ -182,7 +173,7 @@ export function QueryEditor({
   return (
     <div
       ref={containerRef}
-      className={`overflow-hidden border border-white/10 rounded-lg ${className}`}
+      className={cn("elev-card overflow-hidden rounded-2xl bg-console", className)}
     />
   );
 }

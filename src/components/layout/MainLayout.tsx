@@ -2,18 +2,22 @@ import { useEffect, useRef, useState, useCallback } from "react";
 import { Sidebar } from "./Sidebar";
 import { AiWidget } from "@/components/ai/AiWidget";
 import { AppTabBar } from "./AppTabBar";
+import { useFocusTimer } from "./useFocusTimer";
 
 interface MainLayoutProps {
   children: React.ReactNode;
+  /** Opens the command palette */
+  onSearch: () => void;
 }
 
 const AUTO_COLLAPSE_WIDTH = 820;
 
-export function MainLayout({ children }: MainLayoutProps) {
+export function MainLayout({ children, onSearch }: MainLayoutProps) {
   const [collapsed, setCollapsed] = useState(false);
   // tracks whether the current collapsed state was triggered by auto-collapse (not user)
   const autoCollapsedRef = useRef(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  useFocusTimer();
 
   useEffect(() => {
     const el = containerRef.current;
@@ -46,10 +50,10 @@ export function MainLayout({ children }: MainLayoutProps) {
   }, []);
 
   return (
-    <div ref={containerRef} className="flex h-screen overflow-hidden bg-background">
+    <div ref={containerRef} className="bg-aura flex h-screen overflow-hidden">
       <Sidebar collapsed={collapsed} onCollapsedChange={handleCollapsedChange} />
       <div className="flex min-w-0 flex-1 flex-col">
-        <AppTabBar />
+        <AppTabBar onSearch={onSearch} />
         <div className="relative flex min-h-0 flex-1">
           <main id="main-content" className="relative min-w-0 flex-1 overflow-y-auto">
             {children}

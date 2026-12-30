@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ConnectPanel } from "@/components/database/ConnectPanel";
 import { ConnectionList } from "@/components/database/ConnectionList";
 import { ConnectionForm } from "@/components/database/ConnectionForm";
 import { PasswordDialog } from "@/components/database/PasswordDialog";
@@ -11,20 +12,43 @@ interface ProjectDatabasePanelProps {
 }
 
 export function ProjectDatabasePanel({ projectId }: ProjectDatabasePanelProps) {
-  const { open, disconnect, remove, passwordRequest, submitPassword, cancelPassword } =
-    useDbConnection(() => useAppTabStore.getState().openPath("/database"));
+  const {
+    open,
+    disconnect,
+    remove,
+    opening,
+    closeOpening,
+    retryOpening,
+    openNow,
+    askPassword,
+    passwordRequest,
+    submitPassword,
+    cancelPassword,
+  } = useDbConnection(() => useAppTabStore.getState().openPath("/database"));
   const [form, setForm] = useState<{ connection: DbConnectionRow | null } | null>(null);
 
   return (
     <div className="flex h-full flex-col">
-      <ConnectionList
-        projectId={projectId}
-        onNewConnection={() => setForm({ connection: null })}
-        onEditConnection={(connection) => setForm({ connection })}
-        onOpen={(conn) => void open(conn)}
-        onDisconnect={(conn) => void disconnect(conn)}
-        onDelete={(conn) => void remove(conn)}
-      />
+      {opening ? (
+        <ConnectPanel
+          key={opening.id}
+          connection={opening}
+          onBack={closeOpening}
+          onRetry={retryOpening}
+          onAskPassword={askPassword}
+          onEdit={() => setForm({ connection: opening })}
+          onOpenNow={openNow}
+        />
+      ) : (
+        <ConnectionList
+          projectId={projectId}
+          onNewConnection={() => setForm({ connection: null })}
+          onEditConnection={(connection) => setForm({ connection })}
+          onOpen={(conn, sql) => void open(conn, sql)}
+          onDisconnect={(conn) => void disconnect(conn)}
+          onDelete={(conn) => void remove(conn)}
+        />
+      )}
 
       {form && (
         <ConnectionForm

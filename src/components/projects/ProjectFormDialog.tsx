@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
   DialogFooter,
@@ -17,27 +18,17 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Plus, X } from "lucide-react";
+import { Check, Plus, X } from "lucide-react";
 import { confirmAction } from "@/lib/confirm";
 import { errorText, toastError } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 import { useProjectStore, type ProjectFormData } from "@/stores/projectStore";
-import { PROJECT_ICONS } from "./ProjectCard";
+import { PROJECT_ICON_COLORS, PROJECT_ICONS, ProjectPlate } from "./ProjectCard";
 import { PROJECT_STATUSES } from "./projectStatus";
 import type { ProjectRow, ProjectCategoryRow } from "@/types/db";
 
-const COLORS = [
-  { name: "red", class: "bg-red-500" },
-  { name: "orange", class: "bg-orange-500" },
-  { name: "yellow", class: "bg-yellow-500" },
-  { name: "green", class: "bg-green-500" },
-  { name: "blue", class: "bg-blue-500" },
-  { name: "purple", class: "bg-purple-500" },
-  { name: "pink", class: "bg-pink-500" },
-  { name: "indigo", class: "bg-indigo-500" },
-];
-
 const ICON_KEYS = Object.keys(PROJECT_ICONS);
+const COLORS = Object.entries(PROJECT_ICON_COLORS);
 
 interface ProjectFormDialogProps {
   open: boolean;
@@ -68,8 +59,7 @@ export function ProjectFormDialog({
   return (
     <Dialog open={open} onOpenChange={(next) => !saving && onOpenChange(next)}>
       <DialogContent
-        className="sm:max-w-md"
-        aria-describedby={undefined}
+        className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-md"
         // Escape in the category field closes only that field.
         onEscapeKeyDown={(e) => {
           if ((e.target as HTMLElement).id === "new-category") e.preventDefault();
@@ -106,10 +96,16 @@ function ProjectForm({
   const [category, setCategory] = useState(project?.category ?? "");
   const [status, setStatus] = useState(project?.status ?? "active");
   const [error, setError] = useState<string | null>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || saving) return;
+    if (saving) return;
+    if (!name.trim()) {
+      setError("Give the project a name first.");
+      nameRef.current?.focus();
+      return;
+    }
     setError(null);
     try {
       await onSubmit({
@@ -121,7 +117,7 @@ function ProjectForm({
         ...(isEdit && { status }),
       });
     } catch (err) {
-      setError(errorText(err));
+      setError(`${isEdit ? "Couldn't save the project" : "Couldn't create the project"}: ${errorText(err)}`);
     }
   };
 
@@ -129,18 +125,30 @@ function ProjectForm({
     <form onSubmit={handleSubmit}>
       <DialogHeader>
         <DialogTitle>{isEdit ? "Edit project" : "New project"}</DialogTitle>
+        <DialogDescription>
+          {isEdit ? "Changes show everywhere this project is used." : "Tasks, pages, servers, and data in one place."}
+        </DialogDescription>
       </DialogHeader>
 
       <div className="mt-4 space-y-4">
         <div className="space-y-2">
           <Label htmlFor="project-name">Name</Label>
-          <Input
-            id="project-name"
-            placeholder="Project name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            autoFocus
-          />
+          <div className="flex items-center gap-3">
+            {/* Shows the icon and colour as they are picked */}
+            <ProjectPlate icon={icon} color={color} className="transition-colors" />
+            <Input
+              ref={nameRef}
+              id="project-name"
+              placeholder="Project name"
+              value={name}
+              onChange={(e) => {
+                setName(e.target.value);
+                setError(null);
+              }}
+              aria-invalid={(!!error && !name.trim()) || undefined}
+              autoFocus
+            />
+          </div>
         </div>
 
         <div className="space-y-2">
@@ -156,7 +164,7 @@ function ProjectForm({
 
         <div className="space-y-2">
           <Label>Icon</Label>
-          <div className="flex flex-wrap gap-2">
+          <div className="grid grid-cols-12 gap-0.5">
             {ICON_KEYS.map((key) => {
               const IconComp = PROJECT_ICONS[key];
               return (
@@ -166,10 +174,10 @@ function ProjectForm({
                   aria-label={`${key} icon`}
                   aria-pressed={icon === key}
                   className={cn(
-                    "flex h-9 w-9 items-center justify-center rounded-md border transition-colors",
+                    "flex h-8 items-center justify-center rounded-lg outline-none transition-[background-color,color,transform] duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring",
                     icon === key
-                      ? "border-primary bg-primary/10 text-primary"
-                      : "border-transparent text-muted-foreground hover:bg-muted",
+                      ? "bg-blue-soft text-blue-ink"
+                      : "text-ink-2 hover:bg-well",
                   )}
                   onClick={() => setIcon(key)}
                 >
@@ -182,22 +190,21 @@ function ProjectForm({
 
         <div className="space-y-2">
           <Label>Color</Label>
-          <div className="flex flex-wrap gap-2">
-            {COLORS.map((c) => (
+          <div className="flex flex-wrap gap-2.5">
+            {COLORS.map(([value, background]) => (
               <button
-                key={c.name}
+                key={value}
                 type="button"
-                aria-label={c.name}
-                aria-pressed={color === c.name}
+                aria-label={value}
+                aria-pressed={color === value}
                 className={cn(
-                  "h-7 w-7 rounded-full transition-all",
-                  c.class,
-                  color === c.name
-                    ? "ring-2 ring-primary ring-offset-2 ring-offset-background"
-                    : "opacity-60 hover:opacity-100",
+                  "grid size-7 place-items-center rounded-full text-white outline-none transition-transform duration-150 hover:scale-110 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card",
+                  background,
                 )}
-                onClick={() => setColor(c.name)}
-              />
+                onClick={() => setColor(value)}
+              >
+                {color === value && <Check className="size-4" strokeWidth={3} />}
+              </button>
             ))}
           </div>
         </div>
@@ -206,7 +213,7 @@ function ProjectForm({
           <div className="space-y-2">
             <Label htmlFor="project-status">Status</Label>
             <Select value={status} onValueChange={setStatus}>
-              <SelectTrigger id="project-status">
+              <SelectTrigger id="project-status" className="w-full">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -224,8 +231,8 @@ function ProjectForm({
       </div>
 
       {error && (
-        <p role="alert" className="mt-4 text-xs text-destructive">
-          {isEdit ? "Couldn't save the project" : "Couldn't create the project"}: {error}
+        <p role="alert" className="mt-4 rounded-xl bg-danger-soft px-3 py-2 text-xs text-danger-ink">
+          {error}
         </p>
       )}
 
@@ -233,8 +240,8 @@ function ProjectForm({
         <Button type="button" variant="outline" onClick={onCancel} disabled={saving}>
           Cancel
         </Button>
-        <Button type="submit" disabled={!name.trim() || saving}>
-          {saving ? "Saving…" : isEdit ? "Save changes" : "Create project"}
+        <Button type="submit" loading={saving}>
+          {saving ? (isEdit ? "Saving" : "Creating") : isEdit ? "Save changes" : "Create project"}
         </Button>
       </DialogFooter>
     </form>
@@ -296,7 +303,7 @@ function CategoryField({ value, onChange }: { value: string; onChange: (id: stri
     <div className="space-y-2">
       <Label htmlFor="project-category">Category</Label>
       <Select value={value || "__none__"} onValueChange={(v) => onChange(v === "__none__" ? "" : v)}>
-        <SelectTrigger id="project-category">
+        <SelectTrigger id="project-category" className="w-full">
           <SelectValue placeholder="No category" />
         </SelectTrigger>
         <SelectContent>
@@ -329,39 +336,38 @@ function CategoryField({ value, onChange }: { value: string; onChange: (id: stri
                 if (e.key === "Escape") closeAdd();
               }}
               placeholder="Category name"
-              className="h-7 text-xs"
+              className="h-8"
             />
             <Button
               type="button"
               size="sm"
               variant="secondary"
-              className="h-7 px-2 text-xs"
               onClick={handleAdd}
-              disabled={!newName.trim() || busy}
+              disabled={!newName.trim()}
+              loading={busy}
             >
-              Add
+              {busy ? "Adding" : "Add"}
             </Button>
             <Button
               type="button"
               size="sm"
               variant="ghost"
-              className="h-7 px-2 text-xs"
               onClick={closeAdd}
             >
               Cancel
             </Button>
           </div>
           {error && (
-            <p role="alert" className="text-xs text-destructive">
+            <p role="alert" className="text-xs text-danger-ink">
               {error}
             </p>
           )}
         </div>
       ) : (
-        <div className="flex items-center gap-3 text-xs text-muted-foreground">
+        <div className="flex items-center gap-4 text-xs font-semibold text-blue-ink">
           <button
             type="button"
-            className="flex items-center gap-1 hover:text-foreground"
+            className="flex items-center gap-1 hover:underline"
             onClick={() => setMode("add")}
           >
             <Plus className="h-3 w-3" />
@@ -370,7 +376,7 @@ function CategoryField({ value, onChange }: { value: string; onChange: (id: stri
           {categories.length > 0 && (
             <button
               type="button"
-              className="hover:text-foreground"
+              className="hover:underline"
               aria-expanded={mode === "manage"}
               onClick={() => setMode(mode === "manage" ? "choose" : "manage")}
             >
@@ -385,13 +391,13 @@ function CategoryField({ value, onChange }: { value: string; onChange: (id: stri
           {categories.map((c) => (
             <span
               key={c.id}
-              className="flex items-center gap-1 rounded-full bg-muted py-0.5 pl-2.5 pr-1 text-xs"
+              className="flex items-center gap-1 rounded-md bg-track py-1 pr-1 pl-2 text-xs font-medium text-ink-2"
             >
               {c.name}
               <button
                 type="button"
                 aria-label={`Delete category ${c.name}`}
-                className="rounded-full p-0.5 text-muted-foreground hover:text-destructive"
+                className="rounded-full p-0.5 text-muted-foreground hover:text-danger-ink"
                 disabled={busy}
                 onClick={() => handleDelete(c)}
               >

@@ -1,9 +1,10 @@
 import { memo, useEffect, useRef } from "react";
-import { Copy, Loader2, Pencil, Trash2 } from "lucide-react";
+import { Copy, Pencil, Trash2 } from "lucide-react";
+import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import { useApiStore } from "@/stores/apiStore";
-import { METHOD_COLORS, type HttpMethod } from "@/types/api";
 import type { ApiRequestRow } from "@/types/db";
+import { MethodBadge } from "./badges";
 import type { ApiTreeActions } from "./useApiTreeActions";
 import { TreeRow } from "./TreeRow";
 import { startRequestDrag } from "./useRequestDrop";
@@ -28,6 +29,7 @@ export const RequestItem = memo(function RequestItem({ request, actions }: Reque
   return (
     <TreeRow
       name={request.name}
+      selected={isSelected}
       menu={[
         { label: "Rename", icon: Pencil, onSelect: () => actions.renameRequest(request) },
         { label: "Duplicate", icon: Copy, onSelect: () => actions.duplicateRequest(request) },
@@ -46,19 +48,22 @@ export const RequestItem = memo(function RequestItem({ request, actions }: Reque
         onDragStart={(e) => startRequestDrag(e, request)}
         onClick={() => selectRequest(request.id)}
         aria-current={isSelected}
+        title={request.name}
         className={cn(
-          "flex flex-1 items-center gap-2 rounded-md px-2 py-1 text-left text-xs transition-colors",
-          isSelected ? "bg-accent font-medium" : "text-muted-foreground hover:text-foreground",
+          "flex min-w-0 flex-1 items-center gap-2 rounded-xl px-1.5 py-1.5 text-left text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          isSelected && "font-semibold",
         )}
       >
-        <span
-          className="shrink-0 rounded px-1 py-0.5 text-[10px] font-bold leading-none"
-          style={{ color: METHOD_COLORS[method as HttpMethod] || "#6b7280" }}
-        >
-          {method.substring(0, 3)}
+        <span className="flex w-[50px] shrink-0">
+          <MethodBadge method={method} short />
         </span>
-        <span className="whitespace-nowrap">{request.name}</span>
-        {sending && <Loader2 className="h-3 w-3 shrink-0 animate-spin" aria-label="Sending" />}
+        <span className="truncate">{request.name}</span>
+        {sending && (
+          <span className="ml-auto shrink-0 text-blue-ink" title="Sending">
+            <Spinner className="size-3.5" />
+            <span className="sr-only">Sending</span>
+          </span>
+        )}
       </button>
     </TreeRow>
   );

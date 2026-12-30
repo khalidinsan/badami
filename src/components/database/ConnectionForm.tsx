@@ -42,10 +42,10 @@ import {
   type TestResult,
 } from "@/lib/dbConnections";
 import { toastError } from "@/lib/errors";
+import { LinkedCredential } from "@/components/api/LinkedCredential";
 import { TestConnectionButton, TestConnectionResult } from "@/components/database/TestConnectionButton";
 import { CredentialPicker } from "@/components/api/CredentialPicker";
 import type { DbConnectionRow, ProjectRow, CredentialRow, ServerCredentialRow } from "@/types/db";
-import * as credentialQueries from "@/db/queries/credentials";
 import * as projectQueries from "@/db/queries/projects";
 import * as serverQueries from "@/db/queries/servers";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -96,7 +96,6 @@ export function ConnectionForm({ connection, defaultProjectId, onClose }: Connec
   // Credential link for password
   const [credentialId, setCredentialId] = useState(connection?.credential_id ?? "");
   const [credentialField, setCredentialField] = useState(connection?.credential_field ?? "");
-  const [credentialLabel, setCredentialLabel] = useState("");
   const [credPickerOpen, setCredPickerOpen] = useState(false);
   const [testResult, setTestResult] = useState<TestResult | null>(null);
   const [hasSavedPassword, setHasSavedPassword] = useState(false);
@@ -122,18 +121,6 @@ export function ConnectionForm({ connection, defaultProjectId, onClose }: Connec
       .then((all) => setServers(all.filter((s) => s.protocol === "ssh")))
       .catch(console.error);
   }, []);
-
-  useEffect(() => {
-    if (!connection?.credential_id) return;
-    credentialQueries
-      .getCredentialById(connection.credential_id)
-      .then((cred) =>
-        setCredentialLabel(
-          (current) => current || `${cred?.name ?? "Deleted credential"} → ${connection.credential_field ?? "password"}`,
-        ),
-      )
-      .catch(console.error);
-  }, [connection]);
 
   // Check if a password is saved in keychain for this connection
   useEffect(() => {
@@ -175,10 +162,9 @@ export function ConnectionForm({ connection, defaultProjectId, onClose }: Connec
     if (selected) setter(selected as string);
   };
 
-  const handleCredentialSelect = (cred: CredentialRow, fieldKey: string, fieldLabel: string) => {
+  const handleCredentialSelect = (cred: CredentialRow, fieldKey: string) => {
     setCredentialId(cred.id);
     setCredentialField(fieldKey);
-    setCredentialLabel(`${cred.name} → ${fieldLabel}`);
     setPassword("");
     setCredPickerOpen(false);
   };
@@ -244,14 +230,14 @@ export function ConnectionForm({ connection, defaultProjectId, onClose }: Connec
     <>
     <Dialog open onOpenChange={(open) => !open && !saving && onClose()}>
       {/* A stray click outside must not throw away what was typed */}
-      <DialogContent className="max-w-lg" onInteractOutside={(e) => e.preventDefault()}>
+      <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto" onInteractOutside={(e) => e.preventDefault()}>
         <DialogHeader>
           <DialogTitle>
             {connection ? "Edit connection" : "New connection"}
           </DialogTitle>
         </DialogHeader>
 
-        <Tabs defaultValue="general" className="mt-2">
+        <Tabs defaultValue="general" className="mt-1">
           <TabsList className="w-full">
             <TabsTrigger value="general" className="flex-1 gap-1.5">
               <Database className="h-3.5 w-3.5" />
@@ -261,7 +247,7 @@ export function ConnectionForm({ connection, defaultProjectId, onClose }: Connec
               <>
                 <TabsTrigger value="ssh" className="flex-1 gap-1.5">
                   <KeyRound className="h-3.5 w-3.5" />
-                  SSH Tunnel
+                  SSH tunnel
                 </TabsTrigger>
                 <TabsTrigger value="ssl" className="flex-1 gap-1.5">
                   <Shield className="h-3.5 w-3.5" />
@@ -276,7 +262,7 @@ export function ConnectionForm({ connection, defaultProjectId, onClose }: Connec
             <div className="space-y-1.5">
               <Label>Engine</Label>
               <Select value={engine} onValueChange={setEngine}>
-                <SelectTrigger>
+                <SelectTrigger className="w-full">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -291,7 +277,7 @@ export function ConnectionForm({ connection, defaultProjectId, onClose }: Connec
             {/* Name + Color */}
             <div className="flex gap-3">
               <div className="flex-1 space-y-1.5">
-                <Label>Connection Name</Label>
+                <Label>Name</Label>
                 <Input
                   value={name}
                   onChange={(e) => setName(e.target.value)}
@@ -300,7 +286,7 @@ export function ConnectionForm({ connection, defaultProjectId, onClose }: Connec
               </div>
               <div className="space-y-1.5">
                 <Label>Color</Label>
-                <div className="flex flex-wrap gap-1.5">
+                <div className="flex h-9 flex-wrap items-center gap-1.5">
                   {CONNECTION_COLORS.map((c) => (
                     <button
                       key={c}
@@ -308,8 +294,8 @@ export function ConnectionForm({ connection, defaultProjectId, onClose }: Connec
                       aria-label={`Color ${c}`}
                       aria-pressed={color === c}
                       className={cn(
-                        "h-6 w-6 rounded-full transition-transform",
-                        color === c && "ring-2 ring-offset-2 ring-[#007AFF] scale-110",
+                        "size-5 rounded-full transition-transform",
+                        color === c && "scale-110 ring-2 ring-primary ring-offset-2 ring-offset-card",
                       )}
                       style={{ backgroundColor: c }}
                       onClick={() => setColor(c)}
@@ -321,9 +307,9 @@ export function ConnectionForm({ connection, defaultProjectId, onClose }: Connec
 
             {/* Project */}
             <div className="space-y-1.5">
-              <Label>Project (Optional)</Label>
+              <Label>Project (optional)</Label>
               <Select value={projectId} onValueChange={setProjectId}>
-                <SelectTrigger>
+                <SelectTrigger className="w-full">
                   <SelectValue placeholder="No project" />
                 </SelectTrigger>
                 <SelectContent>
@@ -340,7 +326,7 @@ export function ConnectionForm({ connection, defaultProjectId, onClose }: Connec
             {isSqlite ? (
               /* SQLite: File path */
               <div className="space-y-1.5">
-                <Label>Database File</Label>
+                <Label>Database file</Label>
                 <div className="flex gap-2">
                   <Input
                     value={sqliteFilePath}
@@ -387,17 +373,15 @@ export function ConnectionForm({ connection, defaultProjectId, onClose }: Connec
                 <div className="space-y-1.5">
                   <Label>Password</Label>
                   {credentialId ? (
-                    <div className="flex items-center gap-2 rounded-md border border-border/60 bg-muted/30 px-3 py-2 text-sm">
-                      <Link2 className="h-3.5 w-3.5 shrink-0 text-primary" />
-                      <span className="flex-1 truncate text-xs text-muted-foreground">{credentialLabel}</span>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="h-6 px-2 text-xs"
-                        onClick={() => { setCredentialId(""); setCredentialField(""); setCredentialLabel(""); }}
-                      >
-                        Clear
-                      </Button>
+                    <div className="flex">
+                      <LinkedCredential
+                        credentialId={credentialId}
+                        field={credentialField || "password"}
+                        onUnlink={() => {
+                          setCredentialId("");
+                          setCredentialField("");
+                        }}
+                      />
                     </div>
                   ) : (
                     <>
@@ -409,10 +393,10 @@ export function ConnectionForm({ connection, defaultProjectId, onClose }: Connec
                           onChange={(e) => setPassword(e.target.value)}
                           placeholder={
                             hasSavedPassword && !password
-                              ? "(saved in keychain)"
+                              ? "Saved in the keychain"
                               : connection
                               ? "Leave empty to keep existing"
-                              : "Enter password"
+                              : "Password"
                           }
                           className="pr-9"
                         />
@@ -435,8 +419,8 @@ export function ConnectionForm({ connection, defaultProjectId, onClose }: Connec
                       </Button>
                     </div>
                     {hasSavedPassword && !password && !credentialId && (
-                      <div className="flex items-center justify-between rounded-md border border-green-500/30 bg-green-500/10 px-2.5 py-1.5 text-xs">
-                        <div className="flex items-center gap-1.5 text-green-600 dark:text-green-400">
+                      <div className="flex items-center justify-between rounded-xl bg-success-soft px-3 py-2 text-xs">
+                        <div className="flex items-center gap-1.5 font-medium text-success-ink">
                           <KeySquare className="h-3.5 w-3.5" />
                           Password saved in keychain
                         </div>
@@ -460,20 +444,20 @@ export function ConnectionForm({ connection, defaultProjectId, onClose }: Connec
           {!isSqlite && (
             <TabsContent value="ssh" className="space-y-4 pt-4">
               <div className="flex items-center justify-between">
-                <Label>Use SSH Tunnel</Label>
+                <Label>Use an SSH tunnel</Label>
                 <Switch checked={useSshTunnel} onCheckedChange={setUseSshTunnel} />
               </div>
               {useSshTunnel && (
                 <div className="space-y-3">
                   {/* SSH Server picker */}
                   <div className="space-y-1.5">
-                    <Label>SSH Server</Label>
+                    <Label>SSH server</Label>
                     <Select value={sshServerId} onValueChange={setSshServerId}>
-                      <SelectTrigger>
+                      <SelectTrigger className="w-full">
                         <SelectValue placeholder="Select a server..." />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="__none__">— Select server —</SelectItem>
+                        <SelectItem value="__none__">No server chosen</SelectItem>
                         {servers.map((s) => (
                           <SelectItem key={s.id} value={s.id}>
                             {s.name} ({s.username}@{s.host}:{s.port})
@@ -481,25 +465,25 @@ export function ConnectionForm({ connection, defaultProjectId, onClose }: Connec
                         ))}
                       </SelectContent>
                     </Select>
-                    <p className="text-[11px] text-muted-foreground">
+                    <p className="text-xs text-muted-foreground">
                       Pick a server from the Servers module. The SSH session will forward the local port to the DB port.
                     </p>
                   </div>
 
                   {servers.length === 0 && (
-                    <p className="rounded-md border border-dashed border-border/60 px-3 py-2 text-xs text-muted-foreground">
+                    <p className="rounded-xl bg-well px-3 py-2 text-xs text-ink-2">
                       No servers found. Add a server in the Servers module first.
                     </p>
                   )}
 
                   <div className="space-y-1.5">
-                    <Label>Local Port (forwarded)</Label>
+                    <Label>Local port (forwarded)</Label>
                     <Input
                       type="number"
                       value={sshLocalPort}
                       onChange={(e) => setSshLocalPort(Number(e.target.value))}
                     />
-                    <p className="text-[11px] text-muted-foreground">
+                    <p className="text-xs text-muted-foreground">
                       If this port is in use, a free one is picked automatically.
                     </p>
                   </div>
@@ -517,9 +501,9 @@ export function ConnectionForm({ connection, defaultProjectId, onClose }: Connec
               {useSsl && (
                 <div className="space-y-3">
                   <div className="space-y-1.5">
-                    <Label>SSL Mode</Label>
+                    <Label>SSL mode</Label>
                     <Select value={sslMode} onValueChange={setSslMode}>
-                      <SelectTrigger>
+                      <SelectTrigger className="w-full">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -529,12 +513,12 @@ export function ConnectionForm({ connection, defaultProjectId, onClose }: Connec
                         <SelectItem value="verify-full">Verify Full</SelectItem>
                       </SelectContent>
                     </Select>
-                    <p className="text-[11px] text-muted-foreground">
+                    <p className="text-xs text-muted-foreground">
                       Prefer and Require don't verify the server certificate. Verify Full can't be used with an SSH tunnel.
                     </p>
                   </div>
                   <div className="space-y-1.5">
-                    <Label>CA Certificate</Label>
+                    <Label>CA certificate</Label>
                     <div className="flex gap-2">
                       <Input value={sslCaPath} onChange={(e) => setSslCaPath(e.target.value)} className="flex-1" />
                       <Button variant="outline" size="sm" onClick={() => browseFile(setSslCaPath)}>
@@ -543,7 +527,7 @@ export function ConnectionForm({ connection, defaultProjectId, onClose }: Connec
                     </div>
                   </div>
                   <div className="space-y-1.5">
-                    <Label>Client Certificate</Label>
+                    <Label>Client certificate</Label>
                     <div className="flex gap-2">
                       <Input value={sslCertPath} onChange={(e) => setSslCertPath(e.target.value)} className="flex-1" />
                       <Button variant="outline" size="sm" onClick={() => browseFile(setSslCertPath)}>
@@ -552,7 +536,7 @@ export function ConnectionForm({ connection, defaultProjectId, onClose }: Connec
                     </div>
                   </div>
                   <div className="space-y-1.5">
-                    <Label>Client Key</Label>
+                    <Label>Client key</Label>
                     <div className="flex gap-2">
                       <Input value={sslKeyPath} onChange={(e) => setSslKeyPath(e.target.value)} className="flex-1" />
                       <Button variant="outline" size="sm" onClick={() => browseFile(setSslKeyPath)}>
@@ -567,8 +551,13 @@ export function ConnectionForm({ connection, defaultProjectId, onClose }: Connec
         </Tabs>
 
         {/* Footer */}
-        <div className="flex flex-col gap-2 border-t pt-4">
+        <div className="sticky -bottom-6 -mx-[23px] -mb-[23px] flex flex-col gap-3 bg-card px-[23px] pt-3 pb-5">
           {testResult && <TestConnectionResult result={testResult} />}
+          {!name.trim() && (
+            <p className="text-right text-xs text-muted-foreground">
+              Give the connection a name to save it.
+            </p>
+          )}
           <div className="flex items-center justify-between">
             <TestConnectionButton
               connectionId={connection?.id}
@@ -580,8 +569,12 @@ export function ConnectionForm({ connection, defaultProjectId, onClose }: Connec
               <Button variant="outline" onClick={onClose} disabled={saving}>
                 Cancel
               </Button>
-              <Button onClick={handleSave} disabled={saving || !name.trim()}>
-                {saving ? "Saving..." : connection ? "Save" : "Add connection"}
+              <Button
+                onClick={handleSave}
+                loading={saving}
+                disabled={!name.trim()}
+              >
+                {saving ? "Saving" : connection ? "Save" : "Add connection"}
               </Button>
             </div>
           </div>

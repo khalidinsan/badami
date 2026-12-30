@@ -1,12 +1,11 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import {
   X,
-  Search,
   Bookmark,
   FolderOpen,
   Plus,
   Trash2,
-  Edit2,
+  Pencil,
   FolderPlus,
   FolderInput,
   MoreHorizontal,
@@ -23,7 +22,9 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state";
+import { Badge } from "@/components/ui/badge";
+import { PanelHeader, PanelSearch, PanelSkeleton } from "@/components/database/SidePanel";
+import { EmptyState, ErrorState } from "@/components/ui/view-state";
 import * as dbQueries from "@/db/queries/dbClient";
 import type { DbSavedQueryRow, DbSavedQueryFolderRow } from "@/types/db";
 import { confirmAction } from "@/lib/confirm";
@@ -175,51 +176,21 @@ export function SavedQueries({
 
   return (
     <div className="flex h-full flex-col">
-      {/* Header */}
-      <div className="flex items-center justify-between border-b border-white/10 px-3 py-2">
-        <div className="flex items-center gap-1.5 text-sm font-medium">
-          <Bookmark className="h-3.5 w-3.5" />
-          Saved queries
-        </div>
-        <div className="flex items-center gap-1">
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-6 w-6 text-muted-foreground"
-            onClick={() => setAddingFolder(true)}
-            aria-label="New folder"
-            title="New folder"
-          >
-            <FolderPlus className="h-3 w-3" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-6 w-6 text-muted-foreground"
-            onClick={onClose}
-            aria-label="Close saved queries"
-          >
-            <X className="h-3 w-3" />
-          </Button>
-        </div>
-      </div>
-
-      {/* Search */}
-      <div className="border-b border-white/10 px-2 py-1.5">
-        <div className="relative">
-          <Search className="absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search saved..."
-            aria-label="Search saved queries"
-            className="h-7 pl-7 text-xs"
-          />
-        </div>
-      </div>
+      <PanelHeader title="Saved queries" onClose={onClose} closeLabel="Close saved queries">
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          onClick={() => setAddingFolder(true)}
+          aria-label="New folder"
+          title="New folder"
+        >
+          <FolderPlus />
+        </Button>
+      </PanelHeader>
+      <PanelSearch value={search} onChange={setSearch} label="Search saved queries" />
 
       {addingFolder && (
-        <div className="border-b border-white/10 p-2">
+        <div className="px-3 pb-2">
           <NameForm
             label="Folder name"
             submitLabel="Create"
@@ -238,7 +209,7 @@ export function SavedQueries({
       {/* Save the current SQL */}
       {saving ? (
         <form
-          className="space-y-1.5 border-b border-white/10 p-2"
+          className="mx-3 mb-2 space-y-2 rounded-xl bg-well p-2.5"
           onSubmit={(e) => {
             e.preventDefault();
             void handleSave();
@@ -250,7 +221,7 @@ export function SavedQueries({
             onChange={(e) => setName(e.target.value)}
             placeholder="Query name"
             aria-label="Query name"
-            className="h-7 text-xs"
+            className="h-8 text-[13px] md:text-[13px]"
             autoFocus
           />
           <Input
@@ -258,25 +229,25 @@ export function SavedQueries({
             onChange={(e) => setDescription(e.target.value)}
             placeholder="Description (optional)"
             aria-label="Description"
-            className="h-7 text-xs"
+            className="h-8 text-[13px] md:text-[13px]"
           />
           {!currentSql.trim() && (
-            <p className="text-[11px] text-muted-foreground">Write some SQL first, then save it.</p>
+            <p className="text-xs text-muted-foreground">Write some SQL first, then save it.</p>
           )}
           <div className="flex gap-1">
             <Button
               type="submit"
               size="sm"
-              className="h-6 flex-1 text-xs"
-              disabled={busy || !name.trim() || !currentSql.trim()}
+              className="flex-1"
+              loading={busy}
+              disabled={!name.trim() || !currentSql.trim()}
             >
-              Save
+              {busy ? "Saving" : "Save query"}
             </Button>
             <Button
               type="button"
               variant="ghost"
               size="sm"
-              className="h-6 text-xs"
               onClick={() => onSavingChange(false)}
             >
               Cancel
@@ -285,14 +256,14 @@ export function SavedQueries({
         </form>
       ) : (
         currentSql.trim() && (
-          <div className="border-b border-white/10 p-2">
+          <div className="px-3 pb-2">
             <Button
-              variant="outline"
+              variant="secondary"
               size="sm"
-              className="h-7 w-full gap-1 border-white/10 text-xs"
+              className="w-full"
               onClick={() => onSavingChange(true)}
             >
-              <Plus className="h-3 w-3" />
+              <Plus />
               Save current query
             </Button>
           </div>
@@ -300,7 +271,7 @@ export function SavedQueries({
       )}
 
       {/* Items */}
-      <div className="flex-1 overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-24">
         {data === null ? (
           error ? (
             <ErrorState
@@ -313,7 +284,7 @@ export function SavedQueries({
               }}
             />
           ) : (
-            <LoadingState compact />
+            <PanelSkeleton label="Loading saved queries" />
           )
         ) : (
           <>
@@ -322,6 +293,7 @@ export function SavedQueries({
                 compact
                 icon={Bookmark}
                 title={search ? "No matching queries" : "No saved queries yet"}
+                description={search ? undefined : "Save a query you want to run again."}
               />
             )}
             {folders.map((folder) => {
@@ -330,17 +302,17 @@ export function SavedQueries({
               if (search && items.length === 0) return null;
               return (
                 <div key={folder.id}>
-                  <div className="group flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-muted-foreground">
-                    <FolderOpen className="h-3 w-3 shrink-0" />
+                  <div className="group flex h-8 items-center gap-1.5 px-2.5 text-[11px] font-semibold text-muted-foreground">
+                    <FolderOpen className="size-3.5 shrink-0" />
                     <span className="flex-1 truncate">{folder.name}</span>
                     {items.length === 0 && <span className="font-normal">Empty</span>}
                     <button
-                      className="rounded p-0.5 opacity-0 hover:bg-white/10 focus-visible:opacity-100 group-hover:opacity-100"
+                      className="rounded-full p-1 opacity-0 transition-opacity hover:bg-track hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100"
                       onClick={() => void handleDeleteFolder(folder)}
                       aria-label={`Delete folder ${folder.name}`}
                       title="Delete folder"
                     >
-                      <Trash2 className="h-2.5 w-2.5" />
+                      <Trash2 className="size-3" />
                     </button>
                   </div>
                   {items.map(renderQuery)}
@@ -385,21 +357,20 @@ function NameForm({
         onChange={(e) => setName(e.target.value)}
         placeholder={label}
         aria-label={label}
-        className="h-6 min-w-0 flex-1 text-xs"
+        className="h-8 min-w-0 flex-1 text-[13px] md:text-[13px]"
         autoFocus
       />
-      <Button type="submit" size="sm" className="h-6 px-2 text-xs" disabled={busy || !name.trim()}>
+      <Button type="submit" size="sm" disabled={busy || !name.trim()}>
         {submitLabel}
       </Button>
       <Button
         type="button"
         variant="ghost"
-        size="icon"
-        className="h-6 w-6"
+        size="icon-sm"
         onClick={onCancel}
         aria-label="Cancel"
       >
-        <X className="h-3 w-3" />
+        <X />
       </Button>
     </form>
   );
@@ -432,8 +403,8 @@ function QueryItem({
   const inFolder = folders.some((f) => f.id === query.folder_id);
 
   return (
-    <div className="group flex items-start gap-2 border-b border-white/5 px-3 py-2 hover:bg-white/5">
-      <Bookmark className="mt-0.5 h-3 w-3 shrink-0 text-yellow-400" />
+    <div className="group flex items-start gap-2.5 rounded-xl px-2.5 py-2 transition-colors hover:bg-well">
+      <Bookmark className="mt-0.5 size-3.5 shrink-0 fill-almond text-almond" />
       {isEditing ? (
         <div className="min-w-0 flex-1">
           <NameForm
@@ -448,36 +419,36 @@ function QueryItem({
       ) : (
         <>
           <button className="block min-w-0 flex-1 text-left" onClick={onSelect}>
-            <span className="text-xs font-medium">{query.name}</span>
+            <span className="text-[13px] font-medium">{query.name}</span>
             {query.connection_id === null && (
-              <span className="ml-1 rounded bg-white/5 px-1 text-[10px] text-muted-foreground">
+              <Badge variant="secondary" className="ml-1.5 px-1.5 py-0 text-[11px]">
                 From a deleted connection
-              </span>
+              </Badge>
             )}
             {query.description && (
-              <span className="ml-1 text-[10px] text-muted-foreground">— {query.description}</span>
+              <p className="text-xs text-ink-2">{query.description}</p>
             )}
-            <p className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground">
+            <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
               {query.sql_content}
             </p>
           </button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button
-                className="shrink-0 rounded p-0.5 text-muted-foreground opacity-0 hover:bg-white/10 focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100"
+                className="shrink-0 rounded-full p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-track hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100"
                 aria-label={`More actions for ${query.name}`}
               >
-                <MoreHorizontal className="h-3.5 w-3.5" />
+                <MoreHorizontal className="size-4" />
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               <DropdownMenuItem onClick={onStartEdit}>
-                <Edit2 className="mr-2 h-3.5 w-3.5" />
+                <Pencil />
                 Rename
               </DropdownMenuItem>
               <DropdownMenuSub>
                 <DropdownMenuSubTrigger disabled={targets.length === 0 && !inFolder}>
-                  <FolderInput className="mr-2 h-3.5 w-3.5" />
+                  <FolderInput />
                   Move to folder
                 </DropdownMenuSubTrigger>
                 <DropdownMenuSubContent>
@@ -492,8 +463,8 @@ function QueryItem({
                 </DropdownMenuSubContent>
               </DropdownMenuSub>
               <DropdownMenuSeparator />
-              <DropdownMenuItem className="text-red-500 focus:text-red-500" onClick={onDelete}>
-                <Trash2 className="mr-2 h-3.5 w-3.5" />
+              <DropdownMenuItem variant="destructive" onClick={onDelete}>
+                <Trash2 />
                 Delete...
               </DropdownMenuItem>
             </DropdownMenuContent>

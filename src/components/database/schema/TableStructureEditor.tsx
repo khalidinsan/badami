@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Eye, Key, Plus, RefreshCw, Trash2, X } from "lucide-react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { motion } from "framer-motion";
+import { Key, Plus, RefreshCw, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { v4 as uuidv4 } from "uuid";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -12,11 +14,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { ErrorState, LoadingState } from "@/components/ui/view-state";
+import { ErrorState } from "@/components/ui/view-state";
 import type { ColumnInfo, ForeignKeyInfo, IndexInfo } from "@/hooks/useDbSchema";
 import { notifyTableChanged, useTableChanged } from "@/hooks/useTableData";
 import { useTableStructure } from "@/hooks/useTableStructure";
-import { executeDdl } from "@/lib/dbApi";
+import { confirmAction } from "@/lib/confirm";
 import {
   defaultForeignKeyName,
   defaultIndexName,
@@ -31,11 +33,14 @@ import {
   type ForeignKeyDef,
   type IndexDef,
 } from "@/lib/ddlGenerator";
-import { errorText } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 import type { DbEngine } from "@/stores/dbStore";
+import { AlertStrip } from "../table/AlertStrip";
+import { GridSkeleton } from "../table/GridSkeleton";
+import { PendingBar } from "../table/PendingBar";
 import { ColumnMultiSelect } from "./ColumnMultiSelect";
 import { DdlPreviewModal } from "./DdlPreviewModal";
+import { useDdlRun } from "./useDdlRun";
 
 interface TableStructureEditorProps {
   poolId: string;
@@ -89,11 +94,12 @@ export function TableStructureEditor({
   useTableChanged(poolId, schema, tableName, () => void reload());
 
   const [activeTab, setActiveTab] = useState<TabType>("columns");
+  const tabMarker = useId();
   const newColumns = usePending<ColumnDef>();
   const newIndexes = usePending<IndexDef>();
   const newFks = usePending<ForeignKeyDef>();
   const [plan, setPlan] = useState<Plan | null>(null);
-  const [running, setRunning] = useState(false);
+  const { running, run } = useDdlRun(poolId, schema);
 
   const availableColumns = [
     ...(structure?.columns ?? []).map((c) => c.name),
@@ -148,30 +154,39 @@ export function TableStructureEditor({
 
   const execute = async () => {
     if (!plan) return;
-    setRunning(true);
-    try {
-      const result = await executeDdl({
-        poolId,
-        database: schema,
-        statements: plan.steps.map((s) => s.sql),
-      });
-      const applied = plan.steps.slice(0, result.executed).flatMap((s) => s.pendingId ?? []);
-      newColumns.remove(applied);
-      newIndexes.remove(applied);
-      newFks.remove(applied);
-      // Also reloads this view
-      if (result.executed > 0) notifyTableChanged({ poolId, database: schema, table: tableName });
-      if (result.error === null) {
-        toast.success(`Structure of ${tableName} updated`);
-        setPlan(null);
-      } else {
-        setPlan({ ...plan, steps: plan.steps.slice(result.executed), error: result.error });
-      }
-    } catch (err) {
-      setPlan({ ...plan, error: errorText(err) });
-    } finally {
-      setRunning(false);
+    const result = await run(
+      plan.steps.map((s) => s.sql),
+      {
+        running: `Changing the structure of ${tableName}`,
+        done: `Structure of ${tableName} updated`,
+        failed: `Couldn't change ${tableName}`,
+      },
+    );
+    const applied = plan.steps.slice(0, result.executed).flatMap((s) => s.pendingId ?? []);
+    newColumns.remove(applied);
+    newIndexes.remove(applied);
+    newFks.remove(applied);
+    // Also reloads this view
+    if (result.executed > 0) notifyTableChanged({ poolId, database: schema, table: tableName });
+    setPlan(
+      result.error === null
+        ? null
+        : { ...plan, steps: plan.steps.slice(result.executed), error: result.error },
+    );
+  };
+
+  const undoAll = async () => {
+    if (
+      !(await confirmAction({
+        title: "Discard your changes?",
+        description: `The additions to ${tableName} that you haven't saved will be lost.`,
+        confirmLabel: "Discard changes",
+        destructive: true,
+      }))
+    ) {
+      return;
     }
+    for (const list of [newColumns, newIndexes, newFks]) list.remove(list.items.map((i) => i.id));
   };
 
   const tabs: { key: TabType; label: string; count?: number; added: number }[] = [
@@ -200,38 +215,26 @@ export function TableStructureEditor({
     newColumns.items.some((c) => c.isPrimaryKey);
 
   return (
-    <div className="flex h-full flex-col overflow-hidden">
-      <div className="flex items-center justify-between border-b border-border px-3 py-2">
-        <span className="text-sm font-medium">
-          Structure: <span className="text-primary">{tableName}</span>
-          {database && <span className="ml-1.5 text-xs text-muted-foreground">({database})</span>}
-        </span>
-        <div className="flex items-center gap-1">
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-7 w-7"
-            onClick={() => void reload()}
-            disabled={loading}
-            aria-label="Reload structure"
-            title="Reload structure"
-          >
-            <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
-          </Button>
-          <Button
-            variant={pendingCount > 0 ? "default" : "ghost"}
-            size="sm"
-            className="h-7 gap-1 text-xs"
-            onClick={reviewPending}
-            disabled={pendingCount === 0}
-          >
-            <Eye className="h-3.5 w-3.5" />
-            Review changes{pendingCount > 0 && ` (${pendingCount})`}
-          </Button>
-        </div>
+    <div className="surface-card relative flex h-full flex-col overflow-hidden">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 px-5 pt-4 pb-2">
+        <h2 className="min-w-0 truncate font-display text-[17px] font-semibold">
+          Structure: {tableName}
+        </h2>
+        {database && <span className="text-xs text-muted-foreground">{database}</span>}
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="ml-auto"
+          onClick={() => void reload()}
+          disabled={loading}
+          aria-label="Reload structure"
+          title="Reload structure"
+        >
+          <RefreshCw className={cn(loading && "animate-spin")} />
+        </Button>
       </div>
 
-      <div role="tablist" className="flex border-b border-border px-2">
+      <div role="tablist" className="flex shrink-0 gap-1 overflow-x-auto border-b border-border px-4 pb-3 [scrollbar-width:none]">
         {tabs.map((tab) => (
           <button
             key={tab.key}
@@ -239,44 +242,44 @@ export function TableStructureEditor({
             aria-selected={activeTab === tab.key}
             onClick={() => setActiveTab(tab.key)}
             className={cn(
-              "border-b-2 px-3 py-1.5 text-xs transition-colors",
+              "relative h-8 shrink-0 rounded-full px-3.5 text-[13px] whitespace-nowrap transition-colors",
               activeTab === tab.key
-                ? "border-primary text-foreground"
-                : "border-transparent text-muted-foreground hover:text-foreground",
+                ? "font-semibold text-blue-ink"
+                : "font-medium text-ink-2 hover:text-foreground",
             )}
           >
-            {tab.label}
-            {tab.count !== undefined && (
-              <span className="text-muted-foreground"> ({tab.count})</span>
+            {activeTab === tab.key && (
+              <motion.span
+                layoutId={tabMarker}
+                className="absolute inset-0 rounded-full bg-blue-soft"
+                transition={{ type: "spring", stiffness: 420, damping: 34 }}
+              />
             )}
-            {tab.added > 0 && <span className="text-green-500"> +{tab.added}</span>}
+            <span className="relative">
+              {tab.label}
+              {tab.count !== undefined && (
+                <span className="font-normal text-muted-foreground tabular-nums"> {tab.count}</span>
+              )}
+              {tab.added > 0 && <span className="text-almond-ink"> +{tab.added} new</span>}
+            </span>
           </button>
         ))}
       </div>
 
       {structure && error && (
-        <div
-          role="alert"
-          className="flex items-center gap-3 border-b border-border bg-destructive/10 px-3 py-2 text-xs"
-        >
-          <p className="min-w-0 flex-1 break-words text-muted-foreground">
-            <span className="font-medium text-destructive">
-              Couldn't reload the structure. This may be out of date.
-            </span>{" "}
-            {error}
-          </p>
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-6 text-xs"
-            onClick={() => void reload()}
+        <div className="shrink-0 pt-3">
+          <AlertStrip
+            title="Couldn't reload the structure. This may be out of date."
+            message={error}
           >
-            Retry
-          </Button>
+            <Button size="sm" variant="outline" onClick={() => void reload()}>
+              Retry
+            </Button>
+          </AlertStrip>
         </div>
       )}
 
-      <div className="flex-1 overflow-auto">
+      <div className="min-h-0 flex-1 overflow-auto px-2 pb-28">
         {!structure ? (
           error ? (
             <ErrorState
@@ -285,7 +288,7 @@ export function TableStructureEditor({
               onRetry={() => void reload()}
             />
           ) : (
-            <LoadingState label="Loading structure..." />
+            <GridSkeleton label={`Loading the structure of ${tableName}`} />
           )
         ) : activeTab === "columns" ? (
           <ColumnsPanel
@@ -327,6 +330,12 @@ export function TableStructureEditor({
         )}
       </div>
 
+      <PendingBar
+        state={pendingCount > 0 && !plan ? "pending" : null}
+        label={`${pendingCount} addition${pendingCount === 1 ? "" : "s"}, not saved yet`}
+        onReview={reviewPending}
+        onUndoAll={() => void undoAll()}
+      />
       {plan && isActive && (
         <DdlPreviewModal
           statements={plan.steps.map((s) => s.sql)}
@@ -388,13 +397,13 @@ function splitDataType(raw: string): { base: string; argument: string } {
 
 function PanelTable({ headers, children }: { headers: string[]; children: ReactNode }) {
   return (
-    <table className="w-full border-collapse text-xs">
+    <table className="w-full border-collapse text-[13px]">
       <thead>
-        <tr className="border-b-2 border-b-black/10 bg-muted/60 dark:border-b-white/15">
+        <tr className="border-b border-border">
           {headers.map((label) => (
             <th
               key={label}
-              className="px-2 py-1.5 text-left text-[10px] font-semibold uppercase tracking-wider text-muted-foreground"
+              className="px-3 py-2 text-left text-xs font-medium whitespace-nowrap text-ink-2"
             >
               {label}
             </th>
@@ -418,12 +427,13 @@ function RowButton({
 }) {
   return (
     <button
+      type="button"
       aria-label={label}
       title={label}
-      className="rounded p-0.5 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+      className="grid size-7 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-danger-soft hover:text-danger-ink"
       onClick={onClick}
     >
-      <Icon className="h-3 w-3" />
+      <Icon className="size-3.5" />
     </button>
   );
 }
@@ -431,8 +441,8 @@ function RowButton({
 function AddButton({ label, onClick }: { label: string; onClick: () => void }) {
   return (
     <div className="p-2">
-      <Button variant="ghost" size="sm" className="h-7 gap-1 text-xs" onClick={onClick}>
-        <Plus className="h-3 w-3" />
+      <Button variant="ghost" size="sm" className="text-blue-ink" onClick={onClick}>
+        <Plus />
         {label}
       </Button>
     </div>
@@ -442,7 +452,7 @@ function AddButton({ label, onClick }: { label: string; onClick: () => void }) {
 function EmptyRow({ span, children }: { span: number; children: ReactNode }) {
   return (
     <tr>
-      <td colSpan={span} className="px-3 py-6 text-center text-muted-foreground">
+      <td colSpan={span} className="px-3 py-8 text-center text-muted-foreground">
         {children}
       </td>
     </tr>
@@ -464,8 +474,8 @@ function OptionSelect({
 }) {
   return (
     <Select value={value} onValueChange={onChange}>
-      <SelectTrigger aria-label={label} className={cn("h-6 text-xs", className)}>
-        <SelectValue placeholder={`${label}...`} />
+      <SelectTrigger size="sm" aria-label={label} className={cn("text-[13px]", className)}>
+        <SelectValue placeholder={label} />
       </SelectTrigger>
       <SelectContent>
         {options.map((option) => (
@@ -501,33 +511,29 @@ function ColumnsPanel({
         {columns.map((col, i) => {
           const { base, argument } = splitDataType(col.data_type);
           return (
-            <tr key={col.name} className="border-b border-border hover:bg-muted/40">
-              <td className="px-2 py-1 text-muted-foreground">{i + 1}</td>
-              <td className="px-2 py-1 font-medium">
-                {col.is_primary_key && <Key className="mr-1 inline h-3 w-3 text-yellow-500" />}
+            <tr key={col.name} className="border-b border-border hover:bg-well">
+              <td className="px-3 py-1.5 text-muted-foreground">{i + 1}</td>
+              <td className="px-3 py-1.5 font-medium">
+                {col.is_primary_key && <Key className="mr-1.5 inline size-3.5 text-almond-ink" />}
                 {col.name}
               </td>
-              <td className="px-2 py-1">
-                <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
-                  {base}
+              <td className="px-3 py-1.5">
+                <Badge variant="secondary">{base}</Badge>
+              </td>
+              <td className="px-3 py-1.5 text-muted-foreground">{argument}</td>
+              <td className="px-3 py-1.5">
+                {col.is_primary_key && <Badge variant="almond">PK</Badge>}
+              </td>
+              <td className="px-3 py-1.5">
+                <span className={col.is_nullable ? "text-muted-foreground" : "font-medium"}>
+                  {col.is_nullable ? "Yes" : "No"}
                 </span>
               </td>
-              <td className="px-2 py-1 text-muted-foreground">{argument || "—"}</td>
-              <td className="px-2 py-1">
-                {col.is_primary_key && <span className="font-medium text-yellow-500">PK</span>}
+              <td className="px-3 py-1.5 text-muted-foreground">
+                {col.default_value ?? <span className="text-xs italic opacity-70">none</span>}
               </td>
-              <td className="px-2 py-1">
-                {col.is_nullable ? (
-                  <span className="text-green-500">YES</span>
-                ) : (
-                  <span className="text-red-500">NO</span>
-                )}
-              </td>
-              <td className="px-2 py-1 text-muted-foreground">
-                {col.default_value ?? <span className="italic opacity-40">none</span>}
-              </td>
-              <td className="px-2 py-1 text-muted-foreground">{col.extra ?? ""}</td>
-              <td className="px-2 py-1">
+              <td className="px-3 py-1.5 text-muted-foreground">{col.extra ?? ""}</td>
+              <td className="px-3 py-1.5">
                 <RowButton
                   label={`Drop column ${col.name}`}
                   icon={Trash2}
@@ -541,19 +547,21 @@ function ColumnsPanel({
         {pending.items.map((col) => {
           const { base, argument } = splitDataType(col.dataType);
           return (
-            <tr key={col.id} className="border-b border-border bg-green-500/5">
-              <td className="px-2 py-1 font-medium text-green-500">+</td>
-              <td className="px-2 py-1">
+            <tr key={col.id} className="border-b border-border bg-almond-soft/50">
+              <td className="px-3 py-1.5 font-semibold text-almond-ink">
+                <Plus aria-label="New" className="size-3.5" />
+              </td>
+              <td className="px-3 py-1.5">
                 <Input
                   autoFocus
                   aria-label="Column name"
                   value={col.name}
                   onChange={(e) => pending.update(col.id, { name: e.target.value })}
                   placeholder="column_name"
-                  className="h-6 text-xs"
+                  className="h-8 min-w-28 text-[13px] md:text-[13px]"
                 />
               </td>
-              <td className="px-2 py-1">
+              <td className="px-3 py-1.5">
                 <OptionSelect
                   label="Type"
                   value={base}
@@ -569,8 +577,8 @@ function ColumnsPanel({
                   }
                 />
               </td>
-              <td className="px-2 py-1">
-                {base in TYPE_ARGUMENTS && engine !== "sqlite" ? (
+              <td className="px-3 py-1.5">
+                {base in TYPE_ARGUMENTS && engine !== "sqlite" && (
                   <Input
                     aria-label="Length or values"
                     value={argument}
@@ -580,13 +588,11 @@ function ColumnsPanel({
                       })
                     }
                     placeholder={TYPE_ARGUMENTS[base]}
-                    className="h-6 w-20 text-xs"
+                    className="h-8 w-24 text-[13px] md:text-[13px]"
                   />
-                ) : (
-                  <span className="text-muted-foreground/40">—</span>
                 )}
               </td>
-              <td className="px-2 py-1">
+              <td className="px-3 py-1.5">
                 {canAddPrimaryKey && (
                   <Checkbox
                     aria-label="Primary key"
@@ -602,7 +608,7 @@ function ColumnsPanel({
                   />
                 )}
               </td>
-              <td className="px-2 py-1">
+              <td className="px-3 py-1.5">
                 <Checkbox
                   aria-label="Allows NULL"
                   checked={col.nullable && !col.isPrimaryKey}
@@ -612,7 +618,7 @@ function ColumnsPanel({
                   }
                 />
               </td>
-              <td className="px-2 py-1">
+              <td className="px-3 py-1.5">
                 <Input
                   aria-label="Default value as SQL"
                   title="A SQL value, such as 0 or 'text'"
@@ -621,19 +627,19 @@ function ColumnsPanel({
                     pending.update(col.id, { defaultValue: e.target.value || null })
                   }
                   placeholder="0 or 'text'"
-                  className="h-6 text-xs"
+                  className="h-8 min-w-28 text-[13px] md:text-[13px]"
                 />
               </td>
-              <td className="px-2 py-1">
+              <td className="px-3 py-1.5">
                 <Input
                   aria-label="Extra SQL"
                   value={col.extra ?? ""}
                   onChange={(e) => pending.update(col.id, { extra: e.target.value || null })}
                   placeholder="extra"
-                  className="h-6 text-xs"
+                  className="h-8 min-w-28 text-[13px] md:text-[13px]"
                 />
               </td>
-              <td className="px-2 py-1">
+              <td className="px-3 py-1.5">
                 <RowButton
                   label="Remove new column"
                   icon={X}
@@ -685,24 +691,23 @@ function IndexesPanel({
           <EmptyRow span={4}>This table has no indexes.</EmptyRow>
         )}
         {indexes.map((idx) => (
-          <tr key={idx.name} className="border-b border-border hover:bg-muted/40">
-            <td className="px-2 py-1 font-medium">{idx.name}</td>
-            <td className="px-2 py-1">
-              <span
-                className={cn(
-                  "rounded px-1.5 py-0.5 text-[10px] font-medium",
+          <tr key={idx.name} className="border-b border-border hover:bg-well">
+            <td className="px-3 py-1.5 font-medium">{idx.name}</td>
+            <td className="px-3 py-1.5">
+              <Badge
+                variant={
                   idx.index_type === "PRIMARY"
-                    ? "bg-yellow-500/15 text-yellow-500"
+                    ? "almond"
                     : idx.index_type === "UNIQUE"
-                      ? "bg-blue-500/15 text-blue-500"
-                      : "bg-muted text-muted-foreground",
-                )}
+                      ? "default"
+                      : "secondary"
+                }
               >
                 {idx.index_type}
-              </span>
+              </Badge>
             </td>
-            <td className="px-2 py-1 text-muted-foreground">{idx.columns.join(", ")}</td>
-            <td className="px-2 py-1">
+            <td className="px-3 py-1.5 text-muted-foreground">{idx.columns.join(", ")}</td>
+            <td className="px-3 py-1.5">
               {idx.index_type !== "PRIMARY" && (
                 <RowButton
                   label={`Drop index ${idx.name}`}
@@ -715,19 +720,19 @@ function IndexesPanel({
         ))}
 
         {pending.items.map((idx) => (
-          <tr key={idx.id} className="border-b border-border bg-green-500/5">
-            <td className="px-2 py-1">
+          <tr key={idx.id} className="border-b border-border bg-almond-soft/50">
+            <td className="px-3 py-1.5">
               {idx.type !== "PRIMARY" && (
                 <Input
                   aria-label="Index name"
                   value={idx.name}
                   onChange={(e) => pending.update(idx.id, { name: e.target.value })}
                   placeholder={defaultIndexName(tableName, idx.columns)}
-                  className="h-6 text-xs"
+                  className="h-8 min-w-28 text-[13px] md:text-[13px]"
                 />
               )}
             </td>
-            <td className="px-2 py-1">
+            <td className="px-3 py-1.5">
               <OptionSelect
                 label="Index type"
                 value={idx.type}
@@ -739,15 +744,15 @@ function IndexesPanel({
                 onChange={(type) => pending.update(idx.id, { type: type as IndexDef["type"] })}
               />
             </td>
-            <td className="px-2 py-1">
+            <td className="px-3 py-1.5">
               <ColumnMultiSelect
                 columns={availableColumns}
                 value={idx.columns}
                 onChange={(columns) => pending.update(idx.id, { columns })}
-                className="h-6 w-full"
+                className="w-full"
               />
             </td>
-            <td className="px-2 py-1">
+            <td className="px-3 py-1.5">
               <RowButton
                 label="Remove new index"
                 icon={X}
@@ -793,15 +798,15 @@ function ForeignKeysPanel({
         )}
         {foreignKeys.map((fk, i) => (
           // A key over several columns has one row per column
-          <tr key={i} className="border-b border-border hover:bg-muted/40">
-            <td className="px-2 py-1 font-medium">{fk.name}</td>
-            <td className="px-2 py-1">{fk.column}</td>
-            <td className="px-2 py-1 text-muted-foreground">
+          <tr key={i} className="border-b border-border hover:bg-well">
+            <td className="px-3 py-1.5 font-medium">{fk.name}</td>
+            <td className="px-3 py-1.5">{fk.column}</td>
+            <td className="px-3 py-1.5 text-muted-foreground">
               {fk.ref_table}.{fk.ref_column}
             </td>
-            <td className="px-2 py-1 text-muted-foreground">{fk.on_delete ?? "—"}</td>
-            <td className="px-2 py-1 text-muted-foreground">{fk.on_update ?? "—"}</td>
-            <td className="px-2 py-1">
+            <td className="px-3 py-1.5 text-muted-foreground">{fk.on_delete}</td>
+            <td className="px-3 py-1.5 text-muted-foreground">{fk.on_update}</td>
+            <td className="px-3 py-1.5">
               {editable && (
                 <RowButton
                   label={`Drop foreign key ${fk.name}`}
@@ -814,17 +819,17 @@ function ForeignKeysPanel({
         ))}
 
         {pending.items.map((fk) => (
-          <tr key={fk.id} className="border-b border-border bg-green-500/5">
-            <td className="px-2 py-1">
+          <tr key={fk.id} className="border-b border-border bg-almond-soft/50">
+            <td className="px-3 py-1.5">
               <Input
                 aria-label="Foreign key name"
                 value={fk.name}
                 onChange={(e) => pending.update(fk.id, { name: e.target.value })}
                 placeholder={defaultForeignKeyName(tableName, fk.column || "column")}
-                className="h-6 text-xs"
+                className="h-8 min-w-28 text-[13px] md:text-[13px]"
               />
             </td>
-            <td className="px-2 py-1">
+            <td className="px-3 py-1.5">
               <OptionSelect
                 label="Column"
                 value={fk.column}
@@ -832,25 +837,25 @@ function ForeignKeysPanel({
                 onChange={(column) => pending.update(fk.id, { column })}
               />
             </td>
-            <td className="px-2 py-1">
+            <td className="px-3 py-1.5">
               <div className="flex gap-1">
                 <Input
                   aria-label="Referenced table"
                   value={fk.refTable}
                   onChange={(e) => pending.update(fk.id, { refTable: e.target.value })}
                   placeholder="table"
-                  className="h-6 flex-1 text-xs"
+                  className="h-8 min-w-24 flex-1 text-[13px] md:text-[13px]"
                 />
                 <Input
                   aria-label="Referenced column"
                   value={fk.refColumn}
                   onChange={(e) => pending.update(fk.id, { refColumn: e.target.value })}
                   placeholder="column"
-                  className="h-6 flex-1 text-xs"
+                  className="h-8 min-w-24 flex-1 text-[13px] md:text-[13px]"
                 />
               </div>
             </td>
-            <td className="px-2 py-1">
+            <td className="px-3 py-1.5">
               <OptionSelect
                 label="On delete"
                 value={fk.onDelete}
@@ -858,7 +863,7 @@ function ForeignKeysPanel({
                 onChange={(onDelete) => pending.update(fk.id, { onDelete })}
               />
             </td>
-            <td className="px-2 py-1">
+            <td className="px-3 py-1.5">
               <OptionSelect
                 label="On update"
                 value={fk.onUpdate}
@@ -866,7 +871,7 @@ function ForeignKeysPanel({
                 onChange={(onUpdate) => pending.update(fk.id, { onUpdate })}
               />
             </td>
-            <td className="px-2 py-1">
+            <td className="px-3 py-1.5">
               <RowButton
                 label="Remove new foreign key"
                 icon={X}
@@ -891,7 +896,7 @@ function ForeignKeysPanel({
           }
         />
       ) : (
-        <p className="p-3 text-xs text-muted-foreground">
+        <p className="p-3 text-[13px] text-muted-foreground">
           SQLite sets foreign keys only when a table is created.
         </p>
       )}

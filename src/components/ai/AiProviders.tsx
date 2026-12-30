@@ -1,5 +1,9 @@
 import { useRef, useState } from "react";
-import { Loader2, Pencil, Plus, Trash2 } from "lucide-react";
+import { AnimatePresence, motion } from "framer-motion";
+import { Bot, Pencil, Plus, Trash2, Wifi } from "lucide-react";
+import { Notice } from "@/components/settings/Notice";
+import { IconPlate, SaveMark, SettingsSection } from "@/components/settings/SettingsSection";
+import { useSaved } from "@/components/settings/useSaved";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -17,6 +21,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { EmptyState } from "@/components/ui/view-state";
 import {
   AI_PROVIDER_TYPES,
   deleteProvider,
@@ -32,7 +37,6 @@ import {
 } from "@/lib/aiProviders";
 import { confirmAction } from "@/lib/confirm";
 import { errorText, toastError } from "@/lib/errors";
-import { cn } from "@/lib/utils";
 import { useSettingsStore } from "@/stores/settingsStore";
 
 /** Add, edit, and delete AI providers. */
@@ -40,6 +44,7 @@ export function AiProviders() {
   const { getSetting } = useSettingsStore();
   const { providers, activeModels } = getAiConfig(getSetting);
   const [editing, setEditing] = useState<AiProvider | "new" | null>(null);
+  const { saved, markSaved } = useSaved();
   const activeCount = (id: string) =>
     activeModels.filter((ref) => parseModelRef(ref).providerId === id).length;
 
@@ -64,66 +69,82 @@ export function AiProviders() {
   };
 
   return (
-    <>
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-xs text-muted-foreground">
-          Services Badami can chat with. Keys stay on this device.
-        </p>
-        <Button size="sm" className="h-8 shrink-0 gap-1.5 text-xs" onClick={() => setEditing("new")}>
-          <Plus className="h-3.5 w-3.5" />
-          Add Provider
-        </Button>
-      </div>
-
+    <SettingsSection
+      title="AI providers"
+      icon={Bot}
+      desc="Services Badami can chat with. Keys stay on this device."
+      actions={
+        <>
+          <SaveMark saved={saved} />
+          <Button size="sm" onClick={() => setEditing("new")}>
+            <Plus />
+            Add provider
+          </Button>
+        </>
+      }
+    >
       {providers.length === 0 ? (
-        <p className="rounded-lg border border-dashed border-border/60 px-3 py-6 text-center text-xs text-muted-foreground">
-          No providers yet. Add one to start using AI.
-        </p>
+        <EmptyState
+          compact
+          icon={Bot}
+          title="No providers yet"
+          description="Add one to start using AI."
+        />
       ) : (
-        <ul className="divide-y divide-border/40 rounded-lg border border-border/60">
-          {providers.map((provider) => {
-            const problem = providerProblem(provider);
-            const count = activeCount(provider.id);
-            return (
-              <li key={provider.id} className="flex items-center gap-2 px-3 py-2.5">
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium">{provider.name}</p>
-                  <p className="truncate text-xs text-muted-foreground">
-                    {problem ? (
-                      <span className="text-destructive">{problem}</span>
-                    ) : (
-                      [
-                        provider.type === "custom"
-                          ? getConnection(provider).baseUrl
-                          : AI_PROVIDER_TYPES[provider.type].label,
-                        `${count} active model${count !== 1 ? "s" : ""}`,
-                      ]
-                        .filter((part) => part !== provider.name)
-                        .join(" · ")
-                    )}
-                  </p>
-                </div>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-7 w-7"
-                  onClick={() => setEditing(provider)}
-                  aria-label={`Edit ${provider.name}`}
+        <ul className="space-y-1">
+          <AnimatePresence initial={false}>
+            {providers.map((provider) => {
+              const problem = providerProblem(provider);
+              const count = activeCount(provider.id);
+              return (
+                <motion.li
+                  key={provider.id}
+                  layout
+                  initial={{ opacity: 0, y: -6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ type: "spring", stiffness: 420, damping: 34 }}
+                  className="flex items-center gap-3 py-1.5"
                 >
-                  <Pencil className="h-3.5 w-3.5" />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-7 w-7 hover:text-destructive"
-                  onClick={() => handleDelete(provider)}
-                  aria-label={`Delete ${provider.name}`}
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </Button>
-              </li>
-            );
-          })}
+                  <IconPlate icon={Bot} />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium">{provider.name}</p>
+                    <p className="truncate text-xs text-muted-foreground">
+                      {problem ? (
+                        <span className="text-danger-ink">{problem}</span>
+                      ) : (
+                        [
+                          provider.type === "custom"
+                            ? getConnection(provider).baseUrl
+                            : AI_PROVIDER_TYPES[provider.type].label,
+                          `${count} active model${count !== 1 ? "s" : ""}`,
+                        ]
+                          .filter((part) => part !== provider.name)
+                          .join(" · ")
+                      )}
+                    </p>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={() => setEditing(provider)}
+                    aria-label={`Edit ${provider.name}`}
+                  >
+                    <Pencil />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    className="hover:bg-danger-soft hover:text-danger-ink"
+                    onClick={() => handleDelete(provider)}
+                    aria-label={`Delete ${provider.name}`}
+                  >
+                    <Trash2 />
+                  </Button>
+                </motion.li>
+              );
+            })}
+          </AnimatePresence>
         </ul>
       )}
 
@@ -131,13 +152,22 @@ export function AiProviders() {
         <ProviderDialog
           provider={editing === "new" ? null : editing}
           onClose={() => setEditing(null)}
+          onSaved={markSaved}
         />
       )}
-    </>
+    </SettingsSection>
   );
 }
 
-function ProviderDialog({ provider, onClose }: { provider: AiProvider | null; onClose: () => void }) {
+function ProviderDialog({
+  provider,
+  onClose,
+  onSaved,
+}: {
+  provider: AiProvider | null;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
   const [type, setType] = useState<AiProviderType>(provider?.type ?? "openai");
   const [name, setName] = useState(provider?.name ?? "");
   const [apiKey, setApiKey] = useState(provider?.apiKey ?? "");
@@ -149,7 +179,7 @@ function ProviderDialog({ provider, onClose }: { provider: AiProvider | null; on
   const [saving, setSaving] = useState(false);
   // Changes with every edit, so a test never reports on values that are gone.
   const version = useRef(0);
-  const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [result, setResult] = useState<{ ok: boolean; title: string; message: string } | null>(null);
 
   const { label, keyPlaceholder, keyUrl } = AI_PROVIDER_TYPES[type];
   const draft = {
@@ -174,10 +204,14 @@ function ProviderDialog({ provider, onClose }: { provider: AiProvider | null; on
     try {
       const { length } = await requestModels(draft);
       if (tested !== version.current) return;
-      setResult({ ok: true, message: `Connected. ${length} model${length !== 1 ? "s" : ""} found.` });
+      setResult({
+        ok: true,
+        title: "It works",
+        message: `${length} model${length !== 1 ? "s" : ""} found.`,
+      });
     } catch (err) {
       if (tested !== version.current) return;
-      setResult({ ok: false, message: errorText(err) });
+      setResult({ ok: false, title: "The connection didn't work", message: errorText(err) });
     } finally {
       if (tested === version.current) setTesting(false);
     }
@@ -190,9 +224,10 @@ function ProviderDialog({ provider, onClose }: { provider: AiProvider | null; on
     setSaving(true);
     try {
       await saveProvider({ ...draft, id: provider?.id });
+      onSaved();
       onClose();
     } catch (err) {
-      setResult({ ok: false, message: `Couldn't save the provider: ${errorText(err)}` });
+      setResult({ ok: false, title: "Couldn't save the provider", message: errorText(err) });
       setSaving(false);
     }
   };
@@ -201,7 +236,7 @@ function ProviderDialog({ provider, onClose }: { provider: AiProvider | null; on
     <Dialog open onOpenChange={(open) => !open && !saving && onClose()}>
       <DialogContent className="sm:max-w-md" aria-describedby={undefined}>
         <DialogHeader>
-          <DialogTitle>{provider ? "Edit Provider" : "Add Provider"}</DialogTitle>
+          <DialogTitle>{provider ? "Edit provider" : "Add provider"}</DialogTitle>
         </DialogHeader>
         <form onSubmit={handleSave} onChange={handleEdit} className="space-y-4">
           <div className="space-y-1.5">
@@ -279,7 +314,7 @@ function ProviderDialog({ provider, onClose }: { provider: AiProvider | null; on
           )}
 
           <div className="space-y-1.5">
-            <Label htmlFor="ai-api-key">API Key{type === "custom" && " (optional)"}</Label>
+            <Label htmlFor="ai-api-key">API key{type === "custom" && " (optional)"}</Label>
             <Input
               id="ai-api-key"
               type="password"
@@ -292,7 +327,12 @@ function ProviderDialog({ provider, onClose }: { provider: AiProvider | null; on
             {keyUrl && (
               <p className="text-xs text-muted-foreground">
                 Get your key from{" "}
-                <a href={keyUrl} className="text-primary underline" target="_blank" rel="noreferrer">
+                <a
+                  href={keyUrl}
+                  className="font-semibold text-blue-ink hover:underline"
+                  target="_blank"
+                  rel="noreferrer"
+                >
                   {keyUrl.replace("https://", "")}
                 </a>
               </p>
@@ -300,35 +340,29 @@ function ProviderDialog({ provider, onClose }: { provider: AiProvider | null; on
           </div>
 
           {result && (
-            <p
-              role="status"
-              className={cn(
-                "break-words text-xs",
-                result.ok ? "text-green-600 dark:text-green-400" : "text-destructive",
-              )}
-            >
+            <Notice tone={result.ok ? "success" : "danger"} title={result.title}>
               {result.message}
-            </p>
+            </Notice>
           )}
+          {problem && <p className="text-xs text-muted-foreground">{problem}</p>}
 
           <DialogFooter className="sm:justify-between">
             <Button
               type="button"
               variant="outline"
               onClick={handleTest}
-              disabled={testing || saving || !!problem}
-              title={problem ?? undefined}
+              loading={testing}
+              disabled={saving || !!problem}
             >
-              {testing && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              Test Connection
+              <Wifi />
+              {testing ? "Testing" : "Test connection"}
             </Button>
             <div className="flex justify-end gap-2">
               <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={saving || !!problem} title={problem ?? undefined}>
-                {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                {provider ? "Save" : "Add Provider"}
+              <Button type="submit" loading={saving} disabled={!!problem}>
+                {saving ? "Saving" : provider ? "Save" : "Add provider"}
               </Button>
             </div>
           </DialogFooter>

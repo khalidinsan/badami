@@ -14,19 +14,14 @@ export function LoadErrorNote({
   return (
     <div
       role="alert"
-      className="flex items-start gap-2 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-[11px] text-red-800 dark:text-red-200"
+      className="flex items-start gap-2.5 rounded-2xl bg-danger-soft px-3.5 py-2.5 text-xs text-danger-ink"
     >
-      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+      <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
       <div className="min-w-0 flex-1">
-        <p className="font-medium">{title}</p>
-        <p className="mt-0.5 break-words opacity-90">{error}</p>
+        <p className="font-semibold">{title}</p>
+        <p className="mt-0.5 break-words">{error}</p>
       </div>
-      <Button
-        size="sm"
-        variant="ghost"
-        className="h-6 shrink-0 px-2 text-[11px]"
-        onClick={onRetry}
-      >
+      <Button size="xs" variant="ghost" className="text-danger-ink" onClick={onRetry}>
         Retry
       </Button>
     </div>

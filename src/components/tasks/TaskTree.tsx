@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useRef, type ComponentProps } from "react";
+import { motion } from "framer-motion";
 import { Plus, CheckSquare2, ListChecks, RotateCcw, Trash2, Star, FolderKanban } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -35,8 +36,12 @@ import * as taskQueries from "@/db/queries/tasks";
 import { useDataChanged } from "@/lib/dataEvents";
 import { toastError } from "@/lib/errors";
 import { nextStatus } from "./TaskCheckbox";
+import { isClosed } from "./taskDisplay";
 import type { TaskRow, ProjectRow } from "@/types/db";
 import type { TaskStatus } from "@/types/task";
+
+/** Longer lists change at once instead of sliding */
+const MAX_SLIDING = 100;
 
 interface TaskTreeProps {
   tasks: TaskRow[];
@@ -47,6 +52,8 @@ interface TaskTreeProps {
   /** Tasks picked for bulk actions. Applies to the top level only. */
   pickedIds?: Set<string>;
   onTogglePick?: (id: string) => void;
+  /** Finished tasks that are about to leave the list */
+  leavingIds?: Set<string>;
   projects?: ProjectRow[];
   onMoveToProject?: (taskId: string, projectId: string | null) => void;
   onDragTaskStart?: (taskId: string) => void;
@@ -61,6 +68,7 @@ export function TaskTree({
   onDeleteTask,
   pickedIds,
   onTogglePick,
+  leavingIds,
   projects,
   onMoveToProject,
   onDragTaskStart,
@@ -79,6 +87,12 @@ export function TaskTree({
   const [newSubtaskTitle, setNewSubtaskTitle] = useState("");
   const [savingSubtask, setSavingSubtask] = useState(false);
   const [activeDragTask, setActiveDragTask] = useState<TaskRow | null>(null);
+
+  // Rows fade in when they are added, not when the list opens.
+  const shownBefore = useRef(false);
+  useEffect(() => {
+    shownBefore.current = true;
+  }, []);
 
   // Local copy, so a change shows at once for tasks that are not in the store
   const [localTasks, setLocalTasks] = useState<TaskRow[]>(tasks);
@@ -101,7 +115,7 @@ export function TaskTree({
       if (id === childrenLoadId.current) setChildrenMap(new Map(loaded));
     } catch (err) {
       if (id === childrenLoadId.current) {
-        toastError("Couldn't load subtasks", err, () => void loadChildren(parentIds));
+        toastError("Couldn't load the steps", err, () => void loadChildren(parentIds));
       }
     }
   }, []);
@@ -264,97 +278,70 @@ export function TaskTree({
           {localTasks.map((task) => {
             const isExpanded = expandedIds.has(task.id);
             const children = childrenMap.get(task.id);
-            const hasChildren = subtaskProgress.has(task.id);
+            const closed = isClosed(task);
+            const slides = localTasks.length <= MAX_SLIDING;
+            const item: ComponentProps<typeof TaskItem> = {
+              task,
+              labels: taskLabels.get(task.id),
+              depth: task.depth,
+              hasChildren: subtaskProgress.has(task.id),
+              expanded: isExpanded,
+              selected: selectedTaskId === task.id,
+              subtaskProgress: subtaskProgress.get(task.id),
+              onToggle: handleToggle,
+              onToggleStar: toggleStar,
+              onClick: onSelectTask,
+              onToggleSelect: onTogglePick,
+              picked: pickedIds?.has(task.id),
+              onExpand: toggleExpand,
+            };
+            const addStep = task.depth < 2 && (
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                className="mr-1 opacity-0 focus-visible:opacity-100 group-hover:opacity-100"
+                onClick={() => {
+                  setAddingSubtaskFor(addingSubtaskFor === task.id ? null : task.id);
+                  setNewSubtaskTitle("");
+                }}
+                title="Add step"
+                aria-label="Add step"
+              >
+                <Plus />
+              </Button>
+            );
 
             return (
-              <div key={task.id}>
+              <motion.div
+                key={task.id}
+                layout={slides ? "position" : false}
+                // Only when rows come or go. Dragging moves the rows itself.
+                layoutDependency={localTasks.length}
+                initial={slides && shownBefore.current ? { opacity: 0 } : false}
+                animate={{ opacity: leavingIds?.has(task.id) ? 0 : 1 }}
+                transition={{
+                  layout: { type: "spring", stiffness: 420, damping: 34 },
+                  opacity: { duration: 0.2, delay: leavingIds?.has(task.id) ? 0.5 : 0 },
+                }}
+              >
                 <ContextMenu>
                   <ContextMenuTrigger asChild>
                     {isManualSort ? (
                       <div>
-                        <SortableTaskItem
-                          task={task}
-                          labels={taskLabels.get(task.id)}
-                          hasChildren={hasChildren}
-                          expanded={isExpanded}
-                          selected={selectedTaskId === task.id}
-                          subtaskProgress={subtaskProgress.get(task.id)}
-                          onToggle={handleToggle}
-                          onToggleStar={toggleStar}
-                          onClick={onSelectTask}
-                          onToggleSelect={onTogglePick}
-                          picked={pickedIds?.has(task.id)}
-                          onExpand={toggleExpand}
-                        >
-                          {task.depth < 2 && (
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="h-5 w-5 shrink-0 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100"
-                              onClick={() => {
-                                setAddingSubtaskFor(
-                                  addingSubtaskFor === task.id ? null : task.id,
-                                );
-                                setNewSubtaskTitle("");
-                              }}
-                              title="Add subtask"
-                              aria-label="Add subtask"
-                            >
-                              <Plus className="h-3 w-3" />
-                            </Button>
-                          )}
-                        </SortableTaskItem>
+                        <SortableTaskItem {...item}>{addStep}</SortableTaskItem>
                       </div>
                     ) : (
-                      <div className="group relative flex items-center gap-1 rounded-lg transition-colors hover:bg-muted/60">
+                      <div className="group relative flex items-center">
                         <div className="min-w-0 flex-1">
-                          <TaskItem
-                            task={task}
-                            labels={taskLabels.get(task.id)}
-                            depth={task.depth}
-                            hasChildren={hasChildren}
-                            expanded={isExpanded}
-                            selected={selectedTaskId === task.id}
-                            noHover
-                            subtaskProgress={subtaskProgress.get(task.id)}
-                            onToggle={handleToggle}
-                            onToggleStar={toggleStar}
-                            onClick={onSelectTask}
-                            onToggleSelect={onTogglePick}
-                            picked={pickedIds?.has(task.id)}
-                            onExpand={toggleExpand}
-                          />
+                          <TaskItem {...item} />
                         </div>
-                        {task.depth < 2 && (
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-5 w-5 shrink-0 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100"
-                            onClick={() => {
-                              setAddingSubtaskFor(
-                                addingSubtaskFor === task.id ? null : task.id,
-                              );
-                              setNewSubtaskTitle("");
-                            }}
-                            title="Add subtask"
-                              aria-label="Add subtask"
-                          >
-                            <Plus className="h-3 w-3" />
-                          </Button>
-                        )}
+                        {addStep}
                       </div>
                     )}
                   </ContextMenuTrigger>
                   <ContextMenuContent>
-                    <ContextMenuItem
-                      onClick={() =>
-                        changeStatus(
-                          task.id,
-                          task.status === "done" || task.status === "cancelled" ? "todo" : "done",
-                        )
-                      }
-                    >
-                      {task.status === "done" || task.status === "cancelled" ? (
+                    <ContextMenuItem onClick={() => changeStatus(task.id, closed ? "todo" : "done")}>
+                      {closed ? (
                         <><RotateCcw /> Reopen</>
                       ) : (
                         <><CheckSquare2 /> Mark done</>
@@ -374,11 +361,11 @@ export function TaskTree({
                       <ContextMenuSub>
                         <ContextMenuSubTrigger>
                           <FolderKanban className="h-4 w-4" />
-                          Move to Project
+                          Move to project
                         </ContextMenuSubTrigger>
                         <ContextMenuSubContent>
                           <ContextMenuItem onClick={() => onMoveToProject(task.id, null)}>
-                            Inbox (No Project)
+                            Inbox (no project)
                           </ContextMenuItem>
                           <ContextMenuSeparator />
                           {projects.map((p) => (
@@ -389,10 +376,10 @@ export function TaskTree({
                         </ContextMenuSubContent>
                       </ContextMenuSub>
                     )}
-                    {task.depth < 2 && task.status !== "done" && task.status !== "cancelled" && (
+                    {task.depth < 2 && !closed && (
                       <ContextMenuItem onClick={() => setAddingSubtaskFor(task.id)}>
                         <Plus className="h-4 w-4" />
-                        Add Subtask
+                        Add step
                       </ContextMenuItem>
                     )}
                     {onDeleteTask && (
@@ -406,9 +393,9 @@ export function TaskTree({
                   </ContextMenuContent>
                 </ContextMenu>
 
-                {/* Inline add subtask input */}
+                {/* Inline field for a new step */}
                 {addingSubtaskFor === task.id && (
-                  <div className="ml-12 mt-1 flex items-center gap-2 pr-2">
+                  <div className="mt-1 mb-2 ml-12 flex items-center gap-2 pr-2">
                     <Input
                       autoFocus
                       value={newSubtaskTitle}
@@ -420,17 +407,18 @@ export function TaskTree({
                           setAddingSubtaskFor(null);
                         }
                       }}
-                      placeholder="Subtask title..."
-                      className="h-7 text-xs"
+                      placeholder="What is the next step?"
+                      aria-label="Step title"
+                      className="h-8 text-[13px] md:text-[13px]"
                     />
                     <Button
                       size="sm"
-                      variant="ghost"
-                      className="h-7 px-2 text-xs"
-                      disabled={!newSubtaskTitle.trim() || savingSubtask}
+                      variant="secondary"
+                      disabled={!newSubtaskTitle.trim()}
+                      loading={savingSubtask}
                       onClick={() => handleAddSubtask(task)}
                     >
-                      Add
+                      {savingSubtask ? "Adding" : "Add"}
                     </Button>
                   </div>
                 )}
@@ -446,7 +434,7 @@ export function TaskTree({
                     onMoveToProject={onMoveToProject}
                   />
                 )}
-              </div>
+              </motion.div>
             );
           })}
         </div>
@@ -455,7 +443,7 @@ export function TaskTree({
       {/* DragOverlay portals to document.body — bypasses sidebar stacking context */}
       <DragOverlay dropAnimation={null}>
         {activeDragTask ? (
-          <div className="rounded-lg border border-border/60 bg-background shadow-xl ring-1 ring-primary/20 opacity-95">
+          <div className="elev-pop rounded-xl bg-card">
             <TaskItem
               task={activeDragTask}
               labels={taskLabels.get(activeDragTask.id)}
@@ -463,7 +451,6 @@ export function TaskTree({
               hasChildren={false}
               expanded={false}
               selected={false}
-              noHover
               onToggle={() => {}}
               onClick={() => {}}
             />

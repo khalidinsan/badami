@@ -1,21 +1,6 @@
 import { useEffect, useState } from "react";
-import {
-  CheckCircle2,
-  Loader2,
-  Lock,
-  ShieldAlert,
-  ShieldCheck,
-  XCircle,
-} from "lucide-react";
+import { Lock, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -27,7 +12,9 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { ErrorState, LoadingState } from "@/components/ui/view-state";
+import { shortPath } from "@/components/local-dev/serviceView";
 import { LoadErrorNote } from "@/components/local-dev/LoadErrorNote";
+import { CodeBlock, Fact, Hint, Section } from "@/components/local-dev/Section";
 import { useLocalDevStore } from "@/stores/localDevStore";
 import type { TrustCaResult } from "@/types/localDev";
 
@@ -73,151 +60,98 @@ export function TlsCard() {
   };
 
   return (
-    <Card className="py-4">
-      <CardHeader className="px-4 pb-2 pt-0">
-        <CardTitle className="flex items-center gap-2 text-sm">
-          <Lock className="h-4 w-4" />
-          TLS · local CA + per-site certs
-        </CardTitle>
-        <CardDescription className="text-xs">
-          Badami issues a local Certificate Authority and uses it to sign leaf
-          certs for every secured <code className="font-mono">*.test</code> site.
-          Trust the CA once (System keychain) and{" "}
-          <code className="font-mono">https://foo.test</code> stops warning. The
-          CA key never leaves this machine.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-3 px-4">
-        {loadError &&
-          (status ? (
-            <LoadErrorNote
-              title="Couldn't refresh the certificate status"
-              error={loadError}
-              onRetry={() => void loadTlsStatus()}
-            />
-          ) : (
-            <ErrorState
-              compact
-              title="Couldn't read the certificate status"
-              error={loadError}
-              onRetry={() => void loadTlsStatus()}
-            />
-          ))}
-        {!status && !loadError && (
-          <LoadingState compact label="Checking certificates..." />
-        )}
+    <Section
+      title="HTTPS"
+      description="Badami makes its own certificates for your sites. Trust its certificate authority once, and https sites open without warnings. The key never leaves this Mac."
+      actions={
+        status && (
+          <Button size="sm" variant="ghost" disabled={tlsBusy} onClick={() => void loadTlsStatus()}>
+            Refresh
+          </Button>
+        )
+      }
+    >
+      {loadError &&
+        (status ? (
+          <LoadErrorNote
+            title="Couldn't refresh the certificate status"
+            error={loadError}
+            onRetry={() => void loadTlsStatus()}
+          />
+        ) : (
+          <ErrorState
+            compact
+            title="Couldn't read the certificate status"
+            error={loadError}
+            onRetry={() => void loadTlsStatus()}
+          />
+        ))}
+      {!status && !loadError && <LoadingState compact label="Checking certificates" />}
 
-        {status && (
-          <>
-            <div className="grid gap-2 sm:grid-cols-2">
-              <StatusCell
-                ok={caExists}
-                title="CA on disk"
-                detail={
-                  status?.ca_cert_path
-                    ? truncatePath(status.ca_cert_path)
-                    : "Not yet generated — click Ensure CA"
-                }
-              />
-              <StatusCell
-                ok={caTrusted}
-                title="CA trusted"
-                detail={
-                  caTrusted
-                    ? "Already trusted in the System keychain"
-                    : "https://*.test will warn until this is set"
-                }
-              />
-            </div>
-    
-            <div className="flex flex-wrap gap-2">
-              <Button
-                size="sm"
-                variant="outline"
-                className="h-8 gap-1.5 text-xs"
-                disabled={tlsBusy}
-                onClick={() => void ensureTlsCa()}
-              >
-                {tlsBusy ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <ShieldCheck className="h-3.5 w-3.5" />
-                )}
-                {caExists ? "Verify CA" : "Ensure CA"}
-              </Button>
-              <Button
-                size="sm"
-                className="h-8 gap-1.5 text-xs"
-                disabled={tlsBusy || caTrusted}
-                onClick={() => void openTrustDialog()}
-              >
-                {tlsBusy ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Lock className="h-3.5 w-3.5" />
-                )}
-                Trust CA…
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-8 gap-1.5 text-xs"
-                disabled={tlsBusy}
-                onClick={() => void loadTlsStatus()}
-              >
-                Refresh
-              </Button>
-            </div>
-          </>
-        )}
-
-        {status && !caTrusted && (
-          <div className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-900 dark:text-amber-100">
-            <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-            <p>
-              Trust CA runs <code className="font-mono">security add-trusted-cert</code> via
-              one macOS admin prompt (osascript). Rust composes the argv locally — no
-              user-writable script is executed as root. After trusting, Chrome / Safari /
-              Firefox accept your leaf certs without warnings.
-            </p>
+      {status && (
+        <>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Fact
+              ok={caExists ? true : null}
+              title={caExists ? "Certificate authority created" : "No certificate authority yet"}
+              detail={status.ca_cert_path ? shortPath(status.ca_cert_path) : "Create it to use HTTPS"}
+            />
+            <Fact
+              ok={caTrusted ? true : null}
+              title={caTrusted ? "Trusted by this Mac" : "Not trusted yet"}
+              detail={caTrusted ? "Saved in the System keychain" : "Browsers warn on https sites until then"}
+            />
           </div>
-        )}
 
-        {status && status.secured_sites.length > 0 && (
-          <div className="rounded-lg border border-border/50 bg-muted/20 p-3">
-            <p className="mb-2 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-              Secured sites ({status.secured_sites.length})
-            </p>
-            <ul className="space-y-1">
-              {status.secured_sites.map((site) => (
-                <li
-                  key={`${site.name}.${site.tld}`}
-                  className="flex items-center gap-2 text-xs"
-                >
-                  <ShieldCheck className="h-3 w-3 shrink-0 text-emerald-600" />
-                  <span className="font-medium">
-                    {site.name}.{site.tld}
-                  </span>
-                  <span
-                    className="ml-auto truncate font-mono text-[10px] text-muted-foreground"
-                    title={site.cert_path}
-                  >
-                    {truncatePath(site.cert_path)}
-                  </span>
-                </li>
+          <div className="flex flex-wrap items-center gap-2">
+            {!caTrusted && (
+              <Button loading={tlsBusy} onClick={() => void openTrustDialog()}>
+                <Lock />
+                {tlsBusy ? "Working on it" : "Trust it"}
+              </Button>
+            )}
+            <Button variant="outline" disabled={tlsBusy} onClick={() => void ensureTlsCa()}>
+              <ShieldCheck />
+              {caExists ? "Check it" : "Create it"}
+            </Button>
+          </div>
+          {!caTrusted && (
+            <Hint>macOS asks for your password once. You see the exact command before it runs.</Hint>
+          )}
+
+          {status.secured_sites.length > 0 && (
+            <div>
+              <h3 className="mb-1.5 text-[13px] font-semibold">
+                Sites with HTTPS ({status.secured_sites.length})
+              </h3>
+              <ul className="space-y-1.5">
+                {status.secured_sites.map((site) => (
+                  <li key={`${site.name}.${site.tld}`} className="flex items-center gap-2 text-[13px]">
+                    <ShieldCheck className="size-4 shrink-0 text-success-ink" aria-hidden />
+                    <span className="shrink-0 font-medium">
+                      {site.name}.{site.tld}
+                    </span>
+                    <span
+                      className="ml-auto truncate font-mono text-xs text-muted-foreground"
+                      title={site.cert_path}
+                    >
+                      {shortPath(site.cert_path)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {status.notes.length > 0 && (
+            <ul className="list-inside list-disc text-xs text-muted-foreground">
+              {status.notes.slice(0, 4).map((n, i) => (
+                <li key={i}>{n}</li>
               ))}
             </ul>
-          </div>
-        )}
-
-        {status?.notes && status.notes.length > 0 && (
-          <ul className="list-inside list-disc text-[11px] text-muted-foreground">
-            {status.notes.slice(0, 4).map((n, i) => (
-              <li key={i}>{n}</li>
-            ))}
-          </ul>
-        )}
-      </CardContent>
+          )}
+        </>
+      )}
 
       <AlertDialog
         open={trustOpen}
@@ -230,32 +164,20 @@ export function TlsCard() {
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Trust the local Badami CA?</AlertDialogTitle>
+            <AlertDialogTitle>Trust Badami&apos;s certificate authority?</AlertDialogTitle>
             <AlertDialogDescription asChild>
-              <div className="space-y-2 text-xs">
-                <p>
-                  macOS will prompt once for your administrator password. Rust runs the
-                  following argv via <code className="font-mono">security(1)</code> through
-                  osascript — nothing is interpolated from a shell string.
-                </p>
-                {trustPreview?.step && (
-                  <pre className="max-h-32 overflow-auto rounded bg-[#0d1117] p-2 font-mono text-[10px] text-[#c9d1d9]">
-                    {trustPreview.step}
-                  </pre>
-                )}
-                <p className="text-muted-foreground">
-                  CA cert path:{" "}
-                  <code className="font-mono text-[11px]">
-                    {trustPreview?.ca_cert_path ?? status?.ca_cert_path ?? "—"}
-                  </code>
+              <div className="min-w-0 space-y-2.5 text-sm">
+                <p>macOS asks for your administrator password once, then runs this command:</p>
+                {trustPreview?.step && <CodeBlock>{trustPreview.step}</CodeBlock>}
+                <p className="text-xs break-all">
+                  Certificate: {trustPreview?.ca_cert_path ?? status?.ca_cert_path ?? "not created yet"}
                 </p>
               </div>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel className="text-xs">Cancel</AlertDialogCancel>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
-              className="text-xs"
               disabled={tlsBusy}
               onClick={() => {
                 setTrustOpen(false);
@@ -263,56 +185,11 @@ export function TlsCard() {
                 void trustTlsCa({ run: true });
               }}
             >
-              Trust CA
+              Trust it
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </Card>
+    </Section>
   );
-}
-
-function StatusCell({
-  ok,
-  title,
-  detail,
-}: {
-  ok: boolean;
-  title: string;
-  detail: string;
-}) {
-  return (
-    <div className="rounded-lg border border-border/50 px-3 py-2 text-xs">
-      <div className="flex items-center gap-1.5 font-medium">
-        {ok ? (
-          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-        ) : (
-          <XCircle className="h-3.5 w-3.5 text-muted-foreground" />
-        )}
-        {title}
-        {ok && (
-          <Badge variant="outline" className="h-4 px-1 text-[9px] uppercase">
-            ok
-          </Badge>
-        )}
-      </div>
-      <p className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground" title={detail}>
-        {detail}
-      </p>
-    </div>
-  );
-}
-
-/**
- * Shorten long cert / key paths for display. Keeps enough of the leaf name
- * that two certs in the same dir are still distinguishable.
- */
-function truncatePath(path: string): string {
-  if (path.length <= 72) return path;
-  // Keep the leaf and show the start of the first path segment.
-  const parts = path.split("/");
-  if (parts.length <= 2) return `${path.slice(0, 36)}…${path.slice(-32)}`;
-  const leaf = parts.slice(-3).join("/");
-  const head = parts.slice(0, 2).join("/");
-  return `${head}/…/${leaf}`;
 }

@@ -7,6 +7,7 @@ import { useAppTabStore } from "@/stores/appTabStore";
 import { useDbConnection } from "@/hooks/useDbConnection";
 import { useCloseInnerTab, useTabActive, useUnsavedInTab } from "@/components/layout/TabActive";
 import { ConnectionList } from "@/components/database/ConnectionList";
+import { ConnectPanel } from "@/components/database/ConnectPanel";
 import { ConnectionForm } from "@/components/database/ConnectionForm";
 import { DbWorkspace } from "@/components/database/DbWorkspace";
 import { PasswordDialog } from "@/components/database/PasswordDialog";
@@ -29,8 +30,19 @@ export function DatabasePage() {
   const setViewMode = useDbStore((s) => s.setViewMode);
   const hasUnsaved = useDbStore((s) => s.dirtyTabIds.size > 0);
   useUnsavedInTab(hasUnsaved ? "Database" : null);
-  const { open, disconnect, remove, passwordRequest, submitPassword, cancelPassword } =
-    useDbConnection();
+  const {
+    open,
+    disconnect,
+    remove,
+    opening,
+    closeOpening,
+    retryOpening,
+    openNow,
+    askPassword,
+    passwordRequest,
+    submitPassword,
+    cancelPassword,
+  } = useDbConnection();
   const [form, setForm] = useState<{ connection: DbConnectionRow | null } | null>(null);
 
   // Every open connection keeps its workspace, so results, edits, and running
@@ -83,18 +95,33 @@ export function DatabasePage() {
           <DbWorkspace
             connection={conn}
             isVisible={conn.id === visibleId}
-            onBackToList={() => setViewMode("connections")}
+            onBackToList={() => {
+              closeOpening();
+              setViewMode("connections");
+            }}
             onReconnect={() => void open(conn)}
             onDisconnect={() => void disconnect(conn)}
           />
         </div>
       ))}
 
-      {!visibleId && (
+      {!visibleId && opening && (
+        <ConnectPanel
+          key={`connect-${opening.id}`}
+          connection={opening}
+          onBack={closeOpening}
+          onRetry={retryOpening}
+          onAskPassword={askPassword}
+          onEdit={() => setForm({ connection: opening })}
+          onOpenNow={openNow}
+        />
+      )}
+
+      {!visibleId && !opening && (
         <ConnectionList
           onNewConnection={() => setForm({ connection: null })}
           onEditConnection={(connection) => setForm({ connection })}
-          onOpen={(conn) => void open(conn)}
+          onOpen={(conn, sql) => void open(conn, sql)}
           onDisconnect={(conn) => void disconnect(conn)}
           onDelete={(conn) => void remove(conn)}
         />
@@ -104,7 +131,7 @@ export function DatabasePage() {
 
       {passwordRequest && (
         <PasswordDialog
-          key={passwordRequest.connection.id}
+          key={`password-${passwordRequest.connection.id}`}
           request={passwordRequest}
           onSubmit={(password, save) => void submitPassword(password, save)}
           onCancel={cancelPassword}

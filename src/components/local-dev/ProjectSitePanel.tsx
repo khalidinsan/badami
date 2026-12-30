@@ -3,11 +3,9 @@ import {
   ExternalLink,
   Globe,
   Link2,
-  Loader2,
   Lock,
   RefreshCw,
   Unlink,
-  Code2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -18,6 +16,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { StatusPill } from "@/components/ui/status-pill";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state";
 import { LoadErrorNote } from "@/components/local-dev/LoadErrorNote";
 import { useTabActive } from "@/components/layout/TabActive";
@@ -28,6 +27,7 @@ import type { SiteInfo } from "@/types/localDev";
 import { errorText } from "@/lib/errors";
 import { isMacOS } from "@/lib/platform";
 import { cn } from "@/lib/utils";
+import { shortPath } from "./serviceView";
 
 interface ProjectSitePanelProps {
   projectId: string;
@@ -126,49 +126,35 @@ export function ProjectSitePanel({ projectId }: ProjectSitePanelProps) {
 
   if (!isMacOS()) {
     return (
-      <div className="flex flex-col items-center justify-center py-12 text-center">
-        <Globe className="mb-2 h-8 w-8 text-muted-foreground/30" />
-        <p className="text-sm text-muted-foreground">
-          Local Dev sites are available on macOS only.
-        </p>
-      </div>
+      <EmptyState
+        icon={Globe}
+        title="Local sites need a Mac"
+        description="Local Dev only works on macOS."
+      />
     );
   }
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/40 px-4 py-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-sm font-medium">Local sites</span>
-          {!!linked?.length && (
-            <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
-              {linked.length}
-            </Badge>
-          )}
-          {/* Same honesty as the Sites tab: with nginx down these URLs refuse
-              connections, so say it rather than letting Open look functional. */}
-          {!!linked?.length && nginxStopped && (
-            <Badge
-              variant="outline"
-              className="h-5 px-1.5 text-[10px] border-amber-500/40 text-amber-700 dark:text-amber-400"
-            >
-              nginx stopped
-            </Badge>
-          )}
-        </div>
+      <div className="flex flex-wrap items-center gap-2 px-6 py-3">
+        <h2 className="font-display text-[17px] font-semibold">Local sites</h2>
+        {!!linked?.length && <Badge variant="secondary">{linked.length}</Badge>}
+        {/* With nginx down these addresses refuse connections, so say it rather
+            than letting Open look functional. */}
+        {!!linked?.length && nginxStopped && <StatusPill tone="slow">nginx is off</StatusPill>}
         <Button
           size="sm"
           variant="ghost"
-          className="h-8 gap-1.5 text-xs"
-          disabled={refreshing}
+          className="ml-auto"
+          loading={refreshing}
           onClick={() => void reload()}
         >
-          <RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} />
-          Refresh
+          <RefreshCw />
+          {refreshing ? "Refreshing" : "Refresh"}
         </Button>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-auto p-4">
+      <div className="min-h-0 flex-1 overflow-auto px-6 pt-1 pb-24">
         {linked && error !== null && (
           <div className="mb-4">
             <LoadErrorNote
@@ -186,7 +172,7 @@ export function ProjectSitePanel({ projectId }: ProjectSitePanelProps) {
               onRetry={() => void reload()}
             />
           ) : (
-            <LoadingState label="Loading sites..." />
+            <LoadingState label="Loading sites" />
           )
         ) : linked.length === 0 ? (
           <EmptyState
@@ -195,104 +181,73 @@ export function ProjectSitePanel({ projectId }: ProjectSitePanelProps) {
             description="Link a site from Local Dev to open it and see its PHP version here."
           />
         ) : (
-          <div className="overflow-hidden rounded-xl border border-border/60">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-border/50 bg-muted/40 text-[10px] uppercase tracking-wider text-muted-foreground">
-                <tr>
-                  <th className="px-3 py-2 font-medium">Site</th>
-                  <th className="px-3 py-2 font-medium">Kind</th>
-                  <th className="px-3 py-2 font-medium">PHP</th>
-                  <th className="px-3 py-2 font-medium text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {linked.map((row) => {
-                  const live = servedSites.find((s) => s.name === row.name && s.tld === row.tld);
-                  // Only a list that loaded can say a site is gone.
-                  const gone = !!sitesResult && !sitesError && !live;
-                  const phpVersion = live
-                    ? live.isolated
-                      ? live.php_version
-                      : null
-                    : row.php_version;
-                  return (
-                    <tr
-                      key={row.id}
-                      className="border-b border-border/30 last:border-0"
+          <ul className="surface-card px-[18px] py-1.5">
+            {linked.map((row) => {
+              const live = servedSites.find((s) => s.name === row.name && s.tld === row.tld);
+              // Only a list that loaded can say a site is gone.
+              const gone = !!sitesResult && !sitesError && !live;
+              const phpVersion = live
+                ? live.isolated
+                  ? live.php_version
+                  : null
+                : row.php_version;
+              return (
+                <li
+                  key={row.id}
+                  className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-border py-2 first:border-0"
+                >
+                  <Globe
+                    aria-hidden
+                    className={cn("size-4 shrink-0", gone || nginxStopped ? "text-ink-2" : "text-blue-ink")}
+                  />
+                  <div className="min-w-40 flex-1">
+                    <p className="flex items-center gap-1.5 text-sm font-medium">
+                      <span className="truncate">
+                        {row.name}.{row.tld}
+                      </span>
+                      {(live ? live.secured : row.secured === 1) && !gone && (
+                        <Lock className="size-3 shrink-0 text-success-ink" aria-label="HTTPS" />
+                      )}
+                    </p>
+                    <p className="truncate text-xs text-muted-foreground" title={row.path}>
+                      <span className="font-mono">{shortPath(row.path)}</span>
+                      {phpVersion ? `, PHP ${phpVersion}` : ", default PHP"}
+                    </p>
+                  </div>
+                  <Badge variant={gone ? "warning" : "secondary"}>
+                    {gone ? "No longer served" : (live?.kind ?? row.kind) === "linked" ? "Linked" : "Parked"}
+                  </Badge>
+                  <div className="flex gap-1">
+                    {!gone && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => void openSiteUrl(row.name)}
+                      >
+                        <ExternalLink />
+                        Open
+                      </Button>
+                    )}
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="text-danger-ink"
+                      disabled={linkBusy}
+                      onClick={() => void handleUnlink(row)}
                     >
-                      <td className="px-3 py-2.5">
-                        <div className="flex items-center gap-1.5 font-medium">
-                          {(live ? live.secured : row.secured === 1) && !gone && (
-                            <Lock
-                              className="h-3 w-3 shrink-0 text-emerald-600"
-                              aria-label="HTTPS"
-                            />
-                          )}
-                          {row.name}.{row.tld}
-                        </div>
-                        <div className="truncate font-mono text-[10px] text-muted-foreground">
-                          {row.path}
-                        </div>
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <Badge
-                          variant="outline"
-                          className={cn(
-                            "h-5 text-[10px]",
-                            gone && "border-amber-500/40 text-amber-700 dark:text-amber-400",
-                          )}
-                        >
-                          {gone ? "No longer served" : (live?.kind ?? row.kind)}
-                        </Badge>
-                      </td>
-                      <td className="px-3 py-2.5">
-                        {phpVersion ? (
-                          <Badge variant="secondary" className="h-5 gap-1 text-[10px]">
-                            <Code2 className="h-2.5 w-2.5" />
-                            {phpVersion}
-                          </Badge>
-                        ) : (
-                          <span className="text-muted-foreground">default</span>
-                        )}
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <div className="flex flex-wrap justify-end gap-1">
-                          {!gone && (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              className="h-7 gap-1 px-2 text-[11px]"
-                              onClick={() => void openSiteUrl(row.name)}
-                            >
-                              <ExternalLink className="h-3 w-3" />
-                              Open
-                            </Button>
-                          )}
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="h-7 gap-1 px-2 text-[11px] text-destructive"
-                            disabled={linkBusy}
-                            onClick={() => void handleUnlink(row)}
-                          >
-                            <Unlink className="h-3 w-3" />
-                            Unlink
-                          </Button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                      <Unlink />
+                      Unlink
+                    </Button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
         )}
 
         {/* Link another runtime site to this project */}
-        <div className="mt-4 rounded-xl border border-border/60 bg-card p-3">
-          <p className="mb-2 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-            Link site to this project
-          </p>
+        <div className="surface-card mt-4 space-y-2.5 p-[18px]">
+          <h3 className="text-sm font-semibold">Link a site to this project</h3>
           {!sitesResult ? (
             sitesError ? (
               <LoadErrorNote
@@ -301,46 +256,40 @@ export function ProjectSitePanel({ projectId }: ProjectSitePanelProps) {
                 onRetry={() => void reload()}
               />
             ) : (
-              <p className="text-xs text-muted-foreground">Looking for sites...</p>
+              <p className="text-[13px] text-muted-foreground">Looking for sites</p>
             )
           ) : availableToLink.length === 0 ? (
-            <p className="text-xs text-muted-foreground">
+            <p className="text-[13px] text-muted-foreground">
               {servedSites.length === 0
-                ? "No Local Dev sites discovered yet. Open Local Dev → Sites to park a folder."
-                : "All discovered sites are already linked here."}
+                ? "There are no local sites yet. Add one in Local Dev, on the Sites tab."
+                : "Every local site is already linked here."}
             </p>
           ) : (
             <div className="flex flex-wrap items-end gap-2">
               <div className="min-w-[200px] flex-1">
                 <Select value={pickSite} onValueChange={setPickSite}>
-                  <SelectTrigger className="h-8 text-xs">
-                    <SelectValue placeholder="Choose a site…" />
+                  <SelectTrigger aria-label="Site" className="w-full">
+                    <SelectValue placeholder="Choose a site" />
                   </SelectTrigger>
                   <SelectContent>
                     {availableToLink.map((s) => (
                       <SelectItem
                         key={`${s.name}:${s.path}`}
                         value={`${s.name}::${s.path}`}
-                        className="text-xs"
                       >
-                        {s.name}.{s.tld} · {s.kind}
+                        {s.name}.{s.tld}
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
               </div>
               <Button
-                size="sm"
-                className="h-8 gap-1.5 text-xs"
-                disabled={!pickSite || linkBusy}
+                disabled={!pickSite}
+                loading={linkBusy}
                 onClick={() => void handleLink()}
               >
-                {linkBusy ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Link2 className="h-3.5 w-3.5" />
-                )}
-                Link
+                <Link2 />
+                {linkBusy ? "Saving" : "Link site"}
               </Button>
             </div>
           )}

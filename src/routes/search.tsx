@@ -9,9 +9,9 @@ export const Route = createFileRoute("/search")({
 
 function SearchPage() {
   return (
-    <div className="flex h-screen flex-col overflow-hidden rounded-lg border border-border/30">
+    <>
       <CommandPalette isWindow onClose={() => void getCurrentWindow().close()} />
       <Toaster richColors position="bottom-center" />
-    </div>
+    </>
   );
 }

@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Search, Trash2, X, Filter, Clock } from "lucide-react";
+import { Search, Trash2, X } from "lucide-react";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
 import { Button } from "@/components/ui/button";
@@ -11,16 +11,16 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state";
+import { Skeleton } from "@/components/ui/skeleton";
+import { EmptyState, ErrorState } from "@/components/ui/view-state";
 import type { ApiHistorySummary } from "@/db/queries/api";
 import { HISTORY_LIMIT, useApiHistory } from "@/hooks/useApiHistory";
 import { confirmAction } from "@/lib/confirm";
 import { formatDateTime } from "@/lib/dateUtils";
 import { toastError } from "@/lib/errors";
-import { METHOD_COLORS, HTTP_METHODS } from "@/types/api";
-import type { HttpMethod } from "@/types/api";
-import { HistoryDetail, StatusBadge } from "./HistoryDetail";
+import { HTTP_METHODS } from "@/types/api";
+import { MethodBadge, StatusBadge } from "./badges";
+import { HistoryDetail } from "./HistoryDetail";
 
 dayjs.extend(relativeTime);
 
@@ -96,103 +96,71 @@ export function HistoryPanel({ projectId, onClose }: HistoryPanelProps) {
   }
 
   return (
-    <div className="flex h-full flex-col">
-      {/* Header */}
-      <div className="flex items-center justify-between border-b border-white/10 px-3 py-2">
-        <div className="flex items-center gap-1.5">
-          <Clock className="h-3.5 w-3.5 text-[#007AFF]" />
-          <h3 className="text-xs font-semibold">History</h3>
+    <section
+      aria-label="History"
+      className="surface-card @container flex h-full flex-col overflow-hidden"
+    >
+      <div className="flex shrink-0 flex-wrap items-center gap-2 px-4 pt-3.5 pb-3">
+        <h2 className="flex-1 px-1 font-display text-[17px] font-semibold @2xl:flex-none">
+          History
           {entries && (
-            <span className="rounded-full bg-muted/60 px-1.5 py-px text-[10px] text-muted-foreground">
+            <span className="ml-2 font-sans text-xs font-medium text-muted-foreground tabular-nums">
               {filtered.length}
             </span>
           )}
-        </div>
-        <div className="flex items-center gap-1">
-          {!!entries?.length && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-6 gap-1 text-[10px] text-muted-foreground hover:text-destructive"
-              onClick={handleClear}
-            >
-              Clear All
-            </Button>
-          )}
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-6 w-6"
-            aria-label="Close history"
-            onClick={onClose}
-          >
-            <X className="h-3.5 w-3.5" />
-          </Button>
-        </div>
-      </div>
-
-      {/* Search + Filters */}
-      <div className="space-y-2 border-b border-white/5 px-3 py-2">
-        <div className="relative">
-          <Search className="absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search URL..."
-            aria-label="Search history by URL"
-            className="h-7 border-white/10 bg-white/5 pl-7 text-xs"
-          />
-        </div>
-        <div className="flex gap-2">
+        </h2>
+        {/* On a line of its own when there is no room beside the title */}
+        <div className="order-last flex w-full items-center gap-2 @2xl:order-none @2xl:w-auto @2xl:flex-1">
+          <div className="relative min-w-0 flex-1">
+            <Search className="absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Find by address"
+              aria-label="Search history by URL"
+              className="rounded-full pl-10 text-[13px] md:text-[13px]"
+            />
+          </div>
           <Select value={methodFilter} onValueChange={setMethodFilter}>
-            <SelectTrigger
-              className="h-6 w-28 border-white/10 bg-white/5 text-[10px]"
-              aria-label="Method"
-            >
-              <Filter className="mr-1 h-2.5 w-2.5" />
+            <SelectTrigger className="rounded-full text-[13px]" aria-label="Method">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">All Methods</SelectItem>
+              <SelectItem value="all">All methods</SelectItem>
               {HTTP_METHODS.map((m) => (
                 <SelectItem key={m} value={m}>
-                  <span style={{ color: METHOD_COLORS[m] }}>{m}</span>
+                  <MethodBadge method={m} />
                 </SelectItem>
               ))}
             </SelectContent>
           </Select>
           <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v as StatusFilter)}>
-            <SelectTrigger
-              className="h-6 w-24 border-white/10 bg-white/5 text-[10px]"
-              aria-label="Status"
-            >
+            <SelectTrigger className="rounded-full text-[13px]" aria-label="Status">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">All Status</SelectItem>
-              <SelectItem value="2xx">
-                <span className="text-green-500">2xx</span>
-              </SelectItem>
-              <SelectItem value="3xx">
-                <span className="text-blue-500">3xx</span>
-              </SelectItem>
-              <SelectItem value="4xx">
-                <span className="text-yellow-500">4xx</span>
-              </SelectItem>
-              <SelectItem value="5xx">
-                <span className="text-red-500">5xx</span>
-              </SelectItem>
-              <SelectItem value="error">
-                <span className="text-gray-500">Failed</span>
-              </SelectItem>
+              <SelectItem value="all">Any status</SelectItem>
+              <SelectItem value="2xx">2xx success</SelectItem>
+              <SelectItem value="3xx">3xx redirect</SelectItem>
+              <SelectItem value="4xx">4xx client error</SelectItem>
+              <SelectItem value="5xx">5xx server error</SelectItem>
+              <SelectItem value="error">No answer</SelectItem>
             </SelectContent>
           </Select>
         </div>
+        {!!entries?.length && (
+          <Button variant="ghost" size="sm" onClick={handleClear}>
+            <Trash2 />
+            Clear all
+          </Button>
+        )}
+        <Button variant="ghost" size="icon-sm" aria-label="Close history" onClick={onClose}>
+          <X />
+        </Button>
       </div>
 
-      {/* History list */}
-      <ScrollArea className="min-h-0 flex-1">
-        <div className="px-2 pb-2">
+      <div className="min-h-0 flex-1 border-t border-border overflow-y-auto">
+        <div className="px-3 pt-2 pb-24">
           {!entries && error ? (
             <ErrorState
               title="Couldn't load the history"
@@ -200,18 +168,25 @@ export function HistoryPanel({ projectId, onClose }: HistoryPanelProps) {
               onRetry={() => void reload()}
             />
           ) : !entries ? (
-            <LoadingState label="Loading history..." />
+            <div role="status" className="view-state-delayed space-y-3 p-2">
+              <span className="sr-only">Loading history</span>
+              {[0, 1, 2, 3, 4, 5].map((i) => (
+                <Skeleton key={i} className="h-6 w-full" />
+              ))}
+            </div>
           ) : entries.length === 0 ? (
             <EmptyState
-              icon={Clock}
+              art="api"
               title="No history yet"
-              description="Requests you send show up here."
+              description="Every request you send shows up here, with its answer."
             />
           ) : filtered.length === 0 ? (
             <EmptyState
-              title="No matching entries"
+              art="searchempty"
+              title="No matching requests"
+              description="Try another address, method, or status."
               action={
-                <Button size="sm" variant="outline" className="h-7 text-xs" onClick={clearFilters}>
+                <Button variant="outline" onClick={clearFilters}>
                   Clear filters
                 </Button>
               }
@@ -220,54 +195,52 @@ export function HistoryPanel({ projectId, onClose }: HistoryPanelProps) {
             filtered.map((entry) => (
               <div
                 key={entry.id}
-                className="group flex items-center rounded-md transition-colors focus-within:bg-white/5 hover:bg-white/5"
+                className="group flex items-center rounded-xl transition-colors focus-within:bg-well hover:bg-well"
               >
                 <button
                   type="button"
                   onClick={() => setOpenId(entry.id)}
-                  className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs"
+                  className="flex min-w-0 flex-1 items-center gap-3 rounded-xl px-2 py-2 text-left text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  <StatusBadge status={entry.status_code} />
-                  <span
-                    className="w-12 shrink-0 text-[10px] font-bold"
-                    style={{ color: METHOD_COLORS[entry.method as HttpMethod] || "#6b7280" }}
-                  >
-                    {entry.method}
+                  <span className="flex w-14 shrink-0">
+                    <StatusBadge status={entry.status_code} />
                   </span>
-                  <span className="min-w-0 flex-1 truncate font-mono text-muted-foreground">
-                    {entry.url}
+                  <span className="flex w-[50px] shrink-0">
+                    <MethodBadge method={entry.method} short />
                   </span>
+                  <span className="min-w-0 flex-1 truncate font-mono text-xs">{entry.url}</span>
                   {!!entry.elapsed_ms && (
-                    <span className="shrink-0 text-[10px] text-muted-foreground/60">
+                    <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
                       {entry.elapsed_ms} ms
                     </span>
                   )}
                   <span
-                    className="shrink-0 text-[10px] text-muted-foreground/60"
+                    className="shrink-0 text-xs text-muted-foreground"
                     title={formatDateTime(entry.sent_at)}
                   >
                     {dayjs(entry.sent_at).fromNow()}
                   </span>
                 </button>
-                <button
-                  type="button"
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
                   onClick={() => void handleDelete(entry)}
                   title="Delete"
                   aria-label={`Delete ${entry.method} ${entry.url} from history`}
-                  className="mr-1 shrink-0 rounded p-1 text-muted-foreground opacity-0 transition-opacity hover:text-destructive group-focus-within:opacity-100 group-hover:opacity-100"
+                  className="mr-1 text-muted-foreground opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 hover:bg-danger-soft hover:text-danger-ink"
                 >
-                  <Trash2 className="h-3 w-3" />
-                </button>
+                  <Trash2 className="size-3.5" />
+                </Button>
               </div>
             ))
           )}
           {entries?.length === HISTORY_LIMIT && (
-            <p className="py-3 text-center text-[10px] text-muted-foreground">
+            <p className="py-3 text-center text-xs text-muted-foreground">
               Showing the newest {HISTORY_LIMIT} requests
             </p>
           )}
         </div>
-      </ScrollArea>
-    </div>
+      </div>
+    </section>
   );
 }

@@ -1,12 +1,14 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { AlertCircle, CheckCircle2, Loader2 } from "lucide-react";
+import { AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { StatusPill } from "@/components/ui/status-pill";
 import { isTokenExpired } from "@/lib/apiRequest";
-import { fetchOAuthToken } from "@/lib/apiSend";
+import { fetchOAuthToken, tokenActivityId } from "@/lib/apiSend";
 import { formatDateTime } from "@/lib/dateUtils";
 import { errorText, toastError } from "@/lib/errors";
+import { useActivityStore } from "@/stores/activityStore";
 import { useApiStore } from "@/stores/apiStore";
 import type { OAuth2AuthConfig } from "@/types/api";
 import type { ApiRequestRow } from "@/types/db";
@@ -38,8 +40,15 @@ export function OAuth2Auth({ request, config, onChange }: OAuth2AuthProps) {
       const { token, expiresAt } = await fetchOAuthToken(request, config);
       setOAuthToken(request.id, token, expiresAt);
     } catch (err) {
-      if (mounted.current) setError(errorText(err));
-      else toastError(`Couldn't get a token for "${request.name}"`, err);
+      const { activities, dismissActivity } = useActivityStore.getState();
+      const activityId = tokenActivityId(request.id);
+      if (mounted.current) {
+        dismissActivity(activityId);
+        setError(errorText(err));
+      } else if (!activities.some((a) => a.id === activityId)) {
+        // Otherwise the Island says it.
+        toastError(`Couldn't get a token for "${request.name}"`, err);
+      }
     } finally {
       setFetching(false);
     }
@@ -47,7 +56,7 @@ export function OAuth2Auth({ request, config, onChange }: OAuth2AuthProps) {
 
   const textField = (field: "token_url" | "scope", label: string, placeholder: string) => (
     <div className="space-y-1.5">
-      <Label htmlFor={`${id}-${field}`} className="text-xs">
+      <Label htmlFor={`${id}-${field}`} className="text-[13px]">
         {label}
       </Label>
       <Input
@@ -55,7 +64,6 @@ export function OAuth2Auth({ request, config, onChange }: OAuth2AuthProps) {
         value={config[field]}
         onChange={(e) => onChange({ ...config, [field]: e.target.value })}
         placeholder={placeholder}
-        className="h-8 text-xs"
       />
     </div>
   );
@@ -63,15 +71,10 @@ export function OAuth2Auth({ request, config, onChange }: OAuth2AuthProps) {
   return (
     <div className="space-y-3">
       <div className="space-y-1.5">
-        <Label htmlFor={`${id}-grant`} className="text-xs">
-          Grant Type
+        <Label htmlFor={`${id}-grant`} className="text-[13px]">
+          Grant type
         </Label>
-        <Input
-          id={`${id}-grant`}
-          value="Client Credentials"
-          disabled
-          className="h-8 text-xs opacity-60"
-        />
+        <Input id={`${id}-grant`} value="Client credentials" disabled />
       </div>
       {textField("token_url", "Token URL", "https://auth.example.com/oauth/token")}
       <LinkableInput
@@ -81,45 +84,50 @@ export function OAuth2Auth({ request, config, onChange }: OAuth2AuthProps) {
         placeholder="Client ID or {{VARIABLE}}"
       />
       <LinkableInput
-        label="Client Secret"
+        label="Client secret"
         type="password"
         value={config.client_secret}
         onChange={(client_secret) => onChange({ ...config, client_secret })}
-        placeholder="Client Secret or {{VARIABLE}}"
+        placeholder="Client secret or {{VARIABLE}}"
       />
       {textField("scope", "Scope", "read write")}
 
-      <div className="rounded-md border border-border/50 bg-muted/20 p-3">
-        <div className="flex items-center justify-between">
-          <div className="space-y-0.5">
-            <p className="text-xs font-medium">Access Token</p>
-            {!config.cached_token ? (
-              <p className="text-[11px] text-muted-foreground">No token yet</p>
+      <div className="rounded-2xl bg-well px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-1">
+            <p className="text-[13px] font-semibold">Access token</p>
+            {fetching ? (
+              <StatusPill tone="working">Asking the token server</StatusPill>
+            ) : !config.cached_token ? (
+              <StatusPill tone="idle">No token yet</StatusPill>
             ) : isTokenExpired(config) ? (
-              <p className="text-[11px] text-yellow-500">Token expired. Get a new one.</p>
+              <StatusPill tone="slow">Expired. Get a new one</StatusPill>
             ) : (
-              <div className="flex items-center gap-1 text-[11px] text-green-500">
-                <CheckCircle2 className="h-3 w-3" />
+              <StatusPill tone="ok">
                 {config.token_expires_at
                   ? `Valid until ${formatDateTime(config.token_expires_at)}`
                   : "Token ready"}
-              </div>
+              </StatusPill>
             )}
           </div>
-          <Button
-            size="sm"
-            className="h-7 gap-1.5 text-xs"
-            onClick={handleFetchToken}
-            disabled={fetching || !config.token_url.trim()}
-          >
-            {fetching && <Loader2 className="h-3 w-3 animate-spin" />}
-            {fetching ? "Getting token..." : "Get Token"}
-          </Button>
+          <div className="flex items-center gap-2">
+            {!config.token_url.trim() && (
+              <span className="text-xs text-muted-foreground">Enter the token URL first</span>
+            )}
+            <Button
+              size="sm"
+              onClick={handleFetchToken}
+              loading={fetching}
+              disabled={!config.token_url.trim()}
+            >
+              {fetching ? "Getting token" : "Get token"}
+            </Button>
+          </div>
         </div>
         {error && (
-          <div role="alert" className="mt-2 flex items-start gap-1.5 text-[11px] text-red-400">
-            <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" />
-            <span className="break-words">{error}</span>
+          <div role="alert" className="mt-2 flex items-start gap-1.5 text-xs text-danger-ink">
+            <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+            <span className="min-w-0 break-words">{error}</span>
           </div>
         )}
       </div>

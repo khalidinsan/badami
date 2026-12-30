@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import { Pencil, Plus, Settings2, Trash2 } from "lucide-react";
+import { Pencil, Plus, Trash2 } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/view-state";
 import { useVariableDraft } from "@/hooks/useVariableDraft";
 import { confirmAction } from "@/lib/confirm";
 import { toastError } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 import { useApiStore } from "@/stores/apiStore";
 import type { ApiEnvironmentRow } from "@/types/db";
-import { EnvironmentDot } from "./EnvironmentSelector";
+import { EnvironmentDot, NO_ENVIRONMENTS } from "./EnvironmentMenu";
 import { VariableTable } from "./VariableTable";
 
 interface EnvironmentEditorProps {
@@ -17,7 +18,6 @@ interface EnvironmentEditorProps {
   collectionId: string;
 }
 
-const NO_ENVIRONMENTS: ApiEnvironmentRow[] = [];
 const SUGGESTED_NAMES = ["Development", "Staging", "Production", "Local"];
 
 export function EnvironmentEditor({ open, onClose, collectionId }: EnvironmentEditorProps) {
@@ -49,7 +49,7 @@ export function EnvironmentEditor({ open, onClose, collectionId }: EnvironmentEd
     setBusy(true);
     try {
       const taken = environments.map((e) => e.name);
-      const name = SUGGESTED_NAMES.find((n) => !taken.includes(n)) ?? "New Environment";
+      const name = SUGGESTED_NAMES.find((n) => !taken.includes(n)) ?? "New environment";
       const id = await createEnvironment(collectionId, name);
       setSelectedId(id);
       setRenaming({ id, name });
@@ -103,34 +103,29 @@ export function EnvironmentEditor({ open, onClose, collectionId }: EnvironmentEd
       }}
     >
       <DialogContent
-        className="gap-0 p-0 sm:max-w-3xl"
+        className="gap-0 overflow-hidden p-0 sm:max-w-3xl"
         aria-describedby={undefined}
         onEscapeKeyDown={(e) => {
           // Escape only ends the renaming.
           if (renaming) e.preventDefault();
         }}
       >
-        <DialogHeader className="border-b border-border/50 px-4 py-3">
-          <DialogTitle className="flex items-center gap-2 text-sm">
-            <Settings2 className="h-4 w-4" />
-            Environment Variables
-          </DialogTitle>
+        <DialogHeader className="px-5 pt-5 pb-4">
+          <DialogTitle>Environments</DialogTitle>
         </DialogHeader>
 
-        <div className="flex min-h-[400px]">
-          <div className="w-48 shrink-0 border-r border-border/50 p-2">
+        <div className="flex min-h-[min(400px,60dvh)]">
+          <div className="w-52 shrink-0 px-3 pb-3">
             <div className="mb-2 flex items-center justify-between px-1">
-              <span className="text-[11px] font-medium text-muted-foreground">Environments</span>
               <Button
-                variant="ghost"
-                size="icon"
-                className="h-5 w-5"
-                title="New environment"
-                aria-label="New environment"
-                disabled={busy}
+                variant="secondary"
+                size="sm"
+                className="w-full"
+                loading={busy}
                 onClick={handleCreate}
               >
-                <Plus className="h-3.5 w-3.5" />
+                <Plus />
+                {busy ? "Creating" : "New environment"}
               </Button>
             </div>
             <div className="space-y-0.5">
@@ -149,18 +144,24 @@ export function EnvironmentEditor({ open, onClose, collectionId }: EnvironmentEd
                       cancelRename.current = ev.key === "Escape";
                       ev.currentTarget.blur();
                     }}
-                    className="h-7 w-full rounded-md bg-muted/60 px-2 text-xs outline-none"
+                    className="h-8 w-full rounded-xl bg-well px-3 text-[13px] outline-none focus:ring-2 focus:ring-ring"
                   />
                 ) : (
-                  <div key={e.id} className="group flex items-center gap-1">
+                  <div
+                    key={e.id}
+                    className={cn(
+                      "group flex items-center rounded-xl pr-1 transition-colors",
+                      selectedId === e.id ? "bg-blue-soft" : "hover:bg-well",
+                    )}
+                  >
                     <button
                       type="button"
                       onClick={() => void handleSelect(e.id)}
                       onDoubleClick={() => startRename(e)}
                       aria-current={selectedId === e.id}
                       className={cn(
-                        "flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1.5 text-xs transition-colors",
-                        selectedId === e.id ? "bg-accent font-medium" : "hover:bg-accent/50",
+                        "flex h-8 min-w-0 flex-1 items-center gap-2 rounded-xl px-3 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                        selectedId === e.id && "font-semibold text-blue-ink",
                       )}
                     >
                       <EnvironmentDot name={e.name} />
@@ -169,31 +170,31 @@ export function EnvironmentEditor({ open, onClose, collectionId }: EnvironmentEd
                     <div className="flex shrink-0 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
                       <Button
                         variant="ghost"
-                        size="icon"
-                        className="h-5 w-5 text-muted-foreground"
+                        size="icon-xs"
+                        className="text-muted-foreground"
                         title="Rename"
                         aria-label={`Rename ${e.name}`}
                         onClick={() => startRename(e)}
                       >
-                        <Pencil className="h-2.5 w-2.5" />
+                        <Pencil className="size-3" />
                       </Button>
                       <Button
                         variant="ghost"
-                        size="icon"
-                        className="h-5 w-5 text-destructive"
+                        size="icon-xs"
+                        className="text-muted-foreground hover:bg-danger-soft hover:text-danger-ink"
                         title="Delete"
                         aria-label={`Delete ${e.name}`}
                         onClick={() => void handleDelete(e)}
                       >
-                        <Trash2 className="h-2.5 w-2.5" />
+                        <Trash2 className="size-3" />
                       </Button>
                     </div>
                   </div>
                 ),
               )}
               {environments.length === 0 && (
-                <p className="px-2 py-4 text-center text-[11px] text-muted-foreground">
-                  No environments
+                <p className="px-2 py-3 text-center text-xs text-muted-foreground">
+                  No environments yet
                 </p>
               )}
             </div>
@@ -207,14 +208,18 @@ export function EnvironmentEditor({ open, onClose, collectionId }: EnvironmentEd
                 onClose={onClose}
               />
             ) : (
-              <div className="flex flex-1 flex-col items-center justify-center gap-3">
-                <p className="text-xs text-muted-foreground">
-                  An environment is a set of variables, such as Development or Production.
-                </p>
-                <Button size="sm" variant="outline" disabled={busy} onClick={handleCreate}>
-                  Create environment
-                </Button>
-              </div>
+              <EmptyState
+                art="api"
+                title="One request, many places"
+                description="An environment is a set of variables, such as Development or Production. Switch it, and every request uses the other values."
+                className="flex-1"
+                action={
+                  <Button loading={busy} onClick={handleCreate}>
+                    <Plus />
+                    {busy ? "Creating" : "Create environment"}
+                  </Button>
+                }
+              />
             )}
           </div>
         </div>

@@ -1,7 +1,9 @@
 import { memo, useDeferredValue, useEffect, useRef, useState, type ReactNode } from "react";
-import { AlertCircle, ArrowDown, Bot, Pencil, RotateCcw, User } from "lucide-react";
+import { motion } from "framer-motion";
+import { AlertCircle, ArrowDown, Pencil, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state";
+import { Spinner } from "@/components/ui/spinner";
+import { ErrorState, LoadingState } from "@/components/ui/view-state";
 import type { ChatMessage } from "@/lib/aiChat";
 import { confirmAction } from "@/lib/confirm";
 import { toastError } from "@/lib/errors";
@@ -9,29 +11,17 @@ import { cn } from "@/lib/utils";
 import { useAiChatStore, type ChatNotice } from "@/stores/aiChatStore";
 import { SettingsButton, useAutoHeight, useChatModel, useComposerId } from "./Composer";
 import { CopyButton, iconButton } from "./CopyButton";
+import { EmptyChat } from "./EmptyChat";
 import { Markdown } from "./Markdown";
 import { ToolActivities } from "./ToolActivities";
 
-const SUGGESTIONS = [
-  "What is due today, and what is overdue?",
-  "Create a project for a website launch, with tasks",
-  "Check the disk space on one of my servers",
-  "Show the largest tables in a database",
-  "Write an API request and test it",
-  "Which local dev services are running?",
-  "Find a credential for me",
-];
-
 export function Messages({
   id,
-  suggestions = SUGGESTIONS,
   compact,
 }: {
   id: string;
-  suggestions?: string[];
   compact?: boolean;
 }) {
-  const composerId = useComposerId(id);
   const messages = useAiChatStore((s) => s.chats[id].messages);
   const load = useAiChatStore((s) => s.chats[id].load);
   const loadError = useAiChatStore((s) => s.chats[id].loadError);
@@ -40,8 +30,11 @@ export function Messages({
   const deleting = useAiChatStore((s) => s.chats[id].deleting);
   const notice = useAiChatStore((s) => s.chats[id].notice);
   const { problem } = useChatModel(id);
-  const { loadMessages, setDraft } = useAiChatStore.getState();
+  const { loadMessages } = useAiChatStore.getState();
 
+  const isEmpty = messages.length === 0 && !running && !notice;
+  const isEmptyRef = useRef(isEmpty);
+  isEmptyRef.current = isEmpty;
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
@@ -80,9 +73,10 @@ export function Messages({
   // Follow the reply as it grows, unless the user scrolled up to read
   useEffect(() => {
     const observer = new ResizeObserver(() => {
-      if (stickToBottom.current) follow();
+      // An empty chat is read from its top
+      if (stickToBottom.current && !isEmptyRef.current) follow();
     });
-    if (contentRef.current) observer.observe(contentRef.current);
+    if (contentRef.current) observer.observe(contentRef.current, { box: "border-box" });
     return () => observer.disconnect();
   }, []);
 
@@ -91,7 +85,6 @@ export function Messages({
     if (running) scrollToBottom();
   }, [running]);
 
-  const isEmpty = messages.length === 0 && !running && !notice;
   const locked = running || deleting || !!problem;
   const last = messages[messages.length - 1];
   // The notice has its own button when the last reply needs another try.
@@ -107,50 +100,43 @@ export function Messages({
         onPointerDown={noteInput}
         onKeyDown={noteInput}
         // The finished reply is added above the streamed one, which would push the view down.
-        className="h-full overflow-y-auto [overflow-anchor:none]"
+        className={cn(
+          "h-full overflow-y-auto [overflow-anchor:none]",
+          // Room for the shadows of the cards
+          !compact && "-mx-5 px-5",
+        )}
       >
-        <div ref={contentRef} className={cn("pb-6 pt-4", compact ? "px-3" : "px-4", isEmpty && "h-full")}>
-          {load === "loading" && <LoadingState label="Loading messages..." className="h-full" />}
+        <div
+          ref={contentRef}
+          className={cn(
+            "mx-auto flex w-full max-w-[760px] flex-col pt-2 pb-[calc(var(--composer,0px)+1.5rem)]",
+            compact && "px-3.5",
+            (isEmpty || load !== "ready") && "min-h-full",
+          )}
+        >
+          {load === "loading" && <LoadingState label="Loading messages..." className="flex-1" />}
           {load === "error" && (
             <ErrorState
               title="Couldn't load this chat"
               error={loadError}
               onRetry={() => loadMessages(id)}
-              className="h-full"
+              className="flex-1"
             />
           )}
           {load === "ready" && isEmpty && (
-            <EmptyState
-              icon={Bot}
-              title="How can I help?"
-              description="I can work in all of Badami: tasks, projects, servers, credentials, APIs, databases, and local dev. I ask you first before anything risky."
-              className="h-full"
-              action={
-                <div className="flex max-w-xl flex-wrap justify-center gap-2">
-                  {suggestions.map((text) => (
-                    <button
-                      key={text}
-                      onClick={() => {
-                        setDraft(id, text);
-                        document.getElementById(composerId)?.focus();
-                      }}
-                      className="rounded-full border border-border/60 px-3 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground"
-                    >
-                      {text}
-                    </button>
-                  ))}
-                </div>
-              }
-            />
+            <EmptyChat id={id} compact={compact} />
           )}
 
           {messages.map((message, i) => (
-            <div
+            <motion.div
               key={message.id}
+              initial={running && message === last && message.role === "user" ? { opacity: 0, y: 10 } : false}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ type: "spring", stiffness: 420, damping: 34 }}
               className={cn(
                 i > 0 &&
                   (message.role === "assistant" && messages[i - 1].role === "assistant"
-                    ? "mt-1.5"
+                    ? "mt-2.5"
                     : "mt-5"),
               )}
             >
@@ -160,9 +146,9 @@ export function Messages({
                 locked={locked}
                 canRegenerate={canRegenerate && message === last}
               />
-            </div>
+            </motion.div>
           ))}
-          {running && <StreamingReply id={id} />}
+          {running && <StreamingReply id={id} compact={compact} />}
           {notice && <NoticeRow id={id} notice={notice} />}
         </div>
       </div>
@@ -170,10 +156,10 @@ export function Messages({
         <Button
           size="sm"
           variant="outline"
-          className="absolute bottom-3 left-1/2 h-7 -translate-x-1/2 gap-1.5 rounded-full bg-background text-xs shadow-md"
+          className="elev-raised absolute bottom-[calc(var(--composer,0px)+0.75rem)] left-1/2 -translate-x-1/2"
           onClick={scrollToBottom}
         >
-          <ArrowDown className="h-3 w-3" />
+          <ArrowDown />
           {waiting ? "Waiting for your answer" : "Jump to latest"}
         </Button>
       )}
@@ -182,36 +168,36 @@ export function Messages({
 }
 
 /** The only part that renders again for every piece of text. */
-function StreamingReply({ id }: { id: string }) {
+function StreamingReply({ id, compact }: { id: string; compact?: boolean }) {
   const latest = useAiChatStore((s) => s.chats[id].run?.text ?? "");
   // Text that arrives while Markdown is being rendered is taken together. Once
   // it has moved into the messages, the older text must not show beside it.
   const deferred = useDeferredValue(latest);
   const text = latest.startsWith(deferred) ? deferred : latest;
-  const usingTool = useAiChatStore((s) => {
+  const toolStatus = useAiChatStore((s) => {
     const { messages } = s.chats[id];
-    return messages[messages.length - 1]?.activities?.some(
+    return messages[messages.length - 1]?.activities?.find(
       (a) => a.status === "running" || a.status === "waiting",
-    );
+    )?.status;
   });
-  if (!text && usingTool) return null;
+  const stopping = useAiChatStore((s) => !!s.chats[id].run?.stopping);
+  if (!text && toolStatus) {
+    return compact && toolStatus === "running" ? (
+      <p className="mt-3 text-xs text-muted-foreground">
+        You can keep working. I'll tell you when it's done.
+      </p>
+    ) : null;
+  }
   return (
     <div className="mt-4">
-      <Bubble isUser={false}>
-        {text ? (
-          <Markdown text={text} streaming />
-        ) : (
-          <div className="flex items-center gap-1 py-1.5">
-            {[0, 150, 300].map((delay) => (
-              <span
-                key={delay}
-                className="h-2 w-2 animate-bounce rounded-full bg-muted-foreground/40"
-                style={{ animationDelay: `${delay}ms` }}
-              />
-            ))}
-          </div>
-        )}
-      </Bubble>
+      {text ? (
+        <Markdown text={text} streaming />
+      ) : (
+        <p className="flex items-center gap-2 py-1 text-[13px] text-muted-foreground">
+          <Spinner className="text-primary" />
+          {stopping ? "Stopping" : "Thinking"}
+        </p>
+      )}
     </div>
   );
 }
@@ -222,11 +208,13 @@ function NoticeRow({ id, notice }: { id: string; notice: ChatNotice }) {
   return (
     <div
       role="alert"
-      className="ml-10 mt-4 flex max-w-[80%] flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-border/60 px-3 py-2.5"
+      className="surface-card mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 p-3"
     >
-      <AlertCircle className="h-4 w-4 shrink-0 text-muted-foreground" />
+      <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-warning-soft text-warning-ink">
+        <AlertCircle className="size-4" aria-hidden />
+      </span>
       <div className="min-w-[180px] flex-1">
-        <p className="text-xs font-medium">{title}</p>
+        <p className="text-[13px] font-semibold">{title}</p>
         {detail && <p className="break-words text-xs text-muted-foreground">{detail}</p>}
       </div>
       <div className="flex gap-2">
@@ -234,11 +222,10 @@ function NoticeRow({ id, notice }: { id: string; notice: ChatNotice }) {
         {retryLabel && (
           <Button
             size="sm"
-            variant="outline"
-            className="h-7 gap-1.5 text-xs"
+            variant="secondary"
             onClick={() => retry(id)}
           >
-            <RotateCcw className="h-3 w-3" />
+            <RotateCcw />
             {retryLabel}
           </Button>
         )}
@@ -338,9 +325,9 @@ const MessageItem = memo(function MessageItem({
   );
 
   return (
-    <div className="space-y-1.5">
+    <div className="space-y-2.5">
       {content && (
-        <Bubble isUser={isUser} className={canRegenerate ? "pb-3" : undefined}>
+        <Bubble isUser={isUser} className={canRegenerate ? "pb-8" : undefined}>
           {isUser ? (
             <div className="whitespace-pre-wrap break-words leading-relaxed">{content}</div>
           ) : (
@@ -348,10 +335,11 @@ const MessageItem = memo(function MessageItem({
           )}
           <div
             className={cn(
-              "absolute -bottom-4 flex rounded-md border border-border/60 bg-background shadow-sm transition-opacity",
-              isUser ? "right-2" : "left-2",
-              !canRegenerate && 
-                "pointer-events-none opacity-0 focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100",
+              "absolute z-10 flex rounded-full transition-opacity",
+              isUser ? "right-0" : canRegenerate ? "-left-1.5" : "left-0",
+              canRegenerate
+                ? "bottom-0"
+                : "elev-card pointer-events-none -bottom-5 bg-card p-0.5 opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-within:opacity-100",
             )}
           >
             <CopyButton text={content} label="Copy message" />
@@ -372,10 +360,10 @@ const MessageItem = memo(function MessageItem({
         </Bubble>
       )}
       {cut && (
-        <p className="ml-10 text-[11px] text-muted-foreground">{CUT_TEXT[cut]}</p>
+        <p className="text-xs text-muted-foreground">{CUT_TEXT[cut]}</p>
       )}
       {activities && <ToolActivities chatId={chatId} activities={activities} />}
-      {!content && regenerateButton && <div className="ml-10">{regenerateButton}</div>}
+      {!content && regenerateButton && <div>{regenerateButton}</div>}
     </div>
   );
 });
@@ -410,7 +398,7 @@ function MessageEditor({
 
   return (
     <div
-      className="ml-10 space-y-2 rounded-xl border border-border/60 bg-card p-2.5"
+      className="surface-card space-y-2.5 p-3"
       onKeyDown={(e) => {
         if (e.key === "Escape" && !e.nativeEvent.isComposing) {
           e.stopPropagation();
@@ -431,19 +419,19 @@ function MessageEditor({
           }
         }}
         aria-label="Edit message"
-        className="block w-full resize-none rounded-md border border-border/60 bg-background px-3 py-2 text-sm outline-none focus:border-primary/50 focus:ring-1 focus:ring-primary/20"
+        className="block w-full resize-none rounded-xl bg-well px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
         rows={1}
       />
       <div className="flex flex-wrap items-center justify-end gap-2">
-        <p className="min-w-[180px] flex-1 text-[11px] text-muted-foreground">
+        <p className="min-w-[180px] flex-1 text-xs text-muted-foreground">
           Everything after this message is removed from the chat.
           {changesStay &&
             " Changes already made in Badami stay, but you can no longer undo them here."}
         </p>
-        <Button size="xs" variant="outline" onClick={onClose}>
+        <Button size="sm" variant="ghost" onClick={onClose}>
           Cancel
         </Button>
-        <Button size="xs" onClick={handleSave} disabled={!canSave}>
+        <Button size="sm" onClick={handleSave} disabled={!canSave}>
           Send
         </Button>
       </div>
@@ -461,23 +449,12 @@ function Bubble({
   children: ReactNode;
 }) {
   return (
-    <div className={cn("flex gap-3", isUser && "flex-row-reverse", className)}>
+    <div className={cn("flex", isUser && "justify-end")}>
       <div
         className={cn(
-          "flex h-7 w-7 shrink-0 items-center justify-center rounded-full",
-          isUser ? "bg-primary/10" : "bg-muted/60",
-        )}
-      >
-        {isUser ? (
-          <User className="h-3.5 w-3.5 text-primary" />
-        ) : (
-          <Bot className="h-3.5 w-3.5 text-muted-foreground" />
-        )}
-      </div>
-      <div
-        className={cn(
-          "group relative min-w-0 max-w-[80%] rounded-xl px-3.5 py-2.5 text-sm",
-          isUser ? "bg-primary text-primary-foreground" : "bg-muted/50 text-foreground",
+          "group relative min-w-0 text-sm text-foreground",
+          isUser ? "bg-lead max-w-[80%] rounded-2xl px-4 py-2.5 text-white" : "w-full",
+          className,
         )}
       >
         {children}

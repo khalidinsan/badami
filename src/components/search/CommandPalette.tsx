@@ -1,38 +1,48 @@
-import { useEffect, useState, useMemo } from "react";
+import { Fragment, useEffect, useState, useMemo } from "react";
 import { Command } from "cmdk";
 import Fuse from "fuse.js";
 import {
   AlertCircle,
-  Loader2,
   FolderKanban,
   CheckSquare,
   FileText,
+  Layers,
+  Plus,
   Search,
-  ArrowRight,
+  Sparkles,
+  SquareTerminal,
   KeyRound,
   Server,
-  Globe,
   Zap,
   Database,
-  HardDrive,
   Stethoscope,
   Play,
   Square,
+  type LucideIcon,
 } from "lucide-react";
+import { askAi } from "@/components/home/askAi";
+import { TYPE_META } from "@/components/credentials/credentialMeta";
+import { itemName } from "@/components/credentials/itemFilter";
+import { AppTile, type TileName } from "@/components/ui/app-tile";
+import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { Spinner } from "@/components/ui/spinner";
 import { EmptyState, LoadingState } from "@/components/ui/view-state";
+import { VaultLocked } from "@/components/credentials/VaultLocked";
+import { useVault } from "@/hooks/useVault";
 import { toastError } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 import * as projectQueries from "@/db/queries/projects";
 import * as taskQueries from "@/db/queries/tasks";
-import * as credentialQueries from "@/db/queries/credentials";
 import * as serverQueries from "@/db/queries/servers";
 import * as apiQueries from "@/db/queries/api";
 import * as dbClientQueries from "@/db/queries/dbClient";
 import { db } from "@/db/client";
 import { invoke } from "@tauri-apps/api/core";
 import { isMacOS } from "@/lib/platform";
+import { isVaultLocked, listItems } from "@/lib/vaultItems";
 import { useSettingsStore } from "@/stores/settingsStore";
+import type { CredentialType } from "@/types/credential";
 import { LOCAL_DEV_ENABLED_SETTING_KEY } from "@/types/localDev";
 
 // ── Types ───────────────────────────────────────────────────────────
@@ -67,25 +77,35 @@ function addRecentItem(id: string) {
 
 // ── Commands (quick actions) ────────────────────────────────────────
 
+const QUICK_ACCESS: SearchItem = {
+  id: "cmd-quick-access",
+  type: "command",
+  title: "Open Quick Access",
+  subtitle: "Find a login and type or copy it",
+  route: "/quick-access",
+};
+
 const COMMANDS: SearchItem[] = [
-  { id: "cmd-new-project", type: "command", title: "New Project", subtitle: "Create a new project", route: "/projects?create=1" },
-  { id: "cmd-new-task", type: "command", title: "New Task", subtitle: "Create a new task", route: "/tasks?create=1" },
-  { id: "cmd-planning", type: "command", title: "Go to Planning", subtitle: "Daily planning & calendar", route: "/planning" },
+  { id: "cmd-new-project", type: "command", title: "New project", subtitle: "Create a new project", route: "/projects?create=1" },
+  { id: "cmd-new-task", type: "command", title: "New task", subtitle: "Create a new task", route: "/tasks?create=1" },
+  { id: "cmd-home", type: "command", title: "Go to Home", subtitle: "Today, what is open, and what you did last", route: "/home" },
+  { id: "cmd-planning", type: "command", title: "Go to Planning", subtitle: "Daily planning and calendar", route: "/planning" },
   { id: "cmd-projects", type: "command", title: "Go to Projects", subtitle: "All projects", route: "/projects" },
   { id: "cmd-tasks", type: "command", title: "Go to Tasks", subtitle: "Task management", route: "/tasks" },
-  { id: "cmd-servers", type: "command", title: "Go to Servers", subtitle: "SSH & FTP servers", route: "/servers" },
+  { id: "cmd-servers", type: "command", title: "Go to Servers", subtitle: "SSH and FTP servers", route: "/servers" },
   { id: "cmd-credentials", type: "command", title: "Go to Credentials", subtitle: "Credential vault", route: "/credentials" },
   { id: "cmd-api", type: "command", title: "Go to API", subtitle: "REST API tool", route: "/api" },
   { id: "cmd-database", type: "command", title: "Go to Database", subtitle: "Database client", route: "/database" },
   { id: "cmd-ai", type: "command", title: "Go to AI Chat", subtitle: "Chat with an AI model", route: "/ai" },
-  { id: "cmd-stats", type: "command", title: "Go to Statistics", subtitle: "Focus & pomodoro stats", route: "/stats" },
+  { id: "cmd-stats", type: "command", title: "Go to Statistics", subtitle: "Focus and pomodoro stats", route: "/stats" },
+  QUICK_ACCESS,
   { id: "cmd-settings", type: "command", title: "Go to Settings", subtitle: "App settings", route: "/settings" },
-  { id: "cmd-about", type: "command", title: "About Badami", subtitle: "Version & info", route: "/about" },
+  { id: "cmd-about", type: "command", title: "About Badami", subtitle: "Version and info", route: "/about" },
 ];
 
 // Local Dev is macOS-only and can be turned off, as in the sidebar.
 const LOCAL_DEV_COMMANDS: SearchItem[] = [
-  { id: "cmd-ld-open", type: "command", title: "Go to Local Dev", subtitle: "Local nginx / PHP-FPM / MariaDB stack", route: "/local-dev" },
+  { id: "cmd-ld-open", type: "command", title: "Go to Local Dev", subtitle: "Local nginx, PHP-FPM, and MariaDB", route: "/local-dev" },
   { id: "cmd-ld-start-stack", type: "command", title: "Local Dev: Start stack", subtitle: "Start all web and database services", route: "/local-dev?run=start" },
   { id: "cmd-ld-stop-stack", type: "command", title: "Local Dev: Stop stack", subtitle: "Stop all services", route: "/local-dev?run=stop" },
   { id: "cmd-ld-doctor", type: "command", title: "Local Dev: Open Doctor", subtitle: "Diagnostics and repairs", route: "/local-dev?run=doctor" },
@@ -97,6 +117,9 @@ const selected = (page: string, id: string) => `/${page}?selected=${encodeURICom
 const project = (path: string, name?: string) =>
   name ? `${path}?title=${encodeURIComponent(name)}` : path;
 
+const statusText = (status: string) =>
+  status.charAt(0).toUpperCase() + status.slice(1).replace(/_/g, " ");
+
 /** Loaded separately, so that one failure doesn't hide the rest. */
 const SOURCES: { label: string; load: () => Promise<SearchItem[]> }[] = [
   {
@@ -106,7 +129,7 @@ const SOURCES: { label: string; load: () => Promise<SearchItem[]> }[] = [
         id: p.id,
         type: "project",
         title: p.name,
-        subtitle: p.status,
+        subtitle: statusText(p.status),
         route: project(`/projects/${p.id}`, p.name),
       })),
   },
@@ -117,7 +140,7 @@ const SOURCES: { label: string; load: () => Promise<SearchItem[]> }[] = [
         id: t.id,
         type: "task",
         title: t.title,
-        subtitle: t.status,
+        subtitle: statusText(t.status),
         route: selected("tasks", t.id),
       })),
   },
@@ -148,11 +171,13 @@ const SOURCES: { label: string; load: () => Promise<SearchItem[]> }[] = [
   {
     label: "credentials",
     load: async () =>
-      (await credentialQueries.getAllCredentials()).map((c) => ({
+      (await listItems()).map((c) => ({
         id: c.id,
         type: "credential",
-        title: c.name,
-        subtitle: [c.type, c.username, c.service_name, c.url].filter(Boolean).join(" · "),
+        title: itemName(c),
+        subtitle: [TYPE_META[c.type as CredentialType].name, c.username, c.service_name, ...c.urls.map((u) => u.url)]
+          .filter(Boolean)
+          .join(" · "),
         route: selected("credentials", c.id),
       })),
   },
@@ -230,6 +255,54 @@ const PREFIXES: Record<string, CategoryFilter> = {
   "/": "projects",
 };
 
+const CATEGORIES: { key: CategoryFilter; label: string }[] = [
+  { key: "all", label: "All" },
+  { key: "projects", label: "Projects" },
+  { key: "tasks", label: "Tasks" },
+  { key: "servers", label: "Servers" },
+  { key: "credentials", label: "Credentials" },
+  { key: "api", label: "API" },
+  { key: "database", label: "Database" },
+  { key: "commands", label: "Commands" },
+];
+
+const TYPES: Record<SearchItem["type"], { group: string; icon: LucideIcon }> = {
+  project: { group: "Projects", icon: FolderKanban },
+  task: { group: "Tasks", icon: CheckSquare },
+  page: { group: "Pages", icon: FileText },
+  credential: { group: "Credentials", icon: KeyRound },
+  server: { group: "Servers", icon: Server },
+  api_collection: { group: "API collections", icon: Layers },
+  api_request: { group: "API requests", icon: Zap },
+  db_connection: { group: "Databases", icon: Database },
+  command: { group: "Commands", icon: SquareTerminal },
+};
+
+/** Pages have their glass icon, actions a line icon */
+const COMMAND_ICONS: Record<string, LucideIcon | TileName> = {
+  "cmd-new-project": Plus,
+  "cmd-new-task": Plus,
+  "cmd-home": "home",
+  "cmd-planning": "planning",
+  "cmd-projects": "projects",
+  "cmd-tasks": "tasks",
+  "cmd-servers": "servers",
+  "cmd-credentials": "credentials",
+  "cmd-api": "api",
+  "cmd-database": "database",
+  "cmd-ai": "ai",
+  "cmd-stats": "stats",
+  "cmd-quick-access": KeyRound,
+  "cmd-settings": "settings",
+  "cmd-about": "about",
+  "cmd-ld-open": "localdev",
+  "cmd-ld-start-stack": Play,
+  "cmd-ld-stop-stack": Square,
+  "cmd-ld-doctor": Stethoscope,
+};
+
+const ENTER_KEY = isMacOS() ? "Return" : "Enter";
+
 // ── Component ───────────────────────────────────────────────────────
 
 type CommandPaletteProps =
@@ -252,7 +325,7 @@ export function CommandPalette(props: CommandPaletteProps) {
       }
     };
     return (
-      <div className="flex h-screen flex-col overflow-hidden bg-background">
+      <div className="bg-aura h-screen overflow-hidden">
         <PaletteContent isWindow onOpen={openInMain} onClose={props.onClose} />
       </div>
     );
@@ -263,7 +336,7 @@ export function CommandPalette(props: CommandPaletteProps) {
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         showCloseButton={false}
-        className="top-[12vh] block translate-y-0 border-0 bg-transparent p-0 shadow-none sm:max-w-[560px]"
+        className="top-[12vh] block translate-y-0 overflow-hidden bg-glass p-0 backdrop-blur-2xl sm:max-w-[620px]"
       >
         <DialogTitle className="sr-only">Search</DialogTitle>
         <DialogDescription className="sr-only">
@@ -275,6 +348,10 @@ export function CommandPalette(props: CommandPaletteProps) {
             onNavigate(route);
           }}
           onClose={() => onOpenChange(false)}
+          onAsk={(question) => {
+            onOpenChange(false);
+            void askAi(question);
+          }}
         />
       </DialogContent>
     </Dialog>
@@ -285,16 +362,21 @@ function PaletteContent({
   isWindow = false,
   onOpen,
   onClose,
+  onAsk,
 }: {
   isWindow?: boolean;
   onOpen: (route: string) => void;
   onClose: () => void;
+  /** Not in the Quick Search window, which has no chat */
+  onAsk?: (question: string) => void;
 }) {
   const [search, setSearch] = useState("");
   const [found, setFound] = useState<SearchItem[]>([]);
   const [failed, setFailed] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [attempt, setAttempt] = useState(0);
+  // Locking also has to take the names out of the results
+  const { vaultStatus } = useVault();
   const [category, setCategory] = useState<CategoryFilter>("all");
   const localDevEnabled = useSettingsStore(
     (s) => isMacOS() && (s.settings[LOCAL_DEV_ENABLED_SETTING_KEY] ?? "true") !== "false",
@@ -312,7 +394,8 @@ function PaletteContent({
       setFound(results.flatMap((r) => (r.status === "fulfilled" ? r.value : [])));
       setFailed(
         results.flatMap((r, i) => {
-          if (r.status === "fulfilled") return [];
+          // Not a failure: it says so itself, with a way to unlock
+          if (r.status === "fulfilled" || isVaultLocked(r.reason)) return [];
           console.error(`Search: couldn't load ${SOURCES[i].label}`, r.reason);
           return [SOURCES[i].label];
         }),
@@ -322,14 +405,16 @@ function PaletteContent({
     return () => {
       cancelled = true;
     };
-  }, [attempt]);
+  }, [attempt, vaultStatus]);
 
   const pool = useMemo(() => {
-    const items = [...found, ...(localDevEnabled ? LOCAL_DEV_COMMANDS : []), ...COMMANDS];
+    // The Quick Search window has taken the place of the app to type into
+    const commands = isWindow ? COMMANDS.filter((c) => c !== QUICK_ACCESS) : COMMANDS;
+    const items = [...found, ...(localDevEnabled ? LOCAL_DEV_COMMANDS : []), ...commands];
     if (effectiveCategory === "all") return items;
     const types = CATEGORY_TYPES[effectiveCategory];
     return items.filter((i) => types.includes(i.type));
-  }, [found, localDevEnabled, effectiveCategory]);
+  }, [found, localDevEnabled, effectiveCategory, isWindow]);
 
   const fuse = useMemo(() => new Fuse(pool, FUSE_OPTIONS), [pool]);
 
@@ -341,91 +426,56 @@ function PaletteContent({
     return [...recent, ...pool.filter((i) => !recentIds.includes(i.id))].slice(0, 25);
   }, [effectiveSearch, fuse, pool]);
 
+  // The best result is always the selected one, also after more items arrived
+  const [selectedRow, setSelectedRow] = useState("");
+  useEffect(() => {
+    const best = filtered[0];
+    setSelectedRow(best ? `${best.type}-${best.id}` : "ask-ai");
+  }, [filtered]);
+
   const handleSelect = (item: SearchItem) => {
     addRecentItem(item.id);
     onOpen(item.route);
   };
 
-  const getIcon = (type: string, id?: string) => {
-    // Local Dev commands get domain-specific icons so they stand out from
-    // the generic "navigate" command set.
-    if (id === "cmd-ld-open") return <HardDrive className="h-4 w-4 shrink-0 text-sky-500" />;
-    if (id === "cmd-ld-start-stack") return <Play className="h-4 w-4 shrink-0 text-emerald-500" />;
-    if (id === "cmd-ld-stop-stack") return <Square className="h-4 w-4 shrink-0 text-red-500" />;
-    if (id === "cmd-ld-doctor") return <Stethoscope className="h-4 w-4 shrink-0 text-amber-500" />;
-    switch (type) {
-      case "project": return <FolderKanban className="h-4 w-4 shrink-0 text-blue-500" />;
-      case "task": return <CheckSquare className="h-4 w-4 shrink-0 text-orange-500" />;
-      case "page": return <FileText className="h-4 w-4 shrink-0 text-purple-500" />;
-      case "credential": return <KeyRound className="h-4 w-4 shrink-0 text-amber-500" />;
-      case "server": return <Server className="h-4 w-4 shrink-0 text-emerald-500" />;
-      case "api_collection": return <Globe className="h-4 w-4 shrink-0 text-sky-500" />;
-      case "api_request": return <Zap className="h-4 w-4 shrink-0 text-violet-500" />;
-      case "db_connection": return <Database className="h-4 w-4 shrink-0 text-teal-500" />;
-      case "command": return <ArrowRight className="h-4 w-4 shrink-0 text-muted-foreground" />;
-      default: return null;
-    }
-  };
-
-  const getTypeLabel = (type: string) => {
-    switch (type) {
-      case "project": return "Project";
-      case "task": return "Task";
-      case "page": return "Page";
-      case "credential": return "Credential";
-      case "server": return "Server";
-      case "api_collection": return "Collection";
-      case "api_request": return "Request";
-      case "db_connection": return "Database";
-      case "command": return "Command";
-      default: return type;
-    }
-  };
-
-  const categories: { key: CategoryFilter; label: string; icon: React.ReactNode }[] = [
-    { key: "all", label: "All", icon: <Search className="h-3 w-3" /> },
-    { key: "projects", label: "Projects", icon: <FolderKanban className="h-3 w-3" /> },
-    { key: "tasks", label: "Tasks", icon: <CheckSquare className="h-3 w-3" /> },
-    { key: "servers", label: "Servers", icon: <Server className="h-3 w-3" /> },
-    { key: "credentials", label: "Credentials", icon: <KeyRound className="h-3 w-3" /> },
-    { key: "api", label: "API", icon: <Globe className="h-3 w-3" /> },
-    { key: "database", label: "Database", icon: <Database className="h-3 w-3" /> },
-    { key: "commands", label: "Commands", icon: <ArrowRight className="h-3 w-3" /> },
-  ];
+  // Grouped by kind, in the order of the best result of each
+  const groups = new Map<SearchItem["type"], SearchItem[]>();
+  for (const item of filtered) {
+    const group = groups.get(item.type);
+    if (group) group.push(item);
+    else groups.set(item.type, [item]);
+  }
 
   return (
     <Command
-      className={cn(
-        "flex h-full flex-col overflow-hidden bg-popover/95 backdrop-blur-xl",
-        isWindow
-          ? "rounded-lg border border-border/30 shadow-lg"
-          : "rounded-2xl border border-border/40 shadow-2xl ring-1 ring-black/[0.04]",
-      )}
+      label="Search"
+      value={selectedRow}
+      onValueChange={setSelectedRow}
+      className={cn("flex flex-col", isWindow && "h-full")}
       shouldFilter={false}
       onKeyDown={(e) => {
         if (isWindow && e.key === "Escape") onClose();
       }}
     >
       {/* Search input */}
-      <div className="flex items-center gap-3 border-b border-border/40 px-4">
-        <Search className="h-4 w-4 shrink-0 text-muted-foreground/60" />
+      <div className="flex shrink-0 items-center gap-3 px-5">
+        <Search className="size-5 shrink-0 text-primary" />
         <Command.Input
           autoFocus
           value={search}
           onValueChange={setSearch}
-          placeholder="Search or type > for commands, # tasks, @ servers, / projects..."
-          className="flex-1 bg-transparent py-3.5 text-sm font-medium outline-none placeholder:text-muted-foreground/40"
+          placeholder="Search or run a command"
+          className="h-14 min-w-0 flex-1 bg-transparent text-lg font-medium outline-none placeholder:font-normal placeholder:text-muted-foreground"
         />
-        {!isWindow && (
-          <kbd className="shrink-0 rounded-lg border border-border/50 bg-muted/40 px-2 py-0.5 text-[10px] font-medium text-muted-foreground/60">
-            ESC
-          </kbd>
-        )}
+        <Key>Esc</Key>
       </div>
 
-      {/* Category filter tabs */}
-      <div className="flex items-center gap-0.5 overflow-x-auto overflow-y-hidden border-b border-border/30 px-3 py-1.5" style={{ scrollbarWidth: "none" }}>
-        {categories.map((cat) => (
+      {/* Category filter */}
+      <div
+        className="flex shrink-0 items-center gap-1 overflow-x-auto overflow-y-hidden border-b border-border px-4 pb-2.5"
+        style={{ scrollbarWidth: "none" }}
+      >
+        {CATEGORIES.map((cat) => (
           <button
             key={cat.key}
             aria-pressed={effectiveCategory === cat.key}
@@ -433,13 +483,12 @@ function PaletteContent({
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => { setCategory(cat.key); if (prefix) setSearch(effectiveSearch); }}
             className={cn(
-              "flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium transition-colors",
+              "shrink-0 rounded-full px-2.5 py-1 text-xs font-medium transition-colors",
               effectiveCategory === cat.key
-                ? "bg-primary/10 text-primary"
-                : "text-muted-foreground/60 hover:text-muted-foreground hover:bg-muted/40",
+                ? "bg-blue-soft text-blue-ink"
+                : "text-ink-2 hover:bg-track hover:text-foreground",
             )}
           >
-            {cat.icon}
             {cat.label}
           </button>
         ))}
@@ -447,99 +496,166 @@ function PaletteContent({
 
       <Command.List
         className={cn(
-          "flex-1 overflow-auto px-2 py-2",
-          isWindow ? "max-h-[calc(100vh-140px)]" : "max-h-[min(380px,50vh)]",
+          "scroll-py-2 overflow-auto p-2.5",
+          isWindow ? "min-h-0 flex-1" : "max-h-[min(400px,46vh)]",
         )}
       >
         {filtered.length === 0 &&
           (loading ? (
-            <LoadingState compact />
+            <LoadingState compact label="Loading your items" />
           ) : (
             <EmptyState
               compact
-              icon={Search}
-              title={failed.length > 0 ? "No results in what could be loaded" : "No results found"}
-              description="Try a different search or category"
+              art="searchempty"
+              title={effectiveSearch ? `Nothing matches "${effectiveSearch}"` : "Nothing here yet"}
+              description={
+                failed.length > 0
+                  ? "Some items couldn't be loaded, so this may not be everything."
+                  : effectiveCategory === "all"
+                    ? "Check the spelling, or try fewer words."
+                    : "Try another word, or search in all kinds of items."
+              }
+              action={
+                effectiveCategory !== "all" && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => {
+                      setCategory("all");
+                      setSearch(effectiveSearch);
+                    }}
+                  >
+                    Search everything
+                  </Button>
+                )
+              }
+              className="[overflow-wrap:anywhere] [&_img]:size-28 [@media(max-height:560px)]:gap-1 [@media(max-height:560px)]:py-1 [@media(max-height:560px)]:[&_img]:size-16"
             />
           ))}
 
-        {/* Results grouped by type */}
-        {filtered.length > 0 && (() => {
-          // Group items by type
-          const groups = new Map<string, SearchItem[]>();
-          for (const item of filtered) {
-            const key = item.type;
-            if (!groups.has(key)) groups.set(key, []);
-            groups.get(key)!.push(item);
-          }
+        {Array.from(groups, ([type, items]) => (
+          <Command.Group
+            key={type}
+            heading={TYPES[type].group}
+            className="[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:text-muted-foreground"
+          >
+            {items.map((item) => (
+              <PaletteRow
+                key={item.id}
+                value={`${item.type}-${item.id}`}
+                icon={COMMAND_ICONS[item.id] ?? TYPES[item.type].icon}
+                title={item.title}
+                subtitle={item.subtitle}
+                onSelect={() => handleSelect(item)}
+              />
+            ))}
+          </Command.Group>
+        ))}
 
-          return Array.from(groups.entries()).map(([type, groupItems]) => (
-            <Command.Group key={type} heading={getTypeLabel(type) + "s"}>
-              {groupItems.map((item) => (
-                <Command.Item
-                  key={`${item.type}-${item.id}`}
-                  value={`${item.type}-${item.id}`}
-                  onSelect={() => handleSelect(item)}
-                  className="flex cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition-all duration-150 select-none hover:bg-accent/60 data-[selected=true]:bg-accent"
-                >
-                  <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-muted/60">
-                    {getIcon(item.type, item.id)}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate font-medium leading-snug">{item.title}</p>
-                    {item.subtitle && (
-                      <p className="truncate text-xs leading-snug text-muted-foreground/60">{item.subtitle}</p>
-                    )}
-                  </div>
-                  <span className="shrink-0 rounded-lg bg-muted/50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground/50">
-                    {getTypeLabel(item.type)}
-                  </span>
-                </Command.Item>
-              ))}
-            </Command.Group>
-          ));
-        })()}
+        {onAsk && effectiveSearch && !loading && (
+          <div className="mt-2 border-t border-border pt-2">
+            <PaletteRow
+              value="ask-ai"
+              icon={Sparkles}
+              title={`Ask Badami AI about "${effectiveSearch}"`}
+              onSelect={() => onAsk(effectiveSearch)}
+            />
+          </div>
+        )}
       </Command.List>
 
+      {(effectiveCategory === "all" || effectiveCategory === "credentials") && (
+        <VaultLocked
+          text="Credentials are left out while the vault is locked."
+          reason="Unlock the vault to search your credentials too."
+          className="mx-4 mb-2 shrink-0 text-xs"
+        />
+      )}
       {loading && filtered.length > 0 && (
-        <p role="status" className="view-state-delayed flex items-center gap-2 px-4 py-2 text-xs text-muted-foreground">
-          <Loader2 className="h-3 w-3 animate-spin" />
-          Loading your items...
+        <p role="status" className="view-state-delayed flex shrink-0 items-center gap-2 px-5 py-2 text-xs text-muted-foreground">
+          <Spinner className="size-3.5 text-primary" />
+          Loading your items
         </p>
       )}
       {failed.length > 0 && !loading && (
-        <div role="alert" className="flex items-center gap-2 border-t border-border/40 px-4 py-2 text-xs text-muted-foreground">
-          <AlertCircle className="h-3.5 w-3.5 shrink-0 text-destructive" />
+        <div role="alert" className="flex shrink-0 items-center gap-2 border-t border-border px-5 py-2 text-xs text-ink-2">
+          <AlertCircle className="size-3.5 shrink-0 text-danger-ink" />
           <span className="min-w-0 flex-1">Couldn&apos;t load {failed.join(", ")}.</span>
-          <button className="shrink-0 font-medium text-primary hover:underline" onClick={() => setAttempt((n) => n + 1)}>
-            Retry
+          <button
+            className="shrink-0 font-semibold text-blue-ink hover:underline"
+            onClick={() => setAttempt((n) => n + 1)}
+          >
+            Try again
           </button>
         </div>
       )}
 
       {/* Footer hints */}
-      <div className="flex items-center gap-4 border-t border-border/40 px-4 py-2">
-        <span className="flex items-center gap-1.5 text-[10px] text-muted-foreground/40">
-          <kbd className="rounded border border-border/40 bg-muted/30 px-1 py-px font-mono text-[10px]">↑↓</kbd>
-          navigate
-        </span>
-        <span className="flex items-center gap-1.5 text-[10px] text-muted-foreground/40">
-          <kbd className="rounded border border-border/40 bg-muted/30 px-1 py-px font-mono text-[10px]">↵</kbd>
-          open
-        </span>
-        <span className="flex items-center gap-1.5 text-[10px] text-muted-foreground/40">
-          <kbd className="rounded border border-border/40 bg-muted/30 px-1 py-px font-mono text-[10px]">esc</kbd>
-          close
-        </span>
-        <span className="ml-auto flex items-center gap-1.5 text-[10px] text-muted-foreground/40">
-          <kbd className="rounded border border-border/40 bg-muted/30 px-1 py-px font-mono text-[10px]">&gt;</kbd>
-          commands
-          <kbd className="rounded border border-border/40 bg-muted/30 px-1 py-px font-mono text-[10px]">#</kbd>
-          tasks
-          <kbd className="rounded border border-border/40 bg-muted/30 px-1 py-px font-mono text-[10px]">@</kbd>
-          servers
-        </span>
+      <div className="flex shrink-0 items-center gap-1.5 overflow-hidden border-t border-border px-5 py-2.5 text-[11px] whitespace-nowrap text-muted-foreground">
+        <Key>↑↓</Key>
+        <span className="mr-2">move</span>
+        <Key>{ENTER_KEY}</Key>
+        <span>open</span>
+        <span className="flex-1" />
+        {Object.entries(PREFIXES).map(([key, name]) => (
+          <Fragment key={key}>
+            <Key>{key}</Key>
+            <span className="mr-2 last:mr-0">{name}</span>
+          </Fragment>
+        ))}
       </div>
     </Command>
+  );
+}
+
+function Key({ children }: { children: string }) {
+  return (
+    <kbd className="shrink-0 rounded-md bg-track px-1.5 py-0.5 font-sans text-[11px] font-semibold text-ink-2">
+      {children}
+    </kbd>
+  );
+}
+
+function PaletteRow({
+  value,
+  icon: Icon,
+  title,
+  subtitle,
+  onSelect,
+}: {
+  value: string;
+  icon: LucideIcon | TileName;
+  title: string;
+  subtitle?: string;
+  onSelect: () => void;
+}) {
+  return (
+    <Command.Item
+      value={value}
+      onSelect={onSelect}
+      className="group flex cursor-pointer items-center gap-3 rounded-2xl px-2.5 py-2 text-sm select-none data-[selected=true]:bg-lead data-[selected=true]:elev-blue data-[selected=true]:text-white"
+    >
+      {typeof Icon === "string" ? (
+        // The plate keeps a blue icon visible on the blue of the selected row
+        <span className="grid size-9 shrink-0 place-items-center rounded-xl group-data-[selected=true]:bg-card">
+          <AppTile name={Icon} className="size-7" />
+        </span>
+      ) : (
+        <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-blue-soft text-blue-ink group-data-[selected=true]:bg-white/20 group-data-[selected=true]:text-white">
+          <Icon className="size-4" />
+        </span>
+      )}
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-medium">{title}</span>
+        {subtitle && (
+          <span className="block truncate text-xs text-muted-foreground group-data-[selected=true]:text-white/80">
+            {subtitle}
+          </span>
+        )}
+      </span>
+      <span className="hidden shrink-0 pr-1 text-xs font-semibold group-data-[selected=true]:block">
+        {ENTER_KEY}
+      </span>
+    </Command.Item>
   );
 }

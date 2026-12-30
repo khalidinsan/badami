@@ -1,114 +1,125 @@
-import { AlertCircle, CheckCircle2, Download, Loader2, RefreshCw, RotateCcw } from "lucide-react";
+import {
+  CircleAlert,
+  CircleCheck,
+  Download,
+  PackageCheck,
+  RefreshCw,
+  RotateCcw,
+  type LucideIcon,
+} from "lucide-react";
+import { IconPlate } from "@/components/settings/SettingsSection";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
-import { useAppUpdater } from "@/hooks/useAppUpdater";
+import { ProgressBar } from "@/components/ui/progress";
+import { useAppUpdater, type UpdaterStatus } from "@/hooks/useAppUpdater";
 import { useServerSessionStore } from "@/stores/serverSessionStore";
+import { useAppVersion } from "./useAppVersion";
+
+const ICONS: Record<UpdaterStatus, LucideIcon> = {
+  idle: RefreshCw,
+  checking: RefreshCw,
+  "up-to-date": CircleCheck,
+  available: Download,
+  downloading: Download,
+  installing: PackageCheck,
+  ready: PackageCheck,
+  error: CircleAlert,
+};
 
 /** Check for, download, and apply updates from GitHub Releases. */
-export function UpdateChecker({ compact = false }: { compact?: boolean }) {
+export function UpdateChecker() {
   const { status, version, notes, progress, error, checkForUpdates, download, restart } =
     useAppUpdater();
   const sessionCount = useServerSessionStore((s) => s.tabs.length);
+  const current = useAppVersion();
+  const have = current && `You have version ${current}`;
+
+  const text: Record<UpdaterStatus, { title: string; detail?: string }> = {
+    idle: { title: have || "Badami", detail: "Check GitHub for a newer release" },
+    checking: { title: "Checking for updates", detail: have },
+    "up-to-date": { title: "You're on the latest version", detail: have },
+    available: { title: `Version ${version} is available`, detail: have },
+    downloading: {
+      title: `Downloading version ${version}`,
+      detail: progress === null ? "You can keep working" : `${progress}%. You can keep working.`,
+    },
+    installing: { title: `Installing version ${version}` },
+    ready: {
+      title: `Version ${version} is ready`,
+      detail: `Restart when it suits you.${
+        sessionCount > 0
+          ? ` This will close ${sessionCount} open server session${sessionCount === 1 ? "" : "s"}.`
+          : ""
+      }`,
+    },
+    error: {
+      title: version ? "The update didn't work" : "Couldn't check for updates",
+      detail: error ?? undefined,
+    },
+  };
+  const { title, detail } = text[status];
 
   return (
-    <div
-      className={cn(
-        "flex items-center gap-3",
-        compact ? "justify-between" : "flex-col text-center",
-      )}
-    >
-      <div className="min-w-0 flex-1 space-y-0.5" aria-live="polite">
-        {status === "idle" && (
-          <p className="text-sm text-muted-foreground">Check GitHub for a newer release</p>
-        )}
-        {status === "checking" && (
-          <p className="text-sm text-muted-foreground">Checking for updates...</p>
-        )}
-        {status === "up-to-date" && (
-          <p className="flex items-center gap-1.5 text-sm text-emerald-600 dark:text-emerald-400">
-            <CheckCircle2 className="h-3.5 w-3.5" />
-            You&apos;re on the latest version
-          </p>
-        )}
-        {status === "available" && (
-          <>
-            <p className="text-sm font-medium text-foreground">Version {version} is available</p>
-            {notes && (
-              <p className="mt-0.5 line-clamp-3 whitespace-pre-wrap text-xs text-muted-foreground">
-                {notes}
-              </p>
-            )}
-          </>
-        )}
-        {status === "downloading" && (
-          <div className="space-y-1.5">
-            <p className="text-sm text-muted-foreground">
-              Downloading version {version}
-              {progress === null ? "..." : ` (${progress}%)`}
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <IconPlate icon={ICONS[status]} />
+        <div className="min-w-40 flex-1" aria-live="polite">
+          <p className="text-sm font-medium">{title}</p>
+          {detail && (
+            <p
+              className={
+                status === "error"
+                  ? "text-xs break-words text-danger-ink"
+                  : "text-xs text-muted-foreground"
+              }
+            >
+              {detail}
             </p>
-            {progress !== null && (
-              <div
-                role="progressbar"
-                aria-label="Download progress"
-                aria-valuenow={progress}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                className="h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-muted"
-              >
-                <div
-                  className="h-full rounded-full bg-primary transition-[width] duration-200"
-                  style={{ width: `${progress}%` }}
-                />
-              </div>
-            )}
-          </div>
-        )}
-        {status === "installing" && (
-          <p className="text-sm text-muted-foreground">Installing version {version}...</p>
-        )}
-        {status === "ready" && (
-          <>
-            <p className="text-sm font-medium text-foreground">Version {version} is ready</p>
-            <p className="text-xs text-muted-foreground">
-              Restart when it suits you.
-              {sessionCount > 0 &&
-                ` This will close ${sessionCount} open server session${sessionCount === 1 ? "" : "s"}.`}
-            </p>
-          </>
-        )}
-        {status === "error" && (
-          <p className="flex items-start gap-1.5 text-left text-sm text-destructive">
-            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-            <span className="min-w-0 break-words">{error}</span>
-          </p>
+          )}
+        </div>
+        {status === "available" || (status === "error" && version) ? (
+          <Button size="sm" onClick={() => void download()}>
+            <Download />
+            {status === "error" ? "Try again" : "Download"}
+          </Button>
+        ) : status === "ready" ? (
+          <Button size="sm" onClick={() => void restart()}>
+            <RotateCcw />
+            Restart now
+          </Button>
+        ) : (
+          <Button
+            size="sm"
+            variant="secondary"
+            loading={status === "checking" || status === "downloading" || status === "installing"}
+            onClick={() => void checkForUpdates()}
+          >
+            <RefreshCw />
+            {status === "checking"
+              ? "Checking"
+              : status === "downloading"
+                ? "Downloading"
+                : status === "installing"
+                  ? "Installing"
+                  : status === "error"
+                    ? "Try again"
+                    : "Check for updates"}
+          </Button>
         )}
       </div>
 
-      {status === "available" || (status === "error" && version) ? (
-        <Button size="sm" className="shrink-0 gap-1.5" onClick={() => void download()}>
-          <Download className="h-3.5 w-3.5" />
-          {status === "error" ? "Retry download" : "Download"}
-        </Button>
-      ) : status === "ready" ? (
-        <Button size="sm" className="shrink-0 gap-1.5" onClick={() => void restart()}>
-          <RotateCcw className="h-3.5 w-3.5" />
-          Restart now
-        </Button>
-      ) : (
-        <Button
-          size="sm"
-          variant="outline"
-          className="shrink-0 gap-1.5"
-          disabled={status === "checking" || status === "downloading" || status === "installing"}
-          onClick={() => void checkForUpdates()}
-        >
-          {status === "checking" || status === "downloading" || status === "installing" ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          ) : (
-            <RefreshCw className="h-3.5 w-3.5" />
-          )}
-          {status === "error" ? "Retry" : "Check for updates"}
-        </Button>
+      {status === "downloading" && (
+        <ProgressBar
+          value={progress === null ? undefined : progress / 100}
+          label="Download progress"
+        />
+      )}
+      {notes && (status === "available" || status === "downloading" || status === "ready") && (
+        <div className="rounded-2xl bg-well px-4 py-3">
+          <h3 className="mb-1 text-xs font-semibold text-ink-2">What's new</h3>
+          <p className="max-h-52 overflow-y-auto text-[13px] break-words whitespace-pre-wrap text-ink-2">
+            {notes}
+          </p>
+        </div>
       )}
     </div>
   );

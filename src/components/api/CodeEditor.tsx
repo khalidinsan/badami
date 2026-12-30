@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import Editor from "@/lib/monaco";
-import { useResolvedTheme } from "@/lib/theme";
+import { cn } from "@/lib/utils";
 
 export type CodeLanguage = "json" | "xml" | "text";
 
@@ -15,8 +15,11 @@ interface CodeEditorProps {
   className?: string;
   /** Explicit height passed to Monaco. Use "100%" + h-full on className for fill mode. */
   height?: string;
+  /** Space after the last line, in px */
+  paddingBottom?: number;
 }
 
+/** Code on the dark console. Give it a rounded parent or class. */
 export function CodeEditor({
   value,
   onChange,
@@ -24,32 +27,41 @@ export function CodeEditor({
   readOnly = false,
   wordWrap = true,
   ariaLabel,
-  className = "",
+  className,
   height = "200px",
+  paddingBottom = 8,
 }: CodeEditorProps) {
-  const isDark = useResolvedTheme() === "dark";
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
 
   return (
-    <div className={`overflow-hidden border border-white/10 ${className}`}>
+    <div
+      className={cn(
+        "dark overflow-hidden [&_.margin]:bg-transparent! [&_.monaco-editor]:bg-transparent! [&_.monaco-editor-background]:bg-transparent!",
+        className,
+      )}
+    >
       <Editor
         value={value}
         language={language === "text" ? "plaintext" : language}
-        theme={isDark ? "vs-dark" : "light"}
         height={height}
         onChange={(v) => onChangeRef.current?.(v ?? "")}
         options={{
           readOnly,
           ariaLabel,
           fontSize: 13,
-          fontFamily: '"JetBrains Mono", "Fira Code", "Menlo", "Courier New", monospace',
+          lineHeight: 22,
+          fontFamily: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace',
           minimap: { enabled: false },
           wordWrap: wordWrap ? "on" : "off",
           scrollBeyondLastLine: false,
           automaticLayout: true,
           lineNumbers: "on",
-          padding: { top: 8, bottom: 8 },
+          padding: { top: 8, bottom: paddingBottom },
+          // Its background would be see-through too.
+          stickyScroll: { enabled: false },
+          bracketPairColorization: { enabled: false },
+          renderLineHighlight: readOnly ? "none" : "line",
           scrollbar: { verticalScrollbarSize: 6, horizontalScrollbarSize: 6 },
         }}
       />

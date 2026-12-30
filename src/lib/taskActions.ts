@@ -137,7 +137,7 @@ export async function setTaskStatus(id: string, status: TaskStatus): Promise<voi
 /** Ask before deleting a task, naming how many subtasks go with it. */
 export async function confirmDeleteTask(id: string, title: string): Promise<boolean> {
   const subtasks = await taskQueries.countDescendants(id);
-  const also = subtasks === 0 ? "" : subtasks === 1 ? " and its subtask" : ` and its ${subtasks} subtasks`;
+  const also = subtasks === 0 ? "" : subtasks === 1 ? " and its step" : ` and its ${subtasks} steps`;
   return confirmAction({
     title: "Delete this task?",
     description: `"${title}"${also} will be permanently deleted.`,

@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { DatePicker } from "@/components/ui/date-picker";
 import { formatDateTime } from "@/lib/dateUtils";
 import type { ReminderRow } from "@/types/db";
+import { PropertyRow } from "./PropertyRow";
 
 interface ReminderPickerProps {
   reminders: ReminderRow[];
@@ -44,56 +45,31 @@ export function ReminderPicker({ reminders, onAdd, onDelete }: ReminderPickerPro
   };
 
   return (
-    <div>
-      <div className="mb-2 flex items-center justify-between">
-        <div className="flex items-center gap-1">
-          <Bell className="h-3 w-3 text-muted-foreground" />
-          <span className="text-xs font-medium text-muted-foreground">
-            Reminders{reminders.length > 0 && ` (${reminders.length})`}
+    <PropertyRow icon={Bell} label={reminders.length > 1 ? "Reminders" : "Reminder"}>
+      {reminders.map((r) => (
+        <div key={r.id} className="flex h-8 items-center gap-1 rounded-lg pl-2 text-[13px] font-medium hover:bg-well">
+          <span className="min-w-0 flex-1 truncate">
+            {formatDateTime(r.remind_at)}
+            {r.is_sent ? " (sent)" : ""}
           </span>
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label="Delete reminder"
+            disabled={busy}
+            onClick={() => run(() => onDelete(r.id))}
+          >
+            <X />
+          </Button>
         </div>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-5 w-5"
-          aria-label="Add reminder"
-          onClick={() => setAdding(true)}
-        >
-          <Plus className="h-3 w-3" />
-        </Button>
-      </div>
+      ))}
 
-      {reminders.length > 0 && (
-        <div className="space-y-1">
-          {reminders.map((r) => (
-            <div
-              key={r.id}
-              className="flex items-center justify-between rounded-md bg-muted/30 px-2 py-1"
-            >
-              <span className="text-[11px] text-muted-foreground">
-                {formatDateTime(r.remind_at)}
-                {r.is_sent ? " (sent)" : ""}
-              </span>
-              <button
-                type="button"
-                aria-label="Delete reminder"
-                disabled={busy}
-                onClick={() => run(() => onDelete(r.id))}
-                className="text-muted-foreground/50 hover:text-destructive"
-              >
-                <X className="h-3 w-3" />
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {adding && (
-        <div className="mt-1.5 flex flex-wrap items-center gap-2">
+      {adding ? (
+        <div className="mt-1 flex flex-wrap items-center gap-2 rounded-xl bg-well p-2.5">
           <DatePicker
             value={dateVal || null}
             onChange={(date) => setDateVal(date ?? "")}
-            size="sm"
+            className="h-8 rounded-lg bg-card"
             clearable={false}
           />
           <Input
@@ -101,34 +77,30 @@ export function ReminderPicker({ reminders, onAdd, onDelete }: ReminderPickerPro
             aria-label="Reminder time"
             value={timeVal || "09:00"}
             onChange={(e) => setTimeVal(e.target.value)}
-            className="h-7 w-24 text-xs"
+            className="h-8 w-28 rounded-lg text-xs md:text-xs dark:[color-scheme:dark]"
           />
-          <Button
-            size="sm"
-            variant="ghost"
-            className="h-7 px-2 text-xs"
-            disabled={!remindAt || isPast || busy}
-            onClick={handleAdd}
-          >
-            Add
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="h-7 px-2 text-xs"
-            onClick={reset}
-          >
-            Cancel
-          </Button>
-          {isPast && (
-            <p className="w-full text-[11px] text-destructive">Choose a time in the future.</p>
-          )}
+          <div className="flex gap-1.5">
+            <Button size="sm" variant="secondary" disabled={!remindAt || isPast} loading={busy} onClick={handleAdd}>
+              {busy ? "Saving" : "Add"}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={reset}>
+              Cancel
+            </Button>
+          </div>
+          {!remindAt && <p className="w-full text-xs text-muted-foreground">Pick a date first.</p>}
+          {isPast && <p className="w-full text-xs text-danger-ink">Choose a time in the future.</p>}
         </div>
+      ) : (
+        <Button
+          size="sm"
+          variant="ghost"
+          className="rounded-lg px-2 has-[>svg]:px-2 text-muted-foreground"
+          onClick={() => setAdding(true)}
+        >
+          <Plus className="size-3.5" />
+          Add reminder
+        </Button>
       )}
-
-      {reminders.length === 0 && !adding && (
-        <p className="text-[11px] text-muted-foreground/50">No reminders</p>
-      )}
-    </div>
+    </PropertyRow>
   );
 }

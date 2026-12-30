@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import {
   X,
+  House,
   CalendarDays,
   FolderKanban,
   CheckSquare,
@@ -15,7 +16,8 @@ import {
   Pin,
   ChevronLeft,
   ChevronRight,
-  Bot,
+  Search,
+  Sparkles,
   HardDrive,
 } from "lucide-react";
 import {
@@ -51,10 +53,12 @@ import { useConfirmStore } from "@/lib/confirm";
 import { cn } from "@/lib/utils";
 import { isMacOS } from "@/lib/platform";
 import { Input } from "@/components/ui/input";
-import { AiWidgetButton } from "@/components/ai/AiWidget";
+import { Island } from "@/components/layout/Island";
 import { NotificationBell } from "@/components/layout/NotificationBell";
+import { TOOLBAR_BUTTON } from "./toolbarButton";
 
 const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
+  House,
   CalendarDays,
   FolderKanban,
   CheckSquare,
@@ -66,7 +70,8 @@ const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   BarChart3,
   Settings,
   Info,
-  Bot,
+  // The name that saved tabs have
+  Bot: Sparkles,
 };
 
 const NEW_TAB_OPTIONS_ALL: {
@@ -76,6 +81,7 @@ const NEW_TAB_OPTIONS_ALL: {
   route: string;
   macOnly?: boolean;
 }[] = [
+  { type: "home", title: "Home", icon: "House", route: "/home" },
   { type: "planning", title: "Planning", icon: "CalendarDays", route: "/planning" },
   { type: "projects", title: "Projects", icon: "FolderKanban", route: "/projects" },
   { type: "tasks", title: "Tasks", icon: "CheckSquare", route: "/tasks" },
@@ -97,7 +103,8 @@ const OPEN_DIALOG =
 const scrollBehavior = (): ScrollBehavior =>
   window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
 
-export function AppTabBar() {
+/** Top of the window: the open tabs, what Badami is doing, and search, AI, and notifications. */
+export function AppTabBar({ onSearch }: { onSearch: () => void }) {
   const { tabs, activeTabId, setActiveTab, closeTab, closeOtherTabs, closeTabsToRight, closeAllTabs, openTab, renameTab, reorderTabs, pinTab, unpinTab } =
     useAppTabStore();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -116,8 +123,8 @@ export function AppTabBar() {
   const checkOverflow = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
-    setShowScrollLeft(el.scrollLeft > 0);
-    setShowScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 1);
+    setShowScrollLeft(el.scrollLeft > SCROLL_SLACK);
+    setShowScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - SCROLL_SLACK);
   }, []);
 
   useEffect(() => {
@@ -235,18 +242,23 @@ export function AppTabBar() {
 
   const tabIds = tabs.map((t) => t.id);
 
+  const onAiPage = tabs.some((t) => t.id === activeTabId && t.type === "ai");
+
   return (
     // Above the backdrop of a drawer, so the tabs stay usable
-    <div className="relative z-[41] flex h-[34px] items-center border-b border-border/60 bg-card/40">
-      <div className="relative flex h-full min-w-0 flex-1">
+    <div
+      data-tauri-drag-region
+      className="relative z-[41] flex h-[52px] shrink-0 items-center gap-1 px-4 select-none"
+    >
+      <div className="relative flex h-full min-w-0 flex-initial">
         {/* Scroll left indicator */}
         {showScrollLeft && (
           <button
-            className="absolute left-0 z-10 flex h-full w-6 items-center justify-center bg-gradient-to-r from-card/90 to-transparent"
+            className={cn(SCROLL_BUTTON, "left-0")}
             aria-label="Scroll tabs left"
             onClick={() => scrollBy(-150)}
           >
-            <ChevronLeft className="h-3 w-3 text-muted-foreground" />
+            <ChevronLeft className="size-3.5" />
           </button>
         )}
 
@@ -255,7 +267,7 @@ export function AppTabBar() {
           ref={scrollRef}
           role="tablist"
           aria-label="Open tabs"
-          className="flex h-full flex-1 items-center gap-0 overflow-x-auto overflow-y-hidden pl-1"
+          className="flex h-full min-w-0 flex-initial scroll-px-7 items-center gap-1 overflow-x-auto overflow-y-hidden px-1"
           style={{ scrollbarWidth: "none" }}
         >
           <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
@@ -299,11 +311,11 @@ export function AppTabBar() {
         {/* Scroll right indicator */}
         {showScrollRight && (
           <button
-            className="absolute right-0 z-10 flex h-full w-6 items-center justify-center bg-gradient-to-l from-card/90 to-transparent"
+            className={cn(SCROLL_BUTTON, "right-0")}
             aria-label="Scroll tabs right"
             onClick={() => scrollBy(150)}
           >
-            <ChevronRight className="h-3 w-3 text-muted-foreground" />
+            <ChevronRight className="size-3.5" />
           </button>
         )}
       </div>
@@ -311,11 +323,11 @@ export function AppTabBar() {
       {/* New tab button */}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <button aria-label="New tab" className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted/40 hover:text-foreground mr-1.5 ml-0.5">
-            <Plus className="h-3.5 w-3.5" />
+          <button aria-label="New tab" title="New tab" className={cn(TOOLBAR_BUTTON, "size-8")}>
+            <Plus className="size-4" />
           </button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
+        <DropdownMenuContent align="start">
           {NEW_TAB_OPTIONS.map((opt) => {
             const Icon = ICON_MAP[opt.icon] ?? CalendarDays;
             return (
@@ -328,11 +340,42 @@ export function AppTabBar() {
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <AiWidgetButton />
-      <NotificationBell />
+      <div data-tauri-drag-region className="h-full min-w-2 flex-1" />
+      {/* Gives way before the tabs do, but stays wide enough for its buttons */}
+      <div className="flex shrink-[999] justify-center has-[[role=status]>*]:min-w-36 has-[[role=status]_button~*]:min-w-60">
+        <Island />
+      </div>
+      <div data-tauri-drag-region className="h-full min-w-2 flex-1" />
+
+      <div className="flex shrink-0 items-center gap-0.5">
+        <button
+          aria-label="Search"
+          title={`Search (${isMacOS() ? "⌘K" : "Ctrl+K"})`}
+          onClick={onSearch}
+          className={TOOLBAR_BUTTON}
+        >
+          <Search className="size-[18px]" />
+        </button>
+        <button
+          aria-label="AI Chat"
+          title="AI Chat"
+          aria-current={onAiPage ? "page" : undefined}
+          onClick={() => useAppTabStore.getState().openPath("/ai")}
+          className={cn(TOOLBAR_BUTTON, onAiPage && "bg-blue-soft text-blue-ink")}
+        >
+          <Sparkles className="size-[18px]" />
+        </button>
+        <NotificationBell />
+      </div>
     </div>
   );
 }
+
+/** Less than this is only the padding at the end */
+const SCROLL_SLACK = 6;
+
+const SCROLL_BUTTON =
+  "elev-card absolute top-1/2 z-10 grid size-6 -translate-y-1/2 place-items-center rounded-full bg-card text-ink-2 transition-colors hover:text-foreground";
 
 // ── Sortable Tab Item ─────────────────────────────────────────────
 
@@ -421,17 +464,15 @@ function SortableTab({
           onClick={onClick}
           onDoubleClick={onDoubleClick}
           className={cn(
-            "group relative flex h-[34px] shrink-0 cursor-pointer outline-none focus-visible:bg-muted/60 items-center gap-1.5 px-3 text-[12px] font-medium transition-colors select-none",
+            "group relative flex h-8 shrink-0 cursor-pointer animate-[view-state-in_160ms_ease-out] items-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition-[background-color,color,box-shadow] duration-150 outline-none select-none focus-visible:ring-2 focus-visible:ring-ring/50",
             isActive
-              ? "bg-background text-foreground after:absolute after:bottom-0 after:left-0 after:right-0 after:h-[2px] after:bg-[#007AFF]"
-              : "text-muted-foreground hover:bg-muted/40 hover:text-foreground/80",
+              ? "elev-card bg-card text-foreground"
+              : "text-ink-2 hover:bg-card/60 hover:text-foreground",
             isDragging && "opacity-50 z-50",
           )}
         >
-          {tab.pinned && (
-            <Pin className="h-2.5 w-2.5 shrink-0 text-muted-foreground/50 -rotate-45" />
-          )}
-          <IconComp className="h-3.5 w-3.5 shrink-0 opacity-70" />
+          {tab.pinned && <Pin className="size-3 shrink-0 -rotate-45 text-muted-foreground" />}
+          <IconComp className={cn("size-3.5 shrink-0", isActive ? "text-primary" : "opacity-80")} />
 
           {isRenaming ? (
             <Input
@@ -444,7 +485,7 @@ function SortableTab({
                 e.stopPropagation();
               }}
               onBlur={onRenameSubmit}
-              className="h-5 w-[80px] border-0 bg-muted/50 px-1 text-[12px] shadow-none focus-visible:ring-1"
+              className="h-5 w-[90px] rounded-md border-0 bg-track px-1.5 text-[13px] focus-visible:ring-1 md:text-[13px]"
               autoFocus
               onClick={(e) => e.stopPropagation()}
             />
@@ -455,14 +496,14 @@ function SortableTab({
           {!tab.pinned && !isRenaming && (
             <button
               aria-label={`Close ${tab.title}`}
-              className="ml-0.5 shrink-0 rounded p-0.5 opacity-0 hover:bg-muted focus-visible:opacity-100 group-hover:opacity-60 group-focus-visible:opacity-60"
+              className="-mr-1 grid size-4 shrink-0 place-items-center rounded-full opacity-0 transition-opacity hover:bg-track focus-visible:opacity-100 group-hover:opacity-70 group-focus-visible:opacity-70"
               onClick={(e) => {
                 e.stopPropagation();
                 onClose();
               }}
               onMouseDown={(e) => e.stopPropagation()}
             >
-              <X className="h-2.5 w-2.5" />
+              <X className="size-3" />
             </button>
           )}
         </div>
@@ -471,12 +512,12 @@ function SortableTab({
         {!tab.pinned ? (
           <ContextMenuItem onClick={onPin}>
             <Pin className="mr-2 h-3.5 w-3.5" />
-            Pin Tab
+            Pin tab
           </ContextMenuItem>
         ) : (
           <ContextMenuItem onClick={onUnpin}>
             <Pin className="mr-2 h-3.5 w-3.5" />
-            Unpin Tab
+            Unpin tab
           </ContextMenuItem>
         )}
         <ContextMenuItem onClick={onRenameStart}>
@@ -489,14 +530,14 @@ function SortableTab({
           </ContextMenuItem>
         )}
         <ContextMenuItem onClick={onCloseOthers}>
-          Close Others
+          Close others
         </ContextMenuItem>
         <ContextMenuItem onClick={onCloseRight}>
-          Close to the Right
+          Close to the right
         </ContextMenuItem>
         <ContextMenuSeparator />
         <ContextMenuItem onClick={onCloseAll}>
-          Close All
+          Close all
         </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>

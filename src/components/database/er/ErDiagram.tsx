@@ -33,6 +33,8 @@ interface ErDiagramProps {
 
 const nodeTypes = { tableNode: TableNode };
 
+const CARD = "surface-card flex h-full flex-col overflow-hidden";
+
 function ErDiagramInner({ poolId, connectionId, database }: ErDiagramProps) {
   const {
     nodes,
@@ -103,15 +105,15 @@ function ErDiagramInner({ poolId, connectionId, database }: ErDiagramProps) {
         title="Couldn't load the diagram"
         error={error}
         onRetry={() => void reload()}
-        className="h-full"
+        className={CARD}
       />
     ) : (
-      <LoadingState label="Loading diagram..." className="h-full" />
+      <LoadingState label="Reading tables and their links" className={CARD} />
     );
   }
 
   return (
-    <div className="flex h-full flex-col">
+    <div className={CARD}>
       <ErToolbar
         onAutoLayout={handleAutoLayout}
         onFitView={() => fitView({ padding: 0.2, duration: 200 })}
@@ -137,7 +139,7 @@ function ErDiagramInner({ poolId, connectionId, database }: ErDiagramProps) {
       {nodes.length === 0 ? (
         <EmptyState icon={Table2} title="There are no tables here" className="flex-1" />
       ) : (
-        <div className="flex-1">
+        <div className="@container min-h-0 flex-1 bg-well">
           <ReactFlow
             nodes={nodes}
             edges={edges}
@@ -154,17 +156,18 @@ function ErDiagramInner({ poolId, connectionId, database }: ErDiagramProps) {
             maxZoom={2}
             proOptions={{ hideAttribution: true }}
           >
-            <Controls className="!border-white/10 !bg-background/80 !shadow-lg [&>button]:!border-white/10 [&>button]:!bg-background [&>button]:!text-foreground [&>button]:hover:!bg-white/10" />
+            <Controls className="elev-card overflow-hidden rounded-xl [&>button]:!border-border [&>button]:!bg-card [&>button]:!fill-foreground [&>button]:hover:!bg-track" />
             <Background
               variant={BackgroundVariant.Dots}
               gap={16}
               size={1}
-              color="rgba(255,255,255,0.05)"
+              color="var(--color-input)"
             />
             <MiniMap
-              className="!border-white/10 !bg-background/80"
-              nodeColor="rgba(0, 122, 255, 0.3)"
-              maskColor="rgba(0, 0, 0, 0.5)"
+              position="bottom-left"
+              className="elev-card !ml-14 hidden @3xl:block overflow-hidden rounded-xl !bg-card"
+              nodeColor="var(--color-ice)"
+              maskColor="var(--color-border)"
             />
           </ReactFlow>
         </div>
@@ -185,13 +188,13 @@ function Notice({
   return (
     <div
       role="alert"
-      className="flex items-center gap-3 border-b border-border bg-destructive/10 px-3 py-2 text-xs"
+      className="mx-4 mb-2 flex items-center gap-3 rounded-xl bg-danger-soft px-3 py-2 text-xs"
     >
-      <p className="min-w-0 flex-1 break-words text-muted-foreground">
-        <span className="font-medium text-destructive">{title}</span> {detail}
+      <p className="min-w-0 flex-1 break-words text-ink-2">
+        <span className="font-semibold text-danger-ink">{title}</span> {detail}
       </p>
-      <Button size="sm" variant="outline" className="h-6 text-xs" onClick={onRetry}>
-        Retry
+      <Button size="sm" variant="outline" onClick={onRetry}>
+        Try again
       </Button>
     </div>
   );

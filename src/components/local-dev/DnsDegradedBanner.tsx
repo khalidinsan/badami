@@ -1,6 +1,7 @@
 import { AlertTriangle } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { useLocalDevStore } from "@/stores/localDevStore";
-import { computeDnsSetup } from "@/types/localDev";
+import { useStackHealth } from "./serviceView";
 
 /**
  * Warn only when `*.tld` genuinely does not resolve.
@@ -12,12 +13,11 @@ import { computeDnsSetup } from "@/types/localDev";
  * whose process provides it is not this banner's business.
  */
 export function DnsDegradedBanner() {
-  const services = useLocalDevStore((s) => s.services);
-  const bootstrapStatus = useLocalDevStore((s) => s.bootstrapStatus);
   const dnsProbe = useLocalDevStore((s) => s.dnsProbe);
   const settings = useLocalDevStore((s) => s.settings);
+  const setTab = useLocalDevStore((s) => s.setTab);
+  const { dns } = useStackHealth();
 
-  const dns = computeDnsSetup({ services, bootstrap: bootstrapStatus, probe: dnsProbe });
   if (dns.kind === "healthy" || dns.kind === "adopted") return null;
   // No probe yet means unknown, not broken — do not cry wolf on first paint.
   if (!dnsProbe) return null;
@@ -28,33 +28,34 @@ export function DnsDegradedBanner() {
   const reason = (() => {
     switch (dns.kind) {
       case "port_mismatch":
-        return `${dnsProbe.resolver_path} points at port ${dns.resolverPort} but dnsmasq.conf binds ${dns.confPort}`;
+        return `Your Mac asks port ${dns.resolverPort}, but DNS listens on ${dns.confPort}`;
       case "no_resolver":
-        return `${dns.resolverPath} is missing, so macOS never asks dnsmasq`;
+        return `${dns.resolverPath} is missing, so your Mac never asks Badami`;
       case "no_binary":
-        return "no dnsmasq binary was found";
+        return "dnsmasq isn't installed";
       case "not_running":
-        return "dnsmasq is not running";
+        return "DNS is off";
       default:
-        return dnsProbe.error || "the resolve probe failed";
+        return dnsProbe.error || "The address check failed";
     }
   })();
 
   return (
-    <div className="flex items-start gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-900 dark:text-amber-100">
-      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
-      <div>
-        <p className="font-medium">
-          {`*.${tld} is not resolving`}
-        </p>
-        <p className="mt-0.5 text-amber-800/90 dark:text-amber-200/90">
-          {reason}. Sites still work at{" "}
-          <span className="font-mono">
-            http://127.0.0.1:{port}
-          </span>{" "}
-          with a Host header. Fix DNS from the Services tab.
+    <div
+      role="status"
+      className="mx-6 mb-3 flex shrink-0 items-center gap-3 rounded-2xl bg-warning-soft px-4 py-2.5 text-[13px] text-warning-ink"
+    >
+      <AlertTriangle className="size-4 shrink-0" />
+      <div className="min-w-0 flex-1">
+        <p className="font-semibold">*.{tld} addresses don&apos;t resolve</p>
+        <p className="text-xs break-words">
+          {reason}. Sites still answer at <span className="font-mono">http://127.0.0.1:{port}</span> with a
+          Host header.
         </p>
       </div>
+      <Button size="sm" variant="outline" onClick={() => setTab("services")}>
+        Fix DNS
+      </Button>
     </div>
   );
 }

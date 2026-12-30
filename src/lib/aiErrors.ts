@@ -5,7 +5,7 @@ export interface AiFailure {
   title: string;
   /** What to do about it */
   detail: string;
-  /** The fix is in Settings → AI Assistant */
+  /** The fix is in Settings → AI assistant */
   settings?: boolean;
 }
 

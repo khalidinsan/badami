@@ -48,9 +48,9 @@ export function ItemLink({ item, children }: { item: ItemTarget; children: React
     <button
       type="button"
       onClick={() => void showItem(item)}
-      className="not-prose inline-flex max-w-full items-center gap-1 rounded-md border border-border/60 bg-background px-1.5 py-px align-middle text-xs font-medium text-foreground transition-colors hover:border-primary/40 hover:bg-primary/10"
+      className="not-prose inline-flex max-w-full items-center gap-1 rounded-md bg-primary/10 px-1.5 py-px align-middle text-xs font-medium text-blue-ink outline-none transition-colors hover:bg-primary/20 focus-visible:ring-2 focus-visible:ring-ring/50"
     >
-      <Icon className="h-3 w-3 shrink-0 text-primary" aria-hidden />
+      <Icon className="h-3 w-3 shrink-0" aria-hidden />
       <span className="truncate">{children}</span>
     </button>
   );

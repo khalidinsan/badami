@@ -1,72 +1,46 @@
 import { useEffect } from "react";
-import {
-  AlertTriangle,
-  CheckCircle2,
-  Info,
-  Loader2,
-  RefreshCw,
-  Stethoscope,
-  Wrench,
-  XCircle,
-} from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { CircleAlert, CircleCheck, Info, RefreshCw, TriangleAlert, Wrench } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { StatusPill } from "@/components/ui/status-pill";
 import { ErrorState, LoadingState } from "@/components/ui/view-state";
 import { LoadErrorNote } from "@/components/local-dev/LoadErrorNote";
-import { useLocalDevStore } from "@/stores/localDevStore";
 import { RecentEventsCard } from "@/components/local-dev/RecentEventsCard";
+import { Fact, Section } from "@/components/local-dev/Section";
+import { useLocalDevStore } from "@/stores/localDevStore";
 import {
   formatBytes,
+  type DoctorDnsMode,
   type DoctorFinding,
   type FindingSeverity,
   type MariadbPreflight,
 } from "@/types/localDev";
 import { cn } from "@/lib/utils";
+import { shortPath } from "./serviceView";
 
 function mariadbPreflightDetail(result: MariadbPreflight): string {
   switch (result.kind) {
     case "ok_to_start":
-      return "Ok to start";
+      return "Ready to start";
     case "adopt":
-      return `Adopt: ${result.reason}`;
+      return `Already runs and will be used: ${result.reason}`;
     case "hard_fail":
       return result.reason;
   }
 }
 
-function severityIcon(severity: FindingSeverity) {
-  switch (severity) {
-    case "error":
-      return XCircle;
-    case "warn":
-      return AlertTriangle;
-    default:
-      return Info;
-  }
-}
+const SEVERITY: Record<FindingSeverity, { icon: typeof Info; label: string; className: string }> = {
+  error: { icon: CircleAlert, label: "Error", className: "text-danger-ink" },
+  warn: { icon: TriangleAlert, label: "Warning", className: "text-warning-ink" },
+  info: { icon: Info, label: "Note", className: "text-ink-2" },
+};
 
-function severityClass(severity: FindingSeverity): string {
-  switch (severity) {
-    case "error":
-      return "border-red-500/30 bg-red-500/10 text-red-900 dark:text-red-100";
-    case "warn":
-      return "border-amber-500/30 bg-amber-500/10 text-amber-900 dark:text-amber-100";
-    default:
-      return "border-border/60 bg-muted/30 text-foreground";
-  }
-}
-
-function overallBadge(overall: string) {
-  const o = overall.toLowerCase();
-  if (o.includes("error") || o === "fail" || o === "failed") {
-    return "border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-400";
-  }
-  if (o.includes("warn")) {
-    return "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400";
-  }
-  return "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400";
-}
+const DNS_MODES: Record<DoctorDnsMode, string> = {
+  d0_adopt: "through another program",
+  d1_b_lite: "on port 53",
+  d2_high_port: "on its own port",
+  d3_degraded: "DNS isn't set up",
+};
 
 interface FindingFix {
   label: string;
@@ -87,23 +61,23 @@ function fixesFor(finding: DoctorFinding, actions: FixActions): FindingFix[] {
     // Specific beats generic: when the two halves of DNS name different ports,
     // the fix is a conf rewrite, not the LaunchDaemon `dns.unhealthy` suggests.
     case finding.id === "dns.port_mismatch":
-      return [{ label: "Match resolver port", busyKey: "dns", run: actions.fixDnsPort }];
+      return [{ label: "Repair DNS", busyKey: "dns", run: actions.fixDnsPort }];
     case finding.id === "dns.unhealthy" || finding.id === "dns.resolver_without_nameserver":
       return [
         ...(actions.dnsStartable
-          ? [{ label: "Start dnsmasq", busyKey: "dnsmasq", run: actions.startDnsmasq }]
+          ? [{ label: "Start DNS", busyKey: "dnsmasq", run: actions.startDnsmasq }]
           : []),
-        { label: "DNS bootstrap…", run: actions.openBootstrap },
+        { label: "Set up DNS", run: actions.openBootstrap },
       ];
     case finding.id === "nginx.test_failed":
       return [
-        { label: "Regenerate configs", busyKey: "configs", run: actions.generateConfigs },
-        { label: "View nginx log", run: actions.showNginxLog },
+        { label: "Rebuild configs", busyKey: "configs", run: actions.generateConfigs },
+        { label: "Show nginx log", run: actions.showNginxLog },
       ];
     case finding.id === "runtime.valet_server.missing":
       return [
         {
-          label: "Install runtime resources",
+          label: "Install runtime files",
           busyKey: "resources",
           run: actions.installResources,
         },
@@ -112,13 +86,13 @@ function fixesFor(finding: DoctorFinding, actions: FixActions): FindingFix[] {
       // Almost always a live mysqld holding the same datadir.
       return [
         {
-          label: "Recheck running services",
+          label: "Check again",
           busyKey: "recheck",
           run: actions.recheckServices,
         },
       ];
     case finding.id === "logs.total_large" || finding.id.startsWith("logs.file_large."):
-      return [{ label: "Reveal logs folder", run: actions.revealLogs }];
+      return [{ label: "Open logs folder", run: actions.revealLogs }];
     default:
       return [];
   }
@@ -145,53 +119,35 @@ function FindingRow({
   actions: FixActions;
   fixBusy: Record<string, boolean>;
 }) {
-  const Icon = severityIcon(finding.severity);
+  const { icon: Icon, label, className } = SEVERITY[finding.severity];
   const fixes = fixesFor(finding, actions);
   return (
-    <div
-      className={cn(
-        "flex items-start gap-2 rounded-lg border px-3 py-2 text-xs",
-        severityClass(finding.severity),
-      )}
-    >
-      <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0 opacity-80" />
+    <li className="flex items-start gap-2.5 border-t border-border py-3 first:border-0 first:pt-0 last:pb-0">
+      <Icon className={cn("mt-0.5 size-4 shrink-0", className)} aria-label={label} />
       <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="font-medium">{finding.message}</span>
-          <Badge variant="outline" className="h-4 px-1 text-[9px] uppercase">
-            {finding.category}
-          </Badge>
-          <span className="font-mono text-[10px] opacity-60">{finding.id}</span>
-        </div>
-        {finding.hint && (
-          <p className="mt-0.5 text-[11px] opacity-80">{finding.hint}</p>
-        )}
-        {fixes.length > 0 && (
-          <div className="mt-1.5 flex flex-wrap gap-1.5">
-            {fixes.map((fix) => {
-              const busy = fix.busyKey ? !!fixBusy[fix.busyKey] : false;
-              return (
-                <Button
-                  key={fix.label}
-                  size="sm"
-                  variant="outline"
-                  className="h-7 gap-1 bg-background/60 px-2 text-[11px]"
-                  disabled={busy}
-                  onClick={fix.run}
-                >
-                  {busy ? (
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                  ) : (
-                    <Wrench className="h-3 w-3" />
-                  )}
-                  {fix.label}
-                </Button>
-              );
-            })}
-          </div>
-        )}
+        <p className="text-sm font-medium break-words">{finding.message}</p>
+        {finding.hint && <p className="mt-0.5 text-[13px] break-words text-ink-2">{finding.hint}</p>}
+        <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+          {finding.category}, {finding.id}
+        </p>
       </div>
-    </div>
+      {fixes.length > 0 && (
+        <div className="flex shrink-0 flex-wrap justify-end gap-1.5">
+          {fixes.map((fix, i) => (
+            <Button
+              key={fix.label}
+              size="sm"
+              variant={i === 0 ? "secondary" : "ghost"}
+              loading={!!fix.busyKey && !!fixBusy[fix.busyKey]}
+              onClick={fix.run}
+            >
+              {i === 0 && <Wrench />}
+              {fix.label}
+            </Button>
+          ))}
+        </div>
+      )}
+    </li>
   );
 }
 
@@ -199,8 +155,8 @@ function relativeTime(ts: number): string {
   const secs = Math.max(0, Math.round((Date.now() - ts) / 1000));
   if (secs < 45) return "just now";
   const mins = Math.round(secs / 60);
-  if (mins < 60) return `${mins}m ago`;
-  return `${Math.round(mins / 60)}h ago`;
+  if (mins < 60) return `${mins} min ago`;
+  return `${Math.round(mins / 60)} h ago`;
 }
 
 interface DoctorPanelProps {
@@ -274,157 +230,139 @@ export function DoctorPanel({ onOpenBootstrap }: DoctorPanelProps = {}) {
     recheck: doctorBusy,
   };
 
+  const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+
   return (
-    <div className="h-full overflow-auto p-4 md:p-6">
+    <div className="h-full overflow-y-auto px-6 pt-1 pb-24">
       <div className="mx-auto flex max-w-3xl flex-col gap-4">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h2 className="flex items-center gap-2 text-sm font-semibold">
-              <Stethoscope className="h-4 w-4" />
-              Doctor
-            </h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              Read-only diagnostics. Never modifies service data or starts anything.
-              {doctorRanAt ? ` · ran ${relativeTime(doctorRanAt)}` : ""}
-            </p>
-          </div>
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-8 gap-1.5 text-xs"
-            disabled={doctorBusy}
-            onClick={() => void runDoctor({ force: true })}
-          >
-            {doctorBusy ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+        <Section
+          title={
+            !report
+              ? "Checking your setup"
+              : errors > 0
+                ? `${count(errors, "problem")} to fix`
+                : warns > 0
+                  ? "Works, with things to look at"
+                  : "Everything looks good"
+          }
+          description={
+            <>
+              The checks only read. They never start a service or change your data.
+              {doctorRanAt ? ` Last run ${relativeTime(doctorRanAt)}.` : ""}
+            </>
+          }
+          actions={
+            <>
+              {report && (
+                <StatusPill tone={errors > 0 ? "failed" : warns > 0 ? "slow" : "ok"}>
+                  {errors > 0
+                    ? count(errors, "error")
+                    : warns > 0
+                      ? count(warns, "warning")
+                      : "All checks passed"}
+                </StatusPill>
+              )}
+              <Button
+                size="sm"
+                variant="outline"
+                loading={doctorBusy}
+                onClick={() => void runDoctor({ force: true })}
+              >
+                <RefreshCw />
+                {doctorBusy ? "Checking" : "Check again"}
+              </Button>
+            </>
+          }
+        >
+          {!report ? (
+            loadError ? (
+              <ErrorState
+                compact
+                title="Couldn't run the checks"
+                error={loadError}
+                onRetry={() => void runDoctor({ force: true })}
+              />
             ) : (
-              <RefreshCw className="h-3.5 w-3.5" />
-            )}
-            Run doctor
-          </Button>
-        </div>
-
-        {!report &&
-          (loadError ? (
-            <ErrorState
-              title="Couldn't run diagnostics"
-              error={loadError}
-              onRetry={() => void runDoctor({ force: true })}
-            />
+              <LoadingState compact label="Checking ports, configs, and DNS" />
+            )
           ) : (
-            <LoadingState label="Running diagnostics..." />
-          ))}
-
-        {report && loadError && (
-          <LoadErrorNote
-            title="The last run failed. These results are older."
-            error={loadError}
-            onRetry={() => void runDoctor({ force: true })}
-          />
-        )}
-
-        {report && (
-          <>
-            <Card className="py-4">
-              <CardHeader className="px-4 pb-2 pt-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <CardTitle className="text-sm">Overall</CardTitle>
-                  <Badge
-                    variant="outline"
-                    className={cn("h-5 text-[10px] uppercase", overallBadge(report.overall))}
-                  >
-                    {report.overall}
-                  </Badge>
-                  {errors > 0 && (
-                    <Badge variant="destructive" className="h-5 text-[10px]">
-                      {errors} error{errors === 1 ? "" : "s"}
-                    </Badge>
-                  )}
-                  {warns > 0 && (
-                    <Badge variant="secondary" className="h-5 text-[10px]">
-                      {warns} warning{warns === 1 ? "" : "s"}
-                    </Badge>
-                  )}
-                </div>
-                <CardDescription className="text-xs">
-                  DNS healthy: {report.dns_healthy ? "yes" : "no"} · MariaDB ready:{" "}
-                  {report.ready_for_mariadb_start ? "yes" : "no"}
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="grid gap-2 px-4 sm:grid-cols-2">
-                <CheckLine
-                  ok={report.dns_healthy}
-                  label="DNS resolve probe"
-                  detail={`${report.dns.hostname} → ${report.dns.resolved.join(", ") || "—"} · mode ${report.dns.mode}`}
+            <>
+              {loadError && (
+                <LoadErrorNote
+                  title="The last run failed. These results are older."
+                  error={loadError}
+                  onRetry={() => void runDoctor({ force: true })}
                 />
-                <CheckLine
+              )}
+              <div className="grid gap-2 sm:grid-cols-2">
+                <Fact
+                  ok={report.dns_healthy}
+                  title="Site addresses"
+                  detail={
+                    report.dns.resolved.length > 0
+                      ? `${report.dns.hostname} goes to ${report.dns.resolved.join(", ")}, ${DNS_MODES[report.dns.mode]}`
+                      : `${report.dns.hostname} doesn't resolve, ${DNS_MODES[report.dns.mode]}`
+                  }
+                />
+                <Fact
                   ok={report.ready_for_mariadb_start}
-                  label="MariaDB preflight"
+                  title="MariaDB"
                   detail={mariadbPreflightDetail(report.mariadb.result)}
                 />
-                <CheckLine
+                <Fact
                   ok={report.nginx_test.ok || !report.nginx_test.ran}
-                  label="nginx -t"
+                  title="nginx config"
                   detail={
                     report.nginx_test.ran
                       ? report.nginx_test.ok
-                        ? "Config OK"
-                        : report.nginx_test.stderr || "Failed"
-                      : report.nginx_test.skip_reason || "Skipped"
+                        ? "No mistakes found"
+                        : report.nginx_test.stderr || "The config test failed"
+                      : report.nginx_test.skip_reason || "Not tested"
                   }
                 />
-                <CheckLine
+                <Fact
                   ok={!report.logs.total_warn}
-                  label="Log directory size"
-                  detail={`${formatBytes(report.logs.total_bytes)} · ${report.logs.logs_dir}`}
+                  title="Log files"
+                  detail={`${formatBytes(report.logs.total_bytes)} in ${shortPath(report.logs.logs_dir)}`}
                 />
-              </CardContent>
-            </Card>
+              </div>
+            </>
+          )}
+        </Section>
 
-            <Card className="py-4">
-              <CardHeader className="px-4 pb-2 pt-0">
-                <CardTitle className="text-sm">Checklist · findings</CardTitle>
-                <CardDescription className="text-xs">
-                  Grouped machine-readable ids for repair guidance
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-2 px-4">
-                {findings.length === 0 ? (
-                  <p className="flex items-center gap-2 text-xs text-emerald-700 dark:text-emerald-400">
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                    No findings
-                  </p>
-                ) : (
-                  findings.map((f) => (
+        {report && (
+          <>
+            <Section title="Findings">
+              {findings.length === 0 ? (
+                <p className="flex items-center gap-2 text-[13px] text-success-ink">
+                  <CircleCheck className="size-4" />
+                  Nothing to fix
+                </p>
+              ) : (
+                <ul>
+                  {findings.map((f) => (
                     <FindingRow
                       key={f.id + f.message}
                       finding={f}
                       actions={fixActions}
                       fixBusy={mergedFixBusy}
                     />
-                  ))
-                )}
-              </CardContent>
-            </Card>
+                  ))}
+                </ul>
+              )}
+            </Section>
 
-            <Card className="py-4">
-              <CardHeader className="px-4 pb-2 pt-0">
-                <CardTitle className="text-sm">Binaries & ports</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-3 px-4">
+            <Section title="Programs and ports">
+              <div className="space-y-2">
                 <div className="flex flex-wrap gap-1.5">
                   {report.binaries.map((b) => (
                     <Badge
                       key={b.service_id}
-                      variant={b.present ? "secondary" : "outline"}
-                      className={cn(
-                        "h-5 text-[10px]",
-                        !b.present && "border-red-500/40 text-red-700 dark:text-red-400",
-                      )}
+                      variant={b.present ? "secondary" : "destructive"}
                       title={b.path ?? undefined}
                     >
                       {b.role}
-                      {b.present ? "" : " · missing"}
+                      {b.present ? "" : ", missing"}
                     </Badge>
                   ))}
                 </div>
@@ -432,48 +370,23 @@ export function DoctorPanel({ onOpenBootstrap }: DoctorPanelProps = {}) {
                   {report.ports.map((p) => (
                     <Badge
                       key={`${p.port}-${p.label}`}
-                      variant="outline"
-                      className="h-5 text-[10px]"
+                      variant={p.listening ? "default" : "secondary"}
+                      title={p.note ?? undefined}
                     >
-                      :{p.port} {p.label}
-                      {p.listening ? " · listening" : ""}
+                      {p.port} {p.label}, {p.listening ? "in use" : "free"}
                     </Badge>
                   ))}
                 </div>
-              </CardContent>
-            </Card>
-
-            {/* Live supervisor transition log — fed by the `ld://service-*`
-                event bus wired up at the app root. Collapsed by default to
-                keep the Doctor focused on checks the first time it opens. */}
-            <RecentEventsCard />
+              </div>
+            </Section>
           </>
         )}
-      </div>
-    </div>
-  );
-}
 
-function CheckLine({
-  ok,
-  label,
-  detail,
-}: {
-  ok: boolean;
-  label: string;
-  detail: string;
-}) {
-  return (
-    <div className="rounded-lg border border-border/50 px-3 py-2 text-xs">
-      <div className="flex items-center gap-1.5 font-medium">
-        {ok ? (
-          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-        ) : (
-          <AlertTriangle className="h-3.5 w-3.5 text-amber-500" />
-        )}
-        {label}
+        {/* Live supervisor transition log — fed by the `ld://service-*`
+            event bus wired up at the app root. Collapsed by default to
+            keep the Doctor focused on checks the first time it opens. */}
+        <RecentEventsCard />
       </div>
-      <p className="mt-0.5 line-clamp-2 text-[11px] text-muted-foreground">{detail}</p>
     </div>
   );
 }

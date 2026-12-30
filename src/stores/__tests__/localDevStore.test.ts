@@ -2,6 +2,7 @@ import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { setLocalDevSetting } from "@/db/queries/localDev";
+import { useActivityStore } from "@/stores/activityStore";
 import { useLocalDevStore } from "@/stores/localDevStore";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -16,7 +17,10 @@ const nginx = (status: string) => ({
   binary_present: true,
 });
 
-let commands: Record<string, (args: { request?: { http_port?: number } }) => unknown>;
+let commands: Record<
+  string,
+  (args: { request?: { http_port?: number }; serviceId?: string }) => unknown
+>;
 let calls: string[];
 
 beforeEach(() => {
@@ -68,6 +72,81 @@ describe("runDoctor", () => {
     expect(calls.filter((c) => c === "ld_doctor")).toHaveLength(2);
     expect(useLocalDevStore.getState().doctorReport?.findings).toEqual(["fresh"]);
     expect(useLocalDevStore.getState().doctorBusy).toBe(false);
+  });
+});
+
+describe("starting", () => {
+  const redis = { ...nginx("stopped"), id: "redis", label: "Redis", kind: { kind: "redis" } };
+  const island = () => useActivityStore.getState().activities.find((a) => a.id === "localdev");
+  const PORT_TAKEN = "cannot start nginx: port/socket occupied but not owned by Badami";
+
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    commands.ld_refresh_specs = commands.ld_service_status = () => [nginx("stopped"), redis];
+  });
+
+  it("says why a service failed and offers the repair, and still starts the rest", async () => {
+    const started: (string | undefined)[] = [];
+    commands.ld_refresh_specs = () => [redis, { ...redis, id: "mariadb", label: "MariaDB" }];
+    commands.ld_service_status = commands.ld_refresh_specs;
+    commands.ld_service_start = ({ serviceId }) => {
+      started.push(serviceId);
+      return serviceId === "mariadb"
+        ? Promise.reject("requires_config missing for mariadb: my.cnf")
+        : { status: { status: "running", pid: 1 } };
+    };
+    const { error } = await useLocalDevStore.getState().startStack();
+    expect(started).toEqual(["mariadb", "redis"]);
+    expect(error).toContain("MariaDB: requires_config missing");
+    expect(island()).toMatchObject({
+      state: "failed",
+      title: "MariaDB couldn't start",
+      detail: "Its config file is missing.",
+      action: { label: "Rebuild configs" },
+    });
+    // The supervisor reports it as stopped again, and the reason has to stay.
+    expect(useLocalDevStore.getState().startErrors.mariadb).toContain("requires_config");
+  });
+
+  it("starts no other service once it was stopped, and clears the Island", async () => {
+    const started: (string | undefined)[] = [];
+    commands.ld_service_start = ({ serviceId }) => {
+      started.push(serviceId);
+      island()?.onCancel?.();
+      return { status: { status: "running", pid: 1 } };
+    };
+    const { error } = await useLocalDevStore.getState().startStack();
+    expect(started).toEqual(["redis"]);
+    expect(error).not.toBeNull();
+    expect(island()).toBeUndefined();
+    expect(useLocalDevStore.getState()).toMatchObject({ stackBusy: false, run: null });
+  });
+
+  it("offers another port when nginx can't have port 80", async () => {
+    useLocalDevStore.setState({
+      services: [nginx("stopped")] as never,
+      bootstrapStatus: { nginx_listen_port: 80 } as never,
+    });
+    commands.ld_service_start = () => Promise.reject(PORT_TAKEN);
+    await useLocalDevStore.getState().startService("nginx");
+    expect(island()).toMatchObject({
+      detail: "Port 80 is used by another program.",
+      action: { label: "Use port 8080" },
+    });
+  });
+
+  it("ends a start that never answers", async () => {
+    vi.useFakeTimers();
+    try {
+      commands.ld_service_start = () => new Promise(() => {});
+      const start = useLocalDevStore.getState().startService("nginx");
+      await vi.advanceTimersByTimeAsync(90_000);
+      expect((await start).error).toContain("No answer after 90 seconds");
+      expect(island()).toMatchObject({ state: "failed", action: { label: "Show log" } });
+      expect(useLocalDevStore.getState().serviceBusy).toEqual({});
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

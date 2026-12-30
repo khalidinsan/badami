@@ -1,15 +1,17 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { FolderOpen, Plus, Search, Upload, X } from "lucide-react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Download, Plus, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state";
+import { Skeleton } from "@/components/ui/skeleton";
+import { EmptyState, ErrorState } from "@/components/ui/view-state";
+import { ProjectPlate } from "@/components/projects/ProjectCard";
+import { cn } from "@/lib/utils";
 import { useApiStore } from "@/stores/apiStore";
 import { useProjectStore } from "@/stores/projectStore";
-import type { ApiCollectionRow, ApiFolderRow, ApiRequestRow } from "@/types/db";
+import type { ApiCollectionRow, ApiFolderRow, ApiRequestRow, ProjectRow } from "@/types/db";
 import { AssignProjectDialog } from "./AssignProjectDialog";
 import { CollectionItem } from "./CollectionItem";
 import { CollectionVariablesEditor } from "./CollectionVariablesEditor";
-import { ImportCollectionDialog } from "./ImportCollectionDialog";
-import { NameDialog, type NameRequest } from "./NameDialog";
+import { useNameDialog } from "./NameDialog";
 import { useApiTreeActions } from "./useApiTreeActions";
 
 const NO_FOLDERS: ApiFolderRow[] = [];
@@ -35,28 +37,24 @@ function filterEntry(entry: TreeEntry, query: string): TreeEntry | null {
 }
 
 interface ApiSidebarProps {
-  /** Only show this project's collections, and link new ones to it */
+  /** Only show this project's collections */
   projectId?: string;
+  onNewCollection: () => void;
+  onImport: () => void;
 }
 
-export function ApiSidebar({ projectId }: ApiSidebarProps) {
+export function ApiSidebar({ projectId, onNewCollection, onImport }: ApiSidebarProps) {
   const status = useApiStore((s) => s.status);
   const error = useApiStore((s) => s.error);
   const allCollections = useApiStore((s) => s.collections);
   const folders = useApiStore((s) => s.folders);
   const requests = useApiStore((s) => s.requests);
   const load = useApiStore((s) => s.load);
-  const createCollection = useApiStore((s) => s.createCollection);
 
   const [search, setSearch] = useState("");
-  const [importOpen, setImportOpen] = useState(false);
   const [variablesOf, setVariablesOf] = useState<string | null>(null);
   const [assigning, setAssigning] = useState<string | null>(null);
-  /** The latest question. It stays while its dialog closes. */
-  const [nameRequest, setNameRequest] = useState<{ key: number; request: NameRequest } | null>(
-    null,
-  );
-  const [nameOpen, setNameOpen] = useState(false);
+  const [askName, nameDialog] = useNameDialog();
 
   // The item to bring into view can be hidden by the search.
   const revealId = useApiStore((s) => s.revealId);
@@ -64,25 +62,11 @@ export function ApiSidebar({ projectId }: ApiSidebarProps) {
     if (revealId) setSearch("");
   }, [revealId]);
 
-  const askName = useCallback((request: NameRequest) => {
-    setNameRequest((previous) => ({ key: (previous?.key ?? 0) + 1, request }));
-    setNameOpen(true);
-  }, []);
   const actions = useApiTreeActions({
     askName,
     editVariables: setVariablesOf,
     assignToProject: setAssigning,
   });
-
-  const handleNewCollection = () =>
-    askName({
-      title: "New Collection",
-      confirmLabel: "Create",
-      onSubmit: async (name) => {
-        const id = await createCollection({ name, project_id: projectId ?? null });
-        useApiStore.getState().reveal(id);
-      },
-    });
 
   const query = search.trim().toLowerCase();
   const collections = useMemo(
@@ -120,35 +104,20 @@ export function ApiSidebar({ projectId }: ApiSidebarProps) {
       />
     );
   } else if (status !== "ready") {
-    tree = <LoadingState compact label="Loading collections..." />;
+    tree = (
+      <div role="status" className="view-state-delayed space-y-3 px-4 py-2">
+        <span className="sr-only">Loading collections</span>
+        {["w-2/5", "w-4/5", "w-3/5", "w-3/4", "w-2/5", "w-2/3"].map((width, i) => (
+          <Skeleton key={i} className={cn("h-4", width)} />
+        ))}
+      </div>
+    );
   } else if (collections.length === 0) {
     tree = (
       <EmptyState
         compact
-        icon={FolderOpen}
         title="No collections yet"
-        action={
-          <div className="flex flex-col items-center">
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 gap-1 text-xs text-[#007AFF]"
-              onClick={handleNewCollection}
-            >
-              <Plus className="h-3 w-3" />
-              Create Collection
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 gap-1 text-xs text-muted-foreground"
-              onClick={() => setImportOpen(true)}
-            >
-              <Upload className="h-3 w-3" />
-              Import from Postman
-            </Button>
-          </div>
-        }
+        description="A collection keeps requests that belong together."
       />
     );
   } else if (entries.length === 0) {
@@ -157,12 +126,7 @@ export function ApiSidebar({ projectId }: ApiSidebarProps) {
         compact
         title={`Nothing matches "${search.trim()}"`}
         action={
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-7 text-xs"
-            onClick={() => setSearch("")}
-          >
+          <Button variant="secondary" size="sm" onClick={() => setSearch("")}>
             Clear search
           </Button>
         }
@@ -170,7 +134,7 @@ export function ApiSidebar({ projectId }: ApiSidebarProps) {
     );
   } else {
     tree = (
-      <div className="min-w-max space-y-0.5 px-2 pb-2">
+      <div className="px-3 pb-3">
         {projectId ? (
           entries.map(renderEntry)
         ) : (
@@ -182,60 +146,46 @@ export function ApiSidebar({ projectId }: ApiSidebarProps) {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="relative px-3 py-2">
-        <Search className="absolute left-5 top-3.5 h-3 w-3 text-muted-foreground/50" />
+      <div className="relative p-3 pb-2">
+        <Search className="absolute top-1/2 left-6.5 mt-0.5 size-4 -translate-y-1/2 text-muted-foreground" />
         <input
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search requests..."
+          placeholder="Find a request"
           aria-label="Search collections and requests"
-          className="w-full rounded-md bg-muted/40 py-1 pl-6 pr-6 text-xs outline-none placeholder:text-muted-foreground/40 focus:bg-muted/60"
+          className="elev-card h-9 w-full rounded-full bg-card pr-9 pl-10 text-[13px] outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
         />
         {search && (
           <button
             type="button"
             onClick={() => setSearch("")}
             aria-label="Clear search"
-            className="absolute right-5 top-3.5"
+            className="absolute top-1/2 right-5 mt-0.5 grid size-6 -translate-y-1/2 place-items-center rounded-full text-muted-foreground hover:bg-track hover:text-foreground"
           >
-            <X className="h-3 w-3 text-muted-foreground/50" />
+            <X className="size-3.5" />
           </button>
         )}
       </div>
 
-      <div className="flex items-center justify-between px-3 pb-1">
-        <span className="text-xs font-medium text-muted-foreground">Collections</span>
-        <div className="flex items-center gap-0.5">
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-5 w-5"
-            title="Import Postman collection"
-            aria-label="Import Postman collection"
-            onClick={() => setImportOpen(true)}
-          >
-            <Upload className="h-3 w-3" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-5 w-5"
-            title="New collection"
-            aria-label="New collection"
-            onClick={handleNewCollection}
-          >
-            <Plus className="h-3.5 w-3.5" />
-          </Button>
-        </div>
-      </div>
-
       <div className="sidebar-scroll min-h-0 flex-1">{tree}</div>
 
-      <ImportCollectionDialog
-        open={importOpen}
-        onClose={() => setImportOpen(false)}
-        projectId={projectId}
-      />
+      <div className="flex shrink-0 flex-wrap items-center gap-1 px-3 py-2">
+        <Button
+          variant="ghost"
+          size="sm"
+          title="Import Postman collection"
+          aria-label="Import Postman collection"
+          onClick={onImport}
+        >
+          <Download />
+          Import
+        </Button>
+        <Button variant="ghost" size="sm" onClick={onNewCollection}>
+          <Plus />
+          New collection
+        </Button>
+      </div>
+
       <AssignProjectDialog collectionId={assigning} onClose={() => setAssigning(null)} />
       {variablesOf && (
         <CollectionVariablesEditor
@@ -244,26 +194,19 @@ export function ApiSidebar({ projectId }: ApiSidebarProps) {
           collectionId={variablesOf}
         />
       )}
-      {nameRequest && (
-        <NameDialog
-          key={nameRequest.key}
-          {...nameRequest.request}
-          open={nameOpen}
-          onClose={() => setNameOpen(false)}
-        />
-      )}
+      {nameDialog}
     </div>
   );
 }
 
-function SectionLabel({ label }: { label: string }) {
+function SectionLabel({ label, project }: { label: string; project?: ProjectRow }) {
   return (
-    <div className="mb-1 mt-3 flex items-center gap-1.5 px-1 first:mt-1">
-      <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/60">
-        {label}
-      </span>
-      <div className="h-px flex-1 bg-border/40" />
-    </div>
+    <p className="mt-3 mb-1 flex items-center gap-1.5 px-2 text-[11px] font-semibold text-muted-foreground">
+      {project && (
+        <ProjectPlate icon={project.icon} color={project.color} className="size-4.5 rounded-[6px]" />
+      )}
+      <span className="truncate">{label}</span>
+    </p>
   );
 }
 
@@ -290,16 +233,14 @@ function GroupedEntries({
         const project = projects.find((p) => p.id === projectId);
         return (
           <div key={projectId}>
-            <SectionLabel
-              label={project ? `${project.icon ?? ""} ${project.name}`.trim() : "Project"}
-            />
+            <SectionLabel label={project?.name ?? "Project"} project={project} />
             {group.map(renderEntry)}
           </div>
         );
       })}
       {global.length > 0 && (
         <div>
-          <SectionLabel label="Global" />
+          <SectionLabel label="No project" />
           {global.map(renderEntry)}
         </div>
       )}

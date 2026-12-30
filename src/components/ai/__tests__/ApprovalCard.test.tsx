@@ -61,7 +61,7 @@ describe("ApprovalCard", () => {
   it("answers null when refused, without what was typed", () => {
     const onAnswer = render({ inputs: [{ key: "password", label: "Password", secret: true }] });
     type(host.querySelector("input")!, "hunter2");
-    click("Refuse");
+    click("Not now");
     expect(onAnswer.mock.calls).toEqual([[null]]);
   });
 

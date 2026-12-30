@@ -1,3 +1,6 @@
+import { invoke } from "@tauri-apps/api/core";
+import { openSettings } from "@/components/settings/openSettings";
+import { toastError } from "@/lib/errors";
 import { requestIntent, type IntentPage } from "@/lib/openIntent";
 import { useAppTabStore } from "@/stores/appTabStore";
 import { openDoctorEmitter, useLocalDevStore } from "@/stores/localDevStore";
@@ -20,6 +23,7 @@ const INTENT_PAGES: string[] = [
  * - `/tasks?list=overdue`
  * - `/tasks?create=1` or `/projects?create=1`
  * - `/projects/<id>?title=<name>`, the title of a new tab
+ * - `/quick-access`, the small window, or its settings when it is off
  * - `/local-dev?selected=<site name>` or `/local-dev?run=start|stop|doctor`
  */
 export function openTarget(path: string) {
@@ -29,6 +33,13 @@ export function openTarget(path: string) {
   const selected = searchParams.get("selected");
   const list = searchParams.get("list");
 
+  if (page === "quick-access") {
+    invoke<boolean>("quick_access_open").then(
+      (opened) => !opened && openSettings("quickaccess"),
+      (err) => toastError("Couldn't open Quick Access", err),
+    );
+    return;
+  }
   if (page === "local-dev" && run) {
     if (run === "start") void useLocalDevStore.getState().startStack();
     else if (run === "stop") void useLocalDevStore.getState().stopStack();

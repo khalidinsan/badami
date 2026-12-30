@@ -1,23 +1,26 @@
 import {
   SuggestionMenuController,
   getDefaultReactSlashMenuItems,
+  type FloatingUIOptions,
 } from "@blocknote/react";
 import { BlockNoteView } from "@blocknote/mantine";
 import {
   BlockNoteEditor as Editor,
   filterSuggestionItems,
 } from "@blocknote/core";
-import "@blocknote/core/fonts/inter.css";
 import "@blocknote/mantine/style.css";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { readFile } from "@tauri-apps/plugin-fs";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { Folder, MonitorPlay, Paperclip } from "lucide-react";
 import { toast } from "sonner";
 import { toastError } from "@/lib/errors";
 import { getFileName } from "@/lib/fileSystem";
 import { detectClientPlatform } from "@/lib/platform";
 import { useResolvedTheme } from "@/lib/theme";
+import { cn } from "@/lib/utils";
+import { EditorToolbar } from "./EditorToolbar";
 import { editorSchema, parseEditorContent } from "./schema";
 
 type NotesEditor = typeof editorSchema.BlockNoteEditor;
@@ -89,18 +92,64 @@ function createEditor(content: string | null | undefined): NotesEditor {
   }
 }
 
+/** What the "/" menu needs to show a few items */
+const MENU_ROOM = 320;
+const MENU_GAP = 10;
+
+/**
+ * Below the line, or above it when there is more room. The default decides
+ * while the menu is still empty, and then has a few pixels left for it.
+ */
+const SLASH_MENU_POSITION: FloatingUIOptions = {
+  useFloatingOptions: {
+    placement: "bottom-start",
+    middleware: [
+      {
+        name: "slashMenu",
+        fn: async ({ x, rects, elements, platform, strategy }) => {
+          const { floating, reference } = elements;
+          // The part of the page that is not cut off by a card or the window
+          const clip = await platform.getClippingRect({
+            element: floating,
+            boundary: "clippingAncestors",
+            rootBoundary: "viewport",
+            strategy,
+          });
+          const line = reference.getBoundingClientRect();
+          const above = line.top - clip.y - 2 * MENU_GAP;
+          const below = clip.y + clip.height - line.bottom - 2 * MENU_GAP;
+          const isAbove = below < MENU_ROOM && above > below;
+          floating.style.maxHeight = `${Math.max(0, isAbove ? above : below)}px`;
+          floating.style.maxWidth = `${clip.width - 2 * MENU_GAP}px`;
+          const overRight = line.left + rects.floating.width - (clip.x + clip.width - MENU_GAP);
+          const roomLeft = Math.max(0, line.left - clip.x - MENU_GAP);
+          return {
+            x: x - Math.min(Math.max(0, overRight), roomLeft),
+            y: isAbove
+              ? rects.reference.y - rects.floating.height - MENU_GAP
+              : rects.reference.y + rects.reference.height + MENU_GAP,
+          };
+        },
+      },
+    ],
+  },
+};
+
 interface BlockNoteEditorProps {
   /** Read once. Give the editor a new `key` to show other content. */
   initialContent?: string | null;
   /** Call `getContent` when saving: building the JSON is slow with images in it. */
   onChange?: (getContent: () => string) => void;
   editable?: boolean;
+  /** Show the formatting bar, for an editor that is a page of its own in a flex column */
+  toolbar?: boolean;
 }
 
 export const BlockNoteEditor = memo(function BlockNoteEditor({
   initialContent,
   onChange,
   editable = true,
+  toolbar = false,
 }: BlockNoteEditorProps) {
   const [editor] = useState(() => createEditor(initialContent));
   const theme = useResolvedTheme();
@@ -172,12 +221,16 @@ export const BlockNoteEditor = memo(function BlockNoteEditor({
   }, [editor, onChange]);
 
   const getSlashMenuItems = useCallback(
-    async (query: string) =>
-      filterSuggestionItems(
+    async (query: string) => {
+      const defaults = getDefaultReactSlashMenuItems(editor);
+      // Items of one group have to be together, or its name shows twice
+      const afterMedia = defaults.map((item) => item.group).lastIndexOf("Media") + 1;
+      return filterSuggestionItems(
         [
-          ...getDefaultReactSlashMenuItems(editor),
+          ...defaults.slice(0, afterMedia),
           {
-            title: "Video Embed",
+            title: "Video embed",
+            icon: <MonitorPlay size={18} />,
             subtext: "Embed YouTube, Vimeo, or Dailymotion",
             group: "Media",
             aliases: ["video", "embed", "youtube", "vimeo", "dailymotion"],
@@ -189,8 +242,10 @@ export const BlockNoteEditor = memo(function BlockNoteEditor({
               );
             },
           },
+          ...defaults.slice(afterMedia),
           {
-            title: "File",
+            title: "File link",
+            icon: <Paperclip size={18} />,
             subtext: "Mention a file from your system",
             group: "Mentions",
             aliases: ["file", "attachment"],
@@ -213,7 +268,8 @@ export const BlockNoteEditor = memo(function BlockNoteEditor({
             },
           },
           {
-            title: "Folder",
+            title: "Folder link",
+            icon: <Folder size={18} />,
             subtext: "Mention a folder from your system",
             group: "Mentions",
             aliases: ["folder", "directory"],
@@ -237,15 +293,16 @@ export const BlockNoteEditor = memo(function BlockNoteEditor({
           },
         ],
         query,
-      ),
+      );
+    },
     [editor],
   );
 
   return (
-    <div ref={rootRef} className="relative h-full w-full">
+    <div ref={rootRef} className={cn("relative w-full", toolbar ? "flex flex-1 flex-col" : "h-full")}>
       {dropHint && (
-        <div className="pointer-events-none absolute inset-0 z-50 flex items-center justify-center rounded-xl border-2 border-dashed border-primary bg-primary/5 backdrop-blur-sm">
-          <p className="text-sm font-medium text-primary">{dropHint}</p>
+        <div className="pointer-events-none absolute inset-0 z-50 flex items-center justify-center rounded-2xl border-2 border-dashed border-primary bg-blue-soft/80">
+          <p className="text-sm font-semibold text-blue-ink">{dropHint}</p>
         </div>
       )}
       <BlockNoteView
@@ -258,8 +315,10 @@ export const BlockNoteEditor = memo(function BlockNoteEditor({
         <SuggestionMenuController
           triggerCharacter="/"
           getItems={getSlashMenuItems}
+          floatingUIOptions={SLASH_MENU_POSITION}
         />
       </BlockNoteView>
+      {toolbar && editable && <EditorToolbar editor={editor} />}
     </div>
   );
 });

@@ -2,7 +2,6 @@ import { createFileRoute, Link, useParams } from "@tanstack/react-router";
 import { useState } from "react";
 import { FileText, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectContent,
@@ -10,8 +9,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state";
+import { EmptyState, ErrorState } from "@/components/ui/view-state";
 import { BlockNoteEditor } from "@/components/editor/BlockNoteEditor";
+import { TitleField } from "@/components/editor/TitleField";
+import { DocumentCard, DocumentMessage, DocumentSkeleton } from "@/components/projects/DocumentCard";
+import { editedAgo } from "@/components/projects/editedAgo";
 import { PAGE_CATEGORIES, useProjectPages } from "@/components/projects/ProjectPagesContext";
 import { SaveStatus } from "@/components/projects/SaveStatus";
 import * as pageQueries from "@/db/queries/pages";
@@ -61,24 +63,30 @@ function PageEditor({ projectId, pageId }: { projectId: string; pageId: string }
   });
   const scroll = useSavedScroll(`page:${pageId}`, state.status === "ready");
 
-  if (state.status === "loading") return <LoadingState label="Loading page..." />;
+  if (state.status === "loading") return <DocumentSkeleton label="Loading page" />;
   if (state.status === "error") {
-    return <ErrorState title="Couldn't load this page" error={state.error} onRetry={reload} />;
+    return (
+      <DocumentMessage>
+        <ErrorState title="Couldn't load this page" error={state.error} onRetry={reload} />
+      </DocumentMessage>
+    );
   }
   if (state.status === "missing") {
     return (
-      <EmptyState
-        icon={FileText}
-        title="Page not found"
-        description="It may have been deleted."
-        action={
-          <Button size="sm" variant="outline" asChild>
-            <Link to="/projects/$projectId" params={{ projectId }}>
-              Back to overview
-            </Link>
-          </Button>
-        }
-      />
+      <DocumentMessage>
+        <EmptyState
+          icon={FileText}
+          title="Page not found"
+          description="It may have been deleted."
+          action={
+            <Button variant="outline" asChild>
+              <Link to="/projects/$projectId" params={{ projectId }}>
+                Back to overview
+              </Link>
+            </Button>
+          }
+        />
+      </DocumentMessage>
     );
   }
 
@@ -102,58 +110,63 @@ function PageEditor({ projectId, pageId }: { projectId: string; pageId: string }
   };
 
   return (
-    <div {...scroll} className="h-full overflow-auto">
-      {/* Sticky header */}
-      <div className="sticky top-0 z-10 flex items-center gap-3 border-b border-border/50 bg-background/80 px-8 py-3 backdrop-blur-sm">
-        <Input
-          value={page.title}
-          onChange={(e) => {
-            patchPage(pageId, { title: e.target.value });
-            titleAutosave.schedule(e.target.value);
-          }}
-          onBlur={() => {
-            if (!page.title.trim()) patchPage(pageId, { title: "Untitled Page" });
-          }}
-          aria-label="Page title"
-          className="min-w-0 flex-1 border-none bg-transparent px-0 text-xl font-bold tracking-tight shadow-none placeholder:text-muted-foreground/40 focus-visible:ring-0"
-          placeholder="Untitled Page"
-        />
-        <SaveStatus autosaves={[titleAutosave, autosave]} />
-        <Select value={page.category ?? "notes"} onValueChange={handleCategoryChange}>
-          <SelectTrigger
-            aria-label="Page category"
-            className="h-7 w-28 shrink-0 rounded-full border-border/50 text-[11px] font-medium"
+    <DocumentCard
+      scroll={scroll}
+      meta={
+        <>
+          <Select value={page.category ?? "notes"} onValueChange={handleCategoryChange}>
+            <SelectTrigger
+              aria-label="Page category"
+              className="shrink-0 gap-1 rounded-md border-0 bg-almond-soft px-2 py-0 text-xs font-semibold text-almond-ink data-[size=default]:h-6 dark:bg-almond-soft dark:hover:bg-almond-soft [&_svg:not([class*='text-'])]:text-almond-ink"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {PAGE_CATEGORIES.map((cat) => (
+                <SelectItem key={cat.value} value={cat.value}>
+                  {cat.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <SaveStatus
+            autosaves={[titleAutosave, autosave]}
+            idle={editedAgo(state.row.updated_at)}
+            className="flex-1"
+          />
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Delete page"
+            title="Delete page"
+            className="hover:bg-danger-soft hover:text-danger-ink"
+            onClick={handleDelete}
+            disabled={deleting}
           >
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {PAGE_CATEGORIES.map((cat) => (
-              <SelectItem key={cat.value} value={cat.value}>
-                {cat.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Delete page"
-          className="h-7 w-7 shrink-0 text-muted-foreground/50 hover:text-destructive"
-          onClick={handleDelete}
-          disabled={deleting}
-        >
-          <Trash2 className="h-3.5 w-3.5" />
-        </Button>
-      </div>
-
-      {/* Full-width editor */}
-      <div className="py-2">
-        <BlockNoteEditor
-          key={state.revision}
-          initialContent={state.content}
-          onChange={autosave.schedule}
-        />
-      </div>
-    </div>
+            <Trash2 />
+          </Button>
+        </>
+      }
+    >
+      <TitleField
+        value={page.title}
+        onChange={(title) => {
+          patchPage(pageId, { title });
+          titleAutosave.schedule(title);
+        }}
+        onBlur={() => {
+          if (!page.title.trim()) patchPage(pageId, { title: "Untitled Page" });
+        }}
+        label="Page title"
+        placeholder="Untitled Page"
+        className="mb-2 px-14 text-[30px] leading-10 @2xl:text-[40px] @2xl:leading-[52px]"
+      />
+      <BlockNoteEditor
+        key={state.revision}
+        initialContent={state.content}
+        onChange={autosave.schedule}
+        toolbar
+      />
+    </DocumentCard>
   );
 }

@@ -1,59 +1,59 @@
-import { useState, useRef, useCallback, useEffect } from "react";
+import { useState, useRef, useCallback, useEffect, useId } from "react";
 import { createPortal } from "react-dom";
+import { LayoutGroup, motion } from "framer-motion";
+import { AlertCircle, Clock, ListChecks, Plus } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { ProgressBar } from "@/components/ui/progress";
+import { formatDuration } from "@/lib/duration";
 import { cn } from "@/lib/utils";
-import { formatDate, isPast, isToday } from "@/lib/dateUtils";
-import {
-  Calendar,
-  Clock,
-  Flame,
-  ArrowUp,
-  AlertTriangle,
-  AlertCircle,
-} from "lucide-react";
 import { useTaskStore } from "@/stores/taskStore";
-import type { TaskRow } from "@/types/db";
+import type { LabelRow, ProjectRow, TaskRow } from "@/types/db";
 import type { TaskStatus } from "@/types/task";
+import { TaskCheckbox } from "./TaskCheckbox";
+import { dayLabel, dueInfo, isClosed, shownPriority, STATUSES } from "./taskDisplay";
 
 interface TaskBoardProps {
   tasks: TaskRow[];
+  projects: ProjectRow[];
   selectedTaskId: string | null;
+  /** Finished tasks that are about to leave the board */
+  leavingIds?: Set<string>;
   onSelectTask: (id: string) => void;
-  onMoveTask: (id: string, status: string) => void;
+  onMoveTask: (id: string, status: TaskStatus) => void;
+  /** Start a new task. New tasks are always "To do". */
+  onAddTask: () => void;
 }
 
-const COLUMNS: { key: TaskStatus; label: string; color: string }[] = [
-  { key: "todo", label: "To Do", color: "bg-slate-500" },
-  { key: "in_progress", label: "In Progress", color: "bg-blue-500" },
-  { key: "done", label: "Done", color: "bg-green-500" },
-  { key: "cancelled", label: "Cancelled", color: "bg-gray-400" },
-];
-
-const PRIORITY_ICONS: Record<
-  string,
-  { icon: React.ComponentType<{ className?: string }>; color: string } | null
-> = {
-  urgent: { icon: Flame, color: "text-red-500" },
-  high: { icon: ArrowUp, color: "text-orange-500" },
-  medium: { icon: AlertTriangle, color: "text-yellow-500" },
-  low: { icon: AlertCircle, color: "text-blue-400" },
-  none: null,
-};
+const PANEL = { type: "spring", stiffness: 420, damping: 34 } as const;
+/** More cards than this jump to their new place instead of sliding */
+const MAX_SLIDING = 100;
 
 export function TaskBoard({
   tasks,
+  projects,
   selectedTaskId,
+  leavingIds,
   onSelectTask,
   onMoveTask,
+  onAddTask,
 }: TaskBoardProps) {
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [ghostPos, setGhostPos] = useState<{ x: number; y: number } | null>(null);
   const [ghostTitle, setGhostTitle] = useState("");
   const [hoverCol, setHoverCol] = useState<TaskStatus | null>(null);
   const taskLabels = useTaskStore((s) => s.taskLabels);
+  const subtaskProgress = useTaskStore((s) => s.subtaskProgress);
   const loadTaskMeta = useTaskStore((s) => s.loadTaskMeta);
+  const groupId = useId();
 
   useEffect(() => loadTaskMeta(tasks.map((t) => t.id)), [tasks, loadTaskMeta]);
+
+  // A completed task gets a new card in another column. This tells it what it was before.
+  const previousStatus = useRef(new Map<string, string>());
+  useEffect(() => {
+    previousStatus.current = new Map(tasks.map((t) => [t.id, t.status]));
+  }, [tasks]);
 
   // Refs so closure callbacks always read current values
   const hoverColRef = useRef<TaskStatus | null>(null);
@@ -94,7 +94,7 @@ export function TaskBoard({
           setDraggingId(task.id);
           setGhostTitle(task.title);
           document.body.style.cursor = "grabbing";
-          document.body.style.userSelect = "none";
+          document.body.style.webkitUserSelect = "none";
         }
 
         if (dragging) {
@@ -108,7 +108,7 @@ export function TaskBoard({
         document.removeEventListener("pointerup", handleUp);
         document.removeEventListener("pointercancel", handleUp);
         document.body.style.cursor = "";
-        document.body.style.userSelect = "";
+        document.body.style.webkitUserSelect = "";
 
         if (ev.type === "pointerup") {
           const col = hoverColRef.current;
@@ -129,133 +129,90 @@ export function TaskBoard({
     [onMoveTask, onSelectTask],
   );
 
+  const slides = tasks.length <= MAX_SLIDING;
+
   return (
-    <>
-      <div className="flex gap-4 overflow-x-auto pb-4">
-        {COLUMNS.map((col) => {
-          const columnTasks = tasks.filter((t) => t.status === col.key);
-          const isOver = hoverCol === col.key && draggingId !== null;
+    <LayoutGroup id={groupId}>
+      <div className="-mx-2 -mt-2 flex gap-4 overflow-x-auto px-2 pt-2 pb-8">
+        {STATUSES.map((col) => {
+          const columnTasks = tasks.filter((t) => t.status === col.value);
+          const isOver = hoverCol === col.value && draggingId !== null;
 
           return (
-            <div
-              key={col.key}
+            <section
+              key={col.value}
+              aria-label={`${col.label}, ${columnTasks.length}`}
               ref={(el) => {
-                if (el) columnElsRef.current.set(col.key, el);
-                else columnElsRef.current.delete(col.key);
+                if (el) columnElsRef.current.set(col.value, el);
+                else columnElsRef.current.delete(col.value);
               }}
-              className={cn(
-                "flex w-72 shrink-0 flex-col rounded-xl bg-muted/30 transition-all",
-                isOver && "ring-2 ring-primary/40 bg-primary/5",
-              )}
+              className="relative flex min-w-50 flex-1 flex-col"
             >
+              {isOver && (
+                <div className="pointer-events-none absolute -inset-1.5 rounded-3xl bg-blue-soft/70 ring-2 ring-primary/40" />
+              )}
+
               {/* Column header */}
-              <div className="flex items-center gap-2 px-3 py-2.5">
-                <div className={cn("h-2 w-2 rounded-full", col.color)} />
-                <span className="text-xs font-semibold">{col.label}</span>
-                <Badge variant="secondary" className="ml-auto text-[10px]">
-                  {columnTasks.length}
-                </Badge>
+              <div className="relative flex h-10 items-center gap-2 px-2">
+                <span className={cn("size-2 rounded-full", col.dot)} />
+                <h2 className="text-sm font-semibold">{col.label}</h2>
+                <span className="text-[13px] tabular-nums text-muted-foreground">{columnTasks.length}</span>
+                {col.value === "todo" && (
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    className="ml-auto"
+                    aria-label="New task"
+                    title="New task"
+                    onClick={onAddTask}
+                  >
+                    <Plus />
+                  </Button>
+                )}
               </div>
 
               {/* Cards */}
-              <div className="min-h-16 flex-1 space-y-1.5 px-2 pb-2">
+              <div className="relative min-h-16 flex-1 space-y-2.5">
                 {columnTasks.map((task) => {
-                  const isDone =
-                    task.status === "done" || task.status === "cancelled";
-                  const priorityCfg = PRIORITY_ICONS[task.priority];
-                  const overdue =
-                    task.due_date && isPast(task.due_date) && !isDone;
-                  const dueToday =
-                    task.due_date && isToday(task.due_date) && !isDone;
-
+                  const before = previousStatus.current.get(task.id);
                   return (
-                    <div
+                    <motion.div
                       key={task.id}
-                      role="button"
-                      tabIndex={0}
-                      data-task-id={task.id}
-                      onPointerDown={(e) => startPointerDrag(e, task)}
-                      onKeyDown={(e) => {
-                        if (e.key !== "Enter" && e.key !== " ") return;
-                        e.preventDefault();
-                        onSelectTask(task.id);
-                      }}
-                      className={cn(
-                        "cursor-grab select-none rounded-lg border border-border/50 bg-background p-3 shadow-sm outline-none transition-all focus-visible:ring-2 focus-visible:ring-ring/50",
-                        "hover:shadow-md",
-                        selectedTaskId === task.id && "ring-2 ring-primary/40",
-                        draggingId === task.id && "opacity-40 scale-95",
-                      )}
+                      layout={slides ? "position" : false}
+                      layoutId={slides ? task.id : undefined}
+                      layoutDependency={tasks}
+                      initial={false}
+                      animate={{ opacity: leavingIds?.has(task.id) ? 0 : 1 }}
+                      transition={{ layout: PANEL, opacity: { duration: 0.2, delay: 0.5 } }}
                     >
-                      <span
-                        className={cn(
-                          "block text-sm leading-snug",
-                          isDone && "text-muted-foreground line-through",
-                        )}
-                      >
-                        {task.title}
-                      </span>
-
-                      {/* Meta row */}
-                      <div className="mt-2 flex items-center gap-2">
-                        {priorityCfg && (
-                          <priorityCfg.icon
-                            className={cn("h-3 w-3", priorityCfg.color)}
-                          />
-                        )}
-                        {task.estimated_min && (
-                          <span className="flex items-center gap-0.5 text-[10px] text-muted-foreground">
-                            <Clock className="h-2.5 w-2.5" />
-                            {task.estimated_min}m
-                          </span>
-                        )}
-                        {task.due_date && (
-                          <span
-                            className={cn(
-                              "ml-auto flex items-center gap-0.5 text-[10px]",
-                              overdue
-                                ? "font-medium text-red-500"
-                                : dueToday
-                                  ? "font-medium text-orange-500"
-                                  : "text-muted-foreground",
-                            )}
-                          >
-                            <Calendar className="h-2.5 w-2.5" />
-                            {formatDate(task.due_date)}
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Labels */}
-                      {(taskLabels.get(task.id) ?? []).length > 0 && (
-                        <div className="mt-1.5 flex flex-wrap gap-1">
-                          {(taskLabels.get(task.id) ?? []).map((label) => (
-                            <span
-                              key={label.id}
-                              className="rounded-full px-1.5 py-px text-[9px] font-medium text-white"
-                              style={{ backgroundColor: label.color }}
-                            >
-                              {label.name}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
+                      <BoardCard
+                        task={task}
+                        projectName={projects.find((p) => p.id === task.project_id)?.name}
+                        labels={taskLabels.get(task.id)}
+                        progress={subtaskProgress.get(task.id)}
+                        selected={selectedTaskId === task.id}
+                        dragging={draggingId === task.id}
+                        justCompleted={task.status === "done" && before !== undefined && before !== "done"}
+                        onPointerDown={(e) => startPointerDrag(e, task)}
+                        onOpen={() => onSelectTask(task.id)}
+                        onStatusChange={(status) => onMoveTask(task.id, status)}
+                      />
+                    </motion.div>
                   );
                 })}
 
                 {columnTasks.length === 0 && (
-                  <div className="py-8 text-center text-xs text-muted-foreground/50">
+                  <div className="rounded-2xl border border-dashed border-input py-8 text-center text-xs text-muted-foreground">
                     {isOver ? "Drop here" : "No tasks"}
                   </div>
                 )}
               </div>
-            </div>
+            </section>
           );
         })}
       </div>
 
-      {/* Drag ghost — rendered in body via portal so it's above everything */}
+      {/* Drag ghost, in the body so it's above everything */}
       {ghostPos &&
         draggingId &&
         createPortal(
@@ -264,18 +221,145 @@ export function TaskBoard({
               position: "fixed",
               left: ghostPos.x - 12,
               top: ghostPos.y - 12,
-              width: 288,
+              width: 260,
               pointerEvents: "none",
               zIndex: 9999,
               transform: "rotate(2deg)",
             }}
-            className="rounded-lg border border-border bg-background p-3 shadow-2xl opacity-90"
+            className="elev-pop rounded-2xl bg-card p-3.5"
           >
-            <span className="block text-sm leading-snug">{ghostTitle}</span>
+            <span className="block text-sm leading-snug font-medium">{ghostTitle}</span>
           </div>,
           document.body,
         )}
-    </>
+    </LayoutGroup>
   );
 }
 
+interface BoardCardProps {
+  task: TaskRow;
+  projectName?: string;
+  labels?: LabelRow[];
+  progress?: { done: number; total: number };
+  selected: boolean;
+  dragging: boolean;
+  justCompleted: boolean;
+  onPointerDown: (e: React.PointerEvent) => void;
+  onOpen: () => void;
+  onStatusChange: (status: TaskStatus) => void;
+}
+
+function BoardCard({
+  task,
+  projectName,
+  labels = [],
+  progress,
+  selected,
+  dragging,
+  justCompleted,
+  onPointerDown,
+  onOpen,
+  onStatusChange,
+}: BoardCardProps) {
+  const closed = isClosed(task);
+  const priority = shownPriority(task);
+  const due = dueInfo(task);
+
+  return (
+    <div
+      onPointerDown={onPointerDown}
+      className={cn(
+        "surface-card cursor-grab p-3.5 select-none transition-[box-shadow,opacity] duration-150 hover:elev-raised",
+        // An outline, because the shadow of the card takes the place of a ring
+        selected && "outline-2 outline-primary/50",
+        dragging && "opacity-40",
+      )}
+    >
+      <div className="flex items-start gap-2.5">
+        {/* Pressing the checkbox is not the start of a drag */}
+        <span className="mt-px flex" onPointerDown={(e) => e.stopPropagation()}>
+          <TaskCheckbox
+            status={task.status as TaskStatus}
+            label={task.title}
+            justCompleted={justCompleted}
+            onChange={onStatusChange}
+          />
+        </span>
+        <button
+          type="button"
+          // WebKit gives a button the focus on click only with this
+          tabIndex={0}
+          data-task-id={task.id}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter" && e.key !== " ") return;
+            e.preventDefault();
+            onOpen();
+          }}
+          // The pointer opens the card on release. Only screen readers click without one.
+          onClick={(e) => {
+            if (e.detail === 0) onOpen();
+          }}
+          className={cn(
+            "min-w-0 flex-1 cursor-[inherit] rounded-md text-left text-sm leading-snug font-medium break-words outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            closed && "font-normal text-muted-foreground line-through",
+          )}
+        >
+          {task.title}
+        </button>
+      </div>
+
+      {progress && (
+        <ProgressBar
+          value={progress.done / progress.total}
+          label={`Steps of ${task.title}`}
+          className="mt-3 h-1"
+        />
+      )}
+
+      <div className="mt-2.5 flex flex-wrap items-center gap-1.5 empty:hidden">
+        {projectName && (
+          <Badge className="block max-w-full truncate">{projectName}</Badge>
+        )}
+        {task.status === "done" && task.completed_at ? (
+          <Badge variant="success" title="Finished">
+            {dayLabel(task.completed_at)}
+          </Badge>
+        ) : (
+          due && (
+            <Badge
+              variant={due.state === "overdue" ? "destructive" : due.state === "today" ? "warning" : "secondary"}
+              title={due.state === "overdue" ? "Overdue" : "Due"}
+            >
+              {due.state === "overdue" && <AlertCircle aria-label="Overdue" />}
+              {due.label}
+            </Badge>
+          )
+        )}
+        {priority && (
+          <Badge variant="secondary" title="Priority">
+            <priority.icon className={priority.color} />
+            {priority.label}
+          </Badge>
+        )}
+        {labels.map((label) => (
+          <Badge key={label.id} variant="secondary">
+            <span className="size-2 rounded-full" style={{ backgroundColor: label.color }} />
+            {label.name}
+          </Badge>
+        ))}
+        {!!task.estimated_min && (
+          <span className="flex items-center gap-1 text-xs text-muted-foreground" title="Estimate">
+            <Clock className="size-3" />
+            {formatDuration(task.estimated_min)}
+          </span>
+        )}
+        {progress && (
+          <span className="ml-auto flex items-center gap-1 text-xs tabular-nums text-muted-foreground" title="Steps done">
+            <ListChecks className="size-3.5" />
+            {progress.done} of {progress.total}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -4,7 +4,7 @@ import dayGridPlugin from "@fullcalendar/daygrid";
 import timeGridPlugin from "@fullcalendar/timegrid";
 import interactionPlugin from "@fullcalendar/interaction";
 import type { DateClickArg } from "@fullcalendar/interaction";
-import type { EventDropArg, DatesSetArg } from "@fullcalendar/core";
+import type { EventDropArg, DatesSetArg, EventInput } from "@fullcalendar/core";
 import type { CalendarEventData } from "@/db/queries/planning";
 import dayjs from "dayjs";
 
@@ -39,14 +39,14 @@ export function CalendarView({
   }, []);
 
   const events = useMemo(() => {
-    const fcEvents = calendarEvents.map((e) => ({
+    const fcEvents: EventInput[] = calendarEvents.map((e) => ({
       id: e.id,
       start: e.date,
       title: e.title,
       extendedProps: { isDone: e.isDone },
-      backgroundColor: e.isDone ? "rgba(120,120,128,0.25)" : "var(--color-primary)",
+      backgroundColor: e.isDone ? "var(--color-track)" : "var(--color-blue-soft)",
       borderColor: "transparent",
-      textColor: e.isDone ? "var(--color-muted-foreground)" : "#fff",
+      textColor: e.isDone ? "var(--color-ink-2)" : "var(--color-blue-ink)",
       classNames: e.isDone ? ["fc-event-done"] : [],
     }));
 
@@ -55,14 +55,13 @@ export function CalendarView({
       fcEvents.push({
         id: "__selected__",
         start: selectedDate,
+        allDay: true,
+        display: "background",
         editable: false,
         title: "",
-        extendedProps: { isDone: false },
-        backgroundColor: "rgba(0,122,255,0.12)",
-        borderColor: "transparent",
-        textColor: "transparent",
+        backgroundColor: "color-mix(in srgb, var(--color-primary) 10%, transparent)",
         classNames: ["fc-event-selected-bg"],
-      } as any);
+      });
     }
 
     return fcEvents;
@@ -90,11 +89,13 @@ export function CalendarView({
   };
 
   return (
-    <div ref={containerRef} className="planning-calendar h-full">
+    <div ref={containerRef} className="planning-calendar h-full min-h-96 [&_.fc-event-title]:text-ellipsis">
       <FullCalendar
         ref={calRef}
         plugins={[dayGridPlugin, timeGridPlugin, interactionPlugin]}
         initialView="dayGridMonth"
+        initialDate={selectedDate ?? undefined}
+        buttonText={{ today: "Today", month: "Month", week: "Week" }}
         dateClick={handleDateClick}
         events={events}
         editable={!!onEventDrop}
@@ -108,7 +109,7 @@ export function CalendarView({
         height="100%"
         expandRows={true}
         fixedWeekCount={false}
-        dayMaxEvents={3}
+        dayMaxEvents
         selectable={false}
       />
     </div>

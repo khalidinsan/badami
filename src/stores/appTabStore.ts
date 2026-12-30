@@ -4,6 +4,7 @@ import { v4 as uuidv4 } from "uuid";
 // ── Types ───────────────────────────────────────────────────────────
 
 export type AppTabType =
+  | "home"
   | "planning"
   | "projects"
   | "project"
@@ -95,17 +96,18 @@ interface AppTabState {
 // ── Default tab ─────────────────────────────────────────────────────
 
 const DEFAULT_TAB: AppTab = {
-  id: "tab-planning",
-  type: "planning",
-  title: "Planning",
-  icon: "CalendarDays",
-  route: "/planning",
+  id: "tab-home",
+  type: "home",
+  title: "Home",
+  icon: "House",
+  route: "/home",
   pinned: false,
 };
 
 // ── Paths ───────────────────────────────────────────────────────────
 
 const PAGES: Record<string, Pick<AppTab, "type" | "title" | "icon">> = {
+  home: { type: "home", title: "Home", icon: "House" },
   planning: { type: "planning", title: "Planning", icon: "CalendarDays" },
   projects: { type: "projects", title: "Projects", icon: "FolderKanban" },
   tasks: { type: "tasks", title: "Tasks", icon: "CheckSquare" },
@@ -120,7 +122,7 @@ const PAGES: Record<string, Pick<AppTab, "type" | "title" | "icon">> = {
   about: { type: "about", title: "About", icon: "Info" },
 };
 
-/** The tab a path belongs to. Unknown paths go to Planning. */
+/** The tab a path belongs to. Unknown paths go to Home. */
 export function describePath(path: string, title?: string): Omit<AppTab, "id"> {
   const pathname = path.split(/[?#]/)[0];
   const [page, projectId] = pathname.split("/").filter(Boolean);
@@ -133,7 +135,7 @@ export function describePath(path: string, title?: string): Omit<AppTab, "id"> {
       contextId: projectId,
     };
   }
-  const known = PAGES[page] ? page : "planning";
+  const known = PAGES[page] ? page : "home";
   return { ...PAGES[known], route: `/${known}` };
 }
 

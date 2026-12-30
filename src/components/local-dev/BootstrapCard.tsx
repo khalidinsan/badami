@@ -1,16 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import {
-  CheckCircle2,
-  Loader2,
-  Rocket,
-  RotateCw,
-  ShieldAlert,
-  Trash2,
-  XCircle,
-} from "lucide-react";
+import { RotateCw, ShieldCheck, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -28,41 +18,45 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { ErrorState } from "@/components/ui/view-state";
+import { Label } from "@/components/ui/label";
+import { ProgressBar } from "@/components/ui/progress";
+import { ErrorState, LoadingState } from "@/components/ui/view-state";
 import { LoadErrorNote } from "@/components/local-dev/LoadErrorNote";
+import { CodeBlock, Fact, Hint, Section } from "@/components/local-dev/Section";
 import { confirmAction } from "@/lib/confirm";
 import { useLocalDevStore } from "@/stores/localDevStore";
 import type {
   BootstrapPackageId,
   BootstrapUninstallPackageId,
+  LaunchdUnitInfo,
 } from "@/types/localDev";
 
 const PACKAGES: { id: BootstrapPackageId; label: string; description: string }[] = [
   {
     id: "dns_only",
-    label: "DNS only (D1 B-lite)",
-    description: "dnsmasq LaunchDaemon on :53 — recommended first for hostname URLs",
+    label: "DNS",
+    description: "Makes site addresses resolve, through a small system helper. Start with this one.",
   },
   {
     id: "dns_high_port",
-    label: "DNS high-port (D2)",
-    description: "Unprivileged dnsmasq + high-port resolver draft",
+    label: "DNS without a helper",
+    description: "DNS on a high port that needs no system helper.",
   },
   {
     id: "http_80",
-    label: "HTTP :80 (Mode B)",
-    description: "nginx LaunchDaemon on privileged port 80",
+    label: "Port 80",
+    description: "A system helper that runs nginx on port 80, so addresses need no port number.",
   },
   {
     id: "full",
-    label: "Full (DNS + HTTP)",
-    description: "dns_only + http_80 packages",
+    label: "DNS and port 80",
+    description: "Both helpers at once.",
   },
   {
     id: "resync",
-    label: "Resync (Mode B)",
+    label: "Copy the configs again",
     description:
-      "Re-copies user-side nginx + dnsmasq configs into the root staging dir. Needed after isolate / secure site changes under Mode B — root-staged nginx cannot see files inside your home directory.",
+      "The port 80 helper reads its own copy of the configs. Copy them again after you change the PHP version or HTTPS of a site.",
   },
 ];
 
@@ -71,25 +65,23 @@ type UninstallKind = BootstrapUninstallPackageId;
 const UNINSTALL_PACKAGES: { id: UninstallKind; label: string; description: string }[] = [
   {
     id: "dns_only",
-    label: "DNS unit",
-    description: "Unload + remove the Badami dnsmasq LaunchDaemon and its root staging dir.",
+    label: "DNS helper",
+    description: "Stops and removes Badami's dnsmasq helper and its files.",
   },
   {
     id: "http_80",
-    label: "HTTP :80 unit",
-    description:
-      "Unload + remove the Badami nginx LaunchDaemon. Sites move back to :8080.",
+    label: "Port 80 helper",
+    description: "Stops and removes Badami's nginx helper. Sites move back to port 8080.",
   },
   {
     id: "full",
-    label: "DNS + HTTP units",
-    description: "Both LaunchDaemons at once — leaves the resolver file alone by default.",
+    label: "Both helpers",
+    description: "Removes both. The resolver file stays.",
   },
   {
     id: "resolver",
-    label: "/etc/resolver only",
-    description:
-      "Removes /etc/resolver/<tld>. A file Badami didn't write is kept unless you confirm it.",
+    label: "Resolver file",
+    description: "Removes the file in /etc/resolver. If Badami didn't write it, you are asked first.",
   },
 ];
 
@@ -139,244 +131,202 @@ export function BootstrapCard() {
     if (force) await bootstrapUninstall({ package: kind, dry_run: false, confirm_resolver: true });
   };
 
+  const refresh = () => void loadBootstrapStatus(settings.tld || undefined);
+
   return (
-    <Card className="py-4">
-      <CardHeader className="px-4 pb-2 pt-0">
-        <CardTitle className="flex items-center gap-2 text-sm">
-          <Rocket className="h-4 w-4" />
-          Mode B / DNS bootstrap
-        </CardTitle>
-        <CardDescription className="text-xs">
-          Port 80 needs an elevated helper. Scaffold writes plists;
-          <strong> Install with admin</strong> registers a Badami LaunchDaemon so Start/Stop
-          nginx from the Services tab works without a password every time.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-3 px-4">
-        {loadError &&
-          (status ? (
-            <LoadErrorNote
-              title="Couldn't refresh the setup status"
-              error={loadError}
-              onRetry={() => void loadBootstrapStatus(settings.tld || undefined)}
-            />
-          ) : (
-            <ErrorState
-              compact
-              title="Couldn't read the setup status"
-              error={loadError}
-              onRetry={() => void loadBootstrapStatus(settings.tld || undefined)}
-            />
-          ))}
-        {status && (
-          <div className="grid gap-2 sm:grid-cols-2">
-            <UnitStatus
-              title="dnsmasq unit"
-              loaded={status.dnsmasq.loaded}
-              systemPresent={status.dnsmasq.system_plist_present}
-              scaffold={status.dnsmasq.scaffold_present}
-              complete={status.dns_bootstrap_complete}
-            />
-            <UnitStatus
-              title="nginx unit"
-              loaded={status.nginx.loaded}
-              systemPresent={status.nginx.system_plist_present}
-              scaffold={status.nginx.scaffold_present}
-              complete={status.http_bootstrap_complete}
-            />
-            <div className="rounded-lg border border-border/50 px-3 py-2 text-xs sm:col-span-2">
-              <p className="font-medium">Resolver</p>
-              <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">
-                {status.resolver_path}
-                {status.resolver_present
-                  ? ` · present${status.resolver_port != null ? ` · port ${status.resolver_port}` : ""}`
-                  : " · missing"}
-              </p>
-              <p className="mt-1 text-[11px] text-muted-foreground">
-                Recommended package:{" "}
-                <Badge variant="secondary" className="h-5 text-[10px]">
-                  {status.recommended_package}
-                </Badge>
-              </p>
-            </div>
-          </div>
-        )}
-
-        <div className="space-y-1.5">
-          <p className="text-xs font-medium">Package</p>
-          <Select value={pkg} onValueChange={(v) => setPkg(v as BootstrapPackageId)}>
-            <SelectTrigger className="h-8 w-full text-xs">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {PACKAGES.map((p) => (
-                <SelectItem key={p.id} value={p.id} className="text-xs">
-                  {p.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <p className="text-[11px] text-muted-foreground">
-            {PACKAGES.find((p) => p.id === pkg)?.description}
-          </p>
+    <Section
+      title="DNS and port 80 setup"
+      description="macOS protects DNS and port 80. A small system helper lets Badami use them without asking for your password at every start."
+      actions={
+        <Button size="sm" variant="ghost" disabled={busy} onClick={refresh}>
+          Refresh
+        </Button>
+      }
+    >
+      {loadError &&
+        (status ? (
+          <LoadErrorNote title="Couldn't refresh the setup status" error={loadError} onRetry={refresh} />
+        ) : (
+          <ErrorState
+            compact
+            title="Couldn't read the setup status"
+            error={loadError}
+            onRetry={refresh}
+          />
+        ))}
+      {!status && !loadError && <LoadingState compact label="Checking the setup" />}
+      {status && (
+        <div className="grid gap-2 sm:grid-cols-2">
+          <Fact
+            ok={status.dns_bootstrap_complete ? true : null}
+            title="DNS helper"
+            detail={unitDetail(status.dnsmasq)}
+          />
+          <Fact
+            ok={status.http_bootstrap_complete ? true : null}
+            title="Port 80 helper"
+            detail={unitDetail(status.nginx)}
+          />
+          <Fact
+            className="sm:col-span-2"
+            ok={status.resolver_present ? true : null}
+            title="Resolver file"
+            detail={`${status.resolver_path}${
+              status.resolver_present
+                ? status.resolver_port != null
+                  ? `, port ${status.resolver_port}`
+                  : ""
+                : " is missing"
+            }`}
+          />
         </div>
+      )}
 
-        <div className="flex flex-wrap gap-2">
-          <Button
-            size="sm"
-            className="h-8 gap-1.5 text-xs"
-            disabled={busy}
-            onClick={() =>
-              void bootstrapInstall({
-                package: pkg,
-                dry_run: false,
-                attempt_privileged_install: true,
-              })
-            }
-          >
-            {bootstrapBusy ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : pkg === "resync" ? (
-              <RotateCw className="h-3.5 w-3.5" />
-            ) : (
-              <ShieldAlert className="h-3.5 w-3.5" />
-            )}
-            {pkg === "resync" ? "Resync with admin…" : "Install with admin…"}
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-8 gap-1.5 text-xs"
-            disabled={busy}
-            onClick={() =>
-              void bootstrapInstall({
-                package: pkg,
-                dry_run: true,
-                attempt_privileged_install: false,
-              })
-            }
-          >
-            {bootstrapBusy ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Rocket className="h-3.5 w-3.5" />
-            )}
-            Scaffold only
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-8 gap-1.5 text-xs"
-            disabled={busy}
-            onClick={() => void loadBootstrapStatus(settings.tld || undefined)}
-          >
-            Refresh status
-          </Button>
-        </div>
-
-        <div className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-900 dark:text-amber-100">
-          <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          <p>
-            macOS blocks non-root processes from binding :80, so this installs a
-            LaunchDaemon with a privileged helper.
-            Until installed, Start nginx on :80 will prompt for admin password each time.
-          </p>
-        </div>
-
-        {bootstrapResult && (
-          <div className="rounded-lg border border-border/50 bg-muted/20 p-3 text-xs">
-            <p className="mb-1 font-medium">
-              Last scaffold · {bootstrapResult.package}
-              {bootstrapResult.dry_run ? " (dry-run)" : ""}
-            </p>
-            {bootstrapResult.written.length > 0 && (
-              <ul className="mb-2 max-h-24 list-inside list-disc overflow-auto font-mono text-[10px] text-muted-foreground">
-                {bootstrapResult.written.map((w) => (
-                  <li key={w} className="truncate" title={w}>
-                    {w}
-                  </li>
-                ))}
-              </ul>
-            )}
-            {bootstrapResult.install_instructions.length > 0 && (
-              <ol className="mb-2 list-inside list-decimal space-y-0.5 text-[11px] text-muted-foreground">
-                {bootstrapResult.install_instructions.map((line, i) => (
-                  <li key={i}>{line}</li>
-                ))}
-              </ol>
-            )}
-            {bootstrapResult.install_command && (
-              <pre className="overflow-auto rounded bg-[#0d1117] p-2 font-mono text-[10px] text-[#c9d1d9]">
-                {bootstrapResult.install_command}
-              </pre>
-            )}
-          </div>
-        )}
-
-        {status?.notes && status.notes.length > 0 && (
-          <ul className="list-inside list-disc text-[11px] text-muted-foreground">
-            {status.notes.slice(0, 3).map((n, i) => (
-              <li key={i}>{n}</li>
+      <div className="space-y-1.5">
+        <Label htmlFor="setup-package">What to set up</Label>
+        <Select value={pkg} disabled={busy} onValueChange={(v) => setPkg(v as BootstrapPackageId)}>
+          <SelectTrigger id="setup-package" className="w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {PACKAGES.map((p) => (
+              <SelectItem key={p.id} value={p.id}>
+                {p.label}
+                {status?.recommended_package === p.id && (
+                  <span className="text-xs text-muted-foreground">Suggested</span>
+                )}
+              </SelectItem>
             ))}
-          </ul>
-        )}
+          </SelectContent>
+        </Select>
+        <p className="text-xs text-muted-foreground">
+          {PACKAGES.find((p) => p.id === pkg)?.description}
+        </p>
+      </div>
 
-        {/* ── Uninstall section ─────────────────────────────────────── */}
-        <div className="rounded-lg border border-border/60 bg-background/40 p-3">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div>
-              <p className="text-xs font-medium">Uninstall</p>
-              <p className="mt-0.5 text-[11px] text-muted-foreground">
-                Removes only Badami-written LaunchDaemon labels and the root staging dir under{" "}
-                <code className="font-mono">/Library/Application Support/Badami/local-dev-root/</code>.
-              </p>
-            </div>
-          </div>
-          <div className="mt-2 grid gap-2 sm:grid-cols-2">
-            {UNINSTALL_PACKAGES.map((item) => (
+      <div className="flex flex-wrap gap-2">
+        <Button
+          disabled={busy}
+          loading={bootstrapBusy}
+          onClick={() =>
+            void bootstrapInstall({
+              package: pkg,
+              dry_run: false,
+              attempt_privileged_install: true,
+            })
+          }
+        >
+          {pkg === "resync" ? <RotateCw /> : <ShieldCheck />}
+          {bootstrapBusy ? "Working on it" : pkg === "resync" ? "Copy configs" : "Set up"}
+        </Button>
+        <Button
+          variant="outline"
+          disabled={busy}
+          title="Writes the setup files so you can read them. Installs nothing."
+          onClick={() =>
+            void bootstrapInstall({
+              package: pkg,
+              dry_run: true,
+              attempt_privileged_install: false,
+            })
+          }
+        >
+          Only write the files
+        </Button>
+      </div>
+      {bootstrapBusy && (
+        <div className="space-y-1.5" role="status">
+          <ProgressBar label="Changing the setup" />
+          <p className="text-xs text-ink-2">Enter your Mac password if macOS asks for it.</p>
+        </div>
+      )}
+      {settingsBusy && !bootstrapBusy && (
+        <p className="text-xs text-ink-2">Wait until the settings are applied.</p>
+      )}
+      {status && !status.http_bootstrap_complete && (
+        <Hint>Until the port 80 helper is set up, macOS asks for your password each time nginx starts on port 80.</Hint>
+      )}
+
+      {bootstrapResult && (
+        <div className="space-y-2 rounded-2xl bg-well p-3.5 text-xs">
+          <p className="text-[13px] font-semibold">
+            Last setup: {PACKAGES.find((p) => p.id === bootstrapResult.package)?.label ?? bootstrapResult.package}
+            {bootstrapResult.dry_run ? ", files only" : ""}
+          </p>
+          {bootstrapResult.written.length > 0 && (
+            <ul className="max-h-24 overflow-auto font-mono text-muted-foreground">
+              {bootstrapResult.written.map((w) => (
+                <li key={w} className="truncate" title={w}>
+                  {w}
+                </li>
+              ))}
+            </ul>
+          )}
+          {bootstrapResult.install_instructions.length > 0 && (
+            <ol className="list-inside list-decimal space-y-0.5 text-ink-2">
+              {bootstrapResult.install_instructions.map((line, i) => (
+                <li key={i}>{line}</li>
+              ))}
+            </ol>
+          )}
+          {bootstrapResult.install_command && <CodeBlock>{bootstrapResult.install_command}</CodeBlock>}
+        </div>
+      )}
+
+      {status?.notes && status.notes.length > 0 && (
+        <ul className="list-inside list-disc text-xs text-muted-foreground">
+          {status.notes.slice(0, 3).map((n, i) => (
+            <li key={i}>{n}</li>
+          ))}
+        </ul>
+      )}
+
+      {/* ── Uninstall section ─────────────────────────────────────── */}
+      <div className="border-t border-border pt-4">
+        <h3 className="text-[13px] font-semibold">Remove the setup</h3>
+        <p className="text-xs text-muted-foreground">Only removes what Badami installed.</p>
+        <ul className="mt-1.5">
+          {UNINSTALL_PACKAGES.map((item) => (
+            <li key={item.id} className="flex items-center gap-3 py-1.5">
+              <div className="min-w-0 flex-1">
+                <p className="text-[13px] font-medium">{item.label}</p>
+                <p className="text-xs text-muted-foreground">{item.description}</p>
+              </div>
               <Button
-                key={item.id}
                 size="sm"
-                variant="outline"
-                className="h-auto justify-start gap-2 whitespace-normal py-2 text-left text-[11px]"
+                variant="ghost"
+                className="text-danger-ink"
+                aria-label={`Remove ${item.label}`}
                 disabled={busy}
                 onClick={() => setUninstallOpen(item.id)}
               >
-                <Trash2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-destructive" />
-                <span className="flex-1">
-                  <span className="block font-medium">{item.label}</span>
-                  <span className="block text-[10px] text-muted-foreground">
-                    {item.description}
-                  </span>
-                </span>
+                <Trash2 />
+                Remove
               </Button>
-            ))}
+            </li>
+          ))}
+        </ul>
+        {bootstrapUninstallResult && (
+          <div className="mt-2 space-y-2 rounded-2xl bg-well p-3.5 text-xs">
+            <p className="text-[13px] font-semibold">
+              Last removal:{" "}
+              {UNINSTALL_PACKAGES.find((p) => p.id === bootstrapUninstallResult.package)?.label ??
+                bootstrapUninstallResult.package}
+              {bootstrapUninstallResult.dry_run
+                ? ", only planned"
+                : bootstrapUninstallResult.executed
+                  ? ", done"
+                  : ", nothing removed"}
+            </p>
+            {bootstrapUninstallResult.labels.length > 0 && (
+              <p className="break-words text-ink-2">{bootstrapUninstallResult.labels.join(", ")}</p>
+            )}
+            {bootstrapUninstallResult.steps.length > 0 && (
+              <CodeBlock>{bootstrapUninstallResult.steps.join("\n")}</CodeBlock>
+            )}
           </div>
-          {bootstrapUninstallResult && (
-            <div className="mt-2 rounded-lg border border-border/50 bg-muted/20 p-3 text-xs">
-              <p className="mb-1 font-medium">
-                Last uninstall · {bootstrapUninstallResult.package}
-                {bootstrapUninstallResult.dry_run ? " (dry-run)" : ""}
-                {bootstrapUninstallResult.dry_run
-                  ? ""
-                  : bootstrapUninstallResult.executed
-                    ? " · done"
-                    : " · nothing removed"}
-              </p>
-              {bootstrapUninstallResult.labels.length > 0 && (
-                <p className="mb-1 text-[11px] text-muted-foreground">
-                  Labels: {bootstrapUninstallResult.labels.join(" · ")}
-                </p>
-              )}
-              {bootstrapUninstallResult.steps.length > 0 && (
-                <pre className="max-h-32 overflow-auto rounded bg-[#0d1117] p-2 font-mono text-[10px] text-[#c9d1d9]">
-                  {bootstrapUninstallResult.steps.join("\n")}
-                </pre>
-              )}
-            </div>
-          )}
-        </div>
-      </CardContent>
+        )}
+      </div>
 
       <AlertDialog
         open={uninstallOpen !== null}
@@ -386,36 +336,26 @@ export function BootstrapCard() {
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>
-              Uninstall {uninstallMeta?.label ?? "package"}?
-            </AlertDialogTitle>
+            <AlertDialogTitle>Remove: {uninstallMeta?.label}?</AlertDialogTitle>
             <AlertDialogDescription asChild>
-              <div className="space-y-2 text-xs">
+              <div className="space-y-2 text-sm">
                 <p>{uninstallMeta?.description}</p>
-                <p className="text-muted-foreground">
-                  macOS will prompt once for your administrator password. Rust composes the
-                  argv locally — no user-writable script is executed as root.
-                </p>
                 {uninstallOpen === "resolver" && (
-                  <p className="text-muted-foreground">
-                    <code className="font-mono">/etc/resolver/{settings.tld || "test"}</code> is
-                    removed if Badami wrote it. If something else did, you are asked first.
+                  <p>
+                    The file is <code className="font-mono">/etc/resolver/{settings.tld || "test"}</code>.
                   </p>
                 )}
                 {(uninstallOpen === "http_80" || uninstallOpen === "full") && (
-                  <p className="text-muted-foreground">
-                    If nginx is on port 80, Badami then moves your sites to{" "}
-                    <code className="font-mono">:8080</code>.
-                  </p>
+                  <p>If nginx is on port 80, Badami then moves your sites to port 8080.</p>
                 )}
+                <p>macOS asks for your administrator password once.</p>
               </div>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel className="text-xs">Cancel</AlertDialogCancel>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
-              className="text-xs"
               disabled={busy}
               onClick={() => {
                 if (!uninstallOpen) return;
@@ -423,42 +363,17 @@ export function BootstrapCard() {
                 void uninstall(uninstallOpen);
               }}
             >
-              Uninstall
+              Remove
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </Card>
+    </Section>
   );
 }
 
-function UnitStatus({
-  title,
-  loaded,
-  systemPresent,
-  scaffold,
-  complete,
-}: {
-  title: string;
-  loaded: boolean;
-  systemPresent: boolean;
-  scaffold: boolean;
-  complete: boolean;
-}) {
-  return (
-    <div className="rounded-lg border border-border/50 px-3 py-2 text-xs">
-      <div className="flex items-center gap-1.5 font-medium">
-        {complete ? (
-          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-        ) : (
-          <XCircle className="h-3.5 w-3.5 text-muted-foreground" />
-        )}
-        {title}
-      </div>
-      <p className="mt-0.5 text-[11px] text-muted-foreground">
-        scaffold {scaffold ? "yes" : "no"} · system plist {systemPresent ? "yes" : "no"} · loaded{" "}
-        {loaded ? "yes" : "no"}
-      </p>
-    </div>
-  );
+function unitDetail(unit: LaunchdUnitInfo): string {
+  if (unit.loaded) return "Installed and active";
+  if (unit.system_plist_present) return "Installed, but not active";
+  return unit.scaffold_present ? "Files written, not installed" : "Not installed";
 }

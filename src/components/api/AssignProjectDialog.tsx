@@ -1,10 +1,13 @@
 import { useEffect, useState } from "react";
-import { FolderSymlink } from "lucide-react";
+import { Check } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { ProjectPlate } from "@/components/projects/ProjectCard";
+import { Spinner } from "@/components/ui/spinner";
 import { toastError } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 import { useApiStore } from "@/stores/apiStore";
 import { useProjectStore } from "@/stores/projectStore";
+import type { ProjectRow } from "@/types/db";
 
 interface AssignProjectDialogProps {
   collectionId: string | null;
@@ -36,7 +39,7 @@ export function AssignProjectDialog({ collectionId, onClose }: AssignProjectDial
     }
   };
 
-  const option = (id: string | null, name: string, icon?: string | null) => (
+  const option = (id: string | null, name: string, project?: ProjectRow) => (
     <button
       key={id}
       type="button"
@@ -44,12 +47,17 @@ export function AssignProjectDialog({ collectionId, onClose }: AssignProjectDial
       onClick={() => void assign(id)}
       aria-current={collection?.project_id === id}
       className={cn(
-        "flex w-full items-center gap-2 rounded-md px-3 py-2 text-xs transition-colors hover:bg-accent disabled:opacity-60",
-        collection?.project_id === id ? "bg-[#007AFF]/10 text-[#007AFF]" : "text-muted-foreground",
+        "flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60",
+        collection?.project_id === id ? "bg-blue-soft text-blue-ink" : "hover:bg-well",
       )}
     >
-      {icon && <span>{icon}</span>}
-      <span className="font-medium">{name}</span>
+      {project ? (
+        <ProjectPlate icon={project.icon} color={project.color} className="size-6 rounded-[8px]" />
+      ) : (
+        <span aria-hidden className="size-6 shrink-0 rounded-[8px] bg-track" />
+      )}
+      <span className="min-w-0 flex-1 truncate font-medium">{name}</span>
+      {collection?.project_id === id && <Check className="size-4 shrink-0" aria-hidden />}
     </button>
   );
 
@@ -57,18 +65,21 @@ export function AssignProjectDialog({ collectionId, onClose }: AssignProjectDial
     <Dialog open={!!collection} onOpenChange={(open) => !open && !saving && onClose()}>
       <DialogContent className="sm:max-w-xs" aria-describedby={undefined}>
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-sm">
-            <FolderSymlink className="h-4 w-4 text-[#007AFF]" />
-            Assign to Project
-          </DialogTitle>
+          <DialogTitle>Assign to project</DialogTitle>
         </DialogHeader>
         <div className="max-h-64 space-y-0.5 overflow-auto">
-          {option(null, "No project (global)")}
-          {projects.map((p) => option(p.id, p.name, p.icon))}
+          {option(null, "No project")}
+          {projects.map((p) => option(p.id, p.name, p))}
           {projects.length === 0 && (
-            <p className="px-3 py-4 text-center text-xs text-muted-foreground">No projects yet</p>
+            <p className="px-3 py-4 text-center text-[13px] text-muted-foreground">No projects yet</p>
           )}
         </div>
+        {saving && (
+          <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
+            <Spinner className="size-3.5" />
+            Moving the collection
+          </p>
+        )}
       </DialogContent>
     </Dialog>
   );

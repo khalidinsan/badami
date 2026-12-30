@@ -1,5 +1,5 @@
 import { memo, useMemo, useState } from "react";
-import { ChevronDown, ChevronUp, Copy, FileJson } from "lucide-react";
+import { ArrowDown, ArrowUp, Copy, FileJson } from "lucide-react";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -33,8 +33,11 @@ function compareValues(a: DbValue, b: DbValue, numeric: boolean): number {
 }
 
 export const ResultGrid = memo(function ResultGrid({ result, className }: ResultGridProps) {
-  const { rows, truncated, duration_ms } = result;
-  const columns = useMemo(() => result.columns ?? [], [result]);
+  const { rows, truncated } = result;
+  const columns = useMemo(
+    () => (result.columns ?? []).map((c) => ({ ...c, numeric: isNumberType(c.type_name) })),
+    [result],
+  );
   const [sort, setSort] = useState<Sort | null>(null);
   const [menuCell, setMenuCell] = useState<{ row: DbValue[]; column: number } | null>(null);
 
@@ -67,24 +70,16 @@ export const ResultGrid = memo(function ResultGrid({ result, className }: Result
 
   return (
     <div className={cn("flex flex-col overflow-hidden", className)}>
-      <div className="flex items-center gap-3 border-b border-border px-3 py-1 text-xs text-muted-foreground">
-        {truncated ? (
-          <span className="text-foreground">
-            First {rows.length.toLocaleString()} rows. There are more, and sorting covers only
-            these.
-          </span>
-        ) : (
-          <span>
-            {rows.length.toLocaleString()} row{rows.length === 1 ? "" : "s"}
-          </span>
-        )}
-        <span>{duration_ms} ms</span>
-      </div>
+      {truncated && (
+        <p className="mx-4 mb-2 shrink-0 rounded-xl bg-warning-soft px-3 py-2 text-xs text-warning-ink">
+          First {rows.length.toLocaleString()} rows. There are more, and sorting covers only these.
+        </p>
+      )}
 
       <ContextMenu>
         <ContextMenuTrigger asChild>
           <div
-            className="flex-1 overflow-auto"
+            className="min-h-0 flex-1 overflow-auto px-2 pb-24"
             onContextMenu={(event) => {
               const cell = (event.target as HTMLElement).closest<HTMLElement>("[data-row]");
               if (!cell) return event.preventDefault();
@@ -94,11 +89,11 @@ export const ResultGrid = memo(function ResultGrid({ result, className }: Result
               });
             }}
           >
-            <table className="w-full border-collapse text-xs">
-              <thead className="sticky top-0 z-10 bg-background">
+            <table className="w-full border-separate border-spacing-0 text-[13px]">
+              <thead className="sticky top-0 z-10 bg-card">
                 <tr>
-                  <th className="w-10 border-b-2 border-r border-b-black/15 border-r-border bg-muted/60 px-2 py-2 text-center text-[10px] font-semibold uppercase tracking-wider text-muted-foreground dark:border-b-white/20">
-                    #
+                  <th className="w-10 border-b border-border px-3 py-2 text-right text-xs font-medium text-muted-foreground">
+                    <span aria-label="Row number">#</span>
                   </th>
                   {columns.map((column, i) => (
                     <th
@@ -106,11 +101,15 @@ export const ResultGrid = memo(function ResultGrid({ result, className }: Result
                       aria-sort={
                         sort?.column === i ? (sort.descending ? "descending" : "ascending") : undefined
                       }
-                      className="border-b-2 border-r border-b-black/15 border-r-border bg-muted/60 p-0 dark:border-b-white/20"
+                      className="border-b border-border p-0"
                     >
                       <button
                         title={column.type_name}
-                        className="flex w-full items-center gap-1 whitespace-nowrap px-2 py-2 text-left text-[10px] font-semibold uppercase tracking-wider text-muted-foreground transition-colors hover:bg-muted/80"
+                        className={cn(
+                          "flex w-full items-center gap-1 px-3 py-2 text-xs font-medium whitespace-nowrap transition-colors outline-none hover:text-foreground focus-visible:text-blue-ink focus-visible:underline",
+                          column.numeric && "justify-end",
+                          sort?.column === i ? "text-blue-ink" : "text-ink-2",
+                        )}
                         onClick={() =>
                           setSort({
                             column: i,
@@ -121,9 +120,9 @@ export const ResultGrid = memo(function ResultGrid({ result, className }: Result
                         <span className="truncate">{column.name}</span>
                         {sort?.column === i &&
                           (sort.descending ? (
-                            <ChevronDown className="h-3 w-3 shrink-0 text-primary" />
+                            <ArrowDown className="size-3 shrink-0" />
                           ) : (
-                            <ChevronUp className="h-3 w-3 shrink-0 text-primary" />
+                            <ArrowUp className="size-3 shrink-0" />
                           ))}
                       </button>
                     </th>
@@ -132,14 +131,8 @@ export const ResultGrid = memo(function ResultGrid({ result, className }: Result
               </thead>
               <tbody>
                 {sortedRows.map((row, rowIndex) => (
-                  <tr
-                    key={rowIndex}
-                    className={cn(
-                      "transition-colors hover:bg-primary/5",
-                      rowIndex % 2 === 1 && "bg-muted/40",
-                    )}
-                  >
-                    <td className="border-b border-r border-border px-2 py-1.5 text-center text-muted-foreground/50">
+                  <tr key={rowIndex} className="hover:bg-well">
+                    <td className="border-b border-border px-3 py-2 text-right text-xs text-muted-foreground tabular-nums">
                       {rowIndex + 1}
                     </td>
                     {row.map((value, i) => (
@@ -147,7 +140,10 @@ export const ResultGrid = memo(function ResultGrid({ result, className }: Result
                         key={i}
                         data-row={rowIndex}
                         data-column={i}
-                        className="max-w-[300px] truncate border-b border-r border-border px-2 py-1.5"
+                        className={cn(
+                          "max-w-[300px] truncate border-b border-border px-3 py-2",
+                          columns[i]?.numeric && "text-right tabular-nums",
+                        )}
                       >
                         <CellValue value={value} />
                       </td>
@@ -157,7 +153,7 @@ export const ResultGrid = memo(function ResultGrid({ result, className }: Result
               </tbody>
             </table>
             {rows.length === 0 && (
-              <p className="p-6 text-center text-xs text-muted-foreground">
+              <p className="p-8 text-center text-[13px] text-muted-foreground">
                 The query ran and returned no rows.
               </p>
             )}

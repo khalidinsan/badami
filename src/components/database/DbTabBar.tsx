@@ -9,14 +9,16 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
+import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 
-const ICONS: Record<DbTab["type"], { icon: typeof X; color: string }> = {
-  objects: { icon: LayoutGrid, color: "text-amber-400" },
-  table: { icon: Table2, color: "text-blue-400" },
-  structure: { icon: Columns3, color: "text-purple-400" },
-  er: { icon: Workflow, color: "text-teal-400" },
-  query: { icon: FileCode2, color: "text-green-400" },
+const ICONS: Record<DbTab["type"], typeof X> = {
+  objects: LayoutGrid,
+  table: Table2,
+  structure: Columns3,
+  er: Workflow,
+  query: FileCode2,
 };
 
 export function DbTabBar({ connectionId }: { connectionId: string }) {
@@ -27,20 +29,22 @@ export function DbTabBar({ connectionId }: { connectionId: string }) {
   const openQueryTab = useDbStore((s) => s.openQueryTab);
 
   return (
-    <div className="flex h-9 shrink-0 items-center border-b border-white/10 bg-background/40 px-1">
-      <div role="tablist" className="flex h-full min-w-0 items-center overflow-x-auto overflow-y-hidden [scrollbar-width:none]">
+    <div className="flex h-9 min-w-0 flex-1 items-center">
+      <div role="tablist" aria-label="Open tabs" className="flex h-full min-w-0 items-center gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none]">
         {tabIds.map((id) => (
           <Tab key={id} tabId={id} isActive={id === activeTabId} />
         ))}
       </div>
-      <button
-        className="ml-1 flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-white/10 hover:text-foreground"
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        className="ml-1"
         onClick={() => openQueryTab(connectionId)}
         aria-label="New query"
         title="New query (Cmd+T)"
       >
-        <Plus className="h-3.5 w-3.5" />
-      </button>
+        <Plus />
+      </Button>
     </div>
   );
 }
@@ -74,7 +78,7 @@ const Tab = memo(function Tab({ tabId, isActive }: { tabId: string; isActive: bo
   };
   const closeThis = () => close((i, own) => i === own);
 
-  const { icon: Icon, color } = ICONS[type];
+  const Icon = ICONS[type];
   const closable = type !== "objects";
   const element = (
     <div
@@ -84,10 +88,8 @@ const Tab = memo(function Tab({ tabId, isActive }: { tabId: string; isActive: bo
       aria-selected={isActive}
       title={closable && database ? `${title} in ${database}` : title}
       className={cn(
-        "group relative flex h-full shrink-0 cursor-pointer items-center gap-1.5 border-r border-white/10 px-3 text-xs transition-colors first:border-l first:border-l-white/10",
-        isActive
-          ? "bg-background text-foreground after:absolute after:bottom-0 after:left-0 after:right-0 after:h-[2px] after:bg-[#007AFF]"
-          : "text-muted-foreground hover:bg-white/5 hover:text-foreground/70",
+        "group flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl px-3 text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+        isActive ? "bg-card font-medium text-foreground" : "text-ink-2 hover:bg-card/60 hover:text-foreground",
       )}
       onClick={() => setActiveTab(tabId)}
       onKeyDown={(e) => {
@@ -99,29 +101,32 @@ const Tab = memo(function Tab({ tabId, isActive }: { tabId: string; isActive: bo
         if (e.button === 1 && closable) closeThis();
       }}
     >
-      <Icon className={cn("h-3 w-3 shrink-0", color, !isActive && "opacity-50")} />
-      <span className="max-w-[120px] truncate">{title}</span>
+      <Icon className={cn("size-3.5 shrink-0", isActive ? "text-primary" : "text-muted-foreground")} />
+      <span className="max-w-[150px] truncate">{title}</span>
       {isDirty && (
         <span
           role="img"
           aria-label={type === "query" ? "Query running" : "Unapplied changes"}
           title={type === "query" ? "Query running" : "Unapplied changes"}
-          className={cn(
-            "h-1.5 w-1.5 shrink-0 rounded-full",
-            type === "query" ? "animate-pulse bg-green-500" : "bg-amber-500",
+          className="shrink-0"
+        >
+          {type === "query" ? (
+            <Spinner className="size-3 text-primary" />
+          ) : (
+            <span className="block size-2 rounded-full bg-almond" />
           )}
-        />
+        </span>
       )}
       {closable && (
         <button
-          className="ml-0.5 shrink-0 rounded p-0.5 opacity-0 hover:bg-white/10 focus-visible:opacity-100 group-hover:opacity-60"
+          className="-mr-1 shrink-0 rounded-full p-0.5 text-muted-foreground opacity-0 transition-opacity hover:bg-track hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100"
           aria-label={`Close ${title}`}
           onClick={(e) => {
             e.stopPropagation();
             closeThis();
           }}
         >
-          <X className="h-2.5 w-2.5" />
+          <X className="size-3" />
         </button>
       )}
     </div>

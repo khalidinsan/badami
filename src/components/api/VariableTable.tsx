@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { Eye, EyeOff, Link2, Lock, Plus, Trash2, Variable } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Switch } from "@/components/ui/switch";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state";
 import type { useVariableDraft } from "@/hooks/useVariableDraft";
 import { CredentialPicker } from "./CredentialPicker";
@@ -24,25 +24,24 @@ export function VariableTable({ title, draft, onClose }: VariableTableProps) {
 
   const addButton = (
     <Button
-      variant="outline"
+      variant="secondary"
       size="sm"
-      className="h-6 gap-1 text-[11px]"
       onClick={draft.add}
       disabled={!rows || saving}
     >
-      <Plus className="h-3 w-3" />
-      Add Variable
+      <Plus />
+      Add variable
     </Button>
   );
 
   return (
     <>
-      <div className="flex items-center justify-between border-b border-border/30 px-4 py-2">
-        <p className="truncate text-xs font-medium">{title}</p>
+      <div className="flex items-center justify-between gap-3 px-5 pt-1 pb-3">
+        <p className="truncate text-sm font-semibold">{title}</p>
         {addButton}
       </div>
 
-      <ScrollArea className="h-[320px] flex-1">
+      <ScrollArea className="h-[320px] flex-1 border-y border-border">
         {loadError ? (
           <ErrorState
             compact
@@ -51,16 +50,16 @@ export function VariableTable({ title, draft, onClose }: VariableTableProps) {
             onRetry={() => void draft.reload()}
           />
         ) : !rows ? (
-          <LoadingState compact label="Loading variables..." />
+          <LoadingState compact label="Loading variables" />
         ) : rows.length === 0 ? (
           <EmptyState compact icon={Variable} title="No variables yet" action={addButton} />
         ) : (
-          <fieldset disabled={saving} className="p-3">
-            <div className="mb-1 grid grid-cols-[auto_1fr_1.5fr_auto] items-center gap-2 px-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-              <span className="w-4" />
-              <span>Key</span>
-              <span>Value</span>
-              <span className="w-[76px]" />
+          <fieldset disabled={saving} className="px-3 py-3">
+            <div className="mb-1 grid grid-cols-[32px_1fr_1.5fr_auto] items-center gap-2 px-2 text-xs font-medium text-muted-foreground">
+              <span>Use</span>
+              <span className="px-1">Name</span>
+              <span className="px-1">Value</span>
+              <span className="w-[100px]" />
             </div>
             <div className="space-y-1">
               {rows.map((v, index) => {
@@ -68,20 +67,19 @@ export function VariableTable({ title, draft, onClose }: VariableTableProps) {
                 return (
                   <div
                     key={v.id}
-                    className="grid grid-cols-[auto_1fr_1.5fr_auto] items-center gap-2 rounded-md px-1 py-1 hover:bg-muted/30"
+                    className="grid grid-cols-[32px_1fr_1.5fr_auto] items-center gap-2 rounded-xl px-2 py-1 transition-colors hover:bg-well"
                   >
-                    <Checkbox
+                    <Switch
                       checked={v.enabled === 1}
                       onCheckedChange={(c) => draft.update(v.id, { enabled: c ? 1 : 0 })}
                       aria-label={`Use ${name}`}
-                      className="h-3.5 w-3.5"
                     />
                     <Input
                       value={v.var_key}
                       onChange={(e) => draft.update(v.id, { var_key: e.target.value })}
                       placeholder="VARIABLE_NAME"
                       aria-label={`Name of ${name}`}
-                      className="h-7 font-mono text-[11px]"
+                      className="h-8 font-mono md:text-xs"
                     />
                     {v.credential_field ? (
                       <LinkedCredential
@@ -99,22 +97,21 @@ export function VariableTable({ title, draft, onClose }: VariableTableProps) {
                           onChange={(e) => draft.update(v.id, { plain_value: e.target.value })}
                           placeholder="Value"
                           aria-label={`Value of ${name}`}
-                          className="h-7 flex-1 text-[11px]"
+                          className="h-8 flex-1 md:text-xs"
                         />
                         {v.is_secret === 1 && (
                           <Button
                             variant="ghost"
-                            size="icon"
-                            className="h-7 w-7"
+                            size="icon-sm"
                             aria-label={`${revealed[v.id] ? "Hide" : "Show"} value of ${name}`}
                             onClick={() =>
                               setRevealed((r) => ({ ...r, [v.id]: !r[v.id] }))
                             }
                           >
                             {revealed[v.id] ? (
-                              <EyeOff className="h-3 w-3" />
+                              <EyeOff className="size-3.5" />
                             ) : (
-                              <Eye className="h-3 w-3" />
+                              <Eye className="size-3.5" />
                             )}
                           </Button>
                         )}
@@ -123,37 +120,35 @@ export function VariableTable({ title, draft, onClose }: VariableTableProps) {
                     <div className="flex items-center gap-0.5">
                       <Button
                         variant="ghost"
-                        size="icon"
-                        className="h-6 w-6"
+                        size="icon-sm"
                         title={v.is_secret ? "Mark as plain" : "Mark as secret"}
                         aria-label={`Mark ${name} as ${v.is_secret ? "plain" : "secret"}`}
                         onClick={() => draft.update(v.id, { is_secret: v.is_secret ? 0 : 1 })}
                       >
                         {v.is_secret ? (
-                          <Lock className="h-3 w-3 text-yellow-500" />
+                          <Lock className="size-3.5 text-almond-ink" />
                         ) : (
-                          <Eye className="h-3 w-3 text-muted-foreground" />
+                          <Eye className="size-3.5 text-muted-foreground" />
                         )}
                       </Button>
                       <Button
                         variant="ghost"
-                        size="icon"
-                        className="h-6 w-6"
-                        title="Link from Credentials"
+                        size="icon-sm"
+                        title="Use a saved credential"
                         aria-label={`Link ${name} to a credential`}
                         onClick={() => setLinkingId(v.id)}
                       >
-                        <Link2 className="h-3 w-3 text-muted-foreground" />
+                        <Link2 className="size-3.5 text-muted-foreground" />
                       </Button>
                       <Button
                         variant="ghost"
-                        size="icon"
-                        className="h-6 w-6 text-destructive"
+                        size="icon-sm"
+                        className="text-muted-foreground hover:bg-danger-soft hover:text-danger-ink"
                         title="Remove"
                         aria-label={`Remove ${name}`}
                         onClick={() => draft.remove(v.id)}
                       >
-                        <Trash2 className="h-3 w-3" />
+                        <Trash2 className="size-3.5" />
                       </Button>
                     </div>
                   </div>
@@ -164,18 +159,18 @@ export function VariableTable({ title, draft, onClose }: VariableTableProps) {
         )}
       </ScrollArea>
 
-      <div className="flex justify-end gap-2 border-t border-border/30 px-4 py-2">
-        <Button variant="ghost" size="sm" onClick={onClose} disabled={saving}>
+      <div className="flex justify-end gap-2 px-5 py-3.5">
+        <Button variant="ghost" onClick={onClose} disabled={saving}>
           {dirty ? "Discard" : "Close"}
         </Button>
         <Button
-          size="sm"
-          disabled={!dirty || saving}
+          loading={saving}
+          disabled={!dirty}
           onClick={async () => {
             if (await draft.save()) onClose();
           }}
         >
-          {saving ? "Saving..." : "Save Changes"}
+          {saving ? "Saving" : dirty ? "Save changes" : "Nothing to save"}
         </Button>
       </div>
 

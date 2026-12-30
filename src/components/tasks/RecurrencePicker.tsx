@@ -7,6 +7,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { describeRRule, toPreset } from "@/lib/recurrence";
+import { PropertyRow, quietControl } from "./PropertyRow";
 
 interface RecurrencePickerProps {
   value: string | null;
@@ -14,7 +15,7 @@ interface RecurrencePickerProps {
 }
 
 const PRESETS = [
-  { value: "__none__", label: "No repeat" },
+  { value: "__none__", label: "Doesn't repeat" },
   { value: "RRULE:FREQ=DAILY", label: "Every day" },
   { value: "RRULE:FREQ=WEEKLY", label: "Every week" },
   { value: "RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR", label: "Weekdays" },
@@ -25,11 +26,7 @@ export function RecurrencePicker({ value, onChange }: RecurrencePickerProps) {
   const currentPreset = PRESETS.find((p) => p.value === (value ? toPreset(value) : "__none__"));
 
   return (
-    <div className="flex items-center gap-3">
-      <span className="flex w-20 items-center gap-1 text-xs text-muted-foreground">
-        <Repeat className="h-3 w-3" />
-        Repeat
-      </span>
+    <PropertyRow icon={Repeat} label="Repeats">
       <Select
         value={currentPreset?.value ?? "__custom__"}
         onValueChange={(v) => {
@@ -37,8 +34,8 @@ export function RecurrencePicker({ value, onChange }: RecurrencePickerProps) {
           else onChange(v);
         }}
       >
-        <SelectTrigger aria-label="Repeat" className="h-7 flex-1 text-xs">
-          <SelectValue placeholder="No repeat">
+        <SelectTrigger size="sm" aria-label="Repeats" className={quietControl}>
+          <SelectValue placeholder="Doesn't repeat">
             {currentPreset?.label ?? describeRRule(value!)}
           </SelectValue>
         </SelectTrigger>
@@ -50,6 +47,6 @@ export function RecurrencePicker({ value, onChange }: RecurrencePickerProps) {
           ))}
         </SelectContent>
       </Select>
-    </div>
+    </PropertyRow>
   );
 }

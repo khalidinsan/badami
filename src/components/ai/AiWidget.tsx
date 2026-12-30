@@ -8,7 +8,9 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from "react";
-import { Bot } from "lucide-react";
+import { AnimatePresence, motion } from "framer-motion";
+import { Sparkles, X } from "lucide-react";
+import { flushSync } from "react-dom";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { LoadingState } from "@/components/ui/view-state";
 import { isModKey } from "@/lib/modKey";
@@ -18,6 +20,7 @@ import {
   useAiWidgetStore,
   WIDGET_MAX_WIDTH,
   WIDGET_MIN_WIDTH,
+  type AiNews,
   type AiStatus,
 } from "@/stores/aiWidgetStore";
 import { useAppTabStore } from "@/stores/appTabStore";
@@ -27,6 +30,9 @@ const WidgetChat = lazy(() => import("./WidgetChat"));
 
 const TASK_DRAWER_WIDTH = 480;
 const FLOAT_MARGIN = 12;
+/** What the closed widget takes: its button and a gap */
+const BUTTON_SPACE = 64;
+const NEWS_MS = 8000;
 const wideWindow = window.matchMedia("(min-width: 1100px)");
 
 /** Beside the page only where that leaves enough room for the page. */
@@ -46,7 +52,7 @@ const useOnAiPage = () =>
 
 /** Width that the widget takes from the right of the window, or 0 */
 export function useWidgetWidth() {
-  const width = useAiWidgetStore((s) => (s.open ? s.width : 0));
+  const width = useAiWidgetStore((s) => (s.open ? s.width : BUTTON_SPACE));
   return useOnAiPage() ? 0 : width;
 }
 
@@ -58,42 +64,100 @@ function openWidget() {
 }
 
 function closeWidget() {
-  useAiWidgetStore.getState().setOpen(false);
-  focusBefore?.focus();
+  // The button has to be back before it can get the focus.
+  flushSync(() => useAiWidgetStore.getState().setOpen(false));
+  const button = document.querySelector<HTMLElement>("[data-ai-button]");
+  (focusBefore?.isConnected === false ? button : focusBefore)?.focus();
+  focusBefore = null;
 }
 
 const composerIn = (root: ParentNode | null) =>
   root?.querySelector<HTMLTextAreaElement>("textarea[data-ai-composer]");
 
-const STATUS: Record<AiStatus, { label: string; dot?: string }> = {
-  idle: { label: "" },
-  running: { label: ", replying", dot: "animate-pulse bg-primary" },
-  waiting: { label: ", waiting for your answer", dot: "bg-amber-500" },
-  unseen: { label: ", new reply", dot: "bg-primary" },
+const STATUS: Record<AiStatus, string> = {
+  idle: "",
+  running: ", replying",
+  waiting: ", waiting for your answer",
+  unseen: ", new reply",
 };
 
-/** In the tab bar, so it is on every page and covers nothing. */
-export function AiWidgetButton() {
-  const open = useAiWidgetStore((s) => s.open);
+/** The closed widget, in the corner of every page. */
+function WidgetButton() {
   const status = useAiWidgetStore((s) => s.status);
-  if (useOnAiPage()) return null;
-  const { label, dot } = STATUS[status];
+  const unread = useAiWidgetStore((s) => s.unread.length);
+  const badge = status === "waiting" ? "!" : unread > 0 ? unread : null;
   return (
-    <button
-      onClick={open ? closeWidget : openWidget}
-      aria-label={`Badami AI${label}`}
-      aria-expanded={open}
+    <motion.button
+      type="button"
+      data-ai-button
+      onClick={openWidget}
+      aria-label={`Badami AI${STATUS[status]}`}
+      aria-expanded={false}
       title={`Badami AI (${isMacOS() ? "⌘J" : "Ctrl+J"})`}
-      className={cn(
-        "relative mr-1 flex h-6 w-6 shrink-0 items-center justify-center rounded transition-colors",
-        open
-          ? "bg-primary/15 text-primary"
-          : "text-muted-foreground hover:bg-muted/40 hover:text-foreground",
-      )}
+      initial={{ opacity: 0, scale: 0.6 }}
+      animate={{ opacity: 1, scale: 1 }}
+      exit={{ opacity: 0, scale: 0.6, transition: { duration: 0.12 } }}
+      whileHover={{ scale: 1.05 }}
+      whileTap={{ scale: 0.94 }}
+      transition={{ type: "spring", stiffness: 420, damping: 34 }}
+      className="bg-lead elev-blue relative grid size-14 place-items-center rounded-full text-white outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
     >
-      <Bot className="h-3.5 w-3.5" />
-      {dot && <span className={cn("absolute right-0 top-0 h-2 w-2 rounded-full", dot)} />}
-    </button>
+      {status === "running" && (
+        <span className="absolute inset-0 animate-ping rounded-full bg-primary/30 [animation-duration:1.8s]" />
+      )}
+      <Sparkles className="relative size-6" aria-hidden />
+      {badge !== null && (
+        <motion.span
+          key={badge}
+          initial={{ scale: 0.3 }}
+          animate={{ scale: 1 }}
+          transition={{ type: "spring", stiffness: 480, damping: 18 }}
+          className="absolute -top-1 -right-1 grid h-5 min-w-5 place-items-center rounded-full bg-almond px-1 text-[11px] font-bold text-night-deep"
+          aria-hidden
+        >
+          {badge}
+        </motion.span>
+      )}
+    </motion.button>
+  );
+}
+
+/** The first line of an answer that came in while the chat was closed. */
+function NewsBubble({ news }: { news: AiNews }) {
+  const { dismissNews } = useAiWidgetStore.getState();
+  useEffect(() => {
+    const timer = setTimeout(dismissNews, NEWS_MS);
+    return () => clearTimeout(timer);
+  }, [news, dismissNews]);
+
+  return (
+    <motion.div
+      role="status"
+      initial={{ opacity: 0, scale: 0.9, x: 12 }}
+      animate={{ opacity: 1, scale: 1, x: 0 }}
+      exit={{ opacity: 0, scale: 0.95, transition: { duration: 0.12 } }}
+      transition={{ type: "spring", stiffness: 420, damping: 34 }}
+      className="glass absolute right-[70px] bottom-0 w-[268px] origin-bottom-right rounded-2xl"
+    >
+      <button
+        type="button"
+        onClick={news.open}
+        className="block w-full space-y-0.5 rounded-2xl px-4 py-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+      >
+        <span className="block text-xs font-semibold text-blue-ink">Badami AI</span>
+        <span className="line-clamp-2 text-[13px] break-words">{news.text}</span>
+        <span className="block text-xs font-semibold text-blue-ink">Open answer</span>
+      </button>
+      <button
+        type="button"
+        onClick={dismissNews}
+        aria-label="Dismiss"
+        title="Dismiss"
+        className="absolute top-1.5 right-1.5 grid size-6 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-track hover:text-foreground"
+      >
+        <X className="size-3" />
+      </button>
+    </motion.div>
   );
 }
 
@@ -105,7 +169,14 @@ export function AiWidget() {
   const height = useAiWidgetStore((s) => s.height);
   const onAiPage = useOnAiPage();
   const visible = open && !onAiPage;
+  const news = useAiWidgetStore((s) => s.news);
+  const closed = !open && !onAiPage;
   const ref = useRef<HTMLElement>(null);
+
+  // Opened again while it was still closing, so the field didn't mount again.
+  useEffect(() => {
+    if (visible) composerIn(ref.current)?.focus();
+  }, [visible]);
 
   // Drawers end where the docked chat starts.
   useLayoutEffect(() => {
@@ -130,8 +201,6 @@ export function AiWidget() {
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [visible, onAiPage]);
 
-  if (!visible) return null;
-
   const handleKeyDown = (e: KeyboardEvent) => {
     // Menus are outside this element, but their events arrive here too.
     if (!e.currentTarget.contains(e.target as Node)) return;
@@ -149,45 +218,77 @@ export function AiWidget() {
   };
 
   return (
-    <aside
-      ref={ref}
-      aria-label="Badami AI"
-      onKeyDown={handleKeyDown}
-      style={
-        docked
-          ? { width }
-          : {
-              width,
-              height,
-              right: `clamp(${FLOAT_MARGIN}px, var(--ai-float, 0px), max(${FLOAT_MARGIN}px, 100vw - ${width + FLOAT_MARGIN}px))`,
+    <>
+      {/* Beside a drawer that is open. Under drawers otherwise. */}
+      <div
+        style={{
+          zIndex: "var(--ai-button-z, 30)",
+          transform: "translateX(calc(-1 * var(--ai-float, 0px)))",
+        }}
+        className="absolute right-4 bottom-4 transition-transform duration-200 ease-out"
+      >
+        <AnimatePresence initial={false}>
+          {closed && news && <NewsBubble key="news" news={news} />}
+          {closed && <WidgetButton key="button" />}
+        </AnimatePresence>
+      </div>
+      <AnimatePresence>
+        {visible && (
+          <motion.aside
+            key="panel"
+            ref={ref}
+            aria-label="Badami AI"
+            onKeyDown={handleKeyDown}
+            initial={docked ? { opacity: 0, x: 24 } : { opacity: 0, scale: 0.85 }}
+            animate={{ opacity: 1, scale: 1, x: 0 }}
+            // A docked chat takes room from the page, which should get it back at once.
+            exit={
+              docked
+                ? { opacity: 0, transition: { duration: 0 } }
+                : { opacity: 0, scale: 0.9, transition: { duration: 0.14, ease: "easeIn" } }
             }
-      }
-      className={cn(
-        // Above drawers, below dialogs
-        "z-[45] flex flex-col bg-background",
-        docked
-          ? "relative shrink-0 border-l border-border/60"
-          : "absolute bottom-3 max-h-[calc(100%-24px)] max-w-[calc(100%-24px)] animate-in overflow-hidden rounded-xl border border-border shadow-2xl fade-in-0 slide-in-from-bottom-2",
-      )}
-    >
-      <ResizeHandles docked={docked} />
-      <ErrorBoundary label="Badami AI" compact>
-        <Suspense fallback={<LoadingState label="Loading chat..." className="h-full" />}>
-          <WidgetChat docked={docked} onClose={closeWidget} />
-        </Suspense>
-      </ErrorBoundary>
-    </aside>
+            transition={{ type: "spring", stiffness: 420, damping: 34 }}
+            style={
+              docked
+                ? { width }
+                : {
+                    width,
+                    height,
+                    right: `clamp(${FLOAT_MARGIN}px, var(--ai-float, 0px), max(${FLOAT_MARGIN}px, 100vw - ${width + FLOAT_MARGIN}px))`,
+                  }
+            }
+            className={cn(
+              // Above drawers, below dialogs
+              "z-[45] flex origin-bottom-right flex-col",
+              docked
+                ? "relative shrink-0 border-l border-border bg-card"
+                : "glass absolute bottom-3 max-h-[calc(100%-24px)] max-w-[calc(100%-24px)] overflow-hidden rounded-3xl",
+            )}
+          >
+            <ResizeHandles docked={docked} />
+            <ErrorBoundary label="Badami AI" compact>
+              <Suspense fallback={<LoadingState label="Loading chat..." className="h-full" />}>
+                <WidgetChat docked={docked} onClose={closeWidget} />
+              </Suspense>
+            </ErrorBoundary>
+          </motion.aside>
+        )}
+      </AnimatePresence>
+    </>
   );
 }
 
-/** Keep the floating chat beside a task that is open, as far as the window allows. */
+/** Keep the floating chat and its button beside a task that is open, as far as the window allows. */
 export function useWidgetBesideDrawer(isShown: boolean) {
   useLayoutEffect(() => {
     if (!isShown) return;
     const { style } = document.documentElement;
     style.setProperty("--ai-float", `${TASK_DRAWER_WIDTH + FLOAT_MARGIN}px`);
+    // Above the shade of the drawer, to be of use there
+    style.setProperty("--ai-button-z", "41");
     return () => {
       style.removeProperty("--ai-float");
+      style.removeProperty("--ai-button-z");
     };
   }, [isShown]);
 }

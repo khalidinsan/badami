@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Database, Loader2, ExternalLink, Eye, EyeOff } from "lucide-react";
+import { Database, ExternalLink, Eye, EyeOff } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -76,39 +76,30 @@ export function RegisterMariaDbButton({
       <div className={className}>
         <div className="flex flex-wrap items-center gap-1.5">
           <Button
-            size="sm"
-            variant={compact ? "outline" : "default"}
-            className={
-              compact
-                ? "h-7 gap-1 px-2 text-[11px]"
-                : "h-8 gap-1.5 text-xs"
-            }
-            disabled={disabled || registerBusy}
+            size={compact ? "xs" : "sm"}
+            variant={compact ? "secondary" : "default"}
+            disabled={disabled}
+            loading={registerBusy}
             onClick={() => void runRegister("")}
           >
-            {registerBusy ? (
-              <Loader2 className="h-3 w-3 animate-spin" />
-            ) : (
-              <Database className="h-3 w-3" />
-            )}
-            {alreadyRegistered ? "Re-register in Database" : "Register in Database"}
+            <Database />
+            {registerBusy
+              ? "Checking the login"
+              : alreadyRegistered
+                ? "Add to Database again"
+                : "Add to Database"}
           </Button>
           {alreadyRegistered && (settings.mariadb_connection_id || lastConnectionId) && (
             <Button
-              size="sm"
+              size={compact ? "xs" : "sm"}
               variant="ghost"
-              className={
-                compact
-                  ? "h-7 gap-1 px-2 text-[11px]"
-                  : "h-8 gap-1.5 text-xs"
-              }
               onClick={() =>
                 openDatabase(
                   settings.mariadb_connection_id || lastConnectionId || "",
                 )
               }
             >
-              <ExternalLink className="h-3 w-3" />
+              <ExternalLink />
               Open Database
             </Button>
           )}
@@ -120,22 +111,20 @@ export function RegisterMariaDbButton({
           <DialogHeader>
             <DialogTitle>MariaDB root password</DialogTitle>
             <DialogDescription>
-              Empty root password was rejected. Enter the password for{" "}
-              <span className="font-mono">root@127.0.0.1:3306</span>. It is stored
-              only in the OS keychain (never in SQLite).
+              MariaDB didn&apos;t accept an empty password. Enter the password of{" "}
+              <span className="font-mono">root@127.0.0.1:3306</span>. It is stored only in your
+              keychain.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-2">
-            <Label htmlFor="mariadb-root-password" className="text-xs">
-              Password
-            </Label>
+            <Label htmlFor="mariadb-root-password">Password</Label>
             <div className="relative">
               <Input
                 id="mariadb-root-password"
                 type={showPassword ? "text" : "password"}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="pr-9 text-xs"
+                className="pr-9"
                 autoComplete="off"
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && password) {
@@ -150,35 +139,22 @@ export function RegisterMariaDbButton({
                 aria-label={showPassword ? "Hide password" : "Show password"}
               >
                 {showPassword ? (
-                  <EyeOff className="h-3.5 w-3.5" />
+                  <EyeOff className="size-4" />
                 ) : (
-                  <Eye className="h-3.5 w-3.5" />
+                  <Eye className="size-4" />
                 )}
               </button>
             </div>
-            <p className="text-[11px] text-muted-foreground">
-              Leave empty only if you want to retry empty-password auth. Password
-              is saved via <code className="text-[10px]">save_db_password</code>{" "}
-              when non-empty.
+            <p className="text-xs text-muted-foreground">
+              Leave it empty to try again without a password.
             </p>
           </div>
           <DialogFooter>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setPasswordOpen(false)}
-            >
+            <Button variant="ghost" onClick={() => setPasswordOpen(false)}>
               Cancel
             </Button>
-            <Button
-              size="sm"
-              disabled={registerBusy}
-              onClick={() => void runRegister(password)}
-            >
-              {registerBusy ? (
-                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-              ) : null}
-              Probe &amp; register
+            <Button loading={registerBusy} onClick={() => void runRegister(password)}>
+              {registerBusy ? "Checking the login" : "Add to Database"}
             </Button>
           </DialogFooter>
         </DialogContent>

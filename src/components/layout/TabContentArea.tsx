@@ -1,9 +1,11 @@
 import { lazy, memo, Suspense, useEffect, useMemo, useState } from "react";
 import { useAppTabStore, type AppTabType } from "@/stores/appTabStore";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { LoadingState } from "@/components/ui/view-state";
 import { TabActiveProvider } from "./TabActive";
 
 // Lazy-loaded page components from route files
+const HomePage = lazy(() => import("@/routes/home/index").then((m) => ({ default: m.HomePage })));
 const PlanningPage = lazy(() => import("@/routes/planning/index").then((m) => ({ default: m.PlanningPage })));
 const ProjectsPage = lazy(() => import("@/routes/projects/index").then((m) => ({ default: m.ProjectsPage })));
 const TasksPage = lazy(() => import("@/routes/tasks/index").then((m) => ({ default: m.TasksPage })));
@@ -20,6 +22,7 @@ const AboutPage = lazy(() => import("@/routes/about/index").then((m) => ({ defau
 type SimplePageComponent = React.LazyExoticComponent<() => React.JSX.Element>;
 
 const TAB_COMPONENT_MAP: Partial<Record<AppTabType, SimplePageComponent>> = {
+  home: HomePage,
   planning: PlanningPage,
   projects: ProjectsPage,
   tasks: TasksPage,
@@ -36,6 +39,7 @@ const TAB_COMPONENT_MAP: Partial<Record<AppTabType, SimplePageComponent>> = {
 };
 
 const TAB_LABELS: Partial<Record<AppTabType, string>> = {
+  home: "Home",
   planning: "Planning",
   projects: "Projects",
   tasks: "Tasks",
@@ -54,14 +58,6 @@ const TAB_LABELS: Partial<Record<AppTabType, string>> = {
 // Tab types rendered by TanStack Router's <Outlet> (project detail)
 export const ROUTER_RENDERED_TABS: Set<AppTabType> = new Set(["project"]);
 
-function TabLoading() {
-  return (
-    <div className="flex h-full items-center justify-center">
-      <div className="h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-    </div>
-  );
-}
-
 /** Memoized tab panel — only re-renders when isActive changes */
 const TabPanel = memo(function TabPanel({
   tabId,
@@ -78,10 +74,14 @@ const TabPanel = memo(function TabPanel({
   const active = useMemo(() => ({ tabId, isActive }), [tabId, isActive]);
   if (!Component) return null;
 
+  const label = title || TAB_LABELS[type] || type;
   return (
-    <div className={isActive ? "h-full" : "hidden"} aria-hidden={!isActive}>
-      <ErrorBoundary label={title || TAB_LABELS[type] || type} compact>
-        <Suspense fallback={<TabLoading />}>
+    <div
+      className={isActive ? "h-full animate-[view-state-in_160ms_ease-out]" : "hidden"}
+      aria-hidden={!isActive}
+    >
+      <ErrorBoundary label={label} compact>
+        <Suspense fallback={<LoadingState label={`Opening ${label}`} className="h-full" />}>
           <TabActiveProvider value={active}>
             <Component />
           </TabActiveProvider>

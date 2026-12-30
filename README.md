@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="public/logo.png" alt="Badami" height="64" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="public/logo-white.png" />
+    <img src="public/logo.png" alt="Badami" height="64" />
+  </picture>
 </p>
 
 <p align="center">

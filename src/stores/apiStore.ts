@@ -12,6 +12,7 @@ import {
 import { cancelAutosave, flushAutosave, scheduleAutosave } from "@/lib/autosave";
 import { emitDataChanged } from "@/lib/dataEvents";
 import { toastError } from "@/lib/errors";
+import { useActivityStore } from "@/stores/activityStore";
 import type {
   ApiCollectionRow,
   ApiFolderRow,
@@ -35,6 +36,9 @@ export interface RunProblem {
 export interface ApiRun {
   runId: string;
   sending: boolean;
+  startedAt: number;
+  /** Set once everything is filled in and the request is on its way */
+  sent?: { at: number; host: string; timeoutSeconds: number };
   response: SendRequestResponse | null;
   problem: RunProblem | null;
 }
@@ -167,6 +171,29 @@ export function setRun(id: string, run: ApiRun) {
   useApiStore.setState((s) => ({ runs: { ...s.runs, [id]: run } }));
 }
 
+/** The Island's id for the latest send of a request */
+export const requestActivityId = (id: string) => `api:${id}`;
+
+/** How many visible pages show a request */
+const shownRequests = new Map<string, number>();
+export const isRequestShown = (id: string) => shownRequests.has(id);
+
+/** Call it while a visible page shows a request. Returns how to end that. */
+export function markRequestShown(id: string): () => void {
+  shownRequests.set(id, (shownRequests.get(id) ?? 0) + 1);
+  // The page itself says what went wrong.
+  const { activities, dismissActivity } = useActivityStore.getState();
+  const activityId = requestActivityId(id);
+  if (activities.some((a) => a.id === activityId && a.state === "failed")) {
+    dismissActivity(activityId);
+  }
+  return () => {
+    const left = (shownRequests.get(id) ?? 1) - 1;
+    if (left > 0) shownRequests.set(id, left);
+    else shownRequests.delete(id);
+  };
+}
+
 /** Save the latest edits of a collection before its saved rows are read. */
 export async function saveDrafts(collectionId: string) {
   const ids = (useApiStore.getState().requests[collectionId] ?? []).map((r) => r.id);
@@ -240,6 +267,7 @@ export const useApiStore = create<ApiState>((set, get) => {
     for (const id of ids) {
       cancelAutosave(requestSaveKey(id));
       parked.delete(id);
+      useActivityStore.getState().dismissActivity(requestActivityId(id));
     }
     return {
       drafts: without(state.drafts, ids),

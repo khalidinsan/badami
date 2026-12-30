@@ -27,19 +27,18 @@ export function ColumnMultiSelect({
           variant="outline"
           size="sm"
           aria-label="Index columns"
-          className={cn("justify-between gap-1 px-2 text-xs font-normal", className)}
+          className={cn("justify-between gap-1 px-3 text-[13px] font-normal", className)}
         >
           <span className={cn("truncate", value.length === 0 && "text-muted-foreground")}>
-            {value.join(", ") || "Choose columns..."}
+            {value.join(", ") || "Choose columns"}
           </span>
-          <ChevronDown className="h-3 w-3 shrink-0 opacity-50" />
+          <ChevronDown className="size-3.5 opacity-50" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start">
         {columns.map((name) => (
           <DropdownMenuCheckboxItem
             key={name}
-            className="text-xs"
             checked={value.includes(name)}
             onSelect={(e) => e.preventDefault()}
             onCheckedChange={(checked) =>

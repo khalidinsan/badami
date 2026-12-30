@@ -8,13 +8,6 @@ interface ParamsTabProps {
 
 export function ParamsTab({ params, onChange }: ParamsTabProps) {
   return (
-    <div className="p-3">
-      <KeyValueTable
-        items={params}
-        onChange={onChange}
-        keyPlaceholder="Parameter"
-        valuePlaceholder="Value"
-      />
-    </div>
+    <KeyValueTable items={params} onChange={onChange} />
   );
 }

@@ -21,7 +21,7 @@ export function ApiKeyAuth({ config, onChange }: ApiKeyAuthProps) {
   return (
     <div className="space-y-3">
       <div className="space-y-1.5">
-        <Label htmlFor={`${id}-key`} className="text-xs">
+        <Label htmlFor={`${id}-key`} className="text-[13px]">
           Key
         </Label>
         <Input
@@ -29,7 +29,6 @@ export function ApiKeyAuth({ config, onChange }: ApiKeyAuthProps) {
           value={config.key}
           onChange={(e) => onChange({ ...config, key: e.target.value })}
           placeholder="X-API-Key"
-          className="h-8 text-xs"
         />
       </div>
 
@@ -41,19 +40,19 @@ export function ApiKeyAuth({ config, onChange }: ApiKeyAuthProps) {
       />
 
       <div className="space-y-1.5">
-        <Label htmlFor={`${id}-add-to`} className="text-xs">
+        <Label htmlFor={`${id}-add-to`} className="text-[13px]">
           Add to
         </Label>
         <Select
           value={config.add_to}
           onValueChange={(v) => onChange({ ...config, add_to: v as "header" | "query" })}
         >
-          <SelectTrigger id={`${id}-add-to`} className="h-8 w-36 text-xs">
+          <SelectTrigger id={`${id}-add-to`} className="w-44">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="header">Header</SelectItem>
-            <SelectItem value="query">Query Param</SelectItem>
+            <SelectItem value="query">Query parameter</SelectItem>
           </SelectContent>
         </Select>
       </div>

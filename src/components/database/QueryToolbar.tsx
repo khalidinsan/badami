@@ -1,13 +1,12 @@
 import {
-  Play,
-  TextCursorInput,
-  Square,
-  Save,
-  Clock,
   Bookmark,
+  BookmarkPlus,
   Database,
-  Download,
   FileSearch,
+  History,
+  Play,
+  Square,
+  TextCursorInput,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -17,12 +16,8 @@ import {
   SelectContent,
   SelectItem,
 } from "@/components/ui/select";
-import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-  DropdownMenuItem,
-} from "@/components/ui/dropdown-menu";
+import { Elapsed } from "@/components/database/elapsed";
+import { cn } from "@/lib/utils";
 
 interface QueryToolbarProps {
   onRun: () => void;
@@ -32,16 +27,13 @@ interface QueryToolbarProps {
   onSave: () => void;
   onToggleHistory: () => void;
   onToggleSaved: () => void;
+  /** The side panel that is open */
+  panel: "history" | "saved" | "save" | null;
   status: "idle" | "running" | "stopping";
+  /** When the running script began */
+  startedAt?: number;
   /** False while the connection is lost */
   connected: boolean;
-  /** Export of the visible result. Null when it has no rows. */
-  exportResult: {
-    /** Missing when running the statement again could change data */
-    onExportAll?: () => void;
-    onExportInserts: () => void;
-    loadedRows: number;
-  } | null;
   /** Empty for engines without a choice */
   databases: string[];
   databaseLabel: string;
@@ -57,153 +49,126 @@ export function QueryToolbar({
   onSave,
   onToggleHistory,
   onToggleSaved,
+  panel,
   status,
+  startedAt,
   connected,
-  exportResult,
   databases,
   databaseLabel,
   database,
   onDatabaseChange,
 }: QueryToolbarProps) {
-  const cannotRun = status !== "idle" || !connected;
+  const running = status !== "idle";
+  const savedOpen = panel === "saved" || panel === "save";
+  const cannotRun = running || !connected;
   return (
-    <div className="flex items-center gap-1 border-b border-white/10 px-2 py-1">
-      {/* Run */}
-      <Button
-        variant="ghost"
-        size="sm"
-        className="h-7 gap-1 text-xs text-green-400 hover:text-green-300"
-        onClick={onRun}
-        disabled={cannotRun}
-        title="Run everything (Cmd+Enter)"
-      >
-        <Play className="h-3.5 w-3.5" />
-        Run
-      </Button>
+    <div className="@container shrink-0">
+      <div className="flex flex-wrap items-center gap-1 pb-3">
+        <Button
+          size="sm"
+          className="mr-1"
+          onClick={onRun}
+          loading={running}
+          disabled={cannotRun}
+          title="Run everything (Cmd+Enter)"
+        >
+          <Play />
+          {running ? <>Running {startedAt !== undefined && <Elapsed since={startedAt} />}</> : "Run"}
+        </Button>
 
-      {/* Run Selection */}
-      <Button
-        variant="ghost"
-        size="sm"
-        className="h-7 gap-1 text-xs"
-        onClick={onRunSelection}
-        disabled={cannotRun}
-        title="Run selection (Cmd+Shift+Enter)"
-      >
-        <TextCursorInput className="h-3.5 w-3.5" />
-        Run selection
-      </Button>
+        {running && (
+          <Button
+            variant="destructive"
+            size="sm"
+            onClick={onStop}
+            loading={status === "stopping"}
+          >
+            <Square />
+            {status === "stopping" ? "Stopping" : "Stop"}
+          </Button>
+        )}
 
-      {/* Stop */}
-      {status !== "idle" && (
         <Button
           variant="ghost"
           size="sm"
-          className="h-7 gap-1 text-xs text-red-400 hover:text-red-300"
-          onClick={onStop}
-          disabled={status === "stopping"}
+          onClick={onRunSelection}
+          disabled={cannotRun}
+          title="Run selection (Cmd+Shift+Enter)"
         >
-          <Square className="h-3 w-3" />
-          {status === "stopping" ? "Stopping..." : "Stop"}
+          <TextCursorInput />
+          <Label>Run selection</Label>
         </Button>
-      )}
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={onExplain}
+          disabled={cannotRun}
+          title="Show the query plan without running it (Cmd+E)"
+        >
+          <FileSearch />
+          <Label>Explain</Label>
+        </Button>
+        {!connected && (
+          <span className="px-1 text-xs text-warning-ink">Reconnect to run queries</span>
+        )}
 
-      {/* Explain */}
-      <Button
-        variant="ghost"
-        size="sm"
-        className="h-7 gap-1 text-xs text-amber-400 hover:text-amber-300"
-        onClick={onExplain}
-        disabled={cannotRun}
-        title="Show the query plan without running it (Cmd+E)"
-      >
-        <FileSearch className="h-3.5 w-3.5" />
-        Explain
-      </Button>
-
-      <div className="mx-1 h-4 w-px bg-white/10" />
-
-      {/* Save Query */}
-      <Button
-        variant="ghost"
-        size="sm"
-        className="h-7 gap-1 text-xs"
-        onClick={onSave}
-        title="Save query (Cmd+S)"
-      >
-        <Save className="h-3.5 w-3.5" />
-        Save
-      </Button>
-
-      {/* History */}
-      <Button
-        variant="ghost"
-        size="sm"
-        className="h-7 gap-1 text-xs"
-        onClick={onToggleHistory}
-        title="Query history"
-      >
-        <Clock className="h-3.5 w-3.5" />
-        History
-      </Button>
-
-      {/* Saved Queries */}
-      <Button
-        variant="ghost"
-        size="sm"
-        className="h-7 gap-1 text-xs"
-        onClick={onToggleSaved}
-        title="Saved queries"
-      >
-        <Bookmark className="h-3.5 w-3.5" />
-        Saved
-      </Button>
-
-      <div className="flex-1" />
-
-      {/* Export dropdown */}
-      {exportResult && (
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="sm" className="h-7 gap-1 text-xs">
-              <Download className="h-3.5 w-3.5" />
-              Export
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem
-              disabled={!exportResult.onExportAll || !connected}
-              onClick={exportResult.onExportAll}
-            >
-              All rows as CSV or JSON...
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={exportResult.onExportInserts}>
-              {exportResult.loadedRows.toLocaleString()} loaded{" "}
-              {exportResult.loadedRows === 1 ? "row" : "rows"} as SQL INSERT...
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      )}
-
-      {/* Database selector */}
-      {databases.length > 0 && (
-        <Select value={database ?? ""} onValueChange={onDatabaseChange}>
-          <SelectTrigger
-            className="h-7 w-[140px] border-white/10 text-xs"
-            aria-label={`Run in ${databaseLabel}`}
+        <div className="ml-auto flex flex-wrap items-center gap-1">
+          <Button variant="ghost" size="sm" onClick={onSave} title="Save query (Cmd+S)">
+            <BookmarkPlus />
+            <Label>Save</Label>
+          </Button>
+          <Button
+            variant={panel === "history" ? "outline" : "ghost"}
+            className={cn(panel === "history" && "text-blue-ink")}
+            size="sm"
+            onClick={onToggleHistory}
+            aria-pressed={panel === "history"}
+            title="Query history"
           >
-            <Database className="mr-1 h-3 w-3 shrink-0 text-muted-foreground" />
-            <SelectValue placeholder={`Select ${databaseLabel}`} />
-          </SelectTrigger>
-          <SelectContent>
-            {databases.map((d) => (
-              <SelectItem key={d} value={d} className="text-xs">
-                {d}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      )}
+            <History />
+            <Label>History</Label>
+          </Button>
+          <Button
+            variant={savedOpen ? "outline" : "ghost"}
+            className={cn(savedOpen && "text-blue-ink")}
+            size="sm"
+            onClick={onToggleSaved}
+            aria-pressed={savedOpen}
+            title="Saved queries"
+          >
+            <Bookmark />
+            <Label>Saved</Label>
+          </Button>
+
+          {databases.length > 0 && (
+            <Select value={database ?? ""} onValueChange={onDatabaseChange}>
+              <SelectTrigger
+                size="sm"
+                className="elev-card ml-1 max-w-[180px] rounded-full border-transparent text-[13px]"
+                aria-label={`Run in ${databaseLabel}`}
+                title={`Run in this ${databaseLabel}`}
+              >
+                <Database className="text-muted-foreground" />
+                <span className="min-w-0 truncate">
+                  <SelectValue placeholder={`Select a ${databaseLabel}`} />
+                </span>
+              </SelectTrigger>
+              <SelectContent>
+                {databases.map((d) => (
+                  <SelectItem key={d} value={d}>
+                    {d}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+        </div>
+      </div>
     </div>
   );
+}
+
+/** Only the icon in a narrow toolbar. Screen readers still get the words. */
+function Label({ children }: { children: string }) {
+  return <span className="@max-2xl:sr-only">{children}</span>;
 }

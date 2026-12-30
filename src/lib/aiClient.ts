@@ -68,7 +68,7 @@ export async function streamChat(options: ChatOptions): Promise<AiReply> {
   const provider = findProvider(config, options.model);
   const problem = modelProblem(config, options.model);
   if (!provider || problem) {
-    throw new AiError(`${problem}. Go to Settings → AI Assistant.`, { code: "config" });
+    throw new AiError(`${problem}. Go to Settings → AI assistant.`, { code: "config" });
   }
 
   const { model } = parseModelRef(options.model);

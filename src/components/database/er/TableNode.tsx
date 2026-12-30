@@ -17,14 +17,14 @@ interface TableNodeData {
 
 function TableNodeComponent({ data }: NodeProps<TableNodeData>) {
   return (
-    <div className="min-w-[200px] rounded-lg border border-white/15 bg-background/95 shadow-lg backdrop-blur-sm">
+    <div className="elev-raised min-w-[200px] rounded-xl bg-card">
       {/* Table header */}
-      <div className="rounded-t-lg border-b border-white/10 bg-blue-500/15 px-3 py-1.5">
-        <span className="text-xs font-semibold text-blue-400">{data.label}</span>
+      <div className="rounded-t-xl border-b border-border bg-blue-soft px-3 py-1.5">
+        <span className="text-xs font-semibold text-blue-ink">{data.label}</span>
       </div>
 
       {/* Columns */}
-      <div className="divide-y divide-white/5 py-0.5">
+      <div className="divide-y divide-border py-0.5">
         {data.columns.map((col) => (
           <div
             key={col.name}
@@ -35,12 +35,12 @@ function TableNodeComponent({ data }: NodeProps<TableNodeData>) {
               type="target"
               position={Position.Left}
               id={col.name}
-              className="!h-2 !w-2 !border-white/20 !bg-blue-400"
+              className="!h-2 !w-2 !border-card !bg-primary"
               style={{ top: "auto" }}
             />
 
             {col.is_primary_key && (
-              <Key className="h-3 w-3 shrink-0 text-yellow-400" />
+              <Key role="img" aria-label="Primary key" className="size-3 shrink-0 text-almond" />
             )}
 
             <span
@@ -52,10 +52,10 @@ function TableNodeComponent({ data }: NodeProps<TableNodeData>) {
               {col.name}
             </span>
 
-            <span className="ml-auto text-[10px] text-muted-foreground">
+            <span className="ml-auto pl-3 font-mono text-[11px] text-muted-foreground">
               {col.data_type}
               {!col.is_nullable && (
-                <span className="ml-1 text-red-400/60">*</span>
+                <span className="ml-1 text-danger-ink" title="Required">*</span>
               )}
             </span>
 
@@ -64,7 +64,7 @@ function TableNodeComponent({ data }: NodeProps<TableNodeData>) {
               type="source"
               position={Position.Right}
               id={col.name}
-              className="!h-2 !w-2 !border-white/20 !bg-blue-400"
+              className="!h-2 !w-2 !border-card !bg-primary"
               style={{ top: "auto" }}
             />
           </div>
@@ -72,9 +72,9 @@ function TableNodeComponent({ data }: NodeProps<TableNodeData>) {
       </div>
 
       {/* Footer with column count */}
-      <div className="rounded-b-lg border-t border-white/5 px-3 py-0.5">
-        <span className="text-[10px] text-muted-foreground">
-          {data.columns.length} columns
+      <div className="rounded-b-xl border-t border-border px-3 py-0.5">
+        <span className="block text-[11px] leading-[15px] text-muted-foreground">
+          {data.columns.length} {data.columns.length === 1 ? "column" : "columns"}
         </span>
       </div>
     </div>

@@ -16,6 +16,11 @@ interface ProjectPages {
   patchPage: (id: string, patch: Partial<Omit<PageListItem, "id">>) => void;
   /** Asks first, and leaves the page if it is open. */
   deletePage: (id: string) => Promise<void>;
+  /** Adds a page and opens it. */
+  createPage: () => void;
+  creating: boolean;
+  /** Loaded, and the project has no pages and no tasks yet */
+  isNew: boolean;
 }
 
 export const ProjectPagesContext = createContext<ProjectPages | null>(null);

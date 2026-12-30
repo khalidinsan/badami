@@ -4,7 +4,15 @@ import { toast } from "sonner";
 export function errorText(err: unknown): string {
   const text =
     err instanceof Error ? err.message : typeof err === "string" ? err : (JSON.stringify(err) ?? "");
-  return text.replace(/^(Error: )+/, "").trim() || "Unknown error";
+  const plain = text.replace(/^(Error: )+/, "").trim();
+  if (plain === "VAULT_LOCKED") return "The vault is locked. Unlock it in Credentials, then try again.";
+  if (plain === "VAULT_PENDING") {
+    return "The last change of the vault isn't checked yet. Open Credentials and check it first.";
+  }
+  if (plain === "VAULT_DOWNGRADED" || plain === "VAULT_STALE_COPY") {
+    return "The vault is closed, because its data looks older than what this computer knows. See Credentials.";
+  }
+  return plain || "Unknown error";
 }
 
 /**

@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { Zap, CheckCircle2, XCircle, Loader2 } from "lucide-react";
+import { Zap, CheckCircle2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { testConnection, type ConnectionSettings, type TestResult } from "@/lib/dbConnections";
 import { cn } from "@/lib/utils";
@@ -43,16 +43,11 @@ export function TestConnectionButton({
   return (
     <Button
       variant="outline"
-      size="sm"
       onClick={handleTest}
-      disabled={testing}
+      loading={testing}
     >
-      {testing ? (
-        <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-      ) : (
-        <Zap className="mr-1.5 h-3.5 w-3.5" />
-      )}
-      {testing ? "Testing..." : "Test connection"}
+      <Zap />
+      {testing ? "Testing" : "Test connection"}
     </Button>
   );
 }
@@ -62,21 +57,20 @@ export function TestConnectionResult({ result }: { result: TestResult | null }) 
   if (!result) return null;
   return (
     <div
+      role={result.success ? "status" : "alert"}
       className={cn(
-        "flex max-h-32 items-start gap-1.5 overflow-y-auto rounded-md border px-3 py-1.5 text-xs",
-        result.success
-          ? "border-green-500/30 bg-green-500/10 text-green-600 dark:text-green-400"
-          : "border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400",
+        "flex max-h-32 items-start gap-2 overflow-y-auto rounded-xl px-3 py-2 text-[13px]",
+        result.success ? "bg-success-soft text-success-ink" : "bg-danger-soft text-danger-ink",
       )}
     >
       {result.success ? (
-        <CheckCircle2 className="mt-px h-3.5 w-3.5 shrink-0" />
+        <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
       ) : (
-        <XCircle className="mt-px h-3.5 w-3.5 shrink-0" />
+        <XCircle className="mt-0.5 size-4 shrink-0" />
       )}
       <span className="min-w-0 break-words">{result.message}</span>
       {result.success && (
-        <span className="shrink-0 text-muted-foreground">({result.latency_ms}ms)</span>
+        <span className="shrink-0 font-mono text-xs leading-5">{result.latency_ms} ms</span>
       )}
     </div>
   );

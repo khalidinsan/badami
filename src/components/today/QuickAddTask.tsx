@@ -1,173 +1,166 @@
-import { useState, useRef, useCallback } from "react";
-import { FolderKanban, X } from "lucide-react";
+import { useState, type RefObject } from "react";
+import { Plus, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { usePlanningStore } from "@/stores/planningStore";
 import { today } from "@/lib/dateUtils";
 import type { ProjectRow } from "@/types/db";
+import { CAPTION, ProjectDot } from "./parts";
 
 interface QuickAddTaskProps {
   projects: ProjectRow[];
-  /** Project to start with */
-  defaultProject?: ProjectRow | null;
+  /** The project of a new task until the user picks another */
+  defaultProject?: ProjectRow;
   onAdded: (projectId: string | null) => void;
-  autoFocus?: boolean;
-  onCancel?: () => void;
+  inputRef: RefObject<HTMLInputElement | null>;
 }
 
-export function QuickAddTask({
-  projects,
-  defaultProject = null,
-  onAdded,
-  autoFocus,
-  onCancel,
-}: QuickAddTaskProps) {
+/** The text after an @ that starts a word, or null. */
+function findMention(text: string): string | null {
+  const at = text.lastIndexOf("@");
+  if (at === -1 || (at > 0 && text[at - 1] !== " ")) return null;
+  return text.slice(at + 1);
+}
+
+export function QuickAddTask({ projects, defaultProject, onAdded, inputRef }: QuickAddTaskProps) {
   const [text, setText] = useState("");
-  const [selectedProject, setSelectedProject] = useState<ProjectRow | null>(defaultProject);
+  // Undefined until the user picks or removes a project
+  const [picked, setPicked] = useState<ProjectRow | null>();
+  const [focused, setFocused] = useState(false);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const [adding, setAdding] = useState(false);
 
-  const filteredProjects = mentionQuery !== null
-    ? projects.filter((p) =>
-        p.name.toLowerCase().includes(mentionQuery.toLowerCase()),
-      ).slice(0, 5)
-    : [];
+  const active = focused || text !== "" || picked != null;
+  const project = picked === undefined ? (active ? defaultProject : undefined) : picked;
+  const matches =
+    mentionQuery === null
+      ? []
+      : projects.filter((p) => p.name.toLowerCase().includes(mentionQuery.toLowerCase())).slice(0, 5);
 
-  const extractMention = useCallback((value: string): string | null => {
-    const atIdx = value.lastIndexOf("@");
-    if (atIdx === -1) return null;
-    // Only trigger if @ is at start or preceded by a space
-    if (atIdx > 0 && value[atIdx - 1] !== " ") return null;
-    return value.slice(atIdx + 1);
-  }, []);
-
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const value = e.target.value;
-    setText(value);
-    const mention = extractMention(value);
-    setMentionQuery(mention);
-    if (mention !== null) setMentionIndex(0);
+  const clear = () => {
+    setText("");
+    setPicked(undefined);
+    setMentionQuery(null);
+  };
+  const leave = () => {
+    clear();
+    inputRef.current?.blur();
   };
 
-  const selectProject = (project: ProjectRow) => {
-    // Remove @query from text
-    const atIdx = text.lastIndexOf("@");
-    const newText = atIdx > 0 ? text.slice(0, atIdx).trimEnd() : "";
-    setText(newText);
-    setSelectedProject(project);
+  const selectProject = (chosen: ProjectRow) => {
+    setText(text.slice(0, text.lastIndexOf("@")).trimEnd());
+    setPicked(chosen);
     setMentionQuery(null);
     inputRef.current?.focus();
   };
 
-  const clearProject = () => {
-    setSelectedProject(null);
-    inputRef.current?.focus();
-  };
-
-  const [adding, setAdding] = useState(false);
-
   const handleAdd = async () => {
-    const trimmed = text.trim();
-    if (!trimmed) {
-      onCancel?.();
-      return;
-    }
+    const title = text.trim();
+    if (!title) return leave();
     if (adding) return;
     setAdding(true);
-    const projectId = selectedProject?.id ?? null;
-    const added = await usePlanningStore.getState().createNote(today(), trimmed, projectId);
+    const projectId = project?.id ?? null;
+    const added = await usePlanningStore.getState().createNote(today(), title, projectId);
     setAdding(false);
     // The text stays when it failed, so the user can try again.
-    if (added) onAdded(projectId);
+    if (!added) return;
+    clear();
+    onAdded(projectId);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (mentionQuery !== null && filteredProjects.length > 0) {
-      if (e.key === "ArrowDown") {
+    if (matches.length > 0) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
-        setMentionIndex((i) => Math.min(i + 1, filteredProjects.length - 1));
-        return;
-      }
-      if (e.key === "ArrowUp") {
-        e.preventDefault();
-        setMentionIndex((i) => Math.max(i - 1, 0));
+        const step = e.key === "ArrowDown" ? 1 : -1;
+        setMentionIndex((i) => Math.min(Math.max(i + step, 0), matches.length - 1));
         return;
       }
       if (e.key === "Enter") {
         e.preventDefault();
-        selectProject(filteredProjects[mentionIndex]);
+        selectProject(matches[mentionIndex]);
         return;
       }
     }
-    if (e.key === "Enter") handleAdd();
+    if (e.key === "Enter") void handleAdd();
     if (e.key === "Escape") {
+      // Only leaves this field, not the open task
       e.stopPropagation();
-      if (mentionQuery !== null) {
-        setMentionQuery(null);
-      } else {
-        onCancel?.();
-      }
+      if (mentionQuery !== null) setMentionQuery(null);
+      else leave();
     }
   };
 
   return (
-    <div className="relative">
-      {/* Project chip */}
-      {selectedProject && (
-        <div className="mb-1 flex items-center gap-1">
-          <div className="flex items-center gap-1 rounded-md bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">
-            <FolderKanban className="h-2.5 w-2.5" />
-            <span className="max-w-[140px] truncate">{selectedProject.name}</span>
-            <button
-              onClick={clearProject}
-              aria-label="Remove project"
-              className="ml-0.5 rounded-sm hover:bg-primary/20"
-            >
-              <X className="h-2.5 w-2.5" />
-            </button>
-          </div>
-        </div>
-      )}
-
-      <input
-        ref={inputRef}
-        // eslint-disable-next-line jsx-a11y/no-autofocus
-        autoFocus={autoFocus}
-        value={text}
-        readOnly={adding}
-        onChange={handleChange}
-        onKeyDown={handleKeyDown}
-        onBlur={() => {
-          // Delay to allow click on dropdown
-          setTimeout(() => {
-            if (!text.trim() && !selectedProject) onCancel?.();
-          }, 150);
-        }}
-        placeholder={selectedProject ? "Task title..." : "Add task... (@ to assign project)"}
-        className="w-full rounded-md bg-black/5 px-2 py-1.5 text-xs outline-none placeholder:text-muted-foreground/50 focus:bg-black/10 dark:bg-white/5 dark:focus:bg-white/10"
-      />
-
-      {/* @mention dropdown */}
-      {mentionQuery !== null && filteredProjects.length > 0 && (
-        <div className="absolute bottom-full left-0 z-50 mb-1 max-h-40 w-full overflow-y-auto rounded-lg border border-border/50 bg-popover p-1 shadow-lg">
-          {filteredProjects.map((p, i) => (
+    <div className="relative shrink-0">
+      {matches.length > 0 && (
+        <div className="elev-pop absolute inset-x-0 bottom-full z-50 mb-1.5 max-h-40 overflow-y-auto rounded-2xl bg-popover p-1.5">
+          {matches.map((p, i) => (
             <button
               key={p.id}
               onMouseDown={(e) => {
-                e.preventDefault(); // prevent input blur
+                e.preventDefault(); // Keeps the focus in the field
                 selectProject(p);
               }}
               className={cn(
-                "flex w-full items-center gap-2 rounded-md px-2 py-1 text-xs transition-colors hover:bg-accent",
+                "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs hover:bg-accent",
                 i === mentionIndex && "bg-accent",
               )}
             >
-              <FolderKanban className="h-3 w-3 text-muted-foreground/50" />
+              <ProjectDot color={p.color} />
               <span className="truncate">{p.name}</span>
             </button>
           ))}
         </div>
       )}
+
+      <div
+        onClick={() => inputRef.current?.focus()}
+        className="elev-card flex h-10 cursor-text items-center gap-2 rounded-full bg-card px-3.5 text-xs outline-primary focus-within:outline-2"
+      >
+        <Plus aria-hidden className="size-4 shrink-0 text-blue-ink" />
+        {project && (
+          <span
+            className={cn(
+              CAPTION,
+              "flex max-w-[45%] shrink-0 items-center gap-1 rounded-full bg-blue-soft py-0.5 pr-1 pl-2 font-semibold text-blue-ink",
+            )}
+          >
+            <span className="truncate">{project.name}</span>
+            <button
+              type="button"
+              aria-label="Remove project"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => setPicked(null)}
+              className="grid size-4 shrink-0 place-items-center rounded-full hover:bg-primary/20"
+            >
+              <X className="size-3" />
+            </button>
+          </span>
+        )}
+        <input
+          ref={inputRef}
+          value={text}
+          readOnly={adding}
+          onChange={(e) => {
+            setText(e.target.value);
+            setMentionQuery(findMention(e.target.value));
+            setMentionIndex(0);
+          }}
+          onKeyDown={handleKeyDown}
+          onFocus={() => setFocused(true)}
+          onBlur={() => {
+            setFocused(false);
+            setMentionQuery(null);
+            if (!text.trim()) clear();
+          }}
+          aria-label="New task"
+          aria-keyshortcuts="n"
+          placeholder={project ? "Task title" : focused ? "Add a task, @ for a project" : "Add a task"}
+          className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-ink-2"
+        />
+        {!active && <kbd className={cn(CAPTION, "font-sans font-semibold text-ink-2")}>N</kbd>}
+      </div>
     </div>
   );
 }

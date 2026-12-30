@@ -1,6 +1,5 @@
-import { Loader2, Save, Settings2 } from "lucide-react";
+import { Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -16,6 +15,7 @@ import { DEFAULT_LOCAL_DEV_SETTINGS } from "@/types/localDev";
 import { BootstrapCard } from "@/components/local-dev/BootstrapCard";
 import { TlsCard } from "@/components/local-dev/TlsCard";
 import { RuntimeCard } from "@/components/local-dev/RuntimeCard";
+import { Section } from "@/components/local-dev/Section";
 import { parsePort, parseTld } from "@/lib/localDevUtils";
 import { cn } from "@/lib/utils";
 
@@ -62,26 +62,15 @@ export function BinarySettings() {
   };
 
   return (
-    <div className="h-full overflow-auto p-4 md:p-6">
+    // `relative` keeps the hidden form fields of Radix inside, or the whole page scrolls too.
+    <div className="relative h-full overflow-y-auto px-6 pt-1 pb-24">
       <div className="mx-auto flex max-w-3xl flex-col gap-4">
-        <div>
-          <h2 className="text-sm font-semibold">Settings</h2>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            Ports, domain ending, and runtime of the local stack.
-          </p>
-        </div>
+        <RuntimeCard />
 
-        <Card className="py-4">
-          <CardHeader className="px-4 pb-2 pt-0">
-            <CardTitle className="flex items-center gap-2 text-sm">
-              <Settings2 className="h-4 w-4" />
-              HTTP & DNS
-            </CardTitle>
-            <CardDescription className="text-xs">
-              Saving applies everything at once: configs are regenerated and nginx
-              restarts if it is running. Port 80 also needs the LaunchDaemon below.
-            </CardDescription>
-          </CardHeader>
+        <Section
+          title="Web address and PHP"
+          description="Saving writes the configs again and restarts nginx if it is running. Port 80 also needs the setup below."
+        >
           {!settingsLoaded ? (
             loadError ? (
               <ErrorState
@@ -91,55 +80,54 @@ export function BinarySettings() {
                 onRetry={() => void loadSettings()}
               />
             ) : (
-              <LoadingState compact label="Loading settings..." />
+              <LoadingState compact label="Loading settings" />
             )
           ) : (
-            <CardContent className="grid gap-3 px-4 sm:grid-cols-2">
+            <form
+              className="grid gap-4 sm:grid-cols-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (valid && !settingsBusy) void saveAll();
+              }}
+            >
               <div className="space-y-1.5">
-                <Label htmlFor="http-port" className="text-xs">
-                  HTTP port
-                </Label>
+                <Label htmlFor="http-port">HTTP port</Label>
                 <Input
                   id="http-port"
                   value={portText}
                   disabled={settingsBusy}
                   onChange={(e) => setDraft("http_port", e.target.value)}
-                  className="h-8 text-xs"
                   inputMode="numeric"
                   aria-invalid={port === null}
                 />
                 {port === null ? (
-                  <p className="text-[10px] text-destructive">
-                    Enter a whole number from 1 to 65535.
-                  </p>
+                  <p className="text-xs text-danger-ink">Enter a whole number from 1 to 65535.</p>
                 ) : effectivePort != null ? (
                   <p
                     className={cn(
-                      "text-[10px]",
-                      effectivePort !== port
-                        ? "text-amber-700 dark:text-amber-400"
-                        : "text-muted-foreground",
+                      "text-xs",
+                      effectivePort !== port ? "text-warning-ink" : "text-muted-foreground",
                     )}
                   >
                     {effectivePort !== port
-                      ? `nginx is set to :${effectivePort}. Save to apply :${port}.`
-                      : `nginx is set to :${effectivePort}`}
+                      ? `nginx uses port ${effectivePort}. Save to change it to ${port}.`
+                      : `nginx uses port ${effectivePort}.`}
                   </p>
                 ) : null}
               </div>
               <div className="space-y-1.5">
-                <Label className="text-xs">Default PHP</Label>
+                <Label htmlFor="default-php">Default PHP</Label>
                 <Select
                   value={php}
                   disabled={settingsBusy}
                   onValueChange={(v) => setDraft("default_php_version", v)}
                 >
-                  <SelectTrigger className="h-8 w-full text-xs">
+                  <SelectTrigger id="default-php" className="w-full">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
                     {phpChoices.map((v) => (
-                      <SelectItem key={v} value={v} className="text-xs">
+                      <SelectItem key={v} value={v}>
                         PHP {v}
                         {discovery && !installedPhp.includes(v) && " (not installed)"}
                       </SelectItem>
@@ -148,106 +136,83 @@ export function BinarySettings() {
                 </Select>
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="tld" className="text-xs">
-                  TLD
-                </Label>
+                <Label htmlFor="tld">Address ending</Label>
                 <Input
                   id="tld"
                   value={tldText}
                   disabled={settingsBusy}
                   onChange={(e) => setDraft("tld", e.target.value)}
-                  className="h-8 text-xs"
                   aria-invalid={tld === null}
                 />
                 {tld === null ? (
-                  <p className="text-[10px] text-destructive">
+                  <p className="text-xs text-danger-ink">
                     Use letters, numbers, and hyphens only, such as test.
                   </p>
                 ) : appliedTld !== undefined && tld !== appliedTld ? (
-                  <p className="text-[10px] text-amber-700 dark:text-amber-400">
-                    Sites now use *.{appliedTld}. After saving, run the DNS setup below again.
+                  <p className="text-xs text-warning-ink">
+                    Sites now end in .{appliedTld}. After saving, run the DNS setup below again.
                   </p>
                 ) : null}
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="loopback" className="text-xs">
-                  Loopback
-                </Label>
+                <Label htmlFor="loopback">Local IP address</Label>
                 <Input
                   id="loopback"
                   value={loopback}
                   disabled={settingsBusy}
                   onChange={(e) => setDraft("loopback", e.target.value)}
-                  className="h-8 font-mono text-xs"
+                  className="font-mono"
                   aria-invalid={!loopback.trim()}
                 />
                 {!loopback.trim() && (
-                  <p className="text-[10px] text-destructive">Enter an address, such as 127.0.0.1.</p>
+                  <p className="text-xs text-danger-ink">Enter an address, such as 127.0.0.1.</p>
                 )}
               </div>
               <div className="sm:col-span-2">
-                <Button
-                  size="sm"
-                  className="h-8 gap-1.5 text-xs"
-                  disabled={settingsBusy || !valid}
-                  onClick={() => void saveAll()}
-                >
-                  {settingsBusy ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Save className="h-3.5 w-3.5" />
-                  )}
-                  {settingsBusy ? "Applying..." : "Save and apply"}
+                <Button type="submit" disabled={!valid} loading={settingsBusy}>
+                  <Save />
+                  {settingsBusy ? "Applying" : "Save and apply"}
                 </Button>
               </div>
-            </CardContent>
+            </form>
           )}
-        </Card>
-
-        <Card className="py-4">
-          <CardHeader className="px-4 pb-2 pt-0">
-            <CardTitle className="text-sm">Read-only paths</CardTitle>
-            <CardDescription className="text-xs">
-              Badami local-dev runtime layout (Application Support).
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-2 px-4">
-            {!paths ? (
-              <p className="text-xs text-muted-foreground">Run discovery to load paths.</p>
-            ) : (
-              <dl className="space-y-1.5 font-mono text-[11px]">
-                {(
-                  [
-                    ["Root", paths.local_dev_root],
-                    ["Valet config", paths.config_valet],
-                    ["Nginx", paths.nginx],
-                    ["FPM", paths.fpm],
-                    ["Socks", paths.socks],
-                    ["MariaDB wrapper", paths.mariadb],
-                    ["Valet server", paths.valet_server],
-                    ["PIDs", paths.pids],
-                    ["Logs", paths.logs],
-                    ["Import snapshots", paths.import],
-                    ["Runtime binaries", paths.runtime],
-                    ["Service data", paths.data],
-                    ["PHP ini", paths.php_config],
-                  ] as const
-                ).map(([label, value]) => (
-                  <div key={label} className="grid grid-cols-[110px_1fr] gap-2">
-                    <dt className="text-muted-foreground">{label}</dt>
-                    <dd className="truncate" title={value}>
-                      {value}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-            )}
-          </CardContent>
-        </Card>
+        </Section>
 
         <BootstrapCard />
         <TlsCard />
-        <RuntimeCard />
+
+        <Section title="Folders" description="Where Local Dev keeps its files.">
+          {!paths ? (
+            <p className="text-[13px] text-muted-foreground">Looking for the folders</p>
+          ) : (
+            <dl className="space-y-1.5 text-xs">
+              {(
+                [
+                  ["Everything", paths.local_dev_root],
+                  ["Sites config", paths.config_valet],
+                  ["nginx", paths.nginx],
+                  ["PHP-FPM", paths.fpm],
+                  ["Sockets", paths.socks],
+                  ["MariaDB config", paths.mariadb],
+                  ["Site server", paths.valet_server],
+                  ["Process files", paths.pids],
+                  ["Logs", paths.logs],
+                  ["Import copies", paths.import],
+                  ["Programs", paths.runtime],
+                  ["Databases", paths.data],
+                  ["PHP settings", paths.php_config],
+                ] as const
+              ).map(([label, value]) => (
+                <div key={label} className="grid grid-cols-[120px_1fr] gap-2">
+                  <dt className="text-muted-foreground">{label}</dt>
+                  <dd className="truncate font-mono select-text" title={value}>
+                    {value}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          )}
+        </Section>
       </div>
     </div>
   );

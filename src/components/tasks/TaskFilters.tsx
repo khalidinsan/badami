@@ -1,5 +1,6 @@
-import { useEffect, useState, useRef } from "react";
-import { Filter, Search, X, CalendarDays, ChevronDown } from "lucide-react";
+import { useEffect, useState, useRef, type ReactNode } from "react";
+import { AnimatePresence, motion } from "framer-motion";
+import { Filter, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Popover,
@@ -13,11 +14,30 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
 import { DatePicker } from "@/components/ui/date-picker";
 import type { ProjectRow, LabelRow } from "@/types/db";
+import type { TaskSortBy } from "@/types/task";
 import type { TaskFilters } from "@/stores/taskStore";
+import { dayLabel, PRIORITIES, STATUSES } from "./taskDisplay";
+
+export const SORT_LABELS: Record<TaskSortBy, string> = {
+  manual: "Manual",
+  due_date: "Due date",
+  priority: "Priority",
+  title: "Title (A to Z)",
+  created_at: "Date created",
+};
+
+/** The filters without the ones that are set in the filter popover */
+export const withoutPopoverFilters = (filters: TaskFilters): TaskFilters => ({
+  hide_completed: filters.hide_completed,
+  search: filters.search,
+  smart_list: filters.smart_list,
+});
+
+export const hasPopoverFilters = (f: TaskFilters) =>
+  !!(f.status || f.priority || f.project_id || f.label_id || f.date_from || f.date_to);
 
 interface TaskFiltersBarProps {
   filters: TaskFilters;
@@ -26,29 +46,7 @@ interface TaskFiltersBarProps {
   onFilterChange: (filters: TaskFilters) => void;
 }
 
-const STATUS_OPTIONS = [
-  { value: "__all__", label: "All statuses" },
-  { value: "todo", label: "To Do" },
-  { value: "in_progress", label: "In Progress" },
-  { value: "done", label: "Done" },
-  { value: "cancelled", label: "Cancelled" },
-];
-
-const PRIORITY_OPTIONS = [
-  { value: "__all__", label: "All priorities" },
-  { value: "urgent", label: "Urgent" },
-  { value: "high", label: "High" },
-  { value: "medium", label: "Medium" },
-  { value: "low", label: "Low" },
-  { value: "none", label: "None" },
-];
-
-export function TaskFiltersBar({
-  filters,
-  labels,
-  projects,
-  onFilterChange,
-}: TaskFiltersBarProps) {
+export function TaskSearch({ filters, onFilterChange }: Pick<TaskFiltersBarProps, "filters" | "onFilterChange">) {
   const [searchInput, setSearchInput] = useState(filters.search ?? "");
   const debounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -71,209 +69,254 @@ export function TaskFiltersBar({
     }, 300);
   };
 
-  const activeFilterCount = [
-    filters.status,
-    filters.priority,
-    filters.project_id,
-    filters.label_id,
-    filters.date_from || filters.date_to,
-  ].filter(Boolean).length;
+  return (
+    <div className="relative">
+      <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+      <input
+        value={searchInput}
+        onChange={(e) => handleSearchChange(e.target.value)}
+        placeholder="Search tasks"
+        aria-label="Search tasks"
+        className="elev-card h-[34px] w-48 rounded-full bg-card pr-8 pl-9 text-[13px] outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
+      />
+      {searchInput && (
+        <button
+          type="button"
+          aria-label="Clear search"
+          className="absolute top-1/2 right-2 flex size-5 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground hover:bg-track hover:text-foreground"
+          onClick={() => handleSearchChange("")}
+        >
+          <X className="size-3" />
+        </button>
+      )}
+    </div>
+  );
+}
 
-  const clearPopoverFilters = () => {
-    onFilterChange({
-      hide_completed: filters.hide_completed,
-      search: filters.search,
-      smart_list: filters.smart_list,
-    });
-  };
+function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="space-y-1.5">
+      <p className="text-xs font-medium text-muted-foreground">{label}</p>
+      {children}
+    </div>
+  );
+}
+
+export function TaskFiltersBar({ filters, labels, projects, onFilterChange }: TaskFiltersBarProps) {
+  const isActive = hasPopoverFilters(filters);
 
   return (
-    <div className="flex items-center gap-2">
-      {/* Search */}
-      <div className="relative">
-        <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground/60" />
-        <input
-          value={searchInput}
-          onChange={(e) => handleSearchChange(e.target.value)}
-          placeholder="Search tasks..."
-          aria-label="Search tasks"
-          className="h-8 w-48 rounded-lg border border-border/60 bg-transparent pl-8 pr-3 text-sm outline-none placeholder:text-muted-foreground/40 focus:border-primary/40 focus:bg-background"
-        />
-        {searchInput && (
-          <button
-            aria-label="Clear search"
-            className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground/60 hover:text-foreground"
-            onClick={() => handleSearchChange("")}
-          >
-            <X className="h-3 w-3" />
-          </button>
-        )}
-      </div>
-
-      {/* Filters popover */}
-      <Popover>
-        <PopoverTrigger asChild>
-          <Button
-            variant={activeFilterCount > 0 ? "secondary" : "outline"}
-            size="sm"
-            className="h-8 gap-1.5"
-          >
-            <Filter className="h-3.5 w-3.5" />
-            Filters
-            {activeFilterCount > 0 && (
-              <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-bold text-primary-foreground">
-                {activeFilterCount}
-              </span>
-            )}
-            <ChevronDown className="h-3 w-3 text-muted-foreground" />
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent align="start" className="w-72 p-4">
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Filters</p>
-              {activeFilterCount > 0 && (
-                <button
-                  onClick={clearPopoverFilters}
-                  className="text-xs text-muted-foreground hover:text-foreground"
-                >
-                  Clear all
-                </button>
-              )}
-            </div>
-
-            {/* Status */}
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground">Status</label>
-              <Select
-                value={filters.status ?? "__all__"}
-                onValueChange={(v) =>
-                  onFilterChange({ ...filters, status: v === "__all__" ? undefined : v })
-                }
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button variant="ghost" size="sm" className="data-[state=open]:bg-track">
+          <Filter />
+          Filter
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="end"
+        collisionPadding={12}
+        className="max-h-(--radix-popover-content-available-height) w-72 overflow-y-auto"
+      >
+        <div className="space-y-4">
+          <div className="flex h-5 items-center justify-between">
+            <p className="font-display text-[15px] font-semibold">Filter</p>
+            {isActive && (
+              <button
+                type="button"
+                onClick={() => onFilterChange(withoutPopoverFilters(filters))}
+                className="text-xs font-semibold text-blue-ink hover:underline"
               >
-                <SelectTrigger className="h-8 text-sm">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {STATUS_OPTIONS.map((opt) => (
-                    <SelectItem key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            {/* Priority */}
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground">Priority</label>
-              <Select
-                value={filters.priority ?? "__all__"}
-                onValueChange={(v) =>
-                  onFilterChange({ ...filters, priority: v === "__all__" ? undefined : v })
-                }
-              >
-                <SelectTrigger className="h-8 text-sm">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {PRIORITY_OPTIONS.map((opt) => (
-                    <SelectItem key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            {/* Project */}
-            {projects.length > 0 && (
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium text-muted-foreground">Project</label>
-                <Select
-                  value={filters.project_id ?? "__all__"}
-                  onValueChange={(v) =>
-                    onFilterChange({ ...filters, project_id: v === "__all__" ? undefined : v })
-                  }
-                >
-                  <SelectTrigger className="h-8 text-sm">
-                    <SelectValue placeholder="All projects" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__all__">All projects</SelectItem>
-                    {projects.map((p) => (
-                      <SelectItem key={p.id} value={p.id}>
-                        {p.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+                Clear all
+              </button>
             )}
-
-            {/* Labels */}
-            {labels.length > 0 && (
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium text-muted-foreground">Label</label>
-                <div className="flex flex-wrap gap-1.5">
-                  {labels.map((label) => {
-                    const isActive = filters.label_id === label.id;
-                    return (
-                      <button
-                        key={label.id}
-                        onClick={() =>
-                          onFilterChange({
-                            ...filters,
-                            label_id: isActive ? undefined : label.id,
-                          })
-                        }
-                        className={cn(
-                          "rounded-full px-2.5 py-1 text-xs font-medium transition-colors",
-                          isActive ? "text-white" : "bg-muted text-muted-foreground hover:bg-muted/80",
-                        )}
-                        style={isActive ? { backgroundColor: label.color } : undefined}
-                      >
-                        {label.name}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            <Separator />
-
-            {/* Date range */}
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground">
-                <CalendarDays className="mr-1 inline h-3 w-3" />
-                Due date range
-              </label>
-              <div className="flex items-center gap-2">
-                <DatePicker
-                  value={filters.date_from ?? null}
-                  onChange={(date) =>
-                    onFilterChange({ ...filters, date_from: date ?? undefined })
-                  }
-                  placeholder="From"
-                  size="sm"
-                  className="flex-1"
-                />
-                <span className="text-xs text-muted-foreground">—</span>
-                <DatePicker
-                  value={filters.date_to ?? null}
-                  onChange={(date) =>
-                    onFilterChange({ ...filters, date_to: date ?? undefined })
-                  }
-                  placeholder="To"
-                  size="sm"
-                  className="flex-1"
-                />
-              </div>
-            </div>
           </div>
-        </PopoverContent>
-      </Popover>
+
+          <Field label="Status">
+            <Select
+              value={filters.status ?? "__all__"}
+              onValueChange={(v) => onFilterChange({ ...filters, status: v === "__all__" ? undefined : v })}
+            >
+              <SelectTrigger size="sm" aria-label="Status" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__all__">All statuses</SelectItem>
+                {STATUSES.map((s) => (
+                  <SelectItem key={s.value} value={s.value}>
+                    {s.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+
+          <Field label="Priority">
+            <Select
+              value={filters.priority ?? "__all__"}
+              onValueChange={(v) => onFilterChange({ ...filters, priority: v === "__all__" ? undefined : v })}
+            >
+              <SelectTrigger size="sm" aria-label="Priority" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__all__">All priorities</SelectItem>
+                {PRIORITIES.map((p) => (
+                  <SelectItem key={p.value} value={p.value}>
+                    {p.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+
+          {projects.length > 0 && (
+            <Field label="Project">
+              <Select
+                value={filters.project_id ?? "__all__"}
+                onValueChange={(v) => onFilterChange({ ...filters, project_id: v === "__all__" ? undefined : v })}
+              >
+                <SelectTrigger size="sm" aria-label="Project" className="w-full">
+                  <SelectValue placeholder="All projects" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__all__">All projects</SelectItem>
+                  {projects.map((p) => (
+                    <SelectItem key={p.id} value={p.id}>
+                      {p.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+          )}
+
+          {labels.length > 0 && (
+            <Field label="Label">
+              <div className="flex flex-wrap gap-1.5">
+                {labels.map((label) => {
+                  const selected = filters.label_id === label.id;
+                  return (
+                    <button
+                      key={label.id}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => onFilterChange({ ...filters, label_id: selected ? undefined : label.id })}
+                      className={cn(
+                        "flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-colors",
+                        selected ? "bg-blue-soft text-blue-ink" : "bg-track text-ink-2 hover:text-foreground",
+                      )}
+                    >
+                      <span className="size-2 rounded-full" style={{ backgroundColor: label.color }} />
+                      {label.name}
+                    </button>
+                  );
+                })}
+              </div>
+            </Field>
+          )}
+
+          <Field label="Due between">
+            <div className="flex items-center gap-2">
+              <DatePicker
+                value={filters.date_from ?? null}
+                onChange={(date) => onFilterChange({ ...filters, date_from: date ?? undefined })}
+                placeholder="From"
+                className="min-w-0 flex-1 bg-card"
+              />
+              <span className="text-xs text-muted-foreground">to</span>
+              <DatePicker
+                value={filters.date_to ?? null}
+                onChange={(date) => onFilterChange({ ...filters, date_to: date ?? undefined })}
+                placeholder="To"
+                className="min-w-0 flex-1 bg-card"
+              />
+            </div>
+          </Field>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+interface ActiveFilterChipsProps extends TaskFiltersBarProps {
+  sortBy: TaskSortBy;
+  onSortChange: (sortBy: TaskSortBy) => void;
+}
+
+/** What narrows or orders the list now. Each chip takes its own part away. */
+export function ActiveFilterChips({
+  filters,
+  labels,
+  projects,
+  onFilterChange,
+  sortBy,
+  onSortChange,
+}: ActiveFilterChipsProps) {
+  const { date_from: from, date_to: to } = filters;
+  const chips: { key: string; label: string; remove: () => void }[] = [];
+  const add = (key: string, label: string, cleared: Partial<TaskFilters>) =>
+    chips.push({ key, label, remove: () => onFilterChange({ ...filters, ...cleared }) });
+
+  if (filters.status) {
+    add("status", STATUSES.find((s) => s.value === filters.status)?.label ?? filters.status, { status: undefined });
+  }
+  if (filters.priority) {
+    const label = PRIORITIES.find((p) => p.value === filters.priority)?.label ?? filters.priority;
+    add("priority", `Priority: ${label}`, { priority: undefined });
+  }
+  if (filters.project_id) {
+    const name = projects.find((p) => p.id === filters.project_id)?.name ?? "Project";
+    add("project", name, { project_id: undefined });
+  }
+  if (filters.label_id) {
+    const name = labels.find((l) => l.id === filters.label_id)?.name ?? "Label";
+    add("label", name, { label_id: undefined });
+  }
+  if (from || to) {
+    const label =
+      from && to
+        ? `Due ${dayLabel(from)} to ${dayLabel(to)}`
+        : from
+          ? `Due from ${dayLabel(from)}`
+          : `Due until ${dayLabel(to!)}`;
+    add("dates", label, { date_from: undefined, date_to: undefined });
+  }
+  if (filters.hide_completed) add("done", "Done hidden", { hide_completed: undefined });
+  if (sortBy !== "manual") {
+    chips.push({
+      key: "sort",
+      label: `Sorted by ${SORT_LABELS[sortBy].toLowerCase()}`,
+      remove: () => onSortChange("manual"),
+    });
+  }
+
+  if (chips.length === 0) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 px-6 pb-3" role="group" aria-label="Active filters">
+      <AnimatePresence initial={false} mode="popLayout">
+        {chips.map((chip) => (
+          <motion.span
+            key={chip.key}
+            layout
+            initial={{ opacity: 0, scale: 0.9 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.9, transition: { duration: 0.12 } }}
+            transition={{ type: "spring", stiffness: 420, damping: 34 }}
+            className="inline-flex h-7 max-w-64 items-center gap-1 rounded-full bg-blue-soft pr-1 pl-3 text-xs font-semibold text-blue-ink"
+          >
+            <span className="truncate">{chip.label}</span>
+            <button
+              type="button"
+              aria-label={`Remove: ${chip.label}`}
+              onClick={chip.remove}
+              className="flex size-5 shrink-0 items-center justify-center rounded-full outline-none hover:bg-primary/15 focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <X className="size-3" />
+            </button>
+          </motion.span>
+        ))}
+      </AnimatePresence>
     </div>
   );
 }

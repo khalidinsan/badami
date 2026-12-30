@@ -49,35 +49,35 @@ export function useApiTreeActions({ askName, editVariables, assignToProject }: D
           const id = await store().createRequest({
             collection_id: collectionId,
             folder_id: folderId,
-            name: "New Request",
+            name: "New request",
           });
           store().selectRequest(id);
         }),
 
       addFolder: (collection: ApiCollectionRow) =>
         askName({
-          title: "New Folder",
+          title: "New folder",
           confirmLabel: "Create",
           onSubmit: (name) => store().createFolder(collection.id, name),
         }),
 
       renameCollection: (collection: ApiCollectionRow) =>
         askName({
-          title: "Rename Collection",
+          title: "Rename collection",
           confirmLabel: "Rename",
           initial: collection.name,
           onSubmit: (name) => store().updateCollection(collection.id, { name }),
         }),
       renameFolder: (folder: ApiFolderRow) =>
         askName({
-          title: "Rename Folder",
+          title: "Rename folder",
           confirmLabel: "Rename",
           initial: folder.name,
           onSubmit: (name) => store().renameFolder(folder, name),
         }),
       renameRequest: (request: ApiRequestRow) =>
         askName({
-          title: "Rename Request",
+          title: "Rename request",
           confirmLabel: "Rename",
           initial: request.name,
           onSubmit: (name) => store().updateRequest(request.id, { name }),

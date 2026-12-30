@@ -1,20 +1,15 @@
-import { memo, useState } from "react";
+import { memo, useState, type ComponentProps, type ReactNode } from "react";
 import {
   ChevronRight,
-  ChevronDown,
-  Table2,
-  Eye,
-  Database,
-  RefreshCw,
-  Plus,
-  Search,
   Columns3,
-  GitFork,
-  PlusSquare,
-  Download,
-  Upload,
-  Trash2,
+  Database,
   Eraser,
+  Eye,
+  Plus,
+  RefreshCw,
+  Search,
+  Table2,
+  Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -25,18 +20,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
-import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state";
+import { EmptyState, ErrorState } from "@/components/ui/view-state";
 import {
   refreshDatabases,
   refreshTables,
@@ -44,12 +36,9 @@ import {
   useTableList,
   type TableInfo,
 } from "@/hooks/useDbSchema";
-import { notifyTableChanged } from "@/hooks/useTableData";
 import { useDbStore, type DbEngine, type DbTab } from "@/stores/dbStore";
 import { confirmDropTable, confirmTruncateTable } from "@/lib/dbTableActions";
 import { CreateTableWizard } from "@/components/database/schema/CreateTableWizard";
-import { ExportModal } from "@/components/database/transfer/ExportModal";
-import { ImportModal } from "@/components/database/transfer/ImportModal";
 import { cn } from "@/lib/utils";
 import type { DbConnectionRow } from "@/types/db";
 
@@ -60,14 +49,19 @@ export const DbSidebar = memo(function DbSidebar({ connection }: { connection: D
   const activeDatabase = useDbStore((s) => s.activeDatabases[poolId]);
   const setActiveDatabase = useDbStore((s) => s.setActiveDatabase);
   const openTab = useDbStore((s) => s.openTab);
-  const openQueryTab = useDbStore((s) => s.openQueryTab);
+  /** The table or view on screen */
+  const shownTable = useDbStore((s) => {
+    const tab = s.tabs.find((t) => t.id === s.activeTabIds[poolId]);
+    return tab?.database === s.activeDatabases[poolId] ? tab?.tableName : undefined;
+  });
   const databases = useDatabaseList(poolId);
   const tables = useTableList(poolId, activeDatabase);
 
   const [search, setSearch] = useState("");
   const [expandedTables, setExpandedTables] = useState(true);
   const [expandedViews, setExpandedViews] = useState(true);
-  const [modal, setModal] = useState<"create" | "export" | "import" | null>(null);
+  const [creating, setCreating] = useState(false);
+  const loading = tables.loading || databases.loading;
 
   const kind = connection.engine === "postgresql" ? "schema" : "database";
   const refresh = () => {
@@ -90,71 +84,52 @@ export const DbSidebar = memo(function DbSidebar({ connection }: { connection: D
   });
 
   return (
-    <div className="flex h-full w-full flex-col border-r border-border bg-background/60">
-      {/* Connection header */}
-      <div className="flex items-center gap-1 border-b border-border px-3 py-2.5">
-        <span
-          role="img"
-          aria-label={connected ? "Connected" : "Connection lost"}
-          title={connected ? "Connected" : "Connection lost"}
-          className={cn("h-2 w-2 shrink-0 rounded-full", connected ? "bg-green-500" : "bg-amber-500")}
-        />
-        <span className="ml-1 flex-1 truncate text-xs font-semibold">{connection.name}</span>
-        <HeaderButton
-          label="Refresh"
-          onClick={refresh}
-          disabled={!connected || tables.loading || databases.loading}
-        >
-          <RefreshCw
-            className={cn("h-3 w-3", (tables.loading || databases.loading) && "animate-spin")}
+    <div className="surface-card flex h-full w-full flex-col overflow-hidden">
+      <div className="flex shrink-0 items-center gap-1.5 px-3 pt-3">
+        <div className="relative min-w-0 flex-1">
+          <Search className="absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            placeholder="Find a table"
+            aria-label="Find a table"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="h-8 rounded-full border-transparent bg-well pl-8 text-[13px] md:text-[13px]"
           />
-        </HeaderButton>
-        <HeaderButton
-          label="ER diagram"
-          onClick={() => open("er", `ER: ${activeDatabase}`)}
-          disabled={!connected || !activeDatabase}
+        </div>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          onClick={refresh}
+          disabled={!connected || loading}
+          aria-label={loading ? "Refreshing" : "Refresh"}
+          title={loading ? "Refreshing" : "Refresh"}
         >
-          <GitFork className="h-3 w-3" />
-        </HeaderButton>
-        <HeaderButton
-          label="Export"
-          onClick={() => setModal("export")}
-          disabled={!connected || !activeDatabase}
-        >
-          <Download className="h-3 w-3" />
-        </HeaderButton>
-        <HeaderButton
-          label="Import"
-          onClick={() => setModal("import")}
-          disabled={!connected || !activeDatabase}
-        >
-          <Upload className="h-3 w-3" />
-        </HeaderButton>
-        <HeaderButton label="New query" onClick={() => openQueryTab(poolId)}>
-          <Plus className="h-3 w-3" />
-        </HeaderButton>
+          {loading ? <Spinner /> : <RefreshCw />}
+        </Button>
       </div>
 
       {/* Database or schema selector */}
       {connection.engine !== "sqlite" && databases.items && databases.items.length > 0 && (
-        <div className="space-y-1 border-b border-border px-3 py-2">
-          <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-            {kind}
-          </span>
+        <div className="shrink-0 px-3 pt-2">
           <Select
             value={activeDatabase ?? ""}
             onValueChange={(name) => setActiveDatabase(poolId, name)}
           >
-            <SelectTrigger className="h-7 text-xs" aria-label={`Select ${kind}`}>
-              <SelectValue placeholder={`Select ${kind}...`} />
+            <SelectTrigger
+              size="sm"
+              className="w-full border-transparent bg-well text-[13px]"
+              aria-label={`Select ${kind}`}
+              title={kind === "schema" ? "Schema" : "Database"}
+            >
+              <Database className="text-muted-foreground" />
+              <span className="min-w-0 flex-1 truncate text-left">
+                <SelectValue placeholder={`Select a ${kind}`} />
+              </span>
             </SelectTrigger>
             <SelectContent>
               {databases.items.map((d) => (
                 <SelectItem key={d.name} value={d.name}>
-                  <div className="flex items-center gap-1.5">
-                    <Database className="h-3 w-3" />
-                    {d.name}
-                  </div>
+                  {d.name}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -162,22 +137,8 @@ export const DbSidebar = memo(function DbSidebar({ connection }: { connection: D
         </div>
       )}
 
-      {/* Search */}
-      <div className="px-3 py-2">
-        <div className="relative">
-          <Search className="absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            placeholder="Filter tables..."
-            aria-label="Filter tables"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="h-7 pl-7 text-xs"
-          />
-        </div>
-      </div>
-
       {/* Object tree */}
-      <div className="flex-1 overflow-x-auto overflow-y-auto px-1 pb-2">
+      <div className="flex-1 overflow-y-auto px-3 pt-1.5 pb-3">
         {databases.error && !databases.loading && !activeDatabase ? (
           <ErrorState
             compact
@@ -196,13 +157,19 @@ export const DbSidebar = memo(function DbSidebar({ connection }: { connection: D
               onRetry={connected ? refresh : undefined}
             />
           ) : (
-            connected && <LoadingState compact label="Loading tables..." />
+            connected && (
+              <div role="status" aria-label="Loading tables" className="space-y-2 pt-3">
+                {[70, 45, 60, 80, 50].map((width) => (
+                  <Skeleton key={width} className="h-5" style={{ width: `${width}%` }} />
+                ))}
+              </div>
+            )
           )
         ) : (
           <>
             {tables.error && connected && !tables.loading ? (
               <button
-                className="mx-1 mb-1 rounded-md bg-amber-500/10 px-2 py-1 text-left text-[11px] text-amber-600 hover:bg-amber-500/20 dark:text-amber-400"
+                className="mb-1 rounded-xl bg-warning-soft px-3 py-2 text-left text-xs text-warning-ink transition-[filter] hover:brightness-95"
                 onClick={refresh}
               >
                 Couldn't refresh, so this list may be out of date. Try again
@@ -211,54 +178,62 @@ export const DbSidebar = memo(function DbSidebar({ connection }: { connection: D
             {/* Tables */}
             <TreeSection
               label="Tables"
-              icon={<Table2 className="h-3.5 w-3.5" />}
               count={filteredTables.length}
               expanded={expandedTables}
               onToggle={() => setExpandedTables(!expandedTables)}
-              onAction={connected ? () => setModal("create") : undefined}
-              actionIcon={<PlusSquare className="h-3 w-3" />}
-              actionTooltip="Create table"
+              action={
+                connected && (
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    onClick={() => setCreating(true)}
+                    aria-label="Create table"
+                    title="Create table"
+                  >
+                    <Plus />
+                  </Button>
+                )
+              }
             >
               {filteredTables.length === 0 && (
-                <p className="px-2 py-1 text-[11px] text-muted-foreground">
+                <p className="px-2.5 py-1 text-xs text-muted-foreground">
                   {search ? `No tables match "${search}"` : `No tables in ${activeDatabase}`}
                 </p>
               )}
               {filteredTables.map((t) => (
                 <ContextMenu key={t.name}>
                   <ContextMenuTrigger asChild>
-                    <div>
-                      <TreeItem
-                        name={t.name}
-                        icon={<Table2 className="h-3 w-3 text-blue-400" />}
-                        badge={t.row_count != null ? formatCount(t.row_count) : undefined}
-                        onClick={() => open("table", t.name, t.name)}
-                      />
-                    </div>
+                    <TreeItem
+                      name={t.name}
+                      icon={Table2}
+                      count={t.row_count}
+                      selected={t.name === shownTable}
+                      onClick={() => open("table", t.name, t.name)}
+                    />
                   </ContextMenuTrigger>
                   <ContextMenuContent>
                     <ContextMenuItem onClick={() => open("table", t.name, t.name)}>
-                      <Table2 className="mr-2 h-3.5 w-3.5" />
+                      <Table2 />
                       Open data
                     </ContextMenuItem>
                     <ContextMenuItem onClick={() => open("structure", `Structure: ${t.name}`, t.name)}>
-                      <Columns3 className="mr-2 h-3.5 w-3.5" />
+                      <Columns3 />
                       View structure
                     </ContextMenuItem>
                     <ContextMenuItem
                       disabled={!connected}
                       onClick={() => void confirmTruncateTable(target(t))}
-                      className="text-orange-400 focus:text-orange-400"
+                      variant="destructive"
                     >
-                      <Eraser className="mr-2 h-3.5 w-3.5" />
+                      <Eraser />
                       Delete all rows...
                     </ContextMenuItem>
                     <ContextMenuItem
                       disabled={!connected}
                       onClick={() => void confirmDropTable(target(t))}
-                      className="text-red-400 focus:text-red-400"
+                      variant="destructive"
                     >
-                      <Trash2 className="mr-2 h-3.5 w-3.5" />
+                      <Trash2 />
                       Drop table...
                     </ContextMenuItem>
                   </ContextMenuContent>
@@ -270,7 +245,6 @@ export const DbSidebar = memo(function DbSidebar({ connection }: { connection: D
             {filteredViews.length > 0 && (
               <TreeSection
                 label="Views"
-                icon={<Eye className="h-3.5 w-3.5" />}
                 count={filteredViews.length}
                 expanded={expandedViews}
                 onToggle={() => setExpandedViews(!expandedViews)}
@@ -279,7 +253,8 @@ export const DbSidebar = memo(function DbSidebar({ connection }: { connection: D
                   <TreeItem
                     key={v.name}
                     name={v.name}
-                    icon={<Eye className="h-3 w-3 text-purple-400" />}
+                    icon={Eye}
+                    selected={v.name === shownTable}
                     onClick={() => open("table", v.name, v.name)}
                   />
                 ))}
@@ -289,31 +264,15 @@ export const DbSidebar = memo(function DbSidebar({ connection }: { connection: D
         )}
       </div>
 
-      {modal === "create" && (
+      {creating && (
         <CreateTableWizard
           poolId={poolId}
           engine={connection.engine as DbEngine}
           database={activeDatabase}
-          onClose={() => setModal(null)}
+          onClose={() => setCreating(false)}
           onCreated={() => {
-            setModal(null);
+            setCreating(false);
             refresh();
-          }}
-        />
-      )}
-
-      {modal === "export" && (
-        <ExportModal poolId={poolId} database={activeDatabase} onClose={() => setModal(null)} />
-      )}
-
-      {modal === "import" && (
-        <ImportModal
-          poolId={poolId}
-          database={activeDatabase}
-          onClose={() => setModal(null)}
-          onComplete={() => {
-            refresh();
-            notifyTableChanged({ poolId, database: activeDatabase ?? null, table: null });
           }}
         />
       )}
@@ -323,114 +282,73 @@ export const DbSidebar = memo(function DbSidebar({ connection }: { connection: D
 
 // ── Sub-components ──────────────────────────────────────────────────
 
-function HeaderButton({
-  label,
-  onClick,
-  disabled,
-  children,
-}: {
-  label: string;
-  onClick: () => void;
-  disabled?: boolean;
-  children: React.ReactNode;
-}) {
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-6 w-6"
-          onClick={onClick}
-          disabled={disabled}
-          aria-label={label}
-        >
-          {children}
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
-    </Tooltip>
-  );
-}
-
 function TreeSection({
   label,
-  icon,
   count,
   expanded,
   onToggle,
-  onAction,
-  actionIcon,
-  actionTooltip,
+  action,
   children,
 }: {
   label: string;
-  icon: React.ReactNode;
   count: number;
   expanded: boolean;
   onToggle: () => void;
-  onAction?: () => void;
-  actionIcon?: React.ReactNode;
-  actionTooltip?: string;
-  children: React.ReactNode;
+  action?: ReactNode;
+  children: ReactNode;
 }) {
   return (
-    <div>
-      <div className="group flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-white/5">
+    <section className="pb-2">
+      <div className="flex h-8 items-center pr-1">
         <button
-          className="flex flex-1 items-center gap-1.5"
+          className="flex h-7 flex-1 items-center gap-1.5 rounded-lg px-2 text-[11px] font-semibold text-muted-foreground transition-colors hover:text-foreground"
           onClick={onToggle}
           aria-expanded={expanded}
         >
-          {expanded ? (
-            <ChevronDown className="h-3 w-3" />
-          ) : (
-            <ChevronRight className="h-3 w-3" />
-          )}
-          {icon}
+          <ChevronRight className={cn("size-3 transition-transform", expanded && "rotate-90")} />
           {label}
-          <span className="ml-auto text-[10px]">{count}</span>
+          <span className="font-normal tabular-nums">{count.toLocaleString()}</span>
         </button>
-        {onAction && actionIcon && (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <button
-                className="opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100"
-                aria-label={actionTooltip}
-                onClick={(e) => { e.stopPropagation(); onAction(); }}
-              >
-                {actionIcon}
-              </button>
-            </TooltipTrigger>
-            {actionTooltip && <TooltipContent>{actionTooltip}</TooltipContent>}
-          </Tooltip>
-        )}
+        {action}
       </div>
-      {expanded && <div className="ml-3">{children}</div>}
-    </div>
+      {expanded && children}
+    </section>
   );
 }
 
+/** Takes the props of the context menu trigger around it. */
 function TreeItem({
   name,
-  icon,
-  badge,
-  onClick,
+  icon: Icon,
+  count,
+  selected,
+  ...props
 }: {
   name: string;
-  icon: React.ReactNode;
-  badge?: string;
-  onClick: () => void;
-}) {
+  icon: typeof Table2;
+  count?: number | null;
+  /** Its data or structure is on screen */
+  selected: boolean;
+} & ComponentProps<"button">) {
   return (
     <button
-      className="flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-xs hover:bg-white/5"
-      onClick={onClick}
+      aria-current={selected || undefined}
+      title={name}
+      className={cn(
+        "flex h-8 w-full items-center gap-2.5 rounded-xl px-2.5 text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+        selected ? "bg-blue-soft font-semibold text-blue-ink" : "text-foreground hover:bg-well",
+      )}
+      {...props}
     >
-      {icon}
-      <span className="flex-1 truncate text-left">{name}</span>
-      {badge && (
-        <span className="text-[10px] text-muted-foreground">{badge}</span>
+      <Icon className={cn("size-3.5 shrink-0", !selected && "text-muted-foreground")} />
+      <span className="min-w-0 flex-1 truncate text-left">{name}</span>
+      {count != null && (
+        <span
+          className={cn("text-xs font-normal tabular-nums", !selected && "text-muted-foreground")}
+          title={`About ${count.toLocaleString()} rows`}
+        >
+          {formatCount(count)}
+        </span>
       )}
     </button>
   );

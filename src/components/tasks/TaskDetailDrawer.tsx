@@ -1,24 +1,26 @@
 import { useEffect, useRef, useState, useCallback, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { motion } from "framer-motion";
 import {
   X,
   Trash2,
   Calendar,
-  Clock,
+  Check,
+  Flag,
   FolderKanban,
+  Hourglass,
   Tag,
-  ArrowUp,
-  AlertTriangle,
-  AlertCircle,
-  Flame,
-  Minus,
+  Timer,
+  Play,
   Plus,
-  CheckSquare2,
   Expand,
+  RotateCcw,
   Shrink,
   MoreHorizontal,
-  ChevronRight,
+  ListTree,
+  TriangleAlert,
 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { DatePicker } from "@/components/ui/date-picker";
@@ -37,10 +39,13 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Separator } from "@/components/ui/separator";
+import { Spinner } from "@/components/ui/spinner";
 import { BlockNoteEditor } from "@/components/editor/BlockNoteEditor";
+import { TitleField } from "@/components/editor/TitleField";
+import { PropertyRow, quietControl } from "@/components/tasks/PropertyRow";
 import { RecurrencePicker } from "@/components/tasks/RecurrencePicker";
 import { ReminderPicker } from "@/components/tasks/ReminderPicker";
+import { dueInfo, isClosed, PRIORITIES, shownPriority, STATUSES } from "@/components/tasks/taskDisplay";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state";
 import { useWidgetBesideDrawer } from "@/components/ai/AiWidget";
 import { useTabActive, useTabKeydown } from "@/components/layout/TabActive";
@@ -61,7 +66,9 @@ import {
   saveNotes,
   taskAutosaveKey,
 } from "@/lib/taskActions";
+import { openTodayWindow } from "@/lib/todayWindow";
 import { cn } from "@/lib/utils";
+import { usePomodoroStore } from "@/stores/pomodoroStore";
 import { useTaskStore, type TaskPatch } from "@/stores/taskStore";
 import * as taskQueries from "@/db/queries/tasks";
 import * as reminderQueries from "@/db/queries/reminders";
@@ -73,40 +80,27 @@ interface TaskDetailDrawerProps {
   onClose: () => void;
 }
 
-const PRIORITY_OPTIONS = [
-  { value: "none", label: "None", icon: Minus, color: "text-muted-foreground" },
-  { value: "low", label: "Low", icon: AlertCircle, color: "text-blue-400" },
-  { value: "medium", label: "Medium", icon: AlertTriangle, color: "text-yellow-500" },
-  { value: "high", label: "High", icon: ArrowUp, color: "text-orange-500" },
-  { value: "urgent", label: "Urgent", icon: Flame, color: "text-red-500" },
-];
-
-const STATUS_OPTIONS = [
-  { value: "todo", label: "To Do" },
-  { value: "in_progress", label: "In Progress" },
-  { value: "done", label: "Done" },
-  { value: "cancelled", label: "Cancelled" },
-];
-
 const FOCUSABLE =
-  'button:not(:disabled), input:not(:disabled), [href], [tabindex="0"], [contenteditable="true"]';
+  'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), [href], [tabindex="0"], [contenteditable="true"]';
 
-/** Slides over the page of its own app tab. The tab bar above it (34px) stays usable. */
+const CLOSE_MS = 200;
+
+/** Slides over the page of its own app tab. The toolbar above it (52px) stays usable. */
 export function TaskDetailDrawer({ taskId, onClose }: TaskDetailDrawerProps) {
   const { isActive } = useTabActive();
-  const [visible, setVisible] = useState(false);
+  const [closing, setClosing] = useState(false);
   const [fullPage, setFullPage] = useState(false);
   useWidgetBesideDrawer(isActive && !fullPage);
   const panelRef = useRef<HTMLDivElement>(null);
   const closeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  // It slides in once, not when its tab is shown again or its size changes.
+  const opened = useRef(false);
 
   useEffect(() => {
-    const frame = requestAnimationFrame(() => setVisible(true));
-    return () => {
-      cancelAnimationFrame(frame);
-      // The drawer went on to another task, or is gone already
-      clearTimeout(closeTimer.current);
-    };
+    opened.current = true;
+    setClosing(false);
+    // The drawer went on to another task, or is gone already
+    return () => clearTimeout(closeTimer.current);
   }, [taskId]);
 
   // Keyboard focus moves into the drawer, and back to where it was afterwards.
@@ -118,9 +112,9 @@ export function TaskDetailDrawer({ taskId, onClose }: TaskDetailDrawerProps) {
   }, [isActive]);
 
   const handleClose = () => {
-    setVisible(false);
+    setClosing(true);
     clearTimeout(closeTimer.current);
-    closeTimer.current = setTimeout(onClose, 200);
+    closeTimer.current = setTimeout(onClose, CLOSE_MS);
   };
 
   // Menus, dialogs, and inputs that use Escape themselves mark it as handled.
@@ -146,32 +140,40 @@ export function TaskDetailDrawer({ taskId, onClose }: TaskDetailDrawerProps) {
 
   if (!isActive) return null;
 
+  const hidden = fullPage ? { opacity: 0 } : { opacity: 0, x: "100%" };
+  const leave = { duration: CLOSE_MS / 1000, ease: "easeOut" } as const;
+
   return createPortal(
     <>
-      {/* Backdrop — only shown in normal drawer mode */}
+      {/* Only beside the drawer: a full page covers everything */}
       {!fullPage && (
-        <div
-          className={cn(
-            "fixed inset-0 right-[var(--ai-dock,0px)] z-40 bg-black/30 transition-opacity duration-200",
-            visible ? "opacity-100" : "opacity-0",
-          )}
+        <motion.div
+          className="fixed inset-0 right-[var(--ai-dock,0px)] z-40 bg-night-deep/30"
+          initial={opened.current ? false : { opacity: 0 }}
+          animate={{ opacity: closing ? 0 : 1 }}
+          transition={leave}
           onClick={handleClose}
         />
       )}
 
-      <div
+      <motion.div
         ref={panelRef}
         role="dialog"
         aria-modal={!fullPage}
         aria-label="Task details"
         tabIndex={-1}
         onKeyDown={handleTab}
+        initial={opened.current ? false : hidden}
+        animate={closing ? hidden : { opacity: 1, x: 0 }}
+        transition={
+          closing ? leave : { type: "spring", stiffness: 420, damping: 34, opacity: { duration: 0.16 } }
+        }
         className={cn(
-          "z-40 flex flex-col bg-background shadow-2xl outline-none transition-all duration-200 ease-out",
+          "z-40 flex flex-col overflow-hidden bg-card outline-none",
           fullPage
             ? "absolute inset-0"
-            : "fixed bottom-0 right-[var(--ai-dock,0px)] top-[34px] w-[480px] max-w-[90vw] border-l border-border/50",
-          !fullPage && (visible ? "translate-x-0" : "translate-x-full"),
+            : // With its margin it stays within the 480px that the chat keeps free
+              "elev-pop fixed top-[60px] right-[calc(var(--ai-dock,0px)+12px)] bottom-3 w-[460px] max-w-[calc(100vw-24px)] rounded-3xl",
         )}
       >
         {/* Keyed, so nothing of one task can end up in another */}
@@ -183,7 +185,7 @@ export function TaskDetailDrawer({ taskId, onClose }: TaskDetailDrawerProps) {
           onClose={handleClose}
           onDeleted={onClose}
         />
-      </div>
+      </motion.div>
     </>,
     // Full page keeps the sidebar visible. The drawer overlays everything.
     fullPage ? (document.getElementById("main-content") ?? document.body) : document.body,
@@ -232,34 +234,11 @@ function TaskDetailContent({
   const [savingSubtask, setSavingSubtask] = useState(false);
   const [newSubtaskTitle, setNewSubtaskTitle] = useState("");
   const [reminders, setReminders] = useState<ReminderRow[]>([]);
-  // Properties section collapsed by default — focus stays on Title + Notes
-  const [propertiesOpen, setPropertiesOpen] = useState(false);
-  const [subtasksOpen, setSubtasksOpen] = useState(false);
-  const [subtaskHeight, setSubtaskHeight] = useState(120);
-
-  const isResizingRef = useRef(false);
-  const resizeStartY = useRef(0);
-  const resizeStartHeight = useRef(0);
-
-  const handleResizeMouseDown = useCallback((e: React.MouseEvent) => {
-    e.preventDefault();
-    isResizingRef.current = true;
-    resizeStartY.current = e.clientY;
-    resizeStartHeight.current = subtaskHeight;
-
-    const onMouseMove = (ev: MouseEvent) => {
-      if (!isResizingRef.current) return;
-      const delta = resizeStartY.current - ev.clientY; // drag up → bigger
-      setSubtaskHeight(Math.max(80, Math.min(500, resizeStartHeight.current + delta)));
-    };
-    const onMouseUp = () => {
-      isResizingRef.current = false;
-      window.removeEventListener("mousemove", onMouseMove);
-      window.removeEventListener("mouseup", onMouseUp);
-    };
-    window.addEventListener("mousemove", onMouseMove);
-    window.addEventListener("mouseup", onMouseUp);
-  }, [subtaskHeight]);
+  const [propertiesOpen, setPropertiesOpen] = useState(true);
+  const [startingFocus, setStartingFocus] = useState(false);
+  const isFocused = usePomodoroStore(
+    (s) => s.linkedTaskId === taskId && (s.pausedFrom ?? s.status) === "working",
+  );
 
   /** What the database holds, as far as this drawer knows */
   const saved = useRef<{ title: string; estimate: number | null }>({ title: "", estimate: null });
@@ -318,7 +297,6 @@ function TaskDetailContent({
       setTask(row);
       setSubtasks(subs);
       setReminders(rems);
-      if (first && subs.length > 0) setSubtasksOpen(true);
 
       const pending = (field: "title" | "content" | "estimate") =>
         hasPendingAutosave(taskAutosaveKey(taskId, field));
@@ -421,6 +399,16 @@ function TaskDetailContent({
     if (!(await setStatus(taskId, status))) void refresh();
   };
 
+  const startFocus = async () => {
+    setStartingFocus(true);
+    const timer = usePomodoroStore.getState();
+    timer.tick();
+    await timer.focusTask(taskId);
+    // The timer runs, and tells when it is done, in that window.
+    if (usePomodoroStore.getState().linkedTaskId === taskId) await openTodayWindow();
+    setStartingFocus(false);
+  };
+
   const handleDelete = async () => {
     try {
       if (!(await confirmDeleteTask(taskId, title.trim() || saved.current.title))) return;
@@ -466,53 +454,48 @@ function TaskDetailContent({
   };
   const statuses = [titleSave.status, estimateSave.status, notesSave.status];
 
-  const header = (menu?: ReactNode) => (
-    <>
-      <div className="flex items-center justify-between px-5 py-3">
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <span className="font-medium">Task details</span>
-          {load.status === "ready" && !notesConflict && (
-            <span role="status" className="text-muted-foreground/70">
-              {statuses.includes("error") ? (
-                <span className="text-destructive">
-                  Not saved ·{" "}
-                  <button type="button" className="underline" onClick={retrySaves}>
-                    Retry
-                  </button>
-                </span>
-              ) : statuses.includes("saving") || statuses.includes("pending") ? (
-                "Saving..."
-              ) : statuses.includes("saved") ? (
-                "Saved"
-              ) : null}
-            </span>
-          )}
-        </div>
-        <div className="flex items-center gap-1">
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-7 w-7 text-muted-foreground"
-            title={fullPage ? "Collapse" : "Expand"}
-            aria-label={fullPage ? "Collapse" : "Expand"}
-            onClick={onToggleFullPage}
-          >
-            {fullPage ? <Shrink className="h-3.5 w-3.5" /> : <Expand className="h-3.5 w-3.5" />}
-          </Button>
-          {menu}
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-7 w-7 text-muted-foreground"
-            aria-label="Close"
-            onClick={onClose}
-          >
-            <X className="h-3.5 w-3.5" />
-          </Button>
-        </div>
+  const header = (start?: ReactNode, menu?: ReactNode) => (
+    <div className="flex shrink-0 items-center gap-2 px-5 pt-4 pb-2">
+      {start}
+      {load.status === "ready" && !notesConflict && (
+        <span role="status" className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          {statuses.includes("error") ? (
+            <>
+              <TriangleAlert className="size-3.5 text-danger" />
+              <span className="text-danger-ink">Not saved</span>
+              <button type="button" className="font-semibold text-blue-ink hover:underline" onClick={retrySaves}>
+                Try again
+              </button>
+            </>
+          ) : statuses.includes("saving") || statuses.includes("pending") ? (
+            <>
+              <Spinner className="size-3" />
+              Saving
+            </>
+          ) : statuses.includes("saved") ? (
+            <>
+              <Check className="size-3.5 text-success" />
+              Saved
+            </>
+          ) : null}
+        </span>
+      )}
+      <div className="ml-auto flex items-center gap-0.5">
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          title={fullPage ? "Collapse" : "Expand"}
+          aria-label={fullPage ? "Collapse" : "Expand"}
+          onClick={onToggleFullPage}
+        >
+          {fullPage ? <Shrink /> : <Expand />}
+        </Button>
+        {menu}
+        <Button variant="ghost" size="icon-sm" title="Close" aria-label="Close" onClick={onClose}>
+          <X />
+        </Button>
       </div>
-      <Separator />
-    </>
+    </div>
   );
 
   if (load.status !== "ready" || !task) {
@@ -562,267 +545,142 @@ function TaskDetailContent({
             }
           />
         ) : (
-          <LoadingState />
+          <LoadingState label="Loading the task" />
         )}
       </>
     );
   }
 
-  const priorityCfg = PRIORITY_OPTIONS.find((p) => p.value === task.priority);
-  const PriorityIcon = priorityCfg?.icon ?? Minus;
+  const priority = shownPriority(task);
+  const due = dueInfo(task);
+  const status = STATUSES.find((s) => s.value === task.status);
   const projectName = projects.find((p) => p.id === task.project_id)?.name;
-  const hasMetadata =
-    task.status !== "todo" ||
-    task.priority !== "none" ||
-    task.project_id != null ||
-    task.due_date != null ||
-    currentLabels.length > 0;
+  const closed = isClosed(task);
+  const doneSteps = subtasks.filter((s) => s.status === "done").length;
+  // A full page has room to keep the lines readable
+  const column = cn("px-6", fullPage && "mx-auto w-full max-w-3xl");
 
   return (
     <>
       {header(
+        <Select value={task.status} onValueChange={(v) => changeStatus(v as TaskStatus)}>
+          <SelectTrigger
+            size="sm"
+            aria-label="Status"
+            className={cn(
+              "gap-1.5 rounded-full border-transparent px-3 text-xs font-semibold data-[size=sm]:h-7",
+              status?.pill,
+            )}
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {STATUSES.map((s) => (
+              <SelectItem key={s.value} value={s.value}>
+                <span className={cn("size-2 rounded-full", s.dot)} />
+                {s.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>,
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7 text-muted-foreground"
-              aria-label="More actions"
-            >
-              <MoreHorizontal className="h-4 w-4" />
+            <Button variant="ghost" size="icon-sm" title="More actions" aria-label="More actions">
+              <MoreHorizontal />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-52">
             <DropdownMenuItem onClick={() => setPropertiesOpen((v) => !v)}>
+              <ListTree />
               {propertiesOpen ? "Hide properties" : "Show properties"}
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuItem
-              className="text-destructive focus:text-destructive"
-              onClick={handleDelete}
-            >
-              <Trash2 className="mr-2 h-3.5 w-3.5" />Delete task
+            <DropdownMenuItem variant="destructive" onClick={handleDelete}>
+              <Trash2 />
+              Delete task
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>,
       )}
 
-      {/* Scrollable content — Notes + Properties (subtasks lives below, outside scroll) */}
-      <div className="sidebar-scroll min-h-0 flex-1 overflow-auto">
-        <div className="flex w-full flex-col">
+      <div className="min-h-0 flex-1 overflow-y-auto pb-6">
+        <div className={cn(column, "pt-2")}>
+          <TitleField
+            value={title}
+            onChange={handleTitleChange}
+            onBlur={handleTitleBlur}
+            label="Task title"
+            className="text-[26px] leading-8"
+          />
 
-          {/* ── Title ── */}
-          <div className="px-14 pt-5">
-            <Input
-              value={title}
-              onChange={(e) => handleTitleChange(e.target.value)}
-              onBlur={handleTitleBlur}
-              onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
-              className="border-none bg-transparent px-0 text-xl font-semibold shadow-none placeholder:text-muted-foreground/40 focus-visible:ring-0"
-              placeholder="Task title"
-              aria-label="Task title"
-            />
-          </div>
+          {/* What is set, while the properties are hidden */}
+          {!propertiesOpen && (
+            <div className="mt-3 flex flex-wrap gap-1.5 empty:hidden">
+              {projectName && <Badge>{projectName}</Badge>}
+              {due && (
+                <Badge
+                  variant={due.state === "overdue" ? "destructive" : due.state === "today" ? "warning" : "secondary"}
+                >
+                  {due.state === "overdue" ? `Overdue, ${due.label}` : due.label}
+                </Badge>
+              )}
+              {priority && (
+                <Badge variant="secondary">
+                  <priority.icon className={priority.color} />
+                  {priority.label}
+                </Badge>
+              )}
+              {currentLabels.map((l) => (
+                <Badge key={l.id} variant="secondary">
+                  <span className="size-2 rounded-full" style={{ backgroundColor: l.color }} />
+                  {l.name}
+                </Badge>
+              ))}
+            </div>
+          )}
 
-          {/* ── Properties toggle ── */}
-          <div className="px-14 pb-2 pt-2">
-            <button
-              onClick={() => setPropertiesOpen((v) => !v)}
-              className="flex items-center gap-1.5 text-xs text-muted-foreground/60 transition-colors hover:text-muted-foreground"
-            >
-              <ChevronRight
-                className={cn("h-3 w-3 transition-transform", propertiesOpen && "rotate-90")}
-              />
-              Properties
-            </button>
-
-            {/* Summary chips when collapsed + has non-default values */}
-            {!propertiesOpen && hasMetadata && (
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                {task.status !== "todo" && (
-                  <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
-                    {STATUS_OPTIONS.find((s) => s.value === task.status)?.label}
-                  </span>
-                )}
-                {task.priority !== "none" && (
-                  <span className={cn("flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px]", priorityCfg?.color)}>
-                    <PriorityIcon className="h-2.5 w-2.5" />{priorityCfg?.label}
-                  </span>
-                )}
-                {projectName && (
-                  <span className="flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
-                    <FolderKanban className="h-2.5 w-2.5" />{projectName}
-                  </span>
-                )}
-                {task.due_date && (
-                  <span className="flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
-                    <Calendar className="h-2.5 w-2.5" />{task.due_date}
-                  </span>
-                )}
-                {currentLabels.map((l) => (
-                  <span
-                    key={l.id}
-                    className="rounded-full px-2 py-0.5 text-[11px] text-white"
-                    style={{ backgroundColor: l.color }}
-                  >
-                    {l.name}
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* ── Properties panel (expanded) ── */}
           {propertiesOpen && (
-            <div className="space-y-2.5 border-y border-border/40 bg-muted/10 px-5 py-3">
-              {/* Status */}
-              <div className="flex items-center gap-3">
-                <span className="w-20 shrink-0 text-xs text-muted-foreground">Status</span>
-                <Select value={task.status} onValueChange={(v) => changeStatus(v as TaskStatus)}>
-                  <SelectTrigger className="h-7 flex-1 text-xs"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {STATUS_OPTIONS.map((opt) => (
-                      <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              {/* Priority */}
-              <div className="flex items-center gap-3">
-                <span className="w-20 shrink-0 text-xs text-muted-foreground">Priority</span>
-                <Select value={task.priority} onValueChange={(v) => patchTask({ priority: v })}>
-                  <SelectTrigger className="h-7 flex-1 text-xs"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {PRIORITY_OPTIONS.map((opt) => {
-                      const Icon = opt.icon;
-                      return (
-                        <SelectItem key={opt.value} value={opt.value}>
-                          <div className="flex items-center gap-2">
-                            <Icon className={cn("h-3.5 w-3.5", opt.color)} />{opt.label}
-                          </div>
-                        </SelectItem>
-                      );
-                    })}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              {/* Project */}
-              <div className="flex items-center gap-3">
-                <span className="flex w-20 shrink-0 items-center gap-1 text-xs text-muted-foreground">
-                  <FolderKanban className="h-3 w-3" />Project
-                </span>
+            <div className="mt-4 space-y-0.5">
+              <PropertyRow icon={FolderKanban} label="Project">
                 <Select
                   value={task.project_id ?? "__none__"}
                   onValueChange={(v) => patchTask({ project_id: v === "__none__" ? null : v })}
                 >
-                  <SelectTrigger className="h-7 flex-1 text-xs"><SelectValue placeholder="No project" /></SelectTrigger>
+                  <SelectTrigger size="sm" aria-label="Project" className={quietControl}>
+                    <SelectValue placeholder="No project" />
+                  </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="__none__">No project</SelectItem>
                     {task.project_id && !projectName && (
                       <SelectItem value={task.project_id}>Archived project</SelectItem>
                     )}
                     {projects.map((p) => (
-                      <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
+                      <SelectItem key={p.id} value={p.id}>
+                        {p.name}
+                      </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
-              </div>
+              </PropertyRow>
 
-              {/* Due date */}
-              <div className="flex items-center gap-3">
-                <span className="flex w-20 shrink-0 items-center gap-1 text-xs text-muted-foreground">
-                  <Calendar className="h-3 w-3" />Due date
-                </span>
-                <DatePicker
-                  value={task.due_date ?? null}
-                  onChange={(date) => patchTask({ due_date: date })}
-                  size="sm"
-                  className="flex-1"
-                />
-              </div>
-
-              {/* Due time */}
-              <div className="flex items-center gap-3">
-                <span className="flex w-20 shrink-0 items-center gap-1 text-xs text-muted-foreground">
-                  <Clock className="h-3 w-3" />Due time
-                </span>
-                <Input
-                  type="time"
-                  aria-label="Due time"
-                  value={task.due_time ?? ""}
-                  onChange={(e) => patchTask({ due_time: e.target.value || null })}
-                  className="h-7 flex-1 text-xs"
-                />
-              </div>
-
-              {/* Estimate */}
-              <div className="flex items-center gap-3">
-                <span className="flex w-20 shrink-0 items-center gap-1 text-xs text-muted-foreground">
-                  <Clock className="h-3 w-3" />Estimate
-                </span>
-                <Input
-                  value={estimateInput}
-                  onChange={(e) => handleEstimateChange(e.target.value)}
-                  onBlur={() => {
-                    if (estimate !== undefined) setEstimateInput(formatDuration(estimate));
-                    void estimateSave.flush();
-                  }}
-                  aria-label="Estimate"
-                  aria-invalid={estimate === undefined}
-                  onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
-                  placeholder="e.g. 1h 30m, 45m"
-                  className="h-7 flex-1 text-xs"
-                />
-              </div>
-
-              {estimate === undefined && (
-                <p className="pl-[92px] text-[11px] text-destructive">
-                  Not saved. Write it like 45m or 1h 30m.
-                </p>
-              )}
-
-              {/* Recurrence */}
-              <RecurrencePicker
-                value={task.recurrence_rule ?? null}
-                onChange={(rule) => patchTask({ recurrence_rule: rule })}
-              />
-
-              {/* Labels */}
-              <div>
-                <div className="mb-1.5 flex items-center gap-1">
-                  <Tag className="h-3 w-3 text-muted-foreground" />
-                  <span className="text-xs text-muted-foreground">Labels</span>
+              <PropertyRow icon={Calendar} label="Due">
+                <div className="flex gap-1.5">
+                  <DatePicker
+                    value={task.due_date ?? null}
+                    onChange={(date) => patchTask({ due_date: date })}
+                    placeholder="No date"
+                    className={cn(quietControl, "min-w-0 flex-1")}
+                  />
+                  <Input
+                    type="time"
+                    aria-label="Due time"
+                    value={task.due_time ?? ""}
+                    onChange={(e) => patchTask({ due_time: e.target.value || null })}
+                    className={cn(quietControl, "w-28 shrink-0 dark:[color-scheme:dark]")}
+                  />
                 </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {labels.map((label) => {
-                    const isAssigned = currentLabels.some((l) => l.id === label.id);
-                    return (
-                      <button
-                        key={label.id}
-                        type="button"
-                        aria-pressed={isAssigned}
-                        onClick={() => toggleTaskLabel(taskId, label)}
-                        className={cn(
-                          "rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors",
-                          isAssigned
-                            ? "border-transparent text-white"
-                            : "border-border text-muted-foreground hover:border-foreground/20",
-                        )}
-                        style={isAssigned ? { backgroundColor: label.color } : undefined}
-                      >
-                        {label.name}
-                      </button>
-                    );
-                  })}
-                  {labels.length === 0 && (
-                    <span className="text-[11px] text-muted-foreground">No labels yet</span>
-                  )}
-                </div>
-              </div>
+              </PropertyRow>
 
-              {/* Reminders */}
               <ReminderPicker
                 reminders={reminders}
                 onAdd={async (remindAt) => {
@@ -851,122 +709,119 @@ function TaskDetailContent({
                   }
                 }}
               />
-            </div>
-          )}
 
-          {/* ── Notes ── */}
-          <div className="min-h-[200px] flex-1 pb-5 pt-4">
-            <span className="mb-1 block px-14 text-xs font-medium text-muted-foreground">Notes</span>
-            {notesConflict && (
-              <div
-                role="alert"
-                className="mx-14 mb-2 flex flex-wrap items-center gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs"
-              >
-                <span className="flex-1">
-                  These notes were changed in another window. Yours aren't saved.
-                </span>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-7 text-xs"
-                  disabled={resolving}
-                  onClick={() => resolveConflict(false)}
-                >
-                  Reload
-                </Button>
-                <Button
-                  size="sm"
-                  className="h-7 text-xs"
-                  disabled={resolving}
-                  onClick={() => resolveConflict(true)}
-                >
-                  Keep mine
-                </Button>
-              </div>
-            )}
-            {/* Override bn-editor's default pl:56px/pr:32px to match px-5 of other elements */}
-            <div className="[&_.bn-editor]:!pl-14 [&_.bn-editor]:!pr-14">
-              <BlockNoteEditor
-                key={notes.version}
-                initialContent={notes.content}
-                onChange={notesSave.schedule}
+              <RecurrencePicker
+                value={task.recurrence_rule ?? null}
+                onChange={(rule) => patchTask({ recurrence_rule: rule })}
               />
+
+              <PropertyRow icon={Flag} label="Priority">
+                <Select value={task.priority} onValueChange={(v) => patchTask({ priority: v })}>
+                  <SelectTrigger size="sm" aria-label="Priority" className={quietControl}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {PRIORITIES.map(({ value, label, icon: Icon, color }) => (
+                      <SelectItem key={value} value={value}>
+                        <Icon className={cn("size-3.5", color)} />
+                        {label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </PropertyRow>
+
+              <PropertyRow icon={Hourglass} label="Estimate">
+                <Input
+                  value={estimateInput}
+                  onChange={(e) => handleEstimateChange(e.target.value)}
+                  onBlur={() => {
+                    if (estimate !== undefined) setEstimateInput(formatDuration(estimate));
+                    void estimateSave.flush();
+                  }}
+                  aria-label="Estimate"
+                  aria-invalid={estimate === undefined}
+                  onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+                  placeholder="Such as 45m or 1h 30m"
+                  className={quietControl}
+                />
+                {estimate === undefined && (
+                  <p className="px-2 py-1 text-xs text-danger-ink">
+                    Not saved. Write it like 45m or 1h 30m.
+                  </p>
+                )}
+              </PropertyRow>
+
+              <PropertyRow icon={Tag} label="Labels">
+                <div className="flex min-h-8 flex-wrap items-center gap-1.5 py-1 pl-2">
+                  {labels.map((label) => {
+                    const isAssigned = currentLabels.some((l) => l.id === label.id);
+                    return (
+                      <button
+                        key={label.id}
+                        type="button"
+                        aria-pressed={isAssigned}
+                        onClick={() => toggleTaskLabel(taskId, label)}
+                        className={cn(
+                          "flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                          isAssigned
+                            ? "bg-blue-soft text-blue-ink"
+                            : "bg-track text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        <span className="size-2 rounded-full" style={{ backgroundColor: label.color }} />
+                        {label.name}
+                        {isAssigned && <Check className="size-3" />}
+                      </button>
+                    );
+                  })}
+                  {labels.length === 0 && (
+                    <span className="text-[13px] text-muted-foreground">No labels yet</span>
+                  )}
+                </div>
+              </PropertyRow>
             </div>
-          </div>
-
-        </div>
-      </div>
-
-      {/* ── Subtasks — bottom-anchored, resizable ── */}
-      <div
-        className="relative flex shrink-0 flex-col border-t border-border/40"
-        style={subtasksOpen ? { height: subtaskHeight } : undefined}
-      >
-        {/* Resize handle — drag up/down to resize */}
-        {subtasksOpen && (
-          <div
-            onMouseDown={handleResizeMouseDown}
-            className="absolute inset-x-0 top-0 z-10 flex h-3 cursor-ns-resize items-center justify-center"
-          >
-            <div className="h-[3px] w-10 rounded-full bg-border/60 transition-colors group-hover:bg-border" />
-          </div>
-        )}
-
-        {/* Header row */}
-        <div className="flex flex-shrink-0 items-center px-5 pb-1 pt-3">
-          <button
-            type="button"
-            aria-expanded={subtasksOpen}
-            onClick={() => setSubtasksOpen((v) => !v)}
-            className="flex flex-1 items-center gap-1.5 text-xs text-muted-foreground/60 transition-colors hover:text-muted-foreground"
-          >
-            <ChevronRight
-              className={cn("h-3 w-3 transition-transform", subtasksOpen && "rotate-90")}
-            />
-            <CheckSquare2 className="h-3 w-3" />
-            Subtasks
-            {subtasks.length > 0 && (
-              <span className="ml-1 rounded-full bg-muted px-1.5 py-0.5 text-[10px] tabular-nums text-muted-foreground">
-                {subtasks.filter((s) => s.status === "done").length}/{subtasks.length}
-              </span>
-            )}
-          </button>
-          {task.depth < 2 && (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-5 w-5"
-              aria-label="Add subtask"
-              onClick={() => {
-                setSubtasksOpen(true);
-                setAddingSubtask(true);
-              }}
-            >
-              <Plus className="h-3 w-3" />
-            </Button>
           )}
-        </div>
 
-        {/* Scrollable subtask list */}
-        {subtasksOpen && (
-          <div className="flex-1 overflow-auto px-5 pb-3">
-            <div className="space-y-1">
-              {subtasks.map((sub) => {
-                return (
-                  <div key={sub.id} className="flex items-center gap-2 rounded-md px-1 py-0.5 hover:bg-muted/40">
-                    <TaskCheckbox
-                      status={sub.status as TaskStatus}
-                      label={sub.title}
-                      onChange={() => handleToggleSubtask(sub)}
-                    />
-                    <span className={cn("text-xs", (sub.status === "done" || sub.status === "cancelled") && "text-muted-foreground line-through")}>
-                      {sub.title}
-                    </span>
-                  </div>
-                );
-              })}
-              {addingSubtask && (
-                <div className="mt-1 flex items-center gap-2">
+          <hr className="my-4 border-border" />
+
+          {/* Steps */}
+          <section aria-label="Steps">
+            <div className="flex h-8 items-center gap-2">
+              <h3 className="font-display text-[17px] font-semibold">Steps</h3>
+              {subtasks.length > 0 && (
+                <span className="ml-auto text-xs tabular-nums text-muted-foreground">
+                  {doneSteps} of {subtasks.length}
+                </span>
+              )}
+            </div>
+            <div className="mt-1 space-y-0.5">
+              {subtasks.map((sub) => (
+                <div
+                  key={sub.id}
+                  className="-mx-2 flex items-start gap-2.5 rounded-xl px-2 py-1.5 transition-colors hover:bg-well"
+                >
+                  <TaskCheckbox
+                    status={sub.status as TaskStatus}
+                    label={sub.title}
+                    onChange={() => handleToggleSubtask(sub)}
+                    className="mt-px"
+                  />
+                  <span
+                    className={cn(
+                      "min-w-0 text-sm break-words transition-colors duration-300",
+                      isClosed(sub) && "text-muted-foreground line-through",
+                    )}
+                  >
+                    {sub.title}
+                  </span>
+                </div>
+              ))}
+              {subtasks.length === 0 && task.depth >= 2 && (
+                <p className="text-[13px] text-muted-foreground">A step at this level can't have its own steps.</p>
+              )}
+              {addingSubtask ? (
+                <div className="flex items-center gap-2 pt-1">
                   <Input
                     autoFocus
                     value={newSubtaskTitle}
@@ -979,22 +834,96 @@ function TaskDetailContent({
                         setNewSubtaskTitle("");
                       }
                     }}
-                    placeholder="Subtask title..."
-                    className="h-7 flex-1 text-xs"
+                    placeholder="What is the next step?"
+                    aria-label="Step title"
+                    className="h-8 flex-1 text-[13px] md:text-[13px]"
                   />
-                  <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={!newSubtaskTitle.trim() || savingSubtask} onClick={handleAddSubtask}>
-                    Add
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={!newSubtaskTitle.trim()}
+                    loading={savingSubtask}
+                    onClick={handleAddSubtask}
+                  >
+                    {savingSubtask ? "Adding" : "Add"}
                   </Button>
                 </div>
-              )}
-              {subtasks.length === 0 && !addingSubtask && (
-                <p className="text-[11px] text-muted-foreground/50">No subtasks yet</p>
+              ) : (
+                task.depth < 2 && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="-ml-2.5 text-muted-foreground"
+                    onClick={() => setAddingSubtask(true)}
+                  >
+                    <Plus />
+                    Add step
+                  </Button>
+                )
               )}
             </div>
+          </section>
+        </div>
+
+        {/* Notes */}
+        <section aria-label="Notes" className={cn(column, "mt-5")}>
+          <h3 className="mb-2 font-display text-[17px] font-semibold">Notes</h3>
+          {notesConflict && (
+            <div
+              role="alert"
+              className="mb-2 flex flex-wrap items-center gap-2 rounded-2xl bg-warning-soft px-3.5 py-2.5 text-[13px] text-warning-ink"
+            >
+              <TriangleAlert className="size-4 shrink-0" />
+              <span className="flex-1">
+                These notes were changed in another window. Yours aren't saved.
+              </span>
+              <Button size="sm" variant="outline" disabled={resolving} onClick={() => resolveConflict(false)}>
+                Reload
+              </Button>
+              <Button size="sm" disabled={resolving} onClick={() => resolveConflict(true)}>
+                Keep mine
+              </Button>
+            </div>
+          )}
+          {/* The room on the left is for the editor's block menu */}
+          <div className="min-h-40 rounded-2xl bg-well py-3 [&_.bn-editor]:!pr-4 [&_.bn-editor]:!pl-13">
+            <BlockNoteEditor
+              key={notes.version}
+              initialContent={notes.content}
+              onChange={notesSave.schedule}
+            />
           </div>
-        )}
+        </section>
       </div>
 
+      <div className="shrink-0 border-t border-border py-3.5">
+        <div className={cn(column, "flex flex-wrap items-center gap-2.5")}>
+          {closed ? (
+            <Button variant="secondary" onClick={() => changeStatus("todo")}>
+              <RotateCcw />
+              Reopen
+            </Button>
+          ) : (
+            <>
+              {isFocused && !startingFocus ? (
+                <Button onClick={() => void openTodayWindow()}>
+                  <Timer />
+                  Show focus timer
+                </Button>
+              ) : (
+                <Button loading={startingFocus} onClick={startFocus}>
+                  <Play />
+                  {startingFocus ? "Starting focus" : "Start focus"}
+                </Button>
+              )}
+              <Button variant="secondary" onClick={() => changeStatus("done")}>
+                <Check />
+                Mark done
+              </Button>
+            </>
+          )}
+        </div>
+      </div>
     </>
   );
 }

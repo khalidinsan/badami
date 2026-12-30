@@ -19,6 +19,7 @@ import { Route as ServersIndexRouteImport } from "./routes/servers/index"
 import { Route as ProjectsIndexRouteImport } from "./routes/projects/index"
 import { Route as PlanningIndexRouteImport } from "./routes/planning/index"
 import { Route as LocalDevIndexRouteImport } from "./routes/local-dev/index"
+import { Route as HomeIndexRouteImport } from "./routes/home/index"
 import { Route as DatabaseIndexRouteImport } from "./routes/database/index"
 import { Route as CredentialsIndexRouteImport } from "./routes/credentials/index"
 import { Route as ApiIndexRouteImport } from "./routes/api/index"
@@ -78,6 +79,11 @@ const LocalDevIndexRoute = LocalDevIndexRouteImport.update({
   path: "/local-dev/",
   getParentRoute: () => rootRouteImport,
 } as any)
+const HomeIndexRoute = HomeIndexRouteImport.update({
+  id: "/home/",
+  path: "/home/",
+  getParentRoute: () => rootRouteImport,
+} as any)
 const DatabaseIndexRoute = DatabaseIndexRouteImport.update({
   id: "/database/",
   path: "/database/",
@@ -130,6 +136,7 @@ export interface FileRoutesByFullPath {
   "/api/": typeof ApiIndexRoute
   "/credentials/": typeof CredentialsIndexRoute
   "/database/": typeof DatabaseIndexRoute
+  "/home/": typeof HomeIndexRoute
   "/local-dev/": typeof LocalDevIndexRoute
   "/planning/": typeof PlanningIndexRoute
   "/projects/": typeof ProjectsIndexRoute
@@ -149,6 +156,7 @@ export interface FileRoutesByTo {
   "/api": typeof ApiIndexRoute
   "/credentials": typeof CredentialsIndexRoute
   "/database": typeof DatabaseIndexRoute
+  "/home": typeof HomeIndexRoute
   "/local-dev": typeof LocalDevIndexRoute
   "/planning": typeof PlanningIndexRoute
   "/projects": typeof ProjectsIndexRoute
@@ -170,6 +178,7 @@ export interface FileRoutesById {
   "/api/": typeof ApiIndexRoute
   "/credentials/": typeof CredentialsIndexRoute
   "/database/": typeof DatabaseIndexRoute
+  "/home/": typeof HomeIndexRoute
   "/local-dev/": typeof LocalDevIndexRoute
   "/planning/": typeof PlanningIndexRoute
   "/projects/": typeof ProjectsIndexRoute
@@ -192,6 +201,7 @@ export interface FileRouteTypes {
     | "/api/"
     | "/credentials/"
     | "/database/"
+    | "/home/"
     | "/local-dev/"
     | "/planning/"
     | "/projects/"
@@ -211,6 +221,7 @@ export interface FileRouteTypes {
     | "/api"
     | "/credentials"
     | "/database"
+    | "/home"
     | "/local-dev"
     | "/planning"
     | "/projects"
@@ -231,6 +242,7 @@ export interface FileRouteTypes {
     | "/api/"
     | "/credentials/"
     | "/database/"
+    | "/home/"
     | "/local-dev/"
     | "/planning/"
     | "/projects/"
@@ -252,6 +264,7 @@ export interface RootRouteChildren {
   ApiIndexRoute: typeof ApiIndexRoute
   CredentialsIndexRoute: typeof CredentialsIndexRoute
   DatabaseIndexRoute: typeof DatabaseIndexRoute
+  HomeIndexRoute: typeof HomeIndexRoute
   LocalDevIndexRoute: typeof LocalDevIndexRoute
   PlanningIndexRoute: typeof PlanningIndexRoute
   ProjectsIndexRoute: typeof ProjectsIndexRoute
@@ -331,6 +344,13 @@ declare module "@tanstack/react-router" {
       path: "/local-dev"
       fullPath: "/local-dev/"
       preLoaderRoute: typeof LocalDevIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/home/": {
+      id: "/home/"
+      path: "/home"
+      fullPath: "/home/"
+      preLoaderRoute: typeof HomeIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/database/": {
@@ -415,6 +435,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiIndexRoute: ApiIndexRoute,
   CredentialsIndexRoute: CredentialsIndexRoute,
   DatabaseIndexRoute: DatabaseIndexRoute,
+  HomeIndexRoute: HomeIndexRoute,
   LocalDevIndexRoute: LocalDevIndexRoute,
   PlanningIndexRoute: PlanningIndexRoute,
   ProjectsIndexRoute: ProjectsIndexRoute,

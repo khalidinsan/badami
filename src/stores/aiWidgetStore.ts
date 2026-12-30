@@ -3,6 +3,14 @@ import { create } from "zustand";
 /** What the button shows while the chat itself isn't on screen */
 export type AiStatus = "idle" | "running" | "waiting" | "unseen";
 
+/** An answer that came in while no chat was on screen, shown beside the button for a moment */
+export interface AiNews {
+  chatId: string;
+  /** The first line of the answer */
+  text: string;
+  open: () => void;
+}
+
 export const WIDGET_MIN_WIDTH = 340;
 export const WIDGET_MAX_WIDTH = 720;
 export const WIDGET_MIN_HEIGHT = 360;
@@ -19,6 +27,10 @@ interface AiWidgetState extends Layout {
   /** Tell the assistant which page and item are open */
   shareView: boolean;
   status: AiStatus;
+  /** Chats with an answer that wasn't on screen yet */
+  unread: string[];
+  news: AiNews | null;
+  dismissNews: () => void;
   setOpen: (open: boolean) => void;
   setShareView: (shareView: boolean) => void;
   setDocked: (docked: boolean) => void;
@@ -46,6 +58,9 @@ export const useAiWidgetStore = create<AiWidgetState>((set, get) => ({
   open: false,
   shareView: true,
   status: "idle",
+  unread: [],
+  news: null,
+  dismissNews: () => set({ news: null }),
   setOpen: (open) => set({ open }),
   setShareView: (shareView) => set({ shareView }),
   setDocked: (docked) => {
