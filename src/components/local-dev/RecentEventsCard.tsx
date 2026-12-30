@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ChevronDown, CircleAlert, Info, Trash2, TriangleAlert } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Collapse } from "@/components/ui/motion";
 import {
   clearPersistedEvents,
   useLocalDevStore,
@@ -66,8 +67,8 @@ export function RecentEventsCard() {
           </Button>
         )}
       </div>
-      {open &&
-        (events.length === 0 ? (
+      <Collapse open={open}>
+        {events.length === 0 ? (
           <p className="pt-2 pl-6 text-[13px] text-muted-foreground">
             Starts, stops, and crashes appear here.
           </p>
@@ -77,7 +78,8 @@ export function RecentEventsCard() {
               <EventRow key={event.id} event={event} />
             ))}
           </ul>
-        ))}
+        )}
+      </Collapse>
     </section>
   );
 }

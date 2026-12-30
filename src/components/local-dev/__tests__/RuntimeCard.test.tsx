@@ -3,6 +3,7 @@ import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import { createRoot, type Root } from "react-dom/client";
 import { act } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { RuntimeCard } from "@/components/local-dev/RuntimeCard";
 import { useLocalDevStore } from "@/stores/localDevStore";
 
@@ -33,7 +34,11 @@ async function renderCard(): Promise<HTMLElement> {
   const root = createRoot(host);
   mounted.push({ root, host });
   await act(async () => {
-    root.render(<RuntimeCard />);
+    root.render(
+      <TooltipProvider>
+        <RuntimeCard />
+      </TooltipProvider>,
+    );
   });
   return host;
 }
@@ -49,7 +54,7 @@ describe("RuntimeCard", () => {
     const text = (await renderCard()).textContent ?? "";
     expect(text).toContain("Loading installed versions");
     expect(text).toContain("Checking where the database lives");
-    expect(text).not.toContain("No binaries installed yet");
+    expect(text).not.toContain("Nothing is installed yet");
   });
 
   it("shows the empty state once an empty list loaded", async () => {
@@ -59,7 +64,7 @@ describe("RuntimeCard", () => {
         : new Promise(() => {}),
     );
     const text = (await renderCard()).textContent ?? "";
-    expect(text).toContain("No binaries installed yet");
+    expect(text).toContain("Nothing is installed yet");
     expect(text).not.toContain("Loading installed versions");
   });
 
@@ -70,8 +75,8 @@ describe("RuntimeCard", () => {
     expect(text).toContain("Couldn't load the installed versions");
     expect(text).toContain("Couldn't check where the database lives");
     expect(text).toContain("disk is locked");
-    expect(text).not.toContain("No binaries installed yet");
-    expect(button(host, "Retry")).toBeDefined();
+    expect(text).not.toContain("Nothing is installed yet");
+    expect(button(host, "Try again")).toBeDefined();
   });
 
   it("offers the add action", async () => {

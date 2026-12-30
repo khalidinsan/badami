@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { AlertTriangle, Check, X } from "lucide-react";
+import { AlertTriangle, Check, CircleDashed } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 /** One card of the Doctor and Settings tabs. */
@@ -48,7 +48,7 @@ export function Fact({
           ok ? "bg-success-soft text-success-ink" : ok === null ? "bg-track text-ink-2" : "bg-warning-soft text-warning-ink",
         )}
       >
-        {ok ? <Check aria-label="OK" /> : ok === null ? <X aria-label="Not set" /> : <AlertTriangle aria-label="Needs attention" />}
+        {ok ? <Check aria-label="OK" /> : ok === null ? <CircleDashed aria-label="Not set" /> : <AlertTriangle aria-label="Needs attention" />}
       </span>
       <div className="min-w-0 flex-1">
         <p className="text-[13px] font-medium">{title}</p>
@@ -65,22 +65,8 @@ export function Fact({
 /** Commands and paths, as they are. */
 export function CodeBlock({ children }: { children: ReactNode }) {
   return (
-    <pre className="max-h-40 overflow-auto rounded-xl bg-console p-3 font-mono text-xs text-[#dce6ff]">
+    <pre className="max-h-40 overflow-auto rounded-xl break-words whitespace-pre-wrap bg-console p-3 font-mono text-xs text-[#dce6ff]">
       {children}
     </pre>
-  );
-}
-
-/** A calm explanation or a step the user should know about. */
-export function Hint({ tone = "well", children }: { tone?: "well" | "warning"; children: ReactNode }) {
-  return (
-    <div
-      className={cn(
-        "rounded-xl px-3.5 py-2.5 text-xs",
-        tone === "warning" ? "bg-warning-soft text-warning-ink" : "bg-well text-ink-2",
-      )}
-    >
-      {children}
-    </div>
   );
 }

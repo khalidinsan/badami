@@ -1,18 +1,22 @@
-import { useState } from "react";
-import { FolderOpen } from "lucide-react";
+import { useRef, useState } from "react";
+import { Folder, FolderTree, type LucideIcon } from "lucide-react";
+import { PathInput } from "@/components/database/PathInput";
+import { AppTile } from "@/components/ui/app-tile";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
+  DialogFoot,
+  DialogForm,
+  DialogHead,
+  useLeaveGuard,
 } from "@/components/ui/dialog";
+import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { showFirstError } from "@/components/ui/motion";
 import { Segmented } from "@/components/ui/segmented";
-import { toastError } from "@/lib/errors";
+import { errorText } from "@/lib/errors";
 import { pickDirectory } from "@/lib/pickDirectory";
 import { SITE_ACTION_LINK, SITE_ACTION_PARK, useLocalDevStore } from "@/stores/localDevStore";
 
@@ -29,9 +33,21 @@ export function AddSiteDialog({ mode: initialMode, onClose }: { mode: AddSiteMod
   const [mode, setMode] = useState(initialMode);
   const [path, setPath] = useState("");
   const [name, setName] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [errors, setErrors] = useState<{ path?: string; name?: string }>({});
+  const form = useRef<HTMLFormElement>(null);
   const link = mode === "link";
-  const ready = path.trim() !== "" && (!link || name.trim() !== "");
+
+  const guard = useLeaveGuard({
+    dirty: path.trim() !== "" || name.trim() !== "",
+    onClose,
+    title: "Discard this site?",
+    description: "What you typed isn't saved.",
+  });
+
+  const fail = (next: typeof errors) => {
+    setErrors(next);
+    requestAnimationFrame(() => showFirstError(form.current));
+  };
 
   const browse = async () => {
     try {
@@ -40,90 +56,119 @@ export function AddSiteDialog({ mode: initialMode, onClose }: { mode: AddSiteMod
       });
       if (!picked) return;
       setPath(picked);
+      setErrors({});
       // The folder name is what most people would type anyway.
       if (!name.trim()) setName(picked.split("/").filter(Boolean).pop() ?? "");
     } catch (err) {
-      toastError("Couldn't open the folder picker", err);
+      setErrors({ path: errorText(err) });
     }
   };
 
   const save = async () => {
-    setError(null);
-    const outcome = await (link ? linkSite(name.trim(), path.trim()) : parkPath(path.trim()));
-    if (outcome.error) setError(outcome.error);
-    else onClose();
+    if (busy) return;
+    const missing = {
+      path: path.trim() ? undefined : "Choose a folder",
+      name: link && !name.trim() ? "Give the site a name" : undefined,
+    };
+    if (missing.path || missing.name) return fail(missing);
+    setErrors({});
+    const { error } = await (link ? linkSite(name.trim(), path.trim()) : parkPath(path.trim()));
+    if (!error) return onClose();
+    // Rust names the site when the name is what it refuses.
+    fail(link && /site name|invalid name/i.test(error) ? { name: error } : { path: error });
   };
 
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-md">
-        <form
-          className="grid gap-4"
+    <Dialog open onOpenChange={guard.onOpenChange}>
+      <DialogContent size="md" stay>
+        <DialogForm
+          ref={form}
           onSubmit={(e) => {
             e.preventDefault();
-            if (ready && !busy) void save();
+            void save();
           }}
         >
-          <DialogHeader>
-            <DialogTitle>Add site</DialogTitle>
-            <DialogDescription>
-              {link
+          <DialogHead
+            lead={<AppTile name="localdev" className="size-10" />}
+            title="Add site"
+            description={
+              link
                 ? "Serve one project folder. Its files aren't changed."
-                : `Every folder inside becomes a site that ends in .${tld}. The files aren't changed.`}
-            </DialogDescription>
-          </DialogHeader>
-          <Segmented
-            label="What to add"
-            value={mode}
-            onChange={setMode}
-            className="justify-self-start bg-track shadow-none"
-            options={[
-              { value: "link", label: "One project" },
-              { value: "park", label: "Folder of projects" },
-            ]}
+                : `Every folder inside becomes a site that ends in .${tld}.`
+            }
           />
-          <div className="space-y-2">
-            <Label htmlFor="site-path">{link ? "Project folder" : "Folder"}</Label>
-            <div className="flex gap-2">
-              <Input
-                id="site-path"
-                value={path}
-                onChange={(e) => setPath(e.target.value)}
-                placeholder={link ? "/Users/you/code/my-app" : "/Users/you/Sites"}
-                className="font-mono text-xs md:text-xs"
-              />
-              <Button type="button" variant="outline" onClick={() => void browse()}>
-                <FolderOpen />
-                Browse
-              </Button>
-            </div>
-          </div>
-          {link && (
-            <div className="space-y-2">
-              <Label htmlFor="site-name">Site name</Label>
-              <Input id="site-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="my-app" />
-              {name.trim() && (
-                <p className="text-xs text-muted-foreground">
-                  Opens at {name.trim()}.{tld}
-                </p>
+          <DialogBody height={252}>
+            <Segmented
+              label="What to add"
+              value={mode}
+              onChange={(next) => {
+                setMode(next);
+                setErrors({});
+              }}
+              className="mb-4 w-fit bg-track shadow-none"
+              options={[
+                { value: "link", label: <Label icon={Folder}>One project</Label> },
+                { value: "park", label: <Label icon={FolderTree}>Folder of projects</Label> },
+              ]}
+            />
+            <Field
+              label={link ? "Project folder" : "Folder"}
+              error={errors.path}
+              hint={link ? undefined : "The files aren't changed"}
+            >
+              {(c) => (
+                <PathInput
+                  {...c}
+                  value={path}
+                  onChange={(e) => {
+                    setPath(e.target.value);
+                    setErrors((now) => ({ ...now, path: undefined }));
+                  }}
+                  placeholder={link ? "/Users/you/code/my-app" : "/Users/you/Sites"}
+                  onBrowse={() => void browse()}
+                />
               )}
-            </div>
-          )}
-          {error && (
-            <p role="alert" className="text-xs break-words text-danger-ink">
-              {error}
-            </p>
-          )}
-          <DialogFooter>
-            <Button type="button" variant="ghost" onClick={onClose}>
+            </Field>
+            {link && (
+              <Field
+                className="mt-4"
+                label="Site name"
+                error={errors.name}
+                hint={name.trim() ? `Opens at ${name.trim()}.${tld}` : undefined}
+              >
+                {(c) => (
+                  <Input
+                    {...c}
+                    value={name}
+                    onChange={(e) => {
+                      setName(e.target.value);
+                      setErrors((now) => ({ ...now, name: undefined }));
+                    }}
+                    placeholder="my-app"
+                  />
+                )}
+              </Field>
+            )}
+          </DialogBody>
+          <DialogFoot>
+            <Button type="button" variant="ghost" onClick={guard.leave}>
               Cancel
             </Button>
-            <Button type="submit" disabled={!ready} loading={busy}>
+            <Button type="submit" loading={busy}>
               {link ? (busy ? "Adding the site" : "Add site") : busy ? "Parking the folder" : "Park folder"}
             </Button>
-          </DialogFooter>
-        </form>
+          </DialogFoot>
+        </DialogForm>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function Label({ icon: Icon, children }: { icon: LucideIcon; children: string }) {
+  return (
+    <span className="flex items-center gap-1.5">
+      <Icon className="size-3.5" />
+      {children}
+    </span>
   );
 }

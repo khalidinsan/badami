@@ -1,9 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useCallback, useEffect } from "react";
-import { RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { RefreshIcon } from "@/components/ui/motion";
 import { PageHeader } from "@/components/ui/page-header";
 import { Segmented } from "@/components/ui/segmented";
+import { Tip } from "@/components/ui/tooltip";
 import { EmptyState } from "@/components/ui/view-state";
 import { ServicesPanel } from "@/components/local-dev/ServicesPanel";
 import { DnsDegradedBanner } from "@/components/local-dev/DnsDegradedBanner";
@@ -62,6 +63,7 @@ export function LocalDevPage() {
   const tab = useLocalDevStore((s) => s.tab);
   const setTab = useLocalDevStore((s) => s.setTab);
   const subtitle = useSubtitle();
+  const [refreshing, setRefreshing] = useState(false);
   useShowing({ kind: "local_dev_tab", title: tab });
   /** Only poll while a local-dev tab is the active (visible) tab — not keep-alive hidden. */
   const localDevActive = useAppTabStore((s) => {
@@ -147,18 +149,21 @@ export function LocalDevPage() {
           <>
             <Segmented label="Local Dev section" value={tab} onChange={setTab} options={TABS} />
             {tab === "services" && (
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                aria-label="Refresh status"
-                title="Refresh status"
-                onClick={() => {
-                  void refreshStatus();
-                  void probeDns();
-                }}
-              >
-                <RefreshCw />
-              </Button>
+              <Tip label="Refresh status">
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label="Refresh status"
+                  disabled={refreshing}
+                  onClick={async () => {
+                    setRefreshing(true);
+                    await Promise.all([refreshStatus(), probeDns()]);
+                    setRefreshing(false);
+                  }}
+                >
+                  <RefreshIcon busy={refreshing} />
+                </Button>
+              </Tip>
             )}
           </>
         }
@@ -167,7 +172,7 @@ export function LocalDevPage() {
       {/* The Services tab has its own DNS row, so the banner would be redundant there. */}
       {tab !== "services" && <DnsDegradedBanner />}
 
-      <div className="min-h-0 flex-1">
+      <div key={tab} className="motion-page min-h-0 flex-1">
         {tab === "services" && <ServicesPanel active={localDevActive} />}
         {tab === "sites" && <SitesPanel />}
         {tab === "doctor" && <DoctorPanel onOpenBootstrap={openBootstrap} />}

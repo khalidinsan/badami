@@ -1,5 +1,6 @@
-import { AlertTriangle } from "lucide-react";
+import { Wrench } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Notice, NoticeSlot } from "@/components/ui/notice";
 import { useLocalDevStore } from "@/stores/localDevStore";
 import { useStackHealth } from "./serviceView";
 
@@ -18,11 +19,10 @@ export function DnsDegradedBanner() {
   const setTab = useLocalDevStore((s) => s.setTab);
   const { dns } = useStackHealth();
 
-  if (dns.kind === "healthy" || dns.kind === "adopted") return null;
   // No probe yet means unknown, not broken — do not cry wolf on first paint.
-  if (!dnsProbe) return null;
+  const broken = !!dnsProbe && dns.kind !== "healthy" && dns.kind !== "adopted";
 
-  const tld = settings.tld || dnsProbe.tld || "test";
+  const tld = settings.tld || dnsProbe?.tld || "test";
   const port = Number(settings.http_port || 8080);
 
   const reason = (() => {
@@ -36,26 +36,27 @@ export function DnsDegradedBanner() {
       case "not_running":
         return "DNS is off";
       default:
-        return dnsProbe.error || "The address check failed";
+        return dnsProbe?.error || "The address check failed";
     }
   })();
 
   return (
-    <div
-      role="status"
-      className="mx-6 mb-3 flex shrink-0 items-center gap-3 rounded-2xl bg-warning-soft px-4 py-2.5 text-[13px] text-warning-ink"
-    >
-      <AlertTriangle className="size-4 shrink-0" />
-      <div className="min-w-0 flex-1">
-        <p className="font-semibold">*.{tld} addresses don&apos;t resolve</p>
-        <p className="text-xs break-words">
-          {reason}. Sites still answer at <span className="font-mono">http://127.0.0.1:{port}</span> with a
-          Host header.
-        </p>
-      </div>
-      <Button size="sm" variant="outline" onClick={() => setTab("services")}>
-        Fix DNS
-      </Button>
-    </div>
+    <NoticeSlot className="px-6 pb-3">
+      {broken && (
+        <Notice
+          tone="warning"
+          title={`*.${tld} addresses don't resolve`}
+          action={
+            <Button size="sm" variant="outline" onClick={() => setTab("services")}>
+              <Wrench />
+              Fix DNS
+            </Button>
+          }
+        >
+          {reason}. Sites still answer at <span className="font-mono">http://127.0.0.1:{port}</span> with a Host
+          header.
+        </Notice>
+      )}
+    </NoticeSlot>
   );
 }

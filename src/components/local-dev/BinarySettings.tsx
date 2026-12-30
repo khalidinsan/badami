@@ -1,28 +1,31 @@
 import { Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { NoticeSlot, Notice } from "@/components/ui/notice";
 import {
   Select,
   SelectContent,
-  SelectItem,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { ErrorState, LoadingState } from "@/components/ui/view-state";
 import { useLocalDevStore, type SettingsDraftKey } from "@/stores/localDevStore";
 import { DEFAULT_LOCAL_DEV_SETTINGS } from "@/types/localDev";
+import { LoadErrorNote, LoadingLine } from "@/components/local-dev/LoadErrorNote";
+import { PhpVersionItems } from "@/components/local-dev/PhpVersionItems";
 import { BootstrapCard } from "@/components/local-dev/BootstrapCard";
 import { TlsCard } from "@/components/local-dev/TlsCard";
 import { RuntimeCard } from "@/components/local-dev/RuntimeCard";
 import { Section } from "@/components/local-dev/Section";
 import { parsePort, parseTld } from "@/lib/localDevUtils";
-import { cn } from "@/lib/utils";
 
 export function BinarySettings() {
   const settings = useLocalDevStore((s) => s.settings);
   const settingsBusy = useLocalDevStore((s) => s.settingsBusy);
+  const settingsNote = useLocalDevStore((s) => s.settingsNote);
   const discovery = useLocalDevStore((s) => s.discovery);
+  const discoveryError = useLocalDevStore((s) => s.loadErrors.discovery);
+  const discover = useLocalDevStore((s) => s.discover);
   const loadSettings = useLocalDevStore((s) => s.loadSettings);
   const applySettings = useLocalDevStore((s) => s.applySettings);
   const bootstrapStatus = useLocalDevStore((s) => s.bootstrapStatus);
@@ -73,14 +76,13 @@ export function BinarySettings() {
         >
           {!settingsLoaded ? (
             loadError ? (
-              <ErrorState
-                compact
+              <LoadErrorNote
                 title="Couldn't load the settings"
                 error={loadError}
                 onRetry={() => void loadSettings()}
               />
             ) : (
-              <LoadingState compact label="Loading settings" />
+              <LoadingLine>Loading settings</LoadingLine>
             )
           ) : (
             <form
@@ -90,89 +92,96 @@ export function BinarySettings() {
                 if (valid && !settingsBusy) void saveAll();
               }}
             >
-              <div className="space-y-1.5">
-                <Label htmlFor="http-port">HTTP port</Label>
-                <Input
-                  id="http-port"
-                  value={portText}
-                  disabled={settingsBusy}
-                  onChange={(e) => setDraft("http_port", e.target.value)}
-                  inputMode="numeric"
-                  aria-invalid={port === null}
-                />
-                {port === null ? (
-                  <p className="text-xs text-danger-ink">Enter a whole number from 1 to 65535.</p>
-                ) : effectivePort != null ? (
-                  <p
-                    className={cn(
-                      "text-xs",
-                      effectivePort !== port ? "text-warning-ink" : "text-muted-foreground",
-                    )}
-                  >
-                    {effectivePort !== port
-                      ? `nginx uses port ${effectivePort}. Save to change it to ${port}.`
-                      : `nginx uses port ${effectivePort}.`}
-                  </p>
-                ) : null}
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="default-php">Default PHP</Label>
-                <Select
-                  value={php}
-                  disabled={settingsBusy}
-                  onValueChange={(v) => setDraft("default_php_version", v)}
-                >
-                  <SelectTrigger id="default-php" className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {phpChoices.map((v) => (
-                      <SelectItem key={v} value={v}>
-                        PHP {v}
-                        {discovery && !installedPhp.includes(v) && " (not installed)"}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="tld">Address ending</Label>
-                <Input
-                  id="tld"
-                  value={tldText}
-                  disabled={settingsBusy}
-                  onChange={(e) => setDraft("tld", e.target.value)}
-                  aria-invalid={tld === null}
-                />
-                {tld === null ? (
-                  <p className="text-xs text-danger-ink">
-                    Use letters, numbers, and hyphens only, such as test.
-                  </p>
-                ) : appliedTld !== undefined && tld !== appliedTld ? (
-                  <p className="text-xs text-warning-ink">
-                    Sites now end in .{appliedTld}. After saving, run the DNS setup below again.
-                  </p>
-                ) : null}
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="loopback">Local IP address</Label>
-                <Input
-                  id="loopback"
-                  value={loopback}
-                  disabled={settingsBusy}
-                  onChange={(e) => setDraft("loopback", e.target.value)}
-                  className="font-mono"
-                  aria-invalid={!loopback.trim()}
-                />
-                {!loopback.trim() && (
-                  <p className="text-xs text-danger-ink">Enter an address, such as 127.0.0.1.</p>
+              <Field
+                label="HTTP port"
+                error={port === null && "Enter a whole number from 1 to 65535"}
+                hint={
+                  effectivePort === null ? undefined : effectivePort === port ? (
+                    `nginx uses port ${effectivePort}`
+                  ) : (
+                    <span className="text-warning-ink">
+                      nginx uses port {effectivePort}. Save to change it to {port}.
+                    </span>
+                  )
+                }
+              >
+                {(c) => (
+                  <Input
+                    {...c}
+                    value={portText}
+                    disabled={settingsBusy}
+                    onChange={(e) => setDraft("http_port", e.target.value)}
+                    inputMode="numeric"
+                  />
                 )}
-              </div>
+              </Field>
+              <Field label="Default PHP">
+                {(c) => (
+                  <Select value={php} disabled={settingsBusy} onValueChange={(v) => setDraft("default_php_version", v)}>
+                    <SelectTrigger id={c.id} className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <PhpVersionItems versions={phpChoices} installed={discovery ? installedPhp : null} />
+                    </SelectContent>
+                  </Select>
+                )}
+              </Field>
+              <Field
+                label="Address ending"
+                error={tld === null && "Use letters, numbers, and hyphens only, such as test"}
+                hint={
+                  appliedTld === undefined ? undefined : tld === appliedTld ? (
+                    `Sites end in .${appliedTld}`
+                  ) : (
+                    <span className="text-warning-ink">
+                      Sites now end in .{appliedTld}. After saving, run the DNS setup below again.
+                    </span>
+                  )
+                }
+              >
+                {(c) => (
+                  <Input
+                    {...c}
+                    value={tldText}
+                    disabled={settingsBusy}
+                    onChange={(e) => setDraft("tld", e.target.value)}
+                  />
+                )}
+              </Field>
+              <Field label="Local IP address" error={!loopback.trim() && "Enter an address, such as 127.0.0.1"}>
+                {(c) => (
+                  <Input
+                    {...c}
+                    value={loopback}
+                    disabled={settingsBusy}
+                    onChange={(e) => setDraft("loopback", e.target.value)}
+                    className="font-mono"
+                  />
+                )}
+              </Field>
               <div className="sm:col-span-2">
                 <Button type="submit" disabled={!valid} loading={settingsBusy}>
                   <Save />
                   {settingsBusy ? "Applying" : "Save and apply"}
                 </Button>
+                <NoticeSlot className="pt-4">
+                  {settingsNote && (
+                    <Notice
+                      tone="warning"
+                      title={settingsNote.title}
+                      action={
+                        settingsNote.action && (
+                          <Button type="button" size="sm" variant="outline" onClick={settingsNote.action.run}>
+                            {settingsNote.action.label}
+                          </Button>
+                        )
+                      }
+                    >
+                      {settingsNote.problems.join(" ")}
+                    </Notice>
+                  )}
+                </NoticeSlot>
               </div>
             </form>
           )}
@@ -183,7 +192,15 @@ export function BinarySettings() {
 
         <Section title="Folders" description="Where Local Dev keeps its files.">
           {!paths ? (
-            <p className="text-[13px] text-muted-foreground">Looking for the folders</p>
+            discoveryError ? (
+              <LoadErrorNote
+                title="Couldn't look up the folders"
+                error={discoveryError}
+                onRetry={() => void discover()}
+              />
+            ) : (
+              <LoadingLine>Looking for the folders</LoadingLine>
+            )
           ) : (
             <dl className="space-y-1.5 text-xs">
               {(

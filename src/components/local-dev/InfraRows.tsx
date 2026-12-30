@@ -1,18 +1,11 @@
-import { useState, type ReactNode } from "react";
-import { Link2, Network, RotateCw, Stethoscope, Wrench } from "lucide-react";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+import type { ReactNode } from "react";
+import { Globe, Link2, Network, RotateCw, Stethoscope, Wrench } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Notice } from "@/components/ui/notice";
 import { StatusPill } from "@/components/ui/status-pill";
+import { Tip } from "@/components/ui/tooltip";
 import { IconPlate } from "@/components/local-dev/ServiceRow";
+import { confirmAction } from "@/lib/confirm";
 import { useLocalDevStore } from "@/stores/localDevStore";
 import { DEFAULT_LOCAL_DEV_SETTINGS } from "@/types/localDev";
 import { useServiceView, useStackHealth } from "./serviceView";
@@ -144,7 +137,6 @@ function DnsRow({ busyPill }: { busyPill: ReactNode }) {
           size="sm"
           disabled={waiting}
           loading={fixing}
-          title={`Moves DNS to port ${dns.resolverPort} and restarts it. No password needed.`}
           onClick={() => void fixDnsPortMismatch()}
         >
           <Wrench />
@@ -164,7 +156,6 @@ function DnsRow({ busyPill }: { busyPill: ReactNode }) {
       {dns.kind === "no_resolver" && (
         <Button
           size="sm"
-          title="Asks for your Mac password once. After that DNS stays set up."
           onClick={() => setTab("settings")}
         >
           <Wrench />
@@ -177,16 +168,17 @@ function DnsRow({ busyPill }: { busyPill: ReactNode }) {
         </Button>
       )}
       {(dns.kind === "healthy" || dns.kind === "unknown") && (
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          aria-label="Restart DNS"
-          title="Restart DNS"
-          disabled={waiting}
-          onClick={() => void withProbe(restartService("dnsmasq"))}
-        >
-          <RotateCw />
-        </Button>
+        <Tip label="Restart DNS">
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label="Restart DNS"
+            disabled={waiting}
+            onClick={() => void withProbe(restartService("dnsmasq"))}
+          >
+            <RotateCw />
+          </Button>
+        </Tip>
       )}
       {!ok && (
         <Button size="sm" variant="ghost" onClick={() => setTab("doctor")}>
@@ -204,13 +196,27 @@ function AddressRow() {
   const bootstrapStatus = useLocalDevStore((s) => s.bootstrapStatus);
   const applying = useLocalDevStore((s) => s.settingsBusy);
   const applyHttpPort = useLocalDevStore((s) => s.applyHttpPort);
-  const [askOpen, setAskOpen] = useState(false);
 
   const loopback = settings.loopback || sitesResult?.loopback || DEFAULT_LOCAL_DEV_SETTINGS.loopback;
   // The generated conf is the truth about what nginx serves; the setting is only
   // an intent that may not have been applied yet.
   const port = bootstrapStatus?.nginx_listen_port ?? Number(sitesResult?.http_port ?? 8080);
   const short = port === 80;
+
+  const usePort80 = async () => {
+    const confirmed = await confirmAction({
+      title: "Use port 80?",
+      description: `Addresses work without :${port}. Badami writes the configs again and restarts nginx if it is running.`,
+      icon: Globe,
+      confirmLabel: "Use port 80",
+      body: (
+        <Notice tone="blue" title="macOS asks for your password" className="text-left">
+          Each time nginx starts, until you add the port 80 helper in Settings.
+        </Notice>
+      ),
+    });
+    if (confirmed) await applyHttpPort(80);
+  };
 
   return (
     <Row
@@ -227,34 +233,10 @@ function AddressRow() {
         size="sm"
         variant="ghost"
         loading={applying}
-        onClick={() => (short ? void applyHttpPort(8080) : setAskOpen(true))}
+        onClick={() => (short ? void applyHttpPort(8080) : void usePort80())}
       >
         {applying ? "Applying the port" : `Use port ${short ? 8080 : 80}`}
       </Button>
-
-      <AlertDialog open={askOpen} onOpenChange={setAskOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Use port 80?</AlertDialogTitle>
-            <AlertDialogDescription asChild>
-              <div className="space-y-2 text-sm">
-                <p>
-                  Site addresses then work without <code className="font-mono">:{port}</code>. Badami
-                  writes the nginx, PHP, and site configs again, and restarts nginx if it is running.
-                </p>
-                <p>
-                  macOS protects port 80. Until you install the port 80 helper in Settings, it asks for
-                  your password each time nginx starts.
-                </p>
-              </div>
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void applyHttpPort(80)}>Use port 80</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </Row>
   );
 }

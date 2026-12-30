@@ -1,16 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
-import { RotateCw, ShieldCheck, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { FileText, Layers, Network, Plug, RotateCw, ShieldCheck, Trash2, TriangleAlert, type LucideIcon } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+import { CopyButton } from "@/components/ui/copy-button";
+import { Field } from "@/components/ui/field";
+import { Collapse, RefreshIcon } from "@/components/ui/motion";
+import { Notice, NoticeSlot } from "@/components/ui/notice";
 import {
   Select,
   SelectContent,
@@ -18,11 +13,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Label } from "@/components/ui/label";
 import { ProgressBar } from "@/components/ui/progress";
-import { ErrorState, LoadingState } from "@/components/ui/view-state";
-import { LoadErrorNote } from "@/components/local-dev/LoadErrorNote";
-import { CodeBlock, Fact, Hint, Section } from "@/components/local-dev/Section";
+import { Tip } from "@/components/ui/tooltip";
+import { LoadErrorNote, LoadingLine } from "@/components/local-dev/LoadErrorNote";
+import { CodeBlock, Fact, Section } from "@/components/local-dev/Section";
 import { confirmAction } from "@/lib/confirm";
 import { useLocalDevStore } from "@/stores/localDevStore";
 import type {
@@ -31,30 +25,40 @@ import type {
   LaunchdUnitInfo,
 } from "@/types/localDev";
 
-const PACKAGES: { id: BootstrapPackageId; label: string; description: string }[] = [
+const PACKAGES: { id: BootstrapPackageId; label: string; icon: LucideIcon; sub: string; description: string }[] = [
   {
     id: "dns_only",
     label: "DNS",
+    icon: Network,
+    sub: "Site addresses work",
     description: "Makes site addresses resolve, through a small system helper. Start with this one.",
   },
   {
     id: "dns_high_port",
     label: "DNS without a helper",
+    icon: Network,
+    sub: "On a high port",
     description: "DNS on a high port that needs no system helper.",
   },
   {
     id: "http_80",
     label: "Port 80",
+    icon: Plug,
+    sub: "Addresses need no port number",
     description: "A system helper that runs nginx on port 80, so addresses need no port number.",
   },
   {
     id: "full",
     label: "DNS and port 80",
+    icon: Layers,
+    sub: "Both helpers at once",
     description: "Both helpers at once.",
   },
   {
     id: "resync",
     label: "Copy the configs again",
+    icon: RotateCw,
+    sub: "After a new PHP version or HTTPS",
     description:
       "The port 80 helper reads its own copy of the configs. Copy them again after you change the PHP version or HTTPS of a site.",
   },
@@ -62,25 +66,40 @@ const PACKAGES: { id: BootstrapPackageId; label: string; description: string }[]
 
 type UninstallKind = BootstrapUninstallPackageId;
 
-const UNINSTALL_PACKAGES: { id: UninstallKind; label: string; description: string }[] = [
+/** `question` and `verb` go in "Remove the port 80 helper?" and its red button. */
+const UNINSTALL_PACKAGES: {
+  id: UninstallKind;
+  label: string;
+  question: string;
+  verb: string;
+  description: string;
+}[] = [
   {
     id: "dns_only",
     label: "DNS helper",
+    question: "the DNS helper",
+    verb: "Remove helper",
     description: "Stops and removes Badami's dnsmasq helper and its files.",
   },
   {
     id: "http_80",
     label: "Port 80 helper",
+    question: "the port 80 helper",
+    verb: "Remove helper",
     description: "Stops and removes Badami's nginx helper. Sites move back to port 8080.",
   },
   {
     id: "full",
     label: "Both helpers",
+    question: "both helpers",
+    verb: "Remove helpers",
     description: "Removes both. The resolver file stays.",
   },
   {
     id: "resolver",
     label: "Resolver file",
+    question: "the resolver file",
+    verb: "Remove file",
     description: "Removes the file in /etc/resolver. If Badami didn't write it, you are asked first.",
   },
 ];
@@ -96,7 +115,7 @@ export function BootstrapCard() {
   const bootstrapUninstall = useLocalDevStore((s) => s.bootstrapUninstall);
 
   const [pkg, setPkg] = useState<BootstrapPackageId>("dns_only");
-  const [uninstallOpen, setUninstallOpen] = useState<UninstallKind | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const settingsBusy = useLocalDevStore((s) => s.settingsBusy);
   const loadError = useLocalDevStore((s) => s.loadErrors.bootstrap);
   const busy = bootstrapBusy || settingsBusy;
@@ -114,47 +133,72 @@ export function BootstrapCard() {
 
   const status = bootstrapStatus;
 
-  const uninstallMeta = useMemo(
-    () => (uninstallOpen ? UNINSTALL_PACKAGES.find((p) => p.id === uninstallOpen) : null),
-    [uninstallOpen],
-  );
-
-  const uninstall = async (kind: UninstallKind) => {
+  const uninstall = async (item: (typeof UNINSTALL_PACKAGES)[number]) => {
+    const kind = item.id;
+    const confirmed = await confirmAction({
+      title: `Remove ${item.question}?`,
+      description: [
+        kind === "resolver"
+          ? `It deletes /etc/resolver/${settings.tld || "test"}, so site addresses stop resolving.`
+          : item.description,
+        (kind === "http_80" || kind === "full") && "If nginx is on port 80, your sites move to port 8080.",
+        "macOS asks for your password once.",
+      ]
+        .filter(Boolean)
+        .join(" "),
+      icon: Trash2,
+      confirmLabel: item.verb,
+      cancelLabel: "Keep it",
+      destructive: true,
+    });
+    if (!confirmed) return;
     const result = await bootstrapUninstall({ package: kind, dry_run: false });
     if (!result?.resolver_refused) return;
     const force = await confirmAction({
-      title: "Remove a resolver file Badami didn't write?",
-      description: `${status?.resolver_path ?? "The resolver file"} doesn't have the "# managed-by: badami" marker, so you or another tool created it. It was kept. Removing it stops the DNS setup it belongs to.`,
+      title: "Remove a file Badami didn't write?",
+      description: `You or another tool made ${status?.resolver_path ?? "the resolver file"}. It was kept. Removing it stops the DNS setup it belongs to.`,
+      icon: TriangleAlert,
+      tone: "amber",
+      cancelLabel: "Keep it",
       confirmLabel: "Remove anyway",
       destructive: true,
     });
     if (force) await bootstrapUninstall({ package: kind, dry_run: false, confirm_resolver: true });
   };
 
-  const refresh = () => void loadBootstrapStatus(settings.tld || undefined);
+  const refresh = async () => {
+    setRefreshing(true);
+    await loadBootstrapStatus(settings.tld || undefined);
+    setRefreshing(false);
+  };
 
   return (
     <Section
       title="DNS and port 80 setup"
       description="macOS protects DNS and port 80. A small system helper lets Badami use them without asking for your password at every start."
       actions={
-        <Button size="sm" variant="ghost" disabled={busy} onClick={refresh}>
-          Refresh
-        </Button>
+        <Tip label="Refresh">
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label="Refresh the setup status"
+            disabled={busy || refreshing}
+            onClick={() => void refresh()}
+          >
+            <RefreshIcon busy={refreshing} />
+          </Button>
+        </Tip>
       }
     >
-      {loadError &&
-        (status ? (
-          <LoadErrorNote title="Couldn't refresh the setup status" error={loadError} onRetry={refresh} />
-        ) : (
-          <ErrorState
-            compact
-            title="Couldn't read the setup status"
-            error={loadError}
-            onRetry={refresh}
-          />
-        ))}
-      {!status && !loadError && <LoadingState compact label="Checking the setup" />}
+      {loadError && (
+        <LoadErrorNote
+          stale={!!status}
+          title={status ? "Couldn't refresh the setup status" : "Couldn't read the setup status"}
+          error={loadError}
+          onRetry={() => void refresh()}
+        />
+      )}
+      {!status && !loadError && <LoadingLine>Checking the setup</LoadingLine>}
       {status && (
         <div className="grid gap-2 sm:grid-cols-2">
           <Fact
@@ -182,27 +226,28 @@ export function BootstrapCard() {
         </div>
       )}
 
-      <div className="space-y-1.5">
-        <Label htmlFor="setup-package">What to set up</Label>
-        <Select value={pkg} disabled={busy} onValueChange={(v) => setPkg(v as BootstrapPackageId)}>
-          <SelectTrigger id="setup-package" className="w-full">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {PACKAGES.map((p) => (
-              <SelectItem key={p.id} value={p.id}>
-                {p.label}
-                {status?.recommended_package === p.id && (
-                  <span className="text-xs text-muted-foreground">Suggested</span>
-                )}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <p className="text-xs text-muted-foreground">
-          {PACKAGES.find((p) => p.id === pkg)?.description}
-        </p>
-      </div>
+      <Field label="What to set up" hint={PACKAGES.find((p) => p.id === pkg)?.description}>
+        {(c) => (
+          <Select value={pkg} disabled={busy} onValueChange={(v) => setPkg(v as BootstrapPackageId)}>
+            <SelectTrigger id={c.id} aria-describedby={c["aria-describedby"]} className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {PACKAGES.map((p) => (
+                <SelectItem
+                  key={p.id}
+                  value={p.id}
+                  icon={p.icon}
+                  sub={p.sub}
+                  aside={status?.recommended_package === p.id && <Badge variant="warning">Suggested</Badge>}
+                >
+                  {p.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
+      </Field>
 
       <div className="flex flex-wrap gap-2">
         <Button
@@ -219,33 +264,39 @@ export function BootstrapCard() {
           {pkg === "resync" ? <RotateCw /> : <ShieldCheck />}
           {bootstrapBusy ? "Working on it" : pkg === "resync" ? "Copy configs" : "Set up"}
         </Button>
-        <Button
-          variant="outline"
-          disabled={busy}
-          title="Writes the setup files so you can read them. Installs nothing."
-          onClick={() =>
-            void bootstrapInstall({
-              package: pkg,
-              dry_run: true,
-              attempt_privileged_install: false,
-            })
-          }
-        >
-          Only write the files
-        </Button>
+        <Tip label="Writes the setup files so you can read them. Installs nothing.">
+          <Button
+            variant="ghost"
+            disabled={busy}
+            onClick={() =>
+              void bootstrapInstall({
+                package: pkg,
+                dry_run: true,
+                attempt_privileged_install: false,
+              })
+            }
+          >
+            <FileText />
+            Only write the files
+          </Button>
+        </Tip>
       </div>
-      {bootstrapBusy && (
+      <Collapse open={bootstrapBusy}>
         <div className="space-y-1.5" role="status">
           <ProgressBar label="Changing the setup" />
           <p className="text-xs text-ink-2">Enter your Mac password if macOS asks for it.</p>
         </div>
-      )}
+      </Collapse>
       {settingsBusy && !bootstrapBusy && (
         <p className="text-xs text-ink-2">Wait until the settings are applied.</p>
       )}
-      {status && !status.http_bootstrap_complete && (
-        <Hint>Until the port 80 helper is set up, macOS asks for your password each time nginx starts on port 80.</Hint>
-      )}
+      <NoticeSlot>
+        {status && !status.http_bootstrap_complete && (
+          <Notice tone="blue" title="macOS asks for your password each time nginx starts on port 80">
+            Until the port 80 helper is set up.
+          </Notice>
+        )}
+      </NoticeSlot>
 
       {bootstrapResult && (
         <div className="space-y-2 rounded-2xl bg-well p-3.5 text-xs">
@@ -269,7 +320,14 @@ export function BootstrapCard() {
               ))}
             </ol>
           )}
-          {bootstrapResult.install_command && <CodeBlock>{bootstrapResult.install_command}</CodeBlock>}
+          {bootstrapResult.install_command && (
+            <>
+              <CopyButton text={bootstrapResult.install_command} label="Copy command">
+                Copy command
+              </CopyButton>
+              <CodeBlock>{bootstrapResult.install_command}</CodeBlock>
+            </>
+          )}
         </div>
       )}
 
@@ -294,11 +352,10 @@ export function BootstrapCard() {
               </div>
               <Button
                 size="sm"
-                variant="ghost"
-                className="text-danger-ink"
-                aria-label={`Remove ${item.label}`}
+                variant="destructive"
+                aria-label={`Remove ${item.question}`}
                 disabled={busy}
-                onClick={() => setUninstallOpen(item.id)}
+                onClick={() => void uninstall(item)}
               >
                 <Trash2 />
                 Remove
@@ -328,46 +385,6 @@ export function BootstrapCard() {
         )}
       </div>
 
-      <AlertDialog
-        open={uninstallOpen !== null}
-        onOpenChange={(open) => {
-          if (!open) setUninstallOpen(null);
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Remove: {uninstallMeta?.label}?</AlertDialogTitle>
-            <AlertDialogDescription asChild>
-              <div className="space-y-2 text-sm">
-                <p>{uninstallMeta?.description}</p>
-                {uninstallOpen === "resolver" && (
-                  <p>
-                    The file is <code className="font-mono">/etc/resolver/{settings.tld || "test"}</code>.
-                  </p>
-                )}
-                {(uninstallOpen === "http_80" || uninstallOpen === "full") && (
-                  <p>If nginx is on port 80, Badami then moves your sites to port 8080.</p>
-                )}
-                <p>macOS asks for your administrator password once.</p>
-              </div>
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={busy}
-              onClick={() => {
-                if (!uninstallOpen) return;
-                setUninstallOpen(null);
-                void uninstall(uninstallOpen);
-              }}
-            >
-              Remove
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </Section>
   );
 }

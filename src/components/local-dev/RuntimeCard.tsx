@@ -1,23 +1,39 @@
 import { useEffect, useState } from "react";
-import { CircleAlert, CircleCheck, Download, RefreshCw, Terminal, Trash2 } from "lucide-react";
+import {
+  CircleAlert,
+  CircleCheck,
+  CodeXml,
+  Database,
+  Download,
+  Globe,
+  Network,
+  Terminal,
+  Trash2,
+  Zap,
+  type LucideIcon,
+} from "lucide-react";
+import { AppTile } from "@/components/ui/app-tile";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogBody,
+  DialogClose,
+  DialogContent,
+  DialogFoot,
+  DialogHead,
+} from "@/components/ui/dialog";
+import { Collapse, RefreshIcon } from "@/components/ui/motion";
+import { Notice, NoticeSlot } from "@/components/ui/notice";
+import { Plate } from "@/components/ui/plate";
 import { ProgressBar } from "@/components/ui/progress";
 import { Spinner } from "@/components/ui/spinner";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
-import { ErrorState, LoadingState } from "@/components/ui/view-state";
-import { LoadErrorNote } from "@/components/local-dev/LoadErrorNote";
-import { Hint, Section } from "@/components/local-dev/Section";
+import { Tip } from "@/components/ui/tooltip";
+import { EmptyState } from "@/components/ui/view-state";
+import { LoadErrorNote, LoadingLine } from "@/components/local-dev/LoadErrorNote";
+import { Section } from "@/components/local-dev/Section";
 import { shortPath } from "@/components/local-dev/serviceView";
+import { confirmAction } from "@/lib/confirm";
 import { runtimeKey, useLocalDevStore } from "@/stores/localDevStore";
 
 /** Human label per role, kept short so the row fits at narrow widths. */
@@ -28,6 +44,28 @@ const ROLE_LABEL: Record<string, string> = {
   redis: "Redis",
   dnsmasq: "dnsmasq",
 };
+
+const ROLE_ICON: Record<string, LucideIcon> = {
+  nginx: Globe,
+  php: CodeXml,
+  mariadb: Database,
+  redis: Zap,
+  dnsmasq: Network,
+};
+
+/** Installing and moving look the same */
+function WorkBlock({ title, children }: { title: string; children: string }) {
+  return (
+    <div className="space-y-2 rounded-2xl bg-well p-3.5" role="status">
+      <p className="flex items-center gap-2 text-[13px] font-medium">
+        <Spinner className="size-4 text-primary" />
+        {title}
+      </p>
+      <ProgressBar label={title} />
+      <p className="text-xs text-ink-2">{children}</p>
+    </div>
+  );
+}
 
 function bytes(size: number): string {
   if (!Number.isFinite(size) || size <= 0) return "0 B";
@@ -68,9 +106,27 @@ export function RuntimeCard() {
   const errors = useLocalDevStore((s) => s.loadErrors);
 
   const [addOpen, setAddOpen] = useState(false);
-  const [removeTarget, setRemoveTarget] = useState<{ role: string; version: string } | null>(
-    null,
-  );
+  const [refreshing, setRefreshing] = useState(false);
+  const shellNote = useLocalDevStore((s) => s.shellNote);
+
+  const refresh = async () => {
+    setRefreshing(true);
+    await Promise.all([loadProvisionStatus(), loadUpdateSources(), loadDatadirPreflight(), loadShellIntegration()]);
+    setRefreshing(false);
+  };
+
+  const remove = async (role: string, version: string) => {
+    const name = `${ROLE_LABEL[role] ?? role} ${version}`;
+    const confirmed = await confirmAction({
+      title: `Remove ${name}?`,
+      description: "Its files are deleted from this Mac. A service that runs now goes on until you restart it.",
+      icon: Trash2,
+      confirmLabel: `Remove ${name}`,
+      cancelLabel: "Keep it",
+      destructive: true,
+    });
+    if (confirmed) void uninstallRuntimeVersion(role, version);
+  };
 
   useEffect(() => {
     void loadProvisionStatus();
@@ -82,7 +138,7 @@ export function RuntimeCard() {
   const roles = provisionStatus?.roles ?? [];
   const ownedCount = roles.reduce((sum, r) => sum + r.installed.length, 0);
   const unverified = roles.flatMap((r) =>
-    r.installed.filter((v) => !v.verified).map((v) => `${r.role} ${v.version}`),
+    r.installed.filter((v) => !v.verified).map((v) => `${ROLE_LABEL[r.role] ?? r.role} ${v.version}`),
   );
   const preflight = migrationPreflight;
 
@@ -103,21 +159,17 @@ export function RuntimeCard() {
       description="The programs and database files Local Dev runs. Add a version, switch the one in use, or remove one."
       actions={
         <>
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label="Refresh"
-            title="Refresh"
-            disabled={provisionBusy}
-            onClick={() => {
-              void loadProvisionStatus();
-              void loadUpdateSources();
-              void loadDatadirPreflight();
-              void loadShellIntegration();
-            }}
-          >
-            <RefreshCw />
-          </Button>
+          <Tip label="Refresh">
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label="Refresh"
+              disabled={provisionBusy || refreshing}
+              onClick={() => void refresh()}
+            >
+              <RefreshIcon busy={refreshing} />
+            </Button>
+          </Tip>
           <Button size="sm" disabled={provisionBusy} onClick={() => setAddOpen(true)}>
             <Download />
             Add version
@@ -125,43 +177,34 @@ export function RuntimeCard() {
         </>
       }
     >
-      {provisionBusy && (
-        <div className="space-y-2 rounded-2xl bg-well p-3.5" role="status">
-          <p className="text-[13px] font-medium">Installing {installing ?? "the runtime"}</p>
-          <ProgressBar label={`Installing ${installing ?? "the runtime"}`} />
-          <p className="text-xs text-ink-2">
-            Downloading, checking, and unpacking. You can keep working, Badami tells you when it is done.
-          </p>
-        </div>
-      )}
+      <Collapse open={provisionBusy}>
+        <WorkBlock title={`Installing ${installing ?? "the runtime"}`}>
+          Downloading, checking, and unpacking. You can keep working, Badami tells you when it is done.
+        </WorkBlock>
+      </Collapse>
 
-      {errors.provision &&
-        (provisionStatus ? (
-          <LoadErrorNote
-            title="Couldn't refresh the installed versions"
-            error={errors.provision}
-            onRetry={() => void loadProvisionStatus()}
-          />
-        ) : (
-          <ErrorState
-            compact
-            title="Couldn't load the installed versions"
-            error={errors.provision}
-            onRetry={() => void loadProvisionStatus()}
-          />
-        ))}
-      {!provisionStatus && !errors.provision && (
-        <LoadingState compact label="Loading installed versions" />
+      {errors.provision && (
+        <LoadErrorNote
+          stale={!!provisionStatus}
+          title={provisionStatus ? "Couldn't refresh the installed versions" : "Couldn't load the installed versions"}
+          error={errors.provision}
+          onRetry={() => void loadProvisionStatus()}
+        />
       )}
+      {!provisionStatus && !errors.provision && <LoadingLine>Loading installed versions</LoadingLine>}
 
       {provisionStatus && ownedCount === 0 && (
-        <Hint>No binaries installed yet. Add a version to get the local stack running.</Hint>
+        <Notice tone="blue" title="Nothing is installed yet">
+          Add nginx and PHP to run your sites.
+        </Notice>
       )}
-      {unverified.length > 0 && (
-        <Hint tone="warning">
-          The files of {unverified.join(", ")} changed since they were installed. Remove and add them again.
-        </Hint>
-      )}
+      <NoticeSlot>
+        {unverified.length > 0 && (
+          <Notice tone="warning" title={`The files of ${unverified.join(", ")} changed since they were installed`}>
+            Remove and add them again.
+          </Notice>
+        )}
+      </NoticeSlot>
 
       {roles.length > 0 && (
         <ul>
@@ -214,18 +257,17 @@ export function RuntimeCard() {
                                 Use
                               </Button>
                             )}
-                            <Button
-                              size="icon-sm"
-                              variant="ghost"
-                              aria-label={`Remove ${role.role} ${version.version}`}
-                              title="Remove"
-                              disabled={roleBusy}
-                              onClick={() =>
-                                setRemoveTarget({ role: role.role, version: version.version })
-                              }
-                            >
-                              <Trash2 />
-                            </Button>
+                            <Tip label="Remove">
+                              <Button
+                                size="icon-sm"
+                                variant="ghost"
+                                aria-label={`Remove ${role.role} ${version.version}`}
+                                disabled={roleBusy}
+                                onClick={() => void remove(role.role, version.version)}
+                              >
+                                <Trash2 />
+                              </Button>
+                            </Tip>
                           </div>
                         </li>
                       );
@@ -269,10 +311,9 @@ export function RuntimeCard() {
         )}
 
         {shellIntegration?.stale && (
-          <Hint tone="warning">
-            Your PATH points to a folder that no longer exists. Remove it, then add it again once a
-            version is installed.
-          </Hint>
+          <Notice tone="warning" title="Your PATH points to a folder that is gone">
+            Remove it, then add it again once a version is installed.
+          </Notice>
         )}
 
         {shellIntegration && (
@@ -290,7 +331,7 @@ export function RuntimeCard() {
                 loading={shellBusy}
                 onClick={() => void installShellIntegration()}
               >
-                <RefreshCw />
+                <RefreshIcon busy={shellBusy} />
                 {shellBusy ? "Updating" : "Update commands"}
               </Button>
               <Button
@@ -321,21 +362,25 @@ export function RuntimeCard() {
             </>
           )}
         </div>
+        <NoticeSlot>
+          {shellNote && (
+            <Notice tone={shellNote.ok ? "success" : "danger"} title={shellNote.title}>
+              {shellNote.detail}
+            </Notice>
+          )}
+        </NoticeSlot>
       </div>
 
       <div className="space-y-2.5 border-t border-border pt-4">
         <h3 className="text-sm font-semibold">Database files</h3>
 
-        {migrationBusy && (
-          <div className="space-y-1.5" role="status">
-            <ProgressBar label="Moving the MariaDB data" />
-            <p className="text-xs text-ink-2">Moving the MariaDB data and checking the files.</p>
-          </div>
-        )}
+        <Collapse open={migrationBusy}>
+          <WorkBlock title="Moving the MariaDB data">Copying the files and checking each one.</WorkBlock>
+        </Collapse>
 
         {preflight ? (
           <>
-            <Hint>
+            <div className="rounded-xl bg-well px-3.5 py-2.5 text-xs text-ink-2">
               <p className="truncate font-mono text-foreground" title={preflight.dest}>
                 {shortPath(preflight.dest)}
               </p>
@@ -343,7 +388,7 @@ export function RuntimeCard() {
                 {bytes(preflight.source_bytes)}
                 {preflight.source_running && ", in use by a running server"}
               </p>
-            </Hint>
+            </div>
             {preflight.warnings.length > 0 && (
               <ul className="list-inside list-disc text-xs text-muted-foreground">
                 {preflight.warnings.slice(0, 3).map((w, i) => (
@@ -353,25 +398,21 @@ export function RuntimeCard() {
             )}
           </>
         ) : errors.preflight ? (
-          <ErrorState
-            compact
+          <LoadErrorNote
             title="Couldn't check where the database lives"
             error={errors.preflight}
             onRetry={() => void loadDatadirPreflight()}
           />
         ) : (
-          <p className="text-[13px] text-muted-foreground">Checking where the database lives</p>
+          <LoadingLine>Checking where the database lives</LoadingLine>
         )}
 
         {migrationResult && !migrationResult.ok && (
-          <Hint tone="warning">
-            <p className="font-semibold">Some files did not verify</p>
-            <ul className="mt-1 list-inside list-disc font-mono break-all">
-              {migrationResult.failed_files.slice(0, 5).map((f) => (
-                <li key={f}>{f}</li>
-              ))}
-            </ul>
-          </Hint>
+          <Notice
+            tone="warning"
+            title="Some files did not verify"
+            raw={migrationResult.failed_files.slice(0, 5).join("\n")}
+          />
         )}
       </div>
 
@@ -383,97 +424,72 @@ export function RuntimeCard() {
         </ul>
       )}
 
-      <AlertDialog open={addOpen} onOpenChange={setAddOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Add a version</AlertDialogTitle>
-            <AlertDialogDescription asChild>
-              <div className="space-y-3 text-sm">
-                {installable === null ? (
-                  errors.sources ? (
-                    <ErrorState
-                      compact
-                      title="Couldn't load the available versions"
-                      error={errors.sources}
-                      onRetry={() => void loadUpdateSources()}
-                    />
-                  ) : (
-                    <LoadingState compact label="Loading versions" />
-                  )
-                ) : installable.length === 0 ? (
-                  <p>
-                    {updateSources?.length
-                      ? "Everything available is already installed."
-                      : "No versions are available for this Mac right now."}
-                  </p>
-                ) : (
-                  <ul className="-mr-2 max-h-80 overflow-y-auto pr-2">
-                    {installable.map((source) => (
-                      <li key={source.id} className="flex min-h-11 items-center gap-2">
-                        <span className="font-medium text-foreground">
-                          {ROLE_LABEL[source.role] ?? source.role}
-                        </span>
-                        <span className="font-mono text-[13px]">{source.version}</span>
-                        {!source.sha256 && <Badge variant="warning">No checksum published</Badge>}
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          className="ml-auto"
-                          disabled={provisionBusy}
-                          onClick={() => {
-                            setAddOpen(false);
-                            void installRuntimeFromUpstream(source.id);
-                          }}
-                        >
-                          Install
-                        </Button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                <p className="text-xs">
+      <Dialog open={addOpen} onOpenChange={setAddOpen}>
+        <DialogContent size="md">
+          <DialogHead
+            lead={<AppTile name="localdev" className="size-10" />}
+            title="Add a version"
+            description="Pick one to install. You can keep working meanwhile."
+          />
+          <DialogBody>
+            {installable === null ? (
+              errors.sources ? (
+                <LoadErrorNote
+                  title="Couldn't load the available versions"
+                  error={errors.sources}
+                  onRetry={() => void loadUpdateSources()}
+                />
+              ) : (
+                <LoadingLine>Loading versions</LoadingLine>
+              )
+            ) : installable.length === 0 ? (
+              <EmptyState
+                compact
+                icon={CircleCheck}
+                title={updateSources?.length ? "Everything available is installed" : "No versions for this Mac right now"}
+              />
+            ) : (
+              <>
+                <ul>
+                  {installable.map((source) => (
+                    <li key={source.id} className="flex min-h-12 items-center gap-3">
+                      <Plate icon={ROLE_ICON[source.role] ?? Download} />
+                      <div className="min-w-0 flex-1">
+                        <p className="flex items-baseline gap-2 text-[13px]">
+                          <span className="font-semibold">{ROLE_LABEL[source.role] ?? source.role}</span>
+                          <span className="truncate font-mono text-ink-2">{source.version}</span>
+                        </p>
+                        {!source.sha256 && <p className="text-xs text-warning-ink">No checksum published</p>}
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        aria-label={`Install ${ROLE_LABEL[source.role] ?? source.role} ${source.version}`}
+                        disabled={provisionBusy}
+                        onClick={() => {
+                          setAddOpen(false);
+                          void installRuntimeFromUpstream(source.id);
+                        }}
+                      >
+                        <Download />
+                        Install
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-3 text-xs text-muted-foreground">
                   Badami checks each download that has a checksum before it unpacks it.
                 </p>
-              </div>
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Close</AlertDialogCancel>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      <AlertDialog
-        open={removeTarget !== null}
-        onOpenChange={(open) => {
-          if (!open) setRemoveTarget(null);
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              Remove {removeTarget ? `${ROLE_LABEL[removeTarget.role] ?? removeTarget.role} ${removeTarget.version}` : ""}?
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              The files are deleted from this Mac. A service that runs now keeps running until you
-              restart it.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              onClick={() => {
-                const target = removeTarget;
-                setRemoveTarget(null);
-                if (target) void uninstallRuntimeVersion(target.role, target.version);
-              }}
-            >
-              Remove
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+              </>
+            )}
+          </DialogBody>
+          <DialogFoot>
+            <DialogClose asChild>
+              <Button variant="secondary">Close</Button>
+            </DialogClose>
+          </DialogFoot>
+        </DialogContent>
+      </Dialog>
     </Section>
   );
 }

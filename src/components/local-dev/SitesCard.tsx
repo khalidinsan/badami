@@ -2,8 +2,10 @@ import { useState } from "react";
 import { ExternalLink, Globe, Lock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { EmptyState, ErrorState } from "@/components/ui/view-state";
+import { EmptyState } from "@/components/ui/view-state";
+import { Tip } from "@/components/ui/tooltip";
 import { AddSiteDialog } from "@/components/local-dev/AddSiteDialog";
+import { LoadErrorNote } from "@/components/local-dev/LoadErrorNote";
 import { cn } from "@/lib/utils";
 import { useLocalDevStore } from "@/stores/localDevStore";
 import { shortPath } from "./serviceView";
@@ -37,7 +39,7 @@ export function SitesCard() {
 
       {!sitesResult ? (
         error ? (
-          <ErrorState compact title="Couldn't load your sites" error={error} onRetry={() => void listSites()} />
+          <LoadErrorNote title="Couldn't load your sites" error={error} onRetry={() => void listSites()} />
         ) : (
           <div className="space-y-4 py-3" role="status" aria-label="Loading sites">
             {[0, 1, 2].map((i) => (
@@ -74,15 +76,16 @@ export function SitesCard() {
                     {site.isolated && site.php_version && `, PHP ${site.php_version}`}
                   </p>
                 </div>
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-label={`Open ${host}`}
-                  title={nginxRunning ? `Open ${host}` : "nginx is off, so the site won't answer"}
-                  onClick={() => void openSiteUrl(site.name)}
-                >
-                  <ExternalLink />
-                </Button>
+                <Tip label={nginxRunning ? `Open ${host}` : "nginx is off, so the site won't answer"}>
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    aria-label={`Open ${host}`}
+                    onClick={() => void openSiteUrl(site.name)}
+                  >
+                    <ExternalLink />
+                  </Button>
+                </Tip>
               </li>
             );
           })}

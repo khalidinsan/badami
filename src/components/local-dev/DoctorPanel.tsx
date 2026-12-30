@@ -1,10 +1,11 @@
 import { useEffect } from "react";
-import { CircleAlert, CircleCheck, Info, RefreshCw, TriangleAlert, Wrench } from "lucide-react";
+import { CircleAlert, CircleCheck, Info, TriangleAlert, Wrench } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { NoticeSlot } from "@/components/ui/notice";
+import { RefreshIcon } from "@/components/ui/motion";
 import { StatusPill } from "@/components/ui/status-pill";
-import { ErrorState, LoadingState } from "@/components/ui/view-state";
-import { LoadErrorNote } from "@/components/local-dev/LoadErrorNote";
+import { LoadErrorNote, LoadingLine } from "@/components/local-dev/LoadErrorNote";
 import { RecentEventsCard } from "@/components/local-dev/RecentEventsCard";
 import { Fact, Section } from "@/components/local-dev/Section";
 import { useLocalDevStore } from "@/stores/localDevStore";
@@ -265,10 +266,10 @@ export function DoctorPanel({ onOpenBootstrap }: DoctorPanelProps = {}) {
               <Button
                 size="sm"
                 variant="outline"
-                loading={doctorBusy}
+                disabled={doctorBusy}
                 onClick={() => void runDoctor({ force: true })}
               >
-                <RefreshCw />
+                <RefreshIcon busy={doctorBusy} />
                 {doctorBusy ? "Checking" : "Check again"}
               </Button>
             </>
@@ -276,24 +277,26 @@ export function DoctorPanel({ onOpenBootstrap }: DoctorPanelProps = {}) {
         >
           {!report ? (
             loadError ? (
-              <ErrorState
-                compact
+              <LoadErrorNote
                 title="Couldn't run the checks"
                 error={loadError}
                 onRetry={() => void runDoctor({ force: true })}
               />
             ) : (
-              <LoadingState compact label="Checking ports, configs, and DNS" />
+              <LoadingLine>Checking ports, configs, and DNS</LoadingLine>
             )
           ) : (
             <>
-              {loadError && (
-                <LoadErrorNote
-                  title="The last run failed. These results are older."
-                  error={loadError}
-                  onRetry={() => void runDoctor({ force: true })}
-                />
-              )}
+              <NoticeSlot>
+                {loadError && (
+                  <LoadErrorNote
+                    stale
+                    title="The last run failed. These results are older."
+                    error={loadError}
+                    onRetry={() => void runDoctor({ force: true })}
+                  />
+                )}
+              </NoticeSlot>
               <div className="grid gap-2 sm:grid-cols-2">
                 <Fact
                   ok={report.dns_healthy}
@@ -361,7 +364,7 @@ export function DoctorPanel({ onOpenBootstrap }: DoctorPanelProps = {}) {
                       variant={b.present ? "secondary" : "destructive"}
                       title={b.path ?? undefined}
                     >
-                      {b.role}
+                      {b.role.replace(/^php-fpm-/, "PHP ")}
                       {b.present ? "" : ", missing"}
                     </Badge>
                   ))}

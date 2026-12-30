@@ -2,9 +2,12 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { v4 as uuidv4 } from "uuid";
-import { CircleCheck, Filter, Pause, Play, RefreshCw, Search, X } from "lucide-react";
+import { AnimatePresence, motion } from "framer-motion";
+import { CircleCheck, Filter, Pause, Play, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { EASE_OUT, RefreshIcon } from "@/components/ui/motion";
+import { NoticeSlot } from "@/components/ui/notice";
 import { Segmented } from "@/components/ui/segmented";
 import {
   Select,
@@ -14,7 +17,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
-import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state";
+import { Tip } from "@/components/ui/tooltip";
 import { LoadErrorNote } from "@/components/local-dev/LoadErrorNote";
 import { errorText } from "@/lib/errors";
 import { cn } from "@/lib/utils";
@@ -25,6 +28,7 @@ import {
   type LogStreamFrame,
   type LogTailResult,
 } from "@/types/localDev";
+import { serviceIcon } from "./menus";
 import { useStackHealth } from "./serviceView";
 
 /** Max lines kept in-memory before trimming the head of the view. */
@@ -127,10 +131,7 @@ export function ConsoleCard({ active }: ConsoleCardProps) {
     <section
       ref={card}
       aria-label="What's happening"
-      className={cn(
-        "dark elev-card flex flex-col overflow-hidden rounded-2xl bg-console text-[#dce6ff]",
-        logsOpen ? "h-[440px]" : "h-60",
-      )}
+      className="dark elev-card flex h-[330px] flex-col overflow-hidden rounded-2xl bg-console text-[#dce6ff]"
     >
       <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 px-[18px] pt-3.5 pb-2">
         <h2 className="flex-1 text-[13px] font-semibold whitespace-nowrap">What&apos;s happening</h2>
@@ -241,18 +242,17 @@ function FollowButton() {
   const follow = useLocalDevStore((s) => s.logFollow);
   const setFollow = useLocalDevStore((s) => s.setLogFollow);
   return (
-    <Button
-      size="sm"
-      variant={follow ? "secondary" : "ghost"}
-      aria-pressed={follow}
-      title={
-        follow ? "New lines appear as they are written" : "Paused. Turn on to continue from where it stopped"
-      }
-      onClick={() => setFollow(!follow)}
-    >
-      {follow ? <Pause /> : <Play />}
-      Follow
-    </Button>
+    <Tip label={follow ? "New lines appear as they are written" : "Paused. Turn on to continue from where it stopped"}>
+      <Button
+        size="sm"
+        variant={follow ? "secondary" : "ghost"}
+        aria-pressed={follow}
+        onClick={() => setFollow(!follow)}
+      >
+        {follow ? <Pause /> : <Play />}
+        Follow
+      </Button>
+    </Tip>
   );
 }
 
@@ -391,72 +391,95 @@ function TailView({ active }: { active: boolean }) {
           <SelectTrigger size="sm" aria-label="Service" className="w-[170px] text-[13px]">
             <SelectValue placeholder="Choose a service" />
           </SelectTrigger>
-          <SelectContent>
+          <SelectContent console>
             {sources.map((s) => (
-              <SelectItem key={s.id} value={s.id}>
+              <SelectItem
+                key={s.id}
+                value={s.id}
+                icon={serviceIcon(s)}
+                aside={isServiceRunning(s.status) ? undefined : serviceStatusShort(s.status)}
+              >
                 {serviceName(s)}
-                {!isServiceRunning(s.status) && (
-                  <span className="text-xs text-muted-foreground">{serviceStatusShort(s.status)}</span>
-                )}
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
-        {searchOpen ? (
-          <div className="flex items-center gap-1">
-            <Input
-              autoFocus
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => e.key === "Escape" && closeSearch()}
-              placeholder="Filter lines"
-              aria-label="Filter lines"
-              className="h-8 w-[160px] rounded-full text-[13px] text-foreground md:text-[13px]"
-            />
-            <Button size="icon-sm" variant="ghost" aria-label="Close search" onClick={closeSearch}>
-              <X />
-            </Button>
-          </div>
-        ) : (
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label="Search log"
-            title="Filter lines by text"
-            onClick={() => setSearchOpen(true)}
-          >
-            <Search />
-          </Button>
-        )}
+        <AnimatePresence initial={false} mode="wait">
+          {searchOpen ? (
+            <motion.div
+              key="field"
+              initial={{ width: 32, opacity: 0 }}
+              animate={{ width: 196, opacity: 1 }}
+              exit={{ width: 32, opacity: 0, transition: { duration: 0.12 } }}
+              transition={{ duration: 0.2, ease: EASE_OUT }}
+              className="relative overflow-hidden"
+            >
+              <Search aria-hidden className="absolute top-2 left-2.5 size-4 text-[#8fa3d1]" />
+              <Input
+                autoFocus
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key !== "Escape") return;
+                  e.stopPropagation();
+                  closeSearch();
+                }}
+                placeholder="Find in the log"
+                aria-label="Filter lines"
+                className="h-8 w-full rounded-full px-8 text-[13px] text-foreground md:text-[13px]"
+              />
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label="Close search"
+                className="absolute top-1 right-1"
+                onClick={closeSearch}
+              >
+                <X />
+              </Button>
+            </motion.div>
+          ) : (
+            <motion.div key="button" exit={{ opacity: 0, transition: { duration: 0 } }}>
+              <Tip label="Find in the log">
+                <Button size="icon-sm" variant="ghost" aria-label="Search log" onClick={() => setSearchOpen(true)}>
+                  <Search />
+                </Button>
+              </Tip>
+            </motion.div>
+          )}
+        </AnimatePresence>
         <div className="ml-auto flex items-center gap-1">
           {errorCount > 0 && (
             <span className={cn("mr-1 text-xs tabular-nums", LEVEL_CLASS.error)}>
               {errorCount} error{errorCount === 1 ? "" : "s"}
             </span>
           )}
-          <Button
-            size="sm"
-            variant={errorsOnly ? "secondary" : "ghost"}
-            aria-pressed={errorsOnly}
-            title="Show only errors and warnings"
-            onClick={() => setErrorsOnly((v) => !v)}
-          >
-            <Filter />
-            Errors
-          </Button>
+          <Tip label="Show only errors and warnings">
+            <Button
+              size="sm"
+              variant={errorsOnly ? "secondary" : "ghost"}
+              aria-pressed={errorsOnly}
+              onClick={() => setErrorsOnly((v) => !v)}
+            >
+              <Filter />
+              Errors
+            </Button>
+          </Tip>
           <FollowButton />
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label={loading ? "Reloading the log" : "Reload the log"}
-            disabled={loading || !selected}
-            onClick={() => {
-              stick.current = true;
-              if (selected) void fetchLogs(selected);
-            }}
-          >
-            <RefreshCw className={cn(loading && "animate-spin")} />
-          </Button>
+          <Tip label="Reload the log">
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={loading ? "Reloading the log" : "Reload the log"}
+              disabled={loading || !selected}
+              onClick={() => {
+                stick.current = true;
+                if (selected) void fetchLogs(selected);
+              }}
+            >
+              <RefreshIcon busy={loading} />
+            </Button>
+          </Tip>
         </div>
       </div>
       {tail && (
@@ -465,25 +488,26 @@ function TailView({ active }: { active: boolean }) {
           {tail.truncated && ", only the end of the file"}
         </p>
       )}
-      {selected && tail && (loadError || streamError) && (
-        <div className="px-3 pb-2">
+      <NoticeSlot className="px-3 pb-2">
+        {selected && tail && (loadError || streamError) && (
           <LoadErrorNote
+            stale
             title={loadError ? "Couldn't reload this log" : "Live updates stopped"}
             error={loadError ?? streamError ?? ""}
             onRetry={() => void fetchLogs(selected)}
           />
-        </div>
-      )}
+        )}
+      </NoticeSlot>
       {!selected ? (
         <p className={cn(BODY, "text-[#8fa3d1]")}>Choose a service to see its log.</p>
       ) : loadError && !tail ? (
-        <ErrorState
-          compact
-          className="flex-1"
-          title={`Couldn't load the ${label} log`}
-          error={loadError}
-          onRetry={() => void fetchLogs(selected)}
-        />
+        <div className="px-3">
+          <LoadErrorNote
+            title={`Couldn't load the ${label} log`}
+            error={loadError}
+            onRetry={() => void fetchLogs(selected)}
+          />
+        </div>
       ) : (
         <div ref={ref} onScroll={onScroll} className={cn(BODY, "leading-5")}>
           {!tail ? (
@@ -526,6 +550,22 @@ function ProblemsView({ active }: { active: boolean }) {
     return () => window.clearInterval(timer);
   }, [active, follow, fetchProblems]);
 
+  const services = useLocalDevStore((s) => s.services);
+  /** The poll stays quiet, only a press turns the icon. */
+  const [asked, setAsked] = useState(false);
+  const scan = async () => {
+    setAsked(true);
+    await fetchProblems();
+    setAsked(false);
+  };
+  const nameOf = (id: string, label: string) => {
+    const service = services.find((s) => s.id === id);
+    return service ? serviceName(service) : label;
+  };
+  const withProblems = report?.services.filter((svc) => svc.errors + svc.warnings > 0) ?? [];
+  const clean = report?.services.filter((svc) => svc.errors + svc.warnings === 0) ?? [];
+  const cleanNames = clean.map((svc) => nameOf(svc.service_id, svc.label)).join(", ");
+
   const counts = (errors: number, warnings: number) =>
     [
       errors > 0 && `${errors} error${errors === 1 ? "" : "s"}`,
@@ -541,19 +581,22 @@ function ProblemsView({ active }: { active: boolean }) {
           {report ? counts(report.total_errors, report.total_warnings) : ""}
         </span>
         <FollowButton />
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          aria-label={loading ? "Scanning the logs" : "Scan the logs again"}
-          disabled={loading}
-          onClick={() => void fetchProblems()}
-        >
-          <RefreshCw />
-        </Button>
+        <Tip label="Scan the logs again">
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label={asked ? "Scanning the logs" : "Scan the logs again"}
+            disabled={loading}
+            onClick={() => void scan()}
+          >
+            <RefreshIcon busy={asked} />
+          </Button>
+        </Tip>
       </div>
       <div className="min-h-0 flex-1 space-y-3 overflow-auto px-[18px] pb-3.5">
         {report && error && (
           <LoadErrorNote
+            stale
             title="The last scan failed. These results are older."
             error={error}
             onRetry={() => void fetchProblems()}
@@ -568,43 +611,45 @@ function ProblemsView({ active }: { active: boolean }) {
         )}
         {!report ? (
           error ? (
-            <ErrorState
-              compact
-              title="Couldn't scan the logs"
-              error={error}
-              onRetry={() => void fetchProblems()}
-            />
+            <LoadErrorNote title="Couldn't scan the logs" error={error} onRetry={() => void fetchProblems()} />
           ) : (
-            <LoadingState compact label="Scanning the logs" />
+            <p role="status" className="flex items-center gap-2 font-mono text-xs text-[#8fa3d1]">
+              <Spinner className="size-3.5" />
+              Scanning the logs
+            </p>
           )
-        ) : report.total_errors + report.total_warnings === 0 ? (
-          <EmptyState
-            compact
-            icon={CircleCheck}
-            title={
-              report.notes.length > 1 ? "No problems in the logs that could be read" : "No problems found"
-            }
-            description={report.notes[report.notes.length - 1]}
-          />
+        ) : withProblems.length === 0 ? (
+          <p className="flex items-center gap-2 font-mono text-xs text-[#7de6be]">
+            <CircleCheck className="size-3.5 shrink-0" />
+            {report.notes.length > 1 ? "No problems in the logs that could be read" : "No problems found"}
+          </p>
         ) : (
-          report.services.map((svc) => (
-            <section key={svc.service_id}>
-              <div className="flex items-center gap-2 text-[13px]">
-                <h3 className="font-semibold">{svc.label}</h3>
-                <span className="flex-1 text-xs text-[#8fa3d1]">
-                  {counts(svc.errors, svc.warnings)} in {svc.scanned} lines
-                </span>
-                <Button size="xs" variant="ghost" onClick={() => revealServiceLog(svc.service_id)}>
-                  Open log
-                </Button>
-              </div>
-              <div className="font-mono text-xs leading-5">
-                {svc.problems.map((p, i) => (
-                  <LogLine key={i} text={p.text} level={p.level} />
-                ))}
-              </div>
-            </section>
-          ))
+          <>
+            {withProblems.map((svc) => (
+              <section key={svc.service_id}>
+                <div className="flex items-center gap-2 text-[13px]">
+                  <h3 className="font-semibold">{nameOf(svc.service_id, svc.label)}</h3>
+                  <span className="flex-1 text-xs text-[#8fa3d1]">
+                    {counts(svc.errors, svc.warnings)} in {svc.scanned} lines
+                  </span>
+                  <Button size="xs" variant="ghost" onClick={() => revealServiceLog(svc.service_id)}>
+                    Open log
+                  </Button>
+                </div>
+                <div className="font-mono text-xs leading-5">
+                  {svc.problems.map((p, i) => (
+                    <LogLine key={i} text={p.text} level={p.level} />
+                  ))}
+                </div>
+              </section>
+            ))}
+            {cleanNames && (
+              <p className="flex items-center gap-2 text-xs text-[#8fa3d1]">
+                <CircleCheck className="size-3.5 shrink-0 text-[#7de6be]" />
+                Nothing wrong in {cleanNames}
+              </p>
+            )}
+          </>
         )}
       </div>
     </>

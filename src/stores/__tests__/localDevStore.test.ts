@@ -1,4 +1,3 @@
-import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { setLocalDevSetting } from "@/db/queries/localDev";
@@ -208,15 +207,14 @@ describe("applySettings", () => {
   });
 
   it("says a resync is still needed when the port 80 helper serves nginx", async () => {
-    const warning = vi.spyOn(toast, "warning");
-    const success = vi.spyOn(toast, "success");
     commands.ld_bootstrap_status = () => ({
       nginx_listen_port: 80,
       dnsmasq_conf_port: 53535,
       nginx: { loaded: true },
     });
     await useLocalDevStore.getState().applySettings({ ...config, port: 80 });
-    expect(success).not.toHaveBeenCalled();
-    expect(warning.mock.calls[0][1]?.action).toMatchObject({ label: "Resync" });
+    const [activity] = useActivityStore.getState().activities.filter((a) => a.state === "question");
+    expect(activity.action).toMatchObject({ label: "Resync" });
+    expect(useLocalDevStore.getState().settingsNote?.action).toMatchObject({ label: "Resync" });
   });
 });

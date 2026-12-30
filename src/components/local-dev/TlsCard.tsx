@@ -1,20 +1,21 @@
 import { useEffect, useState } from "react";
-import { Lock, ShieldCheck } from "lucide-react";
+import { BadgeCheck, Lock, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { CopyButton } from "@/components/ui/copy-button";
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
-import { ErrorState, LoadingState } from "@/components/ui/view-state";
+  Dialog,
+  DialogBody,
+  DialogClose,
+  DialogContent,
+  DialogFoot,
+  DialogHead,
+} from "@/components/ui/dialog";
+import { RefreshIcon } from "@/components/ui/motion";
+import { NoticeSlot } from "@/components/ui/notice";
+import { Tip } from "@/components/ui/tooltip";
 import { shortPath } from "@/components/local-dev/serviceView";
-import { LoadErrorNote } from "@/components/local-dev/LoadErrorNote";
-import { CodeBlock, Fact, Hint, Section } from "@/components/local-dev/Section";
+import { LoadErrorNote, LoadingLine } from "@/components/local-dev/LoadErrorNote";
+import { CodeBlock, Fact, Section } from "@/components/local-dev/Section";
 import { useLocalDevStore } from "@/stores/localDevStore";
 import type { TrustCaResult } from "@/types/localDev";
 
@@ -38,7 +39,8 @@ export function TlsCard() {
   const trustTlsCa = useLocalDevStore((s) => s.trustTlsCa);
   const loadError = useLocalDevStore((s) => s.loadErrors.tls);
 
-  const [trustOpen, setTrustOpen] = useState(false);
+  const trustError = useLocalDevStore((s) => s.loadErrors.trust);
+  const [refreshing, setRefreshing] = useState(false);
   const [trustPreview, setTrustPreview] = useState<TrustCaResult | null>(null);
 
   useEffect(() => {
@@ -55,8 +57,13 @@ export function TlsCard() {
     const preview = await trustTlsCa({ run: false });
     if (preview) {
       setTrustPreview(preview);
-      setTrustOpen(true);
     }
+  };
+
+  const refresh = async () => {
+    setRefreshing(true);
+    await loadTlsStatus();
+    setRefreshing(false);
   };
 
   return (
@@ -65,35 +72,36 @@ export function TlsCard() {
       description="Badami makes its own certificates for your sites. Trust its certificate authority once, and https sites open without warnings. The key never leaves this Mac."
       actions={
         status && (
-          <Button size="sm" variant="ghost" disabled={tlsBusy} onClick={() => void loadTlsStatus()}>
-            Refresh
-          </Button>
+          <Tip label="Refresh">
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label="Refresh the certificate status"
+              disabled={tlsBusy || refreshing}
+              onClick={() => void refresh()}
+            >
+              <RefreshIcon busy={refreshing} />
+            </Button>
+          </Tip>
         )
       }
     >
-      {loadError &&
-        (status ? (
-          <LoadErrorNote
-            title="Couldn't refresh the certificate status"
-            error={loadError}
-            onRetry={() => void loadTlsStatus()}
-          />
-        ) : (
-          <ErrorState
-            compact
-            title="Couldn't read the certificate status"
-            error={loadError}
-            onRetry={() => void loadTlsStatus()}
-          />
-        ))}
-      {!status && !loadError && <LoadingState compact label="Checking certificates" />}
+      {loadError && (
+        <LoadErrorNote
+          stale={!!status}
+          title={status ? "Couldn't refresh the certificate status" : "Couldn't read the certificate status"}
+          error={loadError}
+          onRetry={() => void loadTlsStatus()}
+        />
+      )}
+      {!status && !loadError && <LoadingLine>Checking certificates</LoadingLine>}
 
       {status && (
         <>
           <div className="grid gap-2 sm:grid-cols-2">
             <Fact
               ok={caExists ? true : null}
-              title={caExists ? "Certificate authority created" : "No certificate authority yet"}
+              title={caExists ? "Certificates created" : "No certificates yet"}
               detail={status.ca_cert_path ? shortPath(status.ca_cert_path) : "Create it to use HTTPS"}
             />
             <Fact
@@ -107,17 +115,28 @@ export function TlsCard() {
             {!caTrusted && (
               <Button loading={tlsBusy} onClick={() => void openTrustDialog()}>
                 <Lock />
-                {tlsBusy ? "Working on it" : "Trust it"}
+                {tlsBusy ? "Working on it" : "Trust certificates"}
               </Button>
             )}
             <Button variant="outline" disabled={tlsBusy} onClick={() => void ensureTlsCa()}>
               <ShieldCheck />
-              {caExists ? "Check it" : "Create it"}
+              {caExists ? "Check them" : "Create them"}
             </Button>
           </div>
           {!caTrusted && (
-            <Hint>macOS asks for your password once. You see the exact command before it runs.</Hint>
+            <p className="text-xs text-muted-foreground">
+              macOS asks for your password once. You see the exact command before it runs.
+            </p>
           )}
+          <NoticeSlot>
+            {trustError && (
+              <LoadErrorNote
+                title="Couldn't prepare the certificate step"
+                error={trustError}
+                onRetry={() => void openTrustDialog()}
+              />
+            )}
+          </NoticeSlot>
 
           {status.secured_sites.length > 0 && (
             <div>
@@ -153,43 +172,48 @@ export function TlsCard() {
         </>
       )}
 
-      <AlertDialog
-        open={trustOpen}
-        onOpenChange={(open) => {
-          if (!open) {
-            setTrustOpen(false);
-            setTrustPreview(null);
-          }
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Trust Badami&apos;s certificate authority?</AlertDialogTitle>
-            <AlertDialogDescription asChild>
-              <div className="min-w-0 space-y-2.5 text-sm">
-                <p>macOS asks for your administrator password once, then runs this command:</p>
-                {trustPreview?.step && <CodeBlock>{trustPreview.step}</CodeBlock>}
-                <p className="text-xs break-all">
-                  Certificate: {trustPreview?.ca_cert_path ?? status?.ca_cert_path ?? "not created yet"}
-                </p>
-              </div>
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              disabled={tlsBusy}
-              onClick={() => {
-                setTrustOpen(false);
-                setTrustPreview(null);
-                void trustTlsCa({ run: true });
-              }}
-            >
-              Trust it
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {trustPreview && (
+        <Dialog open onOpenChange={(open) => !open && setTrustPreview(null)}>
+          <DialogContent size="lg">
+            <DialogHead
+              lead={BadgeCheck}
+              title="Trust Badami's certificates?"
+              description="macOS asks for your password once. Then https sites open without a warning."
+            />
+            <DialogBody>
+              {trustPreview.step && (
+                <>
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <p className="text-xs font-medium text-ink-2">This command runs</p>
+                    <CopyButton size="xs" text={trustPreview.step} label="Copy the command">
+                      Copy
+                    </CopyButton>
+                  </div>
+                  <CodeBlock>{trustPreview.step}</CodeBlock>
+                </>
+              )}
+              <p className="mt-3 text-xs break-all text-muted-foreground">
+                Certificate: {trustPreview.ca_cert_path ?? status?.ca_cert_path ?? "not created yet"}
+              </p>
+              <p className="mt-1 text-xs text-muted-foreground">The key never leaves this Mac.</p>
+            </DialogBody>
+            <DialogFoot>
+              <DialogClose asChild>
+                <Button variant="ghost">Cancel</Button>
+              </DialogClose>
+              <Button
+                disabled={tlsBusy}
+                onClick={() => {
+                  setTrustPreview(null);
+                  void trustTlsCa({ run: true });
+                }}
+              >
+                Trust certificates
+              </Button>
+            </DialogFoot>
+          </DialogContent>
+        </Dialog>
+      )}
     </Section>
   );
 }

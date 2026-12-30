@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { HeroCard } from "@/components/ui/page-header";
 import { ProgressBar } from "@/components/ui/progress";
 import { plainReason } from "@/lib/localDevUtils";
-import { repairFor, serviceName, servicePort, useLocalDevStore } from "@/stores/localDevStore";
+import { isStackBusy, repairFor, serviceName, servicePort, useLocalDevStore } from "@/stores/localDevStore";
 import { serviceGroupOf, serviceStatusDetail, isServiceRunning } from "@/types/localDev";
 import { useStackHealth } from "./serviceView";
 
@@ -56,13 +56,15 @@ function useHero(): Hero {
   const s = useLocalDevStore();
   const { health, off, running, alive, dns } = useStackHealth();
   const { run } = s;
+  /** One action at a time: what would be refused can't be pressed */
+  const busy = isStackBusy(s);
   const nameOf = (id: string) => {
     const service = s.services.find((x) => x.id === id);
     return service ? serviceName(service) : id;
   };
 
   const stopAll = (
-    <Button variant="ghost" onClick={() => void s.stopStack()}>
+    <Button variant="ghost" disabled={busy} onClick={() => void s.stopStack()}>
       <Power />
       Stop everything
     </Button>
@@ -150,6 +152,7 @@ function useHero(): Hero {
     const retry = (
       <Button
         variant={repair ? "outline" : "default"}
+        disabled={busy}
         onClick={() => void (hangs ? s.restartService(id) : s.startService(id))}
       >
         <RotateCw />
@@ -246,12 +249,12 @@ function useHero(): Hero {
               Add a site
             </Button>
           )}
-          <Button variant="outline" onClick={() => void s.restartStack()}>
+          <Button variant="outline" disabled={busy} onClick={() => void s.restartStack()}>
             <RefreshCw />
             Restart
           </Button>
           {off.length > 0 && (
-            <Button variant="outline" onClick={() => void s.startStack()}>
+            <Button variant="outline" disabled={busy} onClick={() => void s.startStack()}>
               <Play />
               Start the rest
             </Button>
@@ -271,7 +274,7 @@ function useHero(): Hero {
       } off, so sites may not open.`,
       actions: (
         <>
-          <Button onClick={() => void s.startStack()}>
+          <Button disabled={busy} onClick={() => void s.startStack()}>
             <Play />
             Start the rest
           </Button>
@@ -287,7 +290,7 @@ function useHero(): Hero {
     description:
       sites.length > 0 ? `${siteCount} ready to run.` : "Start the services, then add a site to open it.",
     actions: (
-      <Button onClick={() => void s.startStack()}>
+      <Button disabled={busy} onClick={() => void s.startStack()}>
         <Power />
         Start everything
       </Button>
