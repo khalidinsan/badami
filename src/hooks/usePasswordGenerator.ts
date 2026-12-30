@@ -1,34 +1,16 @@
 import { useCallback, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-
-export interface PasswordOptions {
-  length: number;
-  uppercase: boolean;
-  lowercase: boolean;
-  numbers: boolean;
-  symbols: boolean;
-  excludeAmbiguous: boolean;
-}
-
-interface GeneratedPassword {
-  password: string;
-  strength: string;
-}
-
-const DEFAULT_OPTIONS: PasswordOptions = {
-  length: 20,
-  uppercase: true,
-  lowercase: true,
-  numbers: true,
-  symbols: true,
-  excludeAmbiguous: false,
-};
+import {
+  DEFAULT_PASSWORD_OPTIONS,
+  generatePassword,
+  type GeneratedPassword,
+  type PasswordOptions,
+} from "@/lib/credentialSecret";
 
 export function usePasswordGenerator() {
-  const [options, setOptions] = useState(DEFAULT_OPTIONS);
+  const [options, setOptions] = useState(DEFAULT_PASSWORD_OPTIONS);
   const [result, setResult] = useState<GeneratedPassword | null>(null);
   const [error, setError] = useState<unknown>(null);
-  const latestOptions = useRef(DEFAULT_OPTIONS);
+  const latestOptions = useRef(DEFAULT_PASSWORD_OPTIONS);
   const latestRequest = useRef(0);
 
   /** Make a new password, after changing options if any are given. */
@@ -38,10 +20,7 @@ export function usePasswordGenerator() {
     setOptions(next);
     const request = ++latestRequest.current;
     try {
-      const { excludeAmbiguous, ...rest } = next;
-      const generated = await invoke<GeneratedPassword>("generate_password", {
-        options: { ...rest, exclude_ambiguous: excludeAmbiguous },
-      });
+      const generated = await generatePassword(next);
       if (request !== latestRequest.current) return;
       setResult(generated);
       setError(null);

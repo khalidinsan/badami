@@ -80,3 +80,16 @@ export const CREDENTIAL_FIELD_SCHEMAS: Record<CredentialType, FieldSchema[]> = {
     { key: "password", label: "Password / Key", sensitive: true },
   ],
 };
+
+/** The field values that are also kept on the credential itself, for lists and search. */
+export function mappedColumns(type: CredentialType, values: Record<string, string>) {
+  const mapped = (target: FieldSchema["mapTo"]) => {
+    const field = CREDENTIAL_FIELD_SCHEMAS[type].find((f) => f.mapTo === target);
+    return (field && values[field.key]) || null;
+  };
+  return {
+    username: mapped("username"),
+    url: mapped("url"),
+    service_name: mapped("service_name"),
+  };
+}

@@ -1,11 +1,14 @@
 import { useSyncExternalStore } from "react";
 
 const KEY = "app_theme";
-const prefersDark = window.matchMedia("(prefers-color-scheme: dark)");
+const prefersDark = () => window.matchMedia("(prefers-color-scheme: dark)");
+
+/** Kept, because listeners of a collected query list stop firing. */
+let systemTheme: MediaQueryList;
 
 function render() {
   const theme = localStorage.getItem(KEY) ?? "dark";
-  const dark = theme === "dark" || (theme === "system" && prefersDark.matches);
+  const dark = theme === "dark" || (theme === "system" && prefersDark().matches);
   document.documentElement.classList.toggle("dark", dark);
 }
 
@@ -18,7 +21,8 @@ export function applyTheme(theme: string) {
 /** Apply the stored theme and keep following the system and other windows. */
 export function initTheme() {
   render();
-  prefersDark.addEventListener("change", render);
+  systemTheme = prefersDark();
+  systemTheme.addEventListener("change", render);
   window.addEventListener("storage", (e) => {
     if (e.key === KEY) render();
   });

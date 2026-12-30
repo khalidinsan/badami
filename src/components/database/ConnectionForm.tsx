@@ -31,6 +31,16 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "sonner";
 import { useDbStore } from "@/stores/dbStore";
+import {
+  DEFAULT_COLOR,
+  DEFAULT_PORTS,
+  DEFAULT_SSH_LOCAL_PORT,
+  defaultUsername,
+  forgetPassword,
+  saveConnection,
+  type ConnectionSettings,
+  type TestResult,
+} from "@/lib/dbConnections";
 import { toastError } from "@/lib/errors";
 import { TestConnectionButton, TestConnectionResult } from "@/components/database/TestConnectionButton";
 import { CredentialPicker } from "@/components/api/CredentialPicker";
@@ -48,13 +58,6 @@ interface ConnectionFormProps {
   defaultProjectId?: string;
   onClose: () => void;
 }
-
-const DEFAULT_PORTS: Record<string, number> = {
-  mysql: 3306,
-  mariadb: 3306,
-  postgresql: 5432,
-  sqlite: 0,
-};
 
 const CONNECTION_COLORS = [
   "#6b7280",
@@ -79,7 +82,7 @@ export function ConnectionForm({ connection, defaultProjectId, onClose }: Connec
   const [engine, setEngine] = useState(connection?.engine ?? "mysql");
   const [name, setName] = useState(connection?.name ?? "");
   const [host, setHost] = useState(connection?.host ?? "localhost");
-  const [port, setPort] = useState(connection?.port ?? 3306);
+  const [port, setPort] = useState(connection?.port ?? DEFAULT_PORTS.mysql);
   const [databaseName, setDatabaseName] = useState(connection?.database_name ?? "");
   const [username, setUsername] = useState(connection?.username ?? "root");
   const [password, setPassword] = useState("");
@@ -87,7 +90,7 @@ export function ConnectionForm({ connection, defaultProjectId, onClose }: Connec
   const [projectId, setProjectId] = useState(
     (connection ? connection.project_id : defaultProjectId) || "__none__",
   );
-  const [color, setColor] = useState(connection?.color ?? "#6b7280");
+  const [color, setColor] = useState(connection?.color ?? DEFAULT_COLOR);
   const [sqliteFilePath, setSqliteFilePath] = useState(connection?.sqlite_file_path ?? "");
 
   // Credential link for password
@@ -95,13 +98,15 @@ export function ConnectionForm({ connection, defaultProjectId, onClose }: Connec
   const [credentialField, setCredentialField] = useState(connection?.credential_field ?? "");
   const [credentialLabel, setCredentialLabel] = useState("");
   const [credPickerOpen, setCredPickerOpen] = useState(false);
-  const [testResult, setTestResult] = useState<{ success: boolean; message: string; latency_ms: number } | null>(null);
+  const [testResult, setTestResult] = useState<TestResult | null>(null);
   const [hasSavedPassword, setHasSavedPassword] = useState(false);
 
   // SSH
   const [useSshTunnel, setUseSshTunnel] = useState(connection?.use_ssh_tunnel === 1);
   const [sshServerId, setSshServerId] = useState(connection?.ssh_server_id ?? "__none__");
-  const [sshLocalPort, setSshLocalPort] = useState(connection?.ssh_local_port ?? 3307);
+  const [sshLocalPort, setSshLocalPort] = useState(
+    connection?.ssh_local_port ?? DEFAULT_SSH_LOCAL_PORT,
+  );
 
   // SSL
   const [useSsl, setUseSsl] = useState(connection?.use_ssl === 1);
@@ -141,12 +146,8 @@ export function ConnectionForm({ connection, defaultProjectId, onClose }: Connec
   // Update port when engine changes (new connection only)
   useEffect(() => {
     if (!connection) {
-      setPort(DEFAULT_PORTS[engine] ?? 3306);
-      if (engine === "mysql" || engine === "mariadb") {
-        setUsername("root");
-      } else if (engine === "postgresql") {
-        setUsername("postgres");
-      }
+      setPort(DEFAULT_PORTS[engine]);
+      setUsername(defaultUsername(engine));
     }
   }, [engine, connection]);
 
@@ -182,58 +183,48 @@ export function ConnectionForm({ connection, defaultProjectId, onClose }: Connec
     setCredPickerOpen(false);
   };
 
+  const settings: ConnectionSettings = {
+    name,
+    engine,
+    project_id: projectId === "__none__" ? null : projectId,
+    host,
+    port,
+    database_name: databaseName,
+    username,
+    credential_id: credentialId,
+    credential_field: credentialField,
+    use_ssh_tunnel: useSshTunnel ? 1 : 0,
+    ssh_server_id: sshServerId === "__none__" ? null : sshServerId,
+    ssh_local_port: sshLocalPort,
+    use_ssl: useSsl ? 1 : 0,
+    ssl_mode: sslMode,
+    ssl_ca_path: sslCaPath,
+    ssl_cert_path: sslCertPath,
+    ssl_key_path: sslKeyPath,
+    sqlite_file_path: sqliteFilePath,
+    color,
+  };
+
   const handleSave = async () => {
     if (!name.trim() || saving) return;
     setSaving(true);
     try {
-      const tunnel = !isSqlite && useSshTunnel;
-      const ssl = !isSqlite && useSsl;
-      const data = {
-        name: name.trim(),
-        engine,
-        project_id: projectId === "__none__" ? null : projectId,
-        host: isSqlite ? null : host || null,
-        port: isSqlite ? null : port,
-        database_name: isSqlite ? null : databaseName || null,
-        username: isSqlite ? null : username || null,
-        credential_id: isSqlite ? null : credentialId || null,
-        credential_field: isSqlite ? null : credentialField || null,
-        use_ssh_tunnel: tunnel ? 1 : 0,
-        ssh_server_id: tunnel && sshServerId !== "__none__" ? sshServerId : null,
-        ssh_local_port: tunnel ? sshLocalPort : null,
-        use_ssl: ssl ? 1 : 0,
-        ssl_mode: ssl ? sslMode : "prefer",
-        ssl_ca_path: ssl ? sslCaPath || null : null,
-        ssl_cert_path: ssl ? sslCertPath || null : null,
-        ssl_key_path: ssl ? sslKeyPath || null : null,
-        sqlite_file_path: isSqlite ? sqliteFilePath || null : null,
-        color,
-      };
-
-      const { createConnection, updateConnection, activePoolIds } = useDbStore.getState();
-      try {
-        if (savedId.current) await updateConnection(savedId.current, data);
-        else savedId.current = (await createConnection(data)).id;
-      } catch {
-        return; // The store told the user. The form keeps what was typed.
-      }
-
-      if (!isSqlite && !credentialId && password) {
-        try {
-          await invoke("save_db_password", { connectionId: savedId.current, password });
-        } catch (err) {
-          toastError("Connection saved, but not its password", err);
-          return;
-        }
+      const saved = await saveConnection(savedId.current, settings, password);
+      savedId.current = saved.id;
+      if (saved.passwordError !== null) {
+        toastError("Connection saved, but not its password", saved.passwordError);
+        return;
       }
       if (connection) {
         toast.success("Connection saved", {
-          description: activePoolIds.has(connection.id)
+          description: useDbStore.getState().activePoolIds.has(connection.id)
             ? "Disconnect and connect again to use the new settings."
             : undefined,
         });
       }
       onClose();
+    } catch {
+      // The store told the user. The form keeps what was typed.
     } finally {
       setSaving(false);
     }
@@ -242,33 +233,11 @@ export function ConnectionForm({ connection, defaultProjectId, onClose }: Connec
   const handleClearSavedPassword = async () => {
     if (!connection) return;
     try {
-      await invoke("delete_db_password", { connectionId: connection.id });
+      await forgetPassword(connection.id);
       setHasSavedPassword(false);
     } catch (err) {
       toastError("Couldn't remove the saved password", err);
     }
-  };
-
-  const testParams = {
-    connection_id: connection?.id ?? "test",
-    engine,
-    host: isSqlite ? null : host,
-    port: isSqlite ? null : port,
-    database_name: isSqlite ? null : databaseName,
-    username: isSqlite ? null : username,
-    password: password || null,
-    credential_id: credentialId || null,
-    credential_field: credentialField || null,
-    sqlite_file_path: isSqlite ? sqliteFilePath : null,
-    use_ssl: useSsl,
-    ssl_mode: useSsl ? sslMode : undefined,
-    ssl_ca_path: useSsl ? sslCaPath : undefined,
-    ssl_cert_path: useSsl ? sslCertPath : undefined,
-    ssl_key_path: useSsl ? sslKeyPath : undefined,
-    _use_ssh_tunnel: !isSqlite && useSshTunnel,
-    _ssh_server_id: sshServerId === "__none__" ? null : sshServerId,
-    // signal TestConnectionButton to fetch from keychain if no explicit password
-    _has_saved_password: !password && !credentialId && hasSavedPassword,
   };
 
   return (
@@ -601,7 +570,12 @@ export function ConnectionForm({ connection, defaultProjectId, onClose }: Connec
         <div className="flex flex-col gap-2 border-t pt-4">
           {testResult && <TestConnectionResult result={testResult} />}
           <div className="flex items-center justify-between">
-            <TestConnectionButton params={testParams} onResult={setTestResult} />
+            <TestConnectionButton
+              connectionId={connection?.id}
+              settings={settings}
+              password={password}
+              onResult={setTestResult}
+            />
             <div className="flex gap-2">
               <Button variant="outline" onClick={onClose} disabled={saving}>
                 Cancel

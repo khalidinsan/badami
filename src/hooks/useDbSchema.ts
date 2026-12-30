@@ -47,8 +47,16 @@ export interface TableStructure {
   foreign_keys: ForeignKeyInfo[];
 }
 
-function fetchTables(poolId: string, database?: string): Promise<TableInfo[]> {
+export function fetchTables(poolId: string, database?: string): Promise<TableInfo[]> {
   return invoke("dbc_list_tables", { poolId, database: database ?? null });
+}
+
+export function fetchTableStructure(
+  poolId: string,
+  database: string | null,
+  table: string,
+): Promise<TableStructure> {
+  return invoke("dbc_get_table_structure", { poolId, database, table });
 }
 
 // ── Shared lists ────────────────────────────────────────────────────
@@ -91,6 +99,12 @@ export function refreshDatabases(poolId: string): Promise<void> {
 /** Load the table list again, wherever it is shown. */
 export function refreshTables(poolId: string, database: string): Promise<void> {
   return loadList(tablesKey(poolId, database), () => fetchTables(poolId, database));
+}
+
+/** The estimated number of rows, when a list on screen already has it. */
+export function knownRowCount(poolId: string, database: string, table: string): number | null {
+  const items = useLists.getState()[tablesKey(poolId, database)]?.items as TableInfo[] | null;
+  return items?.find((t) => t.name === table)?.row_count ?? null;
 }
 
 /** Drop the lists of a closed connection. */
@@ -151,11 +165,7 @@ export function useDbSchema() {
     async (poolId: string, table: string, database?: string) => {
       setLoadingStructure(true);
       try {
-        const result = await invoke<TableStructure>("dbc_get_table_structure", {
-          poolId,
-          database: database ?? null,
-          table,
-        });
+        const result = await fetchTableStructure(poolId, database ?? null, table);
         setStructure(result);
         return result;
       } finally {

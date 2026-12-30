@@ -5,7 +5,8 @@ import { useProjectStore } from "@/stores/projectStore";
 
 const count = (n: number, one: string, many = `${one}s`) => (n ? [`${n} ${n === 1 ? one : many}`] : []);
 
-function describeLoss({ pages, ...kept }: ProjectUsage): string {
+/** What deleting a project takes with it, and what it only unlinks. */
+export function describeLoss({ pages, commands, ...kept }: ProjectUsage): string {
   const linked = [
     ...count(kept.tasks, "task"),
     ...count(kept.servers, "server"),
@@ -14,7 +15,9 @@ function describeLoss({ pages, ...kept }: ProjectUsage): string {
     ...count(kept.collections, "API collection"),
     ...count(kept.sites, "local site"),
   ];
-  const lost = `The project's notes${pages ? ` and ${count(pages, "page")[0]}` : ""} will be permanently deleted.`;
+  const deleted = ["notes", ...count(pages, "page"), ...count(commands, "saved command")];
+  const last = deleted.length > 1 ? ` and ${deleted.pop()}` : "";
+  const lost = `The project's ${deleted.join(", ")}${last} will be permanently deleted.`;
   if (linked.length === 0) return `${lost} This can't be undone.`;
   return `${lost} You keep its ${linked.join(", ")}, but no longer linked to a project. This can't be undone.`;
 }

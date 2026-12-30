@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { cancelAutosave, flushAutosave, hasPendingAutosave } from "@/lib/autosave";
-import { unsavedDraft, useDraftAutosave } from "@/lib/contentDrafts";
+import { onContentReplaced, unsavedDraft, useDraftAutosave } from "@/lib/contentDrafts";
 import { useDataChanged, type DataKind } from "@/lib/dataEvents";
 
 type SavedContent<R> =
@@ -70,6 +71,20 @@ export function useSavedContent<R extends { content: string | null }>({
       run.current++;
     };
   }, [load]);
+
+  // Changed in this window, but not in the editor. Shown at once, or the next
+  // edit would save the old text over it.
+  const showReplaced = useRef<(content: string | null) => void>(() => {});
+  showReplaced.current = (content) => {
+    if (state.status !== "ready") return void load();
+    run.current++;
+    saved.current = content;
+    flushSync(() => show(state.row, content));
+  };
+  useEffect(
+    () => onContentReplaced(autosaveKey, (content) => showReplaced.current(content)),
+    [autosaveKey],
+  );
 
   // Another window or device changed it. Edits made here win.
   useDataChanged([kind], async (change) => {

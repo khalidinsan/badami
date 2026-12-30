@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   AlertTriangle,
@@ -50,6 +50,7 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state
 import { LoadErrorNote } from "@/components/local-dev/LoadErrorNote";
 import { ProjectLinkDialog } from "@/components/local-dev/ProjectLinkDialog";
 import { confirmAction } from "@/lib/confirm";
+import { useOpenIntent } from "@/lib/openIntent";
 import { pickDirectory } from "@/lib/pickDirectory";
 
 /** Sentinel for "no isolation" — Select cannot hold an empty string value. */
@@ -68,8 +69,7 @@ export function SitesPanel() {
   const unparkPath = useLocalDevStore((s) => s.unparkPath);
   const linkSite = useLocalDevStore((s) => s.linkSite);
   const unlinkSite = useLocalDevStore((s) => s.unlinkSite);
-  const isolatePhp = useLocalDevStore((s) => s.isolatePhp);
-  const unisolatePhp = useLocalDevStore((s) => s.unisolatePhp);
+  const setSitePhp = useLocalDevStore((s) => s.setSitePhp);
   const openSiteUrl = useLocalDevStore((s) => s.openSiteUrl);
   const reloadNginx = useLocalDevStore((s) => s.reloadNginx);
   const secureSite = useLocalDevStore((s) => s.secureSite);
@@ -93,29 +93,29 @@ export function SitesPanel() {
     [discovery],
   );
 
+  /** The site that was asked for in the chat */
+  const [highlighted, setHighlighted] = useState<string | null>(null);
+  const highlightedRow = useRef<HTMLTableRowElement>(null);
+  useOpenIntent("local-dev", (intent) => {
+    if (intent.type === "open") setHighlighted(intent.id);
+  });
+  useEffect(() => {
+    if (!highlighted || !sitesResult) return;
+    highlightedRow.current?.scrollIntoView({ block: "center" });
+    const timer = setTimeout(() => setHighlighted(null), 3000);
+    return () => clearTimeout(timer);
+  }, [highlighted, sitesResult]);
+
   const sites = sitesResult?.sites ?? [];
   const parkPaths = sitesResult?.park_paths ?? [];
 
   const nginx = services.find((s) => s.id === "nginx");
   const nginxRunning = nginx?.status.status === "running";
 
-  /**
-   * Apply a per-site PHP version.
-   *
-   * Isolating writes an nginx conf pointing at that version's static FPM socket,
-   * so the change is inert until nginx re-reads config — the old dialog just
-   * told the user to "reload nginx after applying". With an inline control that
-   * would be a silent no-op, so reload here when nginx is actually up.
-   */
-  const applyPhpVersion = async (site: SiteInfo, value: string) => {
+  const applyPhpVersion = (site: SiteInfo, value: string) => {
     const target = value === PHP_DEFAULT ? null : value;
     const current = site.isolated ? site.php_version : null;
-    if (target === current) return;
-
-    const changed = await (target === null
-      ? unisolatePhp(site.name)
-      : isolatePhp(site.name, target));
-    if (changed && nginxRunning) await reloadNginx();
+    if (target !== current) void setSitePhp(site.name, target);
   };
 
   const confirmUnpark = async (path: string) => {
@@ -309,7 +309,11 @@ export function SitesPanel() {
                   return (
                   <tr
                     key={`${site.kind}:${site.name}:${site.path}`}
-                    className="border-b border-border/30 last:border-0"
+                    ref={site.name === highlighted ? highlightedRow : undefined}
+                    className={cn(
+                      "border-b border-border/30 last:border-0",
+                      site.name === highlighted && "bg-primary/10",
+                    )}
                   >
                     <td className="px-3 py-2.5">
                       <div className="flex items-center gap-1.5 font-medium">
@@ -500,7 +504,7 @@ export function SitesPanel() {
               size="sm"
               disabled={!parkInput.trim() || !!siteBusy[SITE_ACTION_PARK]}
               onClick={async () => {
-                if (!(await parkPath(parkInput.trim()))) return;
+                if ((await parkPath(parkInput.trim())).error) return;
                 setParkInput("");
                 setParkOpen(false);
               }}
@@ -582,7 +586,7 @@ export function SitesPanel() {
               size="sm"
               disabled={!linkName.trim() || !linkPath.trim() || !!siteBusy[SITE_ACTION_LINK]}
               onClick={async () => {
-                if (!(await linkSite(linkName.trim(), linkPath.trim()))) return;
+                if ((await linkSite(linkName.trim(), linkPath.trim())).error) return;
                 setLinkName("");
                 setLinkPath("");
                 setLinkOpen(false);

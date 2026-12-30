@@ -1,17 +1,31 @@
 import { useEffect, useRef } from "react";
 import { create } from "zustand";
 import { useTabActive } from "@/components/layout/TabActive";
+import type { SmartListType } from "@/types/task";
 
-export type IntentPage = "projects" | "tasks" | "servers" | "credentials" | "api" | "database";
+export type IntentPage =
+  | "projects"
+  | "tasks"
+  | "servers"
+  | "credentials"
+  | "api"
+  | "database"
+  | "local-dev";
 
-/** What Quick Search asks a page to do once it is on screen. */
+/** What a page is asked to do once it is on screen. */
 export type OpenIntent = { type: "open"; id: string } | { type: "create" };
+/** Tasks can also be asked to show one of its lists. */
+type IntentOf<P extends IntentPage> =
+  | OpenIntent
+  | (P extends "tasks" ? { type: "list"; list: SmartListType } : never);
 
-const useIntentStore = create<{ pending: { page: IntentPage; intent: OpenIntent } | null }>(() => ({
+const useIntentStore = create<{
+  pending: { page: IntentPage; intent: IntentOf<IntentPage> } | null;
+}>(() => ({
   pending: null,
 }));
 
-export function requestIntent(page: IntentPage, intent: OpenIntent) {
+export function requestIntent<P extends IntentPage>(page: P, intent: IntentOf<P>) {
   useIntentStore.setState({ pending: { page, intent } });
 }
 
@@ -20,7 +34,10 @@ export function requestIntent(page: IntentPage, intent: OpenIntent) {
  * in the visible tab of the page. The page may have just mounted, so don't
  * expect its data to be loaded yet.
  */
-export function useOpenIntent(page: IntentPage, handler: (intent: OpenIntent) => void) {
+export function useOpenIntent<P extends IntentPage>(
+  page: P,
+  handler: (intent: IntentOf<P>) => void,
+) {
   const { isActive } = useTabActive();
   const pending = useIntentStore((s) => s.pending);
   const latest = useRef(handler);
@@ -30,6 +47,6 @@ export function useOpenIntent(page: IntentPage, handler: (intent: OpenIntent) =>
     const current = useIntentStore.getState().pending;
     if (!isActive || current?.page !== page) return;
     useIntentStore.setState({ pending: null });
-    latest.current(current.intent);
+    latest.current(current.intent as IntentOf<P>);
   }, [isActive, page, pending]);
 }

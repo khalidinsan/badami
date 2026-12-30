@@ -155,6 +155,29 @@ export async function getQueryHistory(
     .execute();
 }
 
+/** One page of the history, newest first, and how many entries there are. */
+export async function getQueryHistoryPage(
+  connectionId: string,
+  { limit, offset }: { limit: number; offset: number },
+): Promise<{ total: number; rows: DbQueryHistoryRow[] }> {
+  const query = db.selectFrom("db_query_history").where("connection_id", "=", connectionId);
+  const { count } = await query
+    .select(db.fn.countAll<number>().as("count"))
+    .executeTakeFirstOrThrow();
+  const rows = await query
+    .selectAll()
+    .orderBy("executed_at", "desc")
+    .orderBy("id")
+    .limit(limit)
+    .offset(offset)
+    .execute();
+  return { total: Number(count), rows };
+}
+
+export async function getQueryHistoryById(id: string): Promise<DbQueryHistoryRow | undefined> {
+  return db.selectFrom("db_query_history").selectAll().where("id", "=", id).executeTakeFirst();
+}
+
 export async function addQueryHistory(data: {
   connection_id: string | null;
   database_name: string | null;
@@ -197,6 +220,10 @@ export async function getSavedQueries(connectionId: string): Promise<DbSavedQuer
     .orderBy("sort_order", "asc")
     .orderBy("created_at", "asc")
     .execute();
+}
+
+export async function getSavedQueryById(id: string): Promise<DbSavedQueryRow | undefined> {
+  return db.selectFrom("db_saved_queries").selectAll().where("id", "=", id).executeTakeFirst();
 }
 
 export async function countSavedQueries(connectionId: string): Promise<number> {
@@ -278,6 +305,15 @@ export async function getSavedQueryFolders(): Promise<DbSavedQueryFolderRow[]> {
     .selectAll()
     .orderBy("sort_order", "asc")
     .execute();
+}
+
+export async function countQueriesInFolder(folderId: string): Promise<number> {
+  const row = await db
+    .selectFrom("db_saved_queries")
+    .select(db.fn.countAll<number>().as("count"))
+    .where("folder_id", "=", folderId)
+    .executeTakeFirstOrThrow();
+  return Number(row.count);
 }
 
 export async function createSavedQueryFolder(

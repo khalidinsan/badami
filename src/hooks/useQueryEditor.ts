@@ -19,11 +19,17 @@ export interface QueryRun {
   error: string | null;
 }
 
-function logResult(connectionId: string, run: QueryRun, result: StatementResult) {
+/** Add a statement that ran to the query history. */
+export function logResult(
+  connectionId: string,
+  database: string | null,
+  sql: string,
+  result: StatementResult,
+) {
   addQueryHistory({
     connection_id: connectionId,
-    database_name: run.database,
-    sql_content: run.statements[result.index],
+    database_name: database,
+    sql_content: sql,
     status: result.cancelled ? "cancelled" : result.error ? "error" : "success",
     error_message: result.cancelled ? null : result.error,
     rows_affected: result.columns ? result.rows.length : result.rows_affected,
@@ -69,7 +75,7 @@ export function useQueryEditor(poolId: string) {
           (result) => {
             // May arrive shortly after the script finished
             update((current) => ({ results: [...current.results, result] }));
-            logResult(poolId, started, result);
+            logResult(poolId, database, statements[result.index], result);
           },
         );
       } catch (err) {

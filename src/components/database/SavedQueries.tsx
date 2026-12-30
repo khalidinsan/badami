@@ -27,6 +27,7 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state
 import * as dbQueries from "@/db/queries/dbClient";
 import type { DbSavedQueryRow, DbSavedQueryFolderRow } from "@/types/db";
 import { confirmAction } from "@/lib/confirm";
+import { useDataChanged } from "@/lib/dataEvents";
 import { toastError } from "@/lib/errors";
 import { toast } from "sonner";
 
@@ -80,6 +81,8 @@ export function SavedQueries({
   useEffect(() => {
     void load();
   }, [load]);
+  // The assistant changes saved queries too
+  useDataChanged(["connections"], () => void load());
 
   /** Run one change at a time and show the outcome. True when it worked. */
   const change = async (failure: string, action: () => Promise<unknown>): Promise<boolean> => {

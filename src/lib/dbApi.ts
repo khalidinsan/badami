@@ -181,6 +181,11 @@ export function truncateTable(ref: TableRef): Promise<void> {
   return invoke("dbc_truncate_table", { ...ref });
 }
 
+/** The SQL that creates the table or view, with its indexes and foreign keys. */
+export function getCreateStatement(ref: TableRef): Promise<string> {
+  return invoke("dbc_get_create_statement", { ...ref });
+}
+
 // ── Export and import ───────────────────────────────────────────────
 
 /** Payload of the "dbc-transfer-progress" event */
@@ -281,6 +286,20 @@ export function previewCsv(args: {
   maxRows: number | null;
 }): Promise<CsvPreview> {
   return invoke("dbc_preview_csv", args);
+}
+
+/** CSV header to the table column with the same name. Only columns that exist. */
+export function matchColumns(
+  headers: string[],
+  columns: { name: string }[],
+): Record<string, string> {
+  const mapping: Record<string, string> = {};
+  for (const header of headers) {
+    const wanted = header.trim().toLowerCase();
+    const match = columns.find((c) => c.name.toLowerCase() === wanted);
+    if (match && !Object.values(mapping).includes(match.name)) mapping[header] = match.name;
+  }
+  return mapping;
 }
 
 /** Payload of the "dbc-connection-lost" event. The pool is closed by then. */

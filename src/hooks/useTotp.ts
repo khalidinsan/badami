@@ -1,12 +1,5 @@
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { toByteArray } from "./useCredentials";
-
-interface TotpCode {
-  code: string;
-  remaining_seconds: number;
-  period: number;
-}
+import { generateTotpCode } from "@/lib/credentialSecret";
 
 interface UseTotpOptions {
   encryptedSecret: unknown;
@@ -30,13 +23,7 @@ export function useTotp({ encryptedSecret, iv, digits, period, algorithm }: UseT
     const fetchCode = async () => {
       expiresAt = Infinity; // One request at a time
       try {
-        const result = await invoke<TotpCode>("totp_generate_code", {
-          encryptedSecret: toByteArray(encryptedSecret),
-          iv: toByteArray(iv),
-          digits,
-          period,
-          algorithm,
-        });
+        const result = await generateTotpCode({ encryptedSecret, iv, digits, period, algorithm });
         if (cancelled) return;
         expiresAt = Date.now() + result.remaining_seconds * 1000;
         setCode(result.code);

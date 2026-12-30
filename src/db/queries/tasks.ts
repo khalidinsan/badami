@@ -3,10 +3,13 @@ import { sql } from "kysely";
 import { v4 as uuidv4 } from "uuid";
 import { now, today } from "@/lib/dateUtils";
 import type { TaskRow } from "@/types/db";
-import type { SmartListCounts, SmartListType, TaskSortBy } from "@/types/task";
+import type { SmartListCounts, SmartListType, TaskSortBy, TaskStatus } from "@/types/task";
 import dayjs from "dayjs";
 
-export async function getTasks(filters?: {
+/** Levels of subtasks below a task */
+export const MAX_TASK_DEPTH = 2;
+
+export interface TaskQueryFilters {
   status?: string;
   priority?: string;
   project_id?: string | null;
@@ -18,8 +21,12 @@ export async function getTasks(filters?: {
   hide_completed?: boolean;
   date_from?: string;
   date_to?: string;
+  /** Only tasks without a due date */
+  unscheduled?: boolean;
   sort_by?: TaskSortBy;
-}): Promise<TaskRow[]> {
+}
+
+function filteredTasks(filters?: TaskQueryFilters) {
   let query = db
     .selectFrom("tasks")
     .selectAll("tasks");
@@ -92,6 +99,10 @@ export async function getTasks(filters?: {
     query = query.where("tasks.due_date", "<=", filters.date_to);
   }
 
+  if (filters?.unscheduled) {
+    query = query.where("tasks.due_date", "is", null);
+  }
+
   if (filters?.status) {
     query = query.where("tasks.status", "=", filters.status);
   }
@@ -113,7 +124,11 @@ export async function getTasks(filters?: {
     }
   }
 
-  // Sort
+  return query;
+}
+
+function sortedTasks(filters?: TaskQueryFilters) {
+  let query = filteredTasks(filters);
   const sortBy = filters?.sort_by ?? "manual";
   switch (sortBy) {
     case "due_date":
@@ -135,7 +150,28 @@ export async function getTasks(filters?: {
       break;
   }
 
-  return await query.execute();
+  return query;
+}
+
+export async function getTasks(filters?: TaskQueryFilters): Promise<TaskRow[]> {
+  return await sortedTasks(filters).execute();
+}
+
+/** Part of a list of tasks, and how many there are in all. */
+export async function getTasksPage(
+  filters: TaskQueryFilters,
+  limit: number,
+  offset: number,
+): Promise<{ total: number; tasks: TaskRow[] }> {
+  const [count, tasks] = await Promise.all([
+    filteredTasks(filters)
+      .clearSelect()
+      .select(db.fn.countAll<number>().as("total"))
+      .executeTakeFirst(),
+    // The id makes the order the same for every part
+    sortedTasks(filters).orderBy("tasks.id").limit(limit).offset(offset).execute(),
+  ]);
+  return { total: Number(count?.total ?? 0), tasks };
 }
 
 export async function getRootTasks(filters?: {
@@ -300,35 +336,99 @@ const treeIds = (ids: string[]) => sql<string>`(
   ) SELECT id FROM tree
 )`;
 
-/** Complete a task and its open subtasks, in one statement so it can't stop halfway. */
-export async function completeTaskCascade(id: string): Promise<void> {
-  const ts = now();
+/** These tasks and everything below them, parents first. */
+export async function getTaskTree(ids: string[]): Promise<TaskRow[]> {
+  if (ids.length === 0) return [];
+  return await db
+    .selectFrom("tasks")
+    .selectAll()
+    .where("id", "in", treeIds(ids))
+    .orderBy("depth", "asc")
+    .orderBy("sort_order", "asc")
+    .execute();
+}
+
+/** Move a task under another parent. Everything below it keeps its place under the task. */
+export async function setTaskParent(
+  id: string,
+  parentId: string | null,
+  depthChange: number,
+  sortOrder?: number,
+): Promise<void> {
+  const order =
+    sortOrder ??
+    sql`(SELECT COALESCE(MAX(s.sort_order), -1) + 1 FROM tasks s WHERE s.parent_id IS ${parentId})`;
   await sql`
-    UPDATE tasks SET status = 'done', completed_at = ${ts}, updated_at = ${ts}
-    WHERE id = ${id}
-      OR (id IN ${treeIds([id])} AND status NOT IN ('done', 'cancelled'))
+    UPDATE tasks SET
+      parent_id = CASE WHEN id = ${id} THEN ${parentId} ELSE parent_id END,
+      sort_order = CASE WHEN id = ${id} THEN ${order} ELSE sort_order END,
+      depth = depth + ${depthChange},
+      updated_at = ${now()}
+    WHERE id IN ${treeIds([id])}
+  `.execute(db);
+}
+
+/** Change a task, but only while it has the `expected` values. False when it does not. */
+export async function replaceTaskFields(
+  id: string,
+  values: Partial<TaskRow>,
+  expected: Partial<TaskRow>,
+): Promise<boolean> {
+  let query = db
+    .updateTable("tasks")
+    .set({ ...values, updated_at: now() })
+    .where("id", "=", id);
+  for (const [field, value] of Object.entries(expected)) {
+    query = query.where(field as keyof TaskRow, "is", value);
+  }
+  return (await query.executeTakeFirst()).numUpdatedRows > 0n;
+}
+
+/**
+ * Set the status of tasks, in one statement so it can't stop halfway. Completing
+ * also completes the open subtasks, except the ones in `keepOpen`.
+ */
+export async function setStatus(
+  ids: string[],
+  status: TaskStatus,
+  keepOpen: string[] = [],
+): Promise<void> {
+  const ts = now();
+  const closedAt = status === "done" || status === "cancelled" ? ts : null;
+  const subtasks =
+    status === "done"
+      ? sql`OR (
+          id IN ${treeIds(ids)} AND status NOT IN ('done', 'cancelled')
+          AND id NOT IN (${sql.join(keepOpen)})
+        )`
+      : sql``;
+  await sql`
+    UPDATE tasks SET status = ${status}, completed_at = ${closedAt}, updated_at = ${ts}
+    WHERE id IN (${sql.join(ids)}) ${subtasks}
   `.execute(db);
 }
 
 /**
  * Add the next instance of a repeating task, unless the series already has a
  * later open one. That happens when a task is reopened and completed again.
+ * Resolves to the id of the new task, or null when none was added.
  */
 export async function createNextInstance(
   task: TaskRow,
   dueDate: string,
   rule: string,
-): Promise<void> {
+): Promise<string | null> {
+  const id = uuidv4();
   const seriesId = task.recurrence_parent_id ?? task.id;
   const ts = now();
-  await sql`
+  const result = await sql`
     INSERT INTO tasks (
       id, parent_id, project_id, title, content, status, priority, due_date, due_time,
       estimated_min, sort_order, depth, is_starred, recurrence_rule, recurrence_parent_id,
       created_at, updated_at
     )
     SELECT
-      ${uuidv4()}, parent_id, project_id, title, content, 'todo', priority, ${dueDate}, due_time,
+      ${id}, parent_id, project_id, title, content, 'todo', priority, ${dueDate}, due_time,
       estimated_min,
       (SELECT COALESCE(MAX(s.sort_order), -1) + 1 FROM tasks s WHERE s.parent_id IS tasks.parent_id),
       depth, 0, ${rule}, ${seriesId}, ${ts}, ${ts}
@@ -341,6 +441,7 @@ export async function createNextInstance(
         AND other.due_date > ${task.due_date ?? ""}
     )
   `.execute(db);
+  return result.numAffectedRows ? id : null;
 }
 
 export async function deleteTask(id: string): Promise<void> {

@@ -8,7 +8,7 @@ import * as labelQueries from "@/db/queries/labels";
 import { emitDataChanged } from "@/lib/dataEvents";
 import { now as nowISO } from "@/lib/dateUtils";
 import { toastError } from "@/lib/errors";
-import { completeTasks, setTaskStatus } from "@/lib/taskActions";
+import { setTasksStatus, setTaskStatus } from "@/lib/taskActions";
 
 export type ViewMode = "list" | "board";
 
@@ -379,9 +379,9 @@ export const useTaskStore = create<TaskState>((set, get) => {
     bulkComplete: async () => {
       const ids = get().selectedIds;
       const done = await save(
-        "Couldn't complete every task",
+        "Couldn't complete the tasks",
         (state) => patchTasks(state, ids, { status: "done", completed_at: nowISO() }),
-        () => completeTasks([...ids]),
+        () => setTasksStatus([...ids], "done"),
       );
       if (done) {
         get().clearSelection();

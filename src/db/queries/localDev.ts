@@ -493,6 +493,7 @@ export async function getEvents(
   options: {
     serviceId?: string;
     limit?: number;
+    offset?: number;
   } = {},
 ): Promise<LocalDevEventRow[]> {
   const limit = options.limit ?? 100;
@@ -500,13 +501,21 @@ export async function getEvents(
     .selectFrom("local_dev_events")
     .selectAll()
     .orderBy("created_at", "desc")
-    .limit(limit);
+    .limit(limit)
+    .offset(options.offset ?? 0);
 
   if (options.serviceId) {
     query = query.where("service_id", "=", options.serviceId);
   }
 
   return query.execute();
+}
+
+export async function countEvents(serviceId?: string): Promise<number> {
+  let query = db.selectFrom("local_dev_events").select(db.fn.countAll<number>().as("count"));
+  if (serviceId) query = query.where("service_id", "=", serviceId);
+  const row = await query.executeTakeFirst();
+  return Number(row?.count ?? 0);
 }
 
 export async function addEvent(data: {

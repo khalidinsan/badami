@@ -178,6 +178,23 @@ export function changesSchema(statement: string): boolean {
   return /^(?:create|drop|alter|rename)\b/i.test(statement.replace(LEADING_COMMENTS, ""));
 }
 
+const STRINGS_AND_COMMENTS =
+  /'(?:[^'\\]|\\[\s\S]|'')*'|"(?:[^"\\]|\\[\s\S]|"")*"|`[^`]*`|--[^\n]*|#[^\n]*|\/\*[\s\S]*?\*\//g;
+
+/** Whether a statement drops or empties something, or changes every row of a table. */
+export function isDestructive(statement: string): boolean {
+  const sql = statement
+    // MySQL runs the content of `/*! ... */`
+    .replace(/\/\*M?!\d*([\s\S]*?)\*\//g, " $1 ")
+    .replace(STRINGS_AND_COMMENTS, " ")
+    .trim();
+  return (
+    /^(?:drop|truncate)\b/i.test(sql) ||
+    /^alter\b[\s\S]*\bdrop\b/i.test(sql) ||
+    /(?:^|[()]\s*)(?:delete|update)\b(?![\s\S]*\bwhere\b)/i.test(sql)
+  );
+}
+
 /** The plan of every statement, without running any of them. */
 export function explainStatements(statements: string[], engine?: DbEngine | string): string[] {
   const prefix = engine === "sqlite" ? "EXPLAIN QUERY PLAN" : "EXPLAIN";

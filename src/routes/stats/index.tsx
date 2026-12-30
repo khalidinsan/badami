@@ -12,26 +12,18 @@ import {
   CartesianGrid,
   Legend,
 } from "recharts";
-import * as pomodoroQueries from "@/db/queries/pomodoro";
-import type { PomodoroStats } from "@/db/queries/pomodoro";
 import { useTabActive } from "@/components/layout/TabActive";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state";
 import { useDataChanged } from "@/lib/dataEvents";
-
-const DAYS = 30;
+import { loadStatistics, type Statistics } from "@/lib/statistics";
 
 export const Route = createFileRoute("/stats/")({
   component: () => null,
 });
 
-interface StatsData {
-  overall: PomodoroStats;
-  chart: ReturnType<typeof mergeChartData>;
-}
-
 export function StatsPage() {
   const { isActive } = useTabActive();
-  const [data, setData] = useState<StatsData | null>(null);
+  const [data, setData] = useState<Statistics | null>(null);
   const [error, setError] = useState<unknown>(null);
   const latestLoad = useRef(0);
 
@@ -39,14 +31,8 @@ export function StatsPage() {
     const load = ++latestLoad.current;
     setError(null);
     try {
-      const [overall, sessions, tasks] = await Promise.all([
-        pomodoroQueries.getOverallStats(),
-        pomodoroQueries.getDailySessionCounts(DAYS),
-        pomodoroQueries.getCompletedTasksCountByDay(DAYS),
-      ]);
-      if (load === latestLoad.current) {
-        setData({ overall, chart: mergeChartData(sessions, tasks, DAYS) });
-      }
+      const loaded = await loadStatistics();
+      if (load === latestLoad.current) setData(loaded);
     } catch (err) {
       if (load === latestLoad.current) setError(err);
     }
@@ -59,7 +45,7 @@ export function StatsPage() {
     if (isActive) void loadStats();
   });
 
-  const hasTasks = useMemo(() => data?.chart.some((d) => d.tasks > 0) ?? false, [data]);
+  const hasTasks = useMemo(() => data?.days.some((d) => d.tasks > 0) ?? false, [data]);
 
   if (!data) {
     return error !== null ? (
@@ -74,7 +60,8 @@ export function StatsPage() {
     );
   }
 
-  const { overall, chart: chartData } = data;
+  const { overall } = data;
+  const chartData = data.days.map((day) => ({ ...day, label: dayjs(day.date).format("MMM D") }));
   if (overall.totalSessions === 0 && !hasTasks) {
     return (
       <EmptyState
@@ -201,38 +188,4 @@ function StatCard({
       <p className="text-xs text-muted-foreground">{label}</p>
     </div>
   );
-}
-
-function mergeChartData(
-  sessions: Array<{ date: string; count: number; minutes: number }>,
-  tasks: Array<{ date: string; count: number }>,
-  days: number,
-) {
-  const map = new Map<string, { sessions: number; tasks: number; minutes: number }>();
-
-  // Fill all days
-  for (let i = days - 1; i >= 0; i--) {
-    map.set(dayjs().subtract(i, "day").format("YYYY-MM-DD"), { sessions: 0, tasks: 0, minutes: 0 });
-  }
-
-  for (const s of sessions) {
-    const entry = map.get(s.date);
-    if (entry) {
-      entry.sessions = s.count;
-      entry.minutes = s.minutes;
-    }
-  }
-
-  for (const t of tasks) {
-    const entry = map.get(t.date);
-    if (entry) {
-      entry.tasks = t.count;
-    }
-  }
-
-  return [...map.entries()].map(([date, data]) => ({
-    date,
-    label: dayjs(date).format("MMM D"),
-    ...data,
-  }));
 }

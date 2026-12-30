@@ -9,19 +9,13 @@ import { QueryHistory } from "./QueryHistory";
 import { SavedQueries } from "./SavedQueries";
 import { ExportModal } from "./transfer/ExportModal";
 import { useTabKeydown } from "@/components/layout/TabActive";
-import {
-  refreshDatabases,
-  refreshTables,
-  useDatabaseList,
-  useTableList,
-} from "@/hooks/useDbSchema";
-import { notifyTableChanged } from "@/hooks/useTableData";
+import { useDatabaseList, useTableList } from "@/hooks/useDbSchema";
 import { useQueryEditor } from "@/hooks/useQueryEditor";
 import { useDbStore, type DbEngine, type DbTab } from "@/stores/dbStore";
+import { refreshAfterScript } from "@/lib/dbTableActions";
 import { toastError } from "@/lib/errors";
 import { isModKey } from "@/lib/modKey";
 import {
-  changesSchema,
   explainStatements,
   isReadStatement,
   splitStatements,
@@ -64,13 +58,7 @@ export function QueryTab({ tab, engine, isActive, onDirtyChange }: QueryTabProps
     if (isBusy || !connected || statements.length === 0) return;
     setSelected(null);
     await runStatements(statements, database ?? null);
-    if (!statements.every(isReadStatement)) {
-      notifyTableChanged({ poolId, database: database ?? null, table: null });
-    }
-    if (statements.some(changesSchema)) {
-      void refreshDatabases(poolId);
-      if (database) void refreshTables(poolId, database);
-    }
+    refreshAfterScript(poolId, database ?? null, statements);
   };
   const handleRun = () => void execute(splitStatements(sql, engine));
   const handleRunSelection = () => {

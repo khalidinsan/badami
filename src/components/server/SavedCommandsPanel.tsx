@@ -24,6 +24,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { ErrorState } from "@/components/ui/view-state";
 import { cn } from "@/lib/utils";
+import { useDataChanged } from "@/lib/dataEvents";
 import * as savedCommandQueries from "@/db/queries/savedCommands";
 import type { SavedCommandRow } from "@/types/db";
 import { toast } from "sonner";
@@ -70,6 +71,7 @@ export function SavedCommandsPanel({
   useEffect(() => {
     loadCommands();
   }, [loadCommands]);
+  useDataChanged(["servers"], () => void loadCommands());
 
   const filtered = search
     ? commands.filter(

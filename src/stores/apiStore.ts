@@ -78,16 +78,20 @@ interface ApiState {
   load: () => Promise<void>;
 
   // Changes. All of them reject when nothing was saved.
-  createCollection: (data: { name: string; project_id: string | null }) => Promise<string>;
+  createCollection: (data: {
+    name: string;
+    project_id: string | null;
+    description?: string | null;
+  }) => Promise<string>;
   updateCollection: (
     id: string,
-    data: { name?: string; project_id?: string | null },
+    data: { name?: string; project_id?: string | null; description?: string | null },
   ) => Promise<void>;
   deleteCollection: (id: string) => Promise<void>;
-  duplicateCollection: (id: string) => Promise<void>;
+  duplicateCollection: (id: string) => Promise<string>;
   /** Add a collection that was read from a file, and bring it into view */
   importCollection: (tree: apiQueries.CollectionTree) => Promise<void>;
-  createFolder: (collectionId: string, name: string) => Promise<void>;
+  createFolder: (collectionId: string, name: string) => Promise<string>;
   renameFolder: (folder: ApiFolderRow, name: string) => Promise<void>;
   deleteFolder: (folder: ApiFolderRow) => Promise<void>;
   createRequest: (data: Parameters<typeof apiQueries.createRequest>[0]) => Promise<string>;
@@ -132,6 +136,9 @@ function park(id: string): ParkedFields {
   if (!fields) parked.set(id, (fields = { auth: {} }));
   return fields;
 }
+
+/** Whether auth settings come back when the type of a request is switched. */
+export const hasParkedAuth = (id: string) => Object.keys(parked.get(id)?.auth ?? {}).length > 0;
 
 /** The saved row of a request. */
 export function findRequest(
@@ -373,9 +380,10 @@ export const useApiStore = create<ApiState>((set, get) => {
 
     duplicateCollection: async (id) => {
       await saveDrafts(id);
-      await apiQueries.duplicateCollection(id);
+      const copyId = await apiQueries.duplicateCollection(id);
       saved(() => ({}));
       await get().load();
+      return copyId;
     },
 
     importCollection: async (tree) => {
@@ -390,6 +398,7 @@ export const useApiStore = create<ApiState>((set, get) => {
       saved((s) => ({
         folders: { ...s.folders, [collectionId]: upsert(s.folders[collectionId], folder) },
       }));
+      return folder.id;
     },
 
     renameFolder: async (folder, name) => {

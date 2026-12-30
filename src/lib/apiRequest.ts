@@ -117,6 +117,9 @@ function authFields(request: RequestFields): Record<string, string> | null {
   return fields;
 }
 
+/** Longest time to wait for a response, in seconds */
+export const MAX_TIMEOUT = 300;
+
 export interface SendOptions {
   disableSslVerify: boolean;
   timeoutSeconds: number;

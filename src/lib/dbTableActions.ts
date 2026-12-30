@@ -1,9 +1,10 @@
 import { toast } from "sonner";
-import { refreshTables } from "@/hooks/useDbSchema";
+import { refreshDatabases, refreshTables } from "@/hooks/useDbSchema";
 import { notifyTableChanged } from "@/hooks/useTableData";
 import { confirmAction } from "@/lib/confirm";
 import { dropTable, truncateTable } from "@/lib/dbApi";
 import { toastError } from "@/lib/errors";
+import { changesSchema, isReadStatement } from "@/lib/sqlDialect";
 import { useDbStore } from "@/stores/dbStore";
 
 interface TableTarget {
@@ -43,7 +44,7 @@ function describe({ poolId, database, table, rowCount }: TableTarget): string {
 }
 
 export async function confirmTruncateTable(target: TableTarget) {
-  const { poolId, database, table } = target;
+  const { table } = target;
   const confirmed = await confirmAction({
     title: `Delete all rows in "${table}"?`,
     description: `${describe(target)}\n\nThe empty table stays. This can't be undone.`,
@@ -52,14 +53,13 @@ export async function confirmTruncateTable(target: TableTarget) {
   });
   if (!confirmed) return;
   await runOnTable(target, `Emptying ${table}...`, async () => {
-    await truncateTable({ poolId, database, table });
-    notifyTableChanged({ poolId, database, table });
+    await emptyTable(target);
     return `All rows in ${table} deleted`;
   });
 }
 
 export async function confirmDropTable(target: TableTarget) {
-  const { poolId, database, table } = target;
+  const { table } = target;
   const confirmed = await confirmAction({
     title: `Drop table "${table}"?`,
     description: `${describe(target)}\n\nThe table and all its rows are deleted, and its open tabs close. This can't be undone.`,
@@ -68,15 +68,35 @@ export async function confirmDropTable(target: TableTarget) {
   });
   if (!confirmed) return;
   await runOnTable(target, `Dropping ${table}...`, async () => {
-    await dropTable({ poolId, database, table });
-    const { tabs, closeTabs } = useDbStore.getState();
-    closeTabs(
-      tabs
-        .filter(
-          (t) => t.connectionId === poolId && t.database === database && t.tableName === table,
-        )
-        .map((t) => t.id),
-    );
+    await removeTable(target);
     return `Table ${table} dropped`;
   });
+}
+
+type TableName = Omit<TableTarget, "rowCount">;
+
+/** Delete all rows and refresh the table where it is open. Does not ask. */
+export async function emptyTable({ poolId, database, table }: TableName) {
+  await truncateTable({ poolId, database, table });
+  notifyTableChanged({ poolId, database, table });
+}
+
+/** Drop a table or view and close its tabs. Does not ask. */
+export async function removeTable({ poolId, database, table }: TableName) {
+  await dropTable({ poolId, database, table });
+  const { tabs, closeTabs } = useDbStore.getState();
+  closeTabs(
+    tabs
+      .filter((t) => t.connectionId === poolId && t.database === database && t.tableName === table)
+      .map((t) => t.id),
+  );
+}
+
+/** Load again what these statements may have changed. */
+export function refreshAfterScript(poolId: string, database: string | null, statements: string[]) {
+  if (!statements.every(isReadStatement)) notifyTableChanged({ poolId, database, table: null });
+  if (statements.some(changesSchema)) {
+    void refreshDatabases(poolId);
+    if (database) void refreshTables(poolId, database);
+  }
 }

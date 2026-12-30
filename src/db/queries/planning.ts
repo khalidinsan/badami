@@ -12,6 +12,7 @@ export async function getTasksForDate(date: string): Promise<TaskRow[]> {
     .where("due_date", "=", date)
     .orderBy("sort_order", "asc")
     .orderBy("created_at", "asc")
+    .orderBy("id", "asc")
     .execute();
 }
 

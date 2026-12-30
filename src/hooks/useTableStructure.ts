@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import type { TableStructure } from "@/hooks/useDbSchema";
+import { fetchTableStructure, type TableStructure } from "@/hooks/useDbSchema";
 import { errorText } from "@/lib/errors";
 
 /** Columns, indexes, and foreign keys of a table. Loads nothing while `table` is null. */
@@ -17,11 +16,7 @@ export function useTableStructure(poolId: string, database: string | null, table
     setLoading(table !== null);
     if (table === null) return;
     try {
-      const structure = await invoke<TableStructure>("dbc_get_table_structure", {
-        poolId,
-        database,
-        table,
-      });
+      const structure = await fetchTableStructure(poolId, database, table);
       if (id === request.current) setLoaded({ target, structure });
     } catch (err) {
       if (id === request.current) setError(errorText(err));

@@ -43,7 +43,7 @@ interface ProjectFormDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** Has to reject on failure: the form then stays open with the reason. */
-  onSubmit: (data: ProjectFormData) => Promise<void>;
+  onSubmit: (data: ProjectFormData) => Promise<unknown>;
   project?: ProjectRow | null;
 }
 

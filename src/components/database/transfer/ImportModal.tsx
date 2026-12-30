@@ -18,7 +18,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { ErrorState, LoadingState } from "@/components/ui/view-state";
-import { useDbSchema, type ColumnInfo } from "@/hooks/useDbSchema";
+import { useDbSchema } from "@/hooks/useDbSchema";
 import { useDbTransfer } from "@/hooks/useDbTransfer";
 import { notifyTableChanged } from "@/hooks/useTableData";
 import { useTableStructure } from "@/hooks/useTableStructure";
@@ -26,6 +26,7 @@ import { confirmAction } from "@/lib/confirm";
 import {
   importCsv,
   importSql,
+  matchColumns,
   previewCsv,
   previewSql,
   type CsvPreview,
@@ -66,17 +67,6 @@ const DELIMITERS = [
 ];
 
 const SKIP = "__skip__";
-
-/** CSV header to the table column with the same name. Only columns that exist. */
-function matchColumns(headers: string[], columns: ColumnInfo[]): Record<string, string> {
-  const mapping: Record<string, string> = {};
-  for (const header of headers) {
-    const wanted = header.trim().toLowerCase();
-    const match = columns.find((c) => c.name.toLowerCase() === wanted);
-    if (match && !Object.values(mapping).includes(match.name)) mapping[header] = match.name;
-  }
-  return mapping;
-}
 
 /** Reads the file again whenever `load` changes. Older answers are ignored. */
 function useFilePreview<T>(load: (() => Promise<T>) | null) {

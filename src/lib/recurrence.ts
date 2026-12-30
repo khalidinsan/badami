@@ -60,6 +60,9 @@ export function getNextInstance(
 
   // rrule works on UTC days, so a calendar day is its UTC midnight.
   const utcDay = (date: string) => new Date(`${date}T00:00:00Z`);
-  const next = new RRule({ ...RRule.parseString(rule), dtstart: utcDay(dueDate) }).after(utcDay(after));
+  // The search starts at the end of the day, so a rule with a time can't give the same day again.
+  const next = new RRule({ ...RRule.parseString(rule), dtstart: utcDay(dueDate) }).after(
+    new Date(`${after}T23:59:59Z`),
+  );
   return next && { dueDate: next.toISOString().slice(0, 10), rule };
 }

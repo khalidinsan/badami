@@ -105,6 +105,18 @@ export interface RecentServiceEvent {
   at: string;
 }
 
+/** How an action ended. The action has already told the user with a toast. */
+export interface ActionOutcome {
+  /** Why it failed, or null */
+  error: string | null;
+  /** What still needs attention after a success */
+  notes: string[];
+}
+
+const done = (notes: string[] = []): ActionOutcome => ({ error: null, notes });
+const failed = (reason: unknown): ActionOutcome => ({ error: errMessage(reason), notes: [] });
+const BUSY = "Another Local Dev action is still running. Wait for it to finish, then try again.";
+
 /** Keys for `siteBusy` — scoped so one action never disables the whole table. */
 export const SITE_ACTION_PARK = "park";
 export const SITE_ACTION_LINK = "link";
@@ -214,14 +226,14 @@ interface LocalDevState {
   setTab: (tab: LocalDevTab) => void;
   refreshStatus: () => Promise<void>;
   discover: () => Promise<void>;
-  startService: (serviceId: string) => Promise<void>;
-  stopService: (serviceId: string) => Promise<void>;
-  restartService: (serviceId: string) => Promise<void>;
-  startGroup: (group: ServiceGroupId) => Promise<void>;
-  stopGroup: (group: ServiceGroupId) => Promise<void>;
-  restartGroup: (group: ServiceGroupId) => Promise<void>;
-  startStack: () => Promise<void>;
-  stopStack: () => Promise<void>;
+  startService: (serviceId: string) => Promise<ActionOutcome>;
+  stopService: (serviceId: string) => Promise<ActionOutcome>;
+  restartService: (serviceId: string) => Promise<ActionOutcome>;
+  startGroup: (group: ServiceGroupId) => Promise<ActionOutcome>;
+  stopGroup: (group: ServiceGroupId) => Promise<ActionOutcome>;
+  restartGroup: (group: ServiceGroupId) => Promise<ActionOutcome>;
+  startStack: () => Promise<ActionOutcome>;
+  stopStack: () => Promise<ActionOutcome>;
   fetchLogs: (serviceId: string, lines?: number) => Promise<void>;
 
   /**
@@ -250,19 +262,25 @@ interface LocalDevState {
 
   // Sites
   listSites: () => Promise<void>;
-  /** Site actions that return a boolean report their own failure and resolve to false. */
-  parkPath: (path: string) => Promise<boolean>;
-  unparkPath: (path: string) => Promise<void>;
-  linkSite: (site: string, path: string) => Promise<boolean>;
-  unlinkSite: (site: string) => Promise<void>;
-  isolatePhp: (site: string, version: string) => Promise<boolean>;
-  unisolatePhp: (site: string) => Promise<boolean>;
-  openSiteUrl: (site: string, options?: { force?: boolean }) => Promise<void>;
-  reloadNginx: () => Promise<void>;
+  parkPath: (path: string) => Promise<ActionOutcome>;
+  unparkPath: (path: string) => Promise<ActionOutcome>;
+  linkSite: (site: string, path: string) => Promise<ActionOutcome>;
+  unlinkSite: (site: string) => Promise<ActionOutcome>;
+  isolatePhp: (site: string, version: string) => Promise<ActionOutcome>;
+  unisolatePhp: (site: string) => Promise<ActionOutcome>;
+  /**
+   * Give a site its own PHP version, or the default one with null.
+   *
+   * Either way the nginx conf changes, which does nothing until nginx re-reads
+   * it, so this reloads nginx when it is running.
+   */
+  setSitePhp: (site: string, version: string | null) => Promise<ActionOutcome>;
+  openSiteUrl: (site: string, options?: { force?: boolean }) => Promise<ActionOutcome>;
+  reloadNginx: () => Promise<ActionOutcome>;
 
   /** Per-site TLS (Phase B). Reload nginx when it is running. */
-  secureSite: (site: string) => Promise<void>;
-  unsecureSite: (site: string) => Promise<void>;
+  secureSite: (site: string) => Promise<ActionOutcome>;
+  unsecureSite: (site: string) => Promise<ActionOutcome>;
 
   // TLS CA
   loadTlsStatus: () => Promise<void>;
@@ -300,12 +318,12 @@ interface LocalDevState {
   uninstallShellIntegration: () => Promise<void>;
   loadProvisionPlan: () => Promise<void>;
   provisionRuntime: (roles?: string[]) => Promise<ProvisionReport | null>;
-  selectRuntimeVersion: (role: string, version: string) => Promise<void>;
+  selectRuntimeVersion: (role: string, version: string) => Promise<ActionOutcome>;
   loadDatadirPreflight: (source?: string) => Promise<void>;
   migrateDatadir: (options?: { source?: string; confirm?: boolean }) => Promise<MigrationResult | null>;
   loadUpdateSources: () => Promise<void>;
-  installRuntimeFromUpstream: (sourceId: string) => Promise<void>;
-  uninstallRuntimeVersion: (role: string, version: string) => Promise<void>;
+  installRuntimeFromUpstream: (sourceId: string) => Promise<ActionOutcome>;
+  uninstallRuntimeVersion: (role: string, version: string) => Promise<ActionOutcome>;
 
   // Import
 
@@ -321,14 +339,14 @@ interface LocalDevState {
   // Settings
   loadSettings: () => Promise<void>;
   setSettingsDraft: (key: SettingsDraftKey, value: string) => void;
-  /** Apply every stack setting at once. Keeps the draft when it fails. */
-  applySettings: (config: StackConfig) => Promise<void>;
+  /** Apply these stack settings at once. Keeps their draft when it fails. */
+  applySettings: (changes: Partial<StackConfig>) => Promise<ActionOutcome>;
 
   // MariaDB → Database module registration
   registerMariaDb: (password?: string) => Promise<RegisterMariaDbResult | null>;
 
   // Site ↔ project link (local_dev_sites.project_id)
-  linkSiteToProject: (site: SiteInfo, projectId: string | null) => Promise<boolean>;
+  linkSiteToProject: (site: SiteInfo, projectId: string | null) => Promise<ActionOutcome>;
 }
 
 function serviceLabel(serviceId: string): string {
@@ -533,17 +551,19 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
   startService: async (serviceId) => {
     const label = serviceLabel(serviceId);
     // Ignore double-clicks while this service (or stack) is busy.
-    if (get().serviceBusy[serviceId] || get().stackBusy) return;
+    if (get().serviceBusy[serviceId] || get().stackBusy) return failed(BUSY);
     set((s) => ({
       serviceBusy: { ...s.serviceBusy, [serviceId]: true },
     }));
+    let outcome = done();
     try {
       const result = await invoke<ServiceActionResult>("ld_service_start", {
         serviceId,
       });
       if (result.status.status === "error" || result.status.status === "unavailable") {
+        outcome = failed(result.message || serviceStatusMsg(result.status));
         toast.error(`Failed to start ${label}`, {
-          description: result.message || serviceStatusMsg(result.status),
+          description: outcome.error,
           action: viewLogAction(serviceId),
         });
         get().revealServiceLog(serviceId);
@@ -553,6 +573,7 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
         toast.success(`${label} started`);
       }
       await get().refreshStatus();
+      return outcome;
     } catch (err) {
       toast.error(`Failed to start ${label}`, {
         description: errMessage(err),
@@ -561,6 +582,7 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
       get().revealServiceLog(serviceId);
       // Always refresh so card leaves a stale "stopped" if process actually started.
       await get().refreshStatus().catch(() => undefined);
+      return failed(err);
     } finally {
       set((s) => {
         const next = { ...s.serviceBusy };
@@ -572,17 +594,19 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
 
   stopService: async (serviceId) => {
     const label = serviceLabel(serviceId);
-    if (get().serviceBusy[serviceId] || get().stackBusy) return;
+    if (get().serviceBusy[serviceId] || get().stackBusy) return failed(BUSY);
     set((s) => ({
       serviceBusy: { ...s.serviceBusy, [serviceId]: true },
     }));
+    let outcome = done();
     try {
       const result = await invoke<ServiceActionResult>("ld_service_stop", {
         serviceId,
       });
       if (result.status.status === "error") {
+        outcome = failed(result.message || serviceStatusMsg(result.status));
         toast.error(`Failed to stop ${label}`, {
-          description: result.message || serviceStatusMsg(result.status),
+          description: outcome.error,
           action: viewLogAction(serviceId),
         });
         get().revealServiceLog(serviceId);
@@ -600,9 +624,15 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
         toast.success(`${label} stopped`);
       }
       await get().refreshStatus();
+      if (result.status.status === "unhealthy") {
+        const { status } = get().services.find((s) => s.id === serviceId) ?? result;
+        if (status.status !== "stopped") outcome = failed(serviceStatusMsg(result.status));
+      }
+      return outcome;
     } catch (err) {
       toast.error(`Failed to stop ${label}`, { description: errMessage(err) });
       await get().refreshStatus().catch(() => undefined);
+      return failed(err);
     } finally {
       set((s) => {
         const next = { ...s.serviceBusy };
@@ -619,15 +649,17 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
    */
   restartService: async (serviceId) => {
     const label = serviceLabel(serviceId);
-    if (get().serviceBusy[serviceId] || get().stackBusy) return;
+    if (get().serviceBusy[serviceId] || get().stackBusy) return failed(BUSY);
     set((s) => ({ serviceBusy: { ...s.serviceBusy, [serviceId]: true } }));
+    let outcome = done();
     try {
       const result = await invoke<ServiceActionResult>("ld_service_restart", {
         serviceId,
       });
       if (result.status.status === "error" || result.status.status === "unavailable") {
+        outcome = failed(result.message || serviceStatusMsg(result.status));
         toast.error(`Failed to restart ${label}`, {
-          description: result.message || serviceStatusMsg(result.status),
+          description: outcome.error,
           action: viewLogAction(serviceId),
         });
         get().revealServiceLog(serviceId);
@@ -635,6 +667,7 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
         toast.success(`${label} restarted`);
       }
       await get().refreshStatus();
+      return outcome;
     } catch (err) {
       toast.error(`Failed to restart ${label}`, {
         description: errMessage(err),
@@ -642,6 +675,7 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
       });
       get().revealServiceLog(serviceId);
       await get().refreshStatus().catch(() => undefined);
+      return failed(err);
     } finally {
       set((s) => {
         const next = { ...s.serviceBusy };
@@ -658,21 +692,15 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
    * without a pool answers 502 on every request, so the group is the smallest
    * unit worth exposing as a control.
    */
-  startGroup: async (group) => {
-    await runGroupAction(set, get, group, "start");
-  },
+  startGroup: (group) => runGroupAction(set, get, group, "start"),
 
   /** Stop every *running* member — including non-required extras, so "Stop" leaves nothing behind. */
-  stopGroup: async (group) => {
-    await runGroupAction(set, get, group, "stop");
-  },
+  stopGroup: (group) => runGroupAction(set, get, group, "stop"),
 
-  restartGroup: async (group) => {
-    await runGroupAction(set, get, group, "restart");
-  },
+  restartGroup: (group) => runGroupAction(set, get, group, "restart"),
 
   startStack: async () => {
-    if (stackActionBlocked(get())) return;
+    if (stackActionBlocked(get())) return failed(BUSY);
     set({ stackBusy: true });
     try {
       const result = await invoke<StackActionResult>("ld_stack_start");
@@ -690,15 +718,22 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
         toast.success("Local Dev stack started");
       }
       await get().refreshStatus();
+      const problems = result.results.filter(
+        (r) => r.status.status === "error" || r.status.status === "unavailable",
+      );
+      return result.partial_failure
+        ? failed(resultProblems(problems) || result.notes.join(" "))
+        : done(problems.length > 0 ? [resultProblems(problems)] : []);
     } catch (err) {
       toast.error("Stack start failed", { description: errMessage(err) });
+      return failed(err);
     } finally {
       set({ stackBusy: false });
     }
   },
 
   stopStack: async () => {
-    if (stackActionBlocked(get())) return;
+    if (stackActionBlocked(get())) return failed(BUSY);
     set({ stackBusy: true });
     try {
       const result = await invoke<StackActionResult>("ld_stack_stop");
@@ -710,8 +745,14 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
         toast.success("Local Dev stack stopped");
       }
       await get().refreshStatus();
+      if (!result.partial_failure) return done();
+      const problems = result.results.filter(
+        (r) => r.status.status === "error" || r.status.status === "unhealthy",
+      );
+      return failed(resultProblems(problems) || result.notes.join(" "));
     } catch (err) {
       toast.error("Stack stop failed", { description: errMessage(err) });
+      return failed(err);
     } finally {
       set({ stackBusy: false });
     }
@@ -943,10 +984,10 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
         /* DB optional */
       }
       await get().listSites();
-      return true;
+      return done();
     } catch (err) {
       toast.error("Park failed", { description: errMessage(err) });
-      return false;
+      return failed(err);
     } finally {
       markSiteBusy(SITE_ACTION_PARK, false);
     }
@@ -959,8 +1000,10 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
       const result = await invoke<ParkResult>("ld_unpark", { path });
       toast.success(`Unparked ${result.path}`);
       await get().listSites();
+      return done();
     } catch (err) {
       toast.error("Unpark failed", { description: errMessage(err) });
+      return failed(err);
     } finally {
       markSiteBusy(key, false);
     }
@@ -983,10 +1026,10 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
         /* DB optional */
       }
       await get().listSites();
-      return true;
+      return done();
     } catch (err) {
       toast.error("Link failed", { description: errMessage(err) });
-      return false;
+      return failed(err);
     } finally {
       markSiteBusy(SITE_ACTION_LINK, false);
     }
@@ -999,8 +1042,10 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
       await invoke<LinkResult>("ld_unlink", { site });
       toast.success(`Unlinked ${site}`);
       await get().listSites();
+      return done();
     } catch (err) {
       toast.error("Unlink failed", { description: errMessage(err) });
+      return failed(err);
     } finally {
       markSiteBusy(key, false);
     }
@@ -1012,10 +1057,9 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
     try {
       const result = await invoke<IsolateResult>("ld_isolate_php", { site, version });
       if (result.refused) {
-        toast.error(`Couldn't switch ${site} to PHP ${version}`, {
-          description: result.notes.slice(0, 2).join(" · ") || "This version is not installed.",
-        });
-        return false;
+        const reason = result.notes.slice(0, 2).join(" · ") || "This version is not installed.";
+        toast.error(`Couldn't switch ${site} to PHP ${version}`, { description: reason });
+        return failed(reason);
       }
       toast.success(`${site} uses PHP ${version}`);
       try {
@@ -1028,10 +1072,10 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
         /* DB optional */
       }
       await get().listSites();
-      return true;
+      return done();
     } catch (err) {
       toast.error(`Couldn't switch ${site} to PHP ${version}`, { description: errMessage(err) });
-      return false;
+      return failed(err);
     } finally {
       markSiteBusy(key, false);
     }
@@ -1053,13 +1097,21 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
         /* DB optional */
       }
       await get().listSites();
-      return true;
+      return done();
     } catch (err) {
       toast.error("Couldn't go back to the default PHP", { description: errMessage(err) });
-      return false;
+      return failed(err);
     } finally {
       markSiteBusy(key, false);
     }
+  },
+
+  setSitePhp: async (site, version) => {
+    const outcome = await (version === null
+      ? get().unisolatePhp(site)
+      : get().isolatePhp(site, version));
+    if (outcome.error) return outcome;
+    return done(await reloadRunningNginx());
   },
 
   openSiteUrl: async (site, options) => {
@@ -1070,6 +1122,7 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
         force,
       });
       await openInOS(result.url);
+      return done();
     } catch (err) {
       // DNS gate: backend prefixes the error so the UI can offer an opt-out
       // without reasoning about the message body. "Open anyway" re-invokes
@@ -1098,9 +1151,10 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
             },
           },
         });
-        return;
+        return failed(dnsDetail);
       }
       toast.error("Open site failed", { description: errMessage(err) });
+      return failed(err);
     }
   },
 
@@ -1110,17 +1164,19 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
       const result = await invoke<ReloadNginxResult>("ld_reload_nginx");
       if (result.ok && result.reloaded) {
         toast.success("Nginx reloaded");
-      } else if (!result.test_ok) {
-        toast.error("nginx -t failed", {
-          description: result.stderr || result.stdout || result.notes.join(" · "),
-        });
-      } else {
-        toast.warning("Nginx reload incomplete", {
-          description: result.notes.slice(0, 2).join(" · ") || result.stderr || undefined,
-        });
+        return done();
       }
+      if (!result.test_ok) {
+        const reason = result.stderr || result.stdout || result.notes.join(" · ");
+        toast.error("nginx -t failed", { description: reason });
+        return failed(reason);
+      }
+      const reason = result.notes.slice(0, 2).join(" · ") || result.stderr;
+      toast.warning("Nginx reload incomplete", { description: reason || undefined });
+      return failed(reason || "nginx did not reload");
     } catch (err) {
       toast.error("Nginx reload failed", { description: errMessage(err) });
+      return failed(err);
     } finally {
       markSiteBusy(SITE_ACTION_NGINX, false);
     }
@@ -1151,13 +1207,13 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
       }
       // The conf changed — reload nginx when it is running, otherwise the
       // new HTTPS listener is inert until the next start.
-      const nginxRunning =
-        get().services.find((s) => s.id === "nginx")?.status.status === "running";
-      if (nginxRunning) await get().reloadNginx();
+      const notes = await reloadRunningNginx();
       await get().listSites();
       await get().loadTlsStatus();
+      return done(notes);
     } catch (err) {
       toast.error("Secure failed", { description: errMessage(err) });
+      return failed(err);
     } finally {
       markSiteBusy(key, false);
     }
@@ -1182,13 +1238,13 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
       } catch {
         /* DB optional */
       }
-      const nginxRunning =
-        get().services.find((s) => s.id === "nginx")?.status.status === "running";
-      if (nginxRunning) await get().reloadNginx();
+      const notes = await reloadRunningNginx();
       await get().listSites();
       await get().loadTlsStatus();
+      return done(notes);
     } catch (err) {
       toast.error("Unsecure failed", { description: errMessage(err) });
+      return failed(err);
     } finally {
       markSiteBusy(key, false);
     }
@@ -1360,14 +1416,16 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
         set((s) =>
           s.provisionStatus ? { provisionStatus: { ...s.provisionStatus, manifest } } : {},
         );
-        await syncRuntimeChange();
+        const notes = await syncRuntimeChange();
         const restart = restartAction(role, version);
         toast.success(`${role} ${version} selected`, {
           description: restart ? "Restart the service to run it." : undefined,
           action: restart,
         });
+        return done(notes);
       } catch (err) {
         toastError("Couldn't switch version", err);
+        return failed(err);
       }
     }),
 
@@ -1427,13 +1485,13 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
   },
 
   installRuntimeFromUpstream: async (sourceId) => {
-    if (get().provisionBusy) return;
+    if (get().provisionBusy) return failed(BUSY);
     set({ provisionBusy: true });
     try {
       const { role, version } = await invoke<RuntimeComponent>("ld_runtime_install", {
         sourceId,
       });
-      await syncRuntimeChange();
+      const notes = await syncRuntimeChange();
       const restart = restartAction(role, version);
       toast.success(`${role} ${version} installed`, {
         description: restart
@@ -1441,8 +1499,10 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
           : "It is selected and ready to start from Services.",
         action: restart,
       });
+      return done(notes);
     } catch (err) {
       toastError("Couldn't install this version", err);
+      return failed(err);
     } finally {
       set({ provisionBusy: false });
     }
@@ -1458,10 +1518,12 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
         set((s) =>
           s.provisionStatus ? { provisionStatus: { ...s.provisionStatus, manifest } } : {},
         );
-        await syncRuntimeChange();
+        const notes = await syncRuntimeChange();
         toast.success(`Removed ${role} ${version}`);
+        return done(notes);
       } catch (err) {
         toastError("Couldn't remove this version", err);
+        return failed(err);
       }
     }),
 
@@ -1638,8 +1700,14 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
   setSettingsDraft: (key, value) =>
     set((s) => ({ settingsDraft: { ...s.settingsDraft, [key]: value } })),
 
-  applySettings: async (config) => {
-    if (await applyStackConfig(config)) set({ settingsDraft: {} });
+  applySettings: async (changes) => {
+    const outcome = await applyStackConfig(changes);
+    if (!outcome.error) {
+      const settingsDraft = { ...get().settingsDraft };
+      for (const key of Object.keys(changes)) delete settingsDraft[DRAFT_KEYS[key as keyof StackConfig]];
+      set({ settingsDraft });
+    }
+    return outcome;
   },
 
   // ── MariaDB registration (Database module + keychain) ────────────
@@ -1684,10 +1752,10 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
         site.kind === "linked" || site.kind === "parked" ? site.kind : "parked";
       const existing = await getSiteByNameTld(site.name, tld);
       if (!existing) {
-        if (!projectId) return true;
+        if (!projectId) return done();
         if (!site.path) {
           toast.error("Cannot link site without a path");
-          return false;
+          return failed("This site has no folder, so it can't belong to a project.");
         }
         await createSite({
           name: site.name,
@@ -1706,10 +1774,10 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
           ? `Linked ${site.name} to project`
           : `Unlinked ${site.name} from project`,
       );
-      return true;
+      return done();
     } catch (err) {
       toast.error("Site project link failed", { description: errMessage(err) });
-      return false;
+      return failed(err);
     }
   },
 }));
@@ -1771,12 +1839,12 @@ async function runGroupAction(
   get: () => LocalDevState,
   group: ServiceGroupId,
   action: GroupAction,
-): Promise<void> {
+): Promise<ActionOutcome> {
   const state = get();
-  if (state.stackBusy || state.groupBusy[group]) return;
+  if (state.stackBusy || state.groupBusy[group]) return failed(BUSY);
 
   const members = state.services.filter((s) => serviceGroupOf(s) === group);
-  if (members.length === 0) return;
+  if (members.length === 0) return failed(`${GROUP_LABELS[group]} has no services.`);
 
   const health = stackHealthOf(state);
   const required = health.requiredIds;
@@ -1800,7 +1868,7 @@ async function runGroupAction(
     } else {
       toast.message(`${GROUP_LABELS[group]} already stopped`);
     }
-    return;
+    return done();
   }
 
   set({ groupBusy: { ...state.groupBusy, [group]: true } });
@@ -1827,6 +1895,7 @@ async function runGroupAction(
       get().revealServiceLog(failures[0].id);
     }
     await get().refreshStatus();
+    return failures.length > 0 ? failed(failures.map((f) => f.text).join(" · ")) : done();
   } finally {
     const next = { ...get().groupBusy };
     delete next[group];
@@ -1842,8 +1911,15 @@ export interface StackConfig {
   loopback: string;
 }
 
+const DRAFT_KEYS: Record<keyof StackConfig, SettingsDraftKey> = {
+  port: "http_port",
+  php: "default_php_version",
+  tld: "tld",
+  loopback: "loopback",
+};
+
 /** What the generated configs should contain when nothing is being changed. */
-function currentStackConfig(state: LocalDevState): StackConfig {
+export function currentStackConfig(state: LocalDevState): StackConfig {
   const { settings, sitesResult: sites } = state;
   return {
     // The generated conf is the truth about the port; the setting may be an
@@ -1900,9 +1976,9 @@ async function writeConfigs(
 async function applyStackConfig(
   changes: Partial<StackConfig>,
   restartNginx?: boolean,
-): Promise<boolean> {
+): Promise<ActionOutcome> {
   const { getState: get, setState: set } = useLocalDevStore;
-  if (get().settingsBusy) return false;
+  if (get().settingsBusy) return failed(BUSY);
   set({ settingsBusy: true });
   try {
     if (!get().sitesResult) await get().listSites();
@@ -1999,10 +2075,10 @@ async function applyStackConfig(
     } else {
       toast.success("Settings applied", { description: `Sites use *.${tld} on port ${port}.` });
     }
-    return true;
+    return done(problems);
   } catch (err) {
     toastError("Couldn't apply the settings", err);
-    return false;
+    return failed(err);
   } finally {
     set({ settingsBusy: false });
   }
@@ -2024,31 +2100,46 @@ function restartAction(role: string, version: string) {
   return running ? { label: "Restart", onClick: () => void restartService(id) } : undefined;
 }
 
+/** Make a running nginx re-read its config. Returns what went wrong. */
+async function reloadRunningNginx(): Promise<string[]> {
+  const { services, reloadNginx } = useLocalDevStore.getState();
+  if (!services.some((s) => s.id === "nginx" && isServiceRunning(s.status))) return [];
+  const { error } = await reloadNginx();
+  return error ? [`nginx still uses its old config: ${error}`] : [];
+}
+
 /**
  * Bring configs and services in line with the installed runtime. A new PHP
  * version needs a pool config and MariaDB's config names its version folder,
- * so without this the service could not start.
+ * so without this the service could not start. Returns what went wrong.
  */
-async function syncRuntimeChange(): Promise<void> {
+async function syncRuntimeChange(): Promise<string[]> {
   const get = useLocalDevStore.getState;
+  const problems: string[] = [];
   await Promise.all([get().discover(), get().loadProvisionStatus()]);
   try {
     await get().loadBootstrapStatus();
     await writeConfigs(currentStackConfig(get()));
   } catch (err) {
     toastError("Couldn't update the service configs", err);
+    problems.push(`The service configs were not updated: ${errMessage(err)}`);
   }
   await get().refreshSpecs();
+  return problems;
 }
 
 /** Run `work` once at a time per version, so Use and Remove cannot overlap. */
-async function withRuntimeBusy(role: string, version: string, work: () => Promise<void>) {
+async function withRuntimeBusy(
+  role: string,
+  version: string,
+  work: () => Promise<ActionOutcome>,
+): Promise<ActionOutcome> {
   const { getState: get, setState: set } = useLocalDevStore;
   const key = runtimeKey(role, version);
-  if (get().runtimeBusy[key]) return;
+  if (get().runtimeBusy[key]) return failed(BUSY);
   set((s) => ({ runtimeBusy: { ...s.runtimeBusy, [key]: true } }));
   try {
-    await work();
+    return await work();
   } finally {
     set((s) => {
       const next = { ...s.runtimeBusy };
@@ -2096,6 +2187,9 @@ export function stackHealthOf(state: LocalDevState): StackHealth {
       DEFAULT_LOCAL_DEV_SETTINGS.default_php_version,
   });
 }
+
+const resultProblems = (results: ServiceActionResult[]) =>
+  results.map((r) => `${serviceLabel(r.service_id)}: ${serviceStatusMsg(r.status)}`).join(" · ");
 
 function serviceStatusMsg(status: ServiceActionResult["status"]): string {
   if (status.status === "error") return status.message;

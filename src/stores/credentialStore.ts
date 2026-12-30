@@ -37,6 +37,14 @@ export interface CredentialInput {
   removed_env_vars: string[];
 }
 
+export interface TotpInput {
+  /** Base32 */
+  secret: string;
+  digits: number;
+  period: number;
+  algorithm: string;
+}
+
 interface CredentialState {
   /** All credentials. Project views filter them. */
   credentials: CredentialRow[];
@@ -52,8 +60,11 @@ interface CredentialState {
   passwordDropped: boolean;
 
   loadAllCredentials: () => Promise<void>;
-  /** Add or update a credential with its secrets, all or nothing. Rejects on failure. */
-  saveCredential: (input: CredentialInput) => Promise<void>;
+  /**
+   * Add or update a credential with its secrets, all or nothing, and return its
+   * id. Null removes the TOTP secret, leaving it out keeps it. Rejects on failure.
+   */
+  saveCredential: (input: CredentialInput, totp?: TotpInput | null) => Promise<string>;
   deleteCredential: (id: string) => Promise<void>;
 
   /** Open the vault. Never rejects, and is safe to call again. */
@@ -121,9 +132,31 @@ export const useCredentialStore = create<CredentialState>((set, get) => ({
     }
   },
 
-  saveCredential: async (credential) => {
+  saveCredential: async (input, totp) => {
+    // The backend only encrypts fields, so a TOTP secret is saved as one and then moved
+    const scratchKey = credentialQueries.newTotpScratchKey();
+    const credential = totp
+      ? {
+          ...input,
+          fields: [
+            ...input.fields,
+            { key: scratchKey, label: "TOTP secret", sensitive: true, value: totp.secret },
+          ],
+        }
+      : input;
     const id = await guardedWrite<string>("credential_save", { credential });
-    emitDataChanged("credentials", id);
+    try {
+      if (totp) await credentialQueries.moveFieldToTotp(id, scratchKey, totp);
+      else if (totp === null) await credentialQueries.deleteTotp(id);
+      else await credentialQueries.deleteTotpScratch(id);
+    } catch (err) {
+      throw new Error(
+        `The credential was saved, but its TOTP secret couldn't be updated. ${errorText(err)}`,
+      );
+    } finally {
+      emitDataChanged("credentials", id);
+    }
+    return id;
   },
 
   deleteCredential: async (id) => {

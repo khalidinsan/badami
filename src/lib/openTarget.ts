@@ -1,0 +1,46 @@
+import { requestIntent, type IntentPage } from "@/lib/openIntent";
+import { useAppTabStore } from "@/stores/appTabStore";
+import { openDoctorEmitter, useLocalDevStore } from "@/stores/localDevStore";
+import { showProjectSection } from "@/stores/projectViewStore";
+import type { SmartListType } from "@/types/task";
+
+const INTENT_PAGES: string[] = [
+  "projects",
+  "tasks",
+  "servers",
+  "credentials",
+  "api",
+  "database",
+  "local-dev",
+] satisfies IntentPage[];
+
+/**
+ * Open a path that can also name what to show there:
+ * - `/servers?selected=<id>` and the like, passed on through `useOpenIntent`
+ * - `/tasks?list=overdue`
+ * - `/tasks?create=1` or `/projects?create=1`
+ * - `/projects/<id>?title=<name>`, the title of a new tab
+ * - `/local-dev?selected=<site name>` or `/local-dev?run=start|stop|doctor`
+ */
+export function openTarget(path: string) {
+  const { pathname, searchParams } = new URL(path, "http://badami");
+  const [, page, projectId, projectPart] = pathname.split("/");
+  const run = searchParams.get("run");
+  const selected = searchParams.get("selected");
+  const list = searchParams.get("list");
+
+  if (page === "local-dev" && run) {
+    if (run === "start") void useLocalDevStore.getState().startStack();
+    else if (run === "stop") void useLocalDevStore.getState().stopStack();
+    else openDoctorEmitter.emit();
+    return;
+  }
+  if (INTENT_PAGES.includes(page)) {
+    if (searchParams.get("create")) requestIntent(page as IntentPage, { type: "create" });
+    else if (selected) requestIntent(page as IntentPage, { type: "open", id: selected });
+  }
+  if (page === "tasks" && list) requestIntent("tasks", { type: "list", list: list as SmartListType });
+  if (page === "local-dev" && selected) useLocalDevStore.getState().setTab("sites");
+  if (page === "projects" && projectPart === "pages") showProjectSection(projectId, "content");
+  useAppTabStore.getState().openPath(pathname, searchParams.get("title") ?? undefined);
+}

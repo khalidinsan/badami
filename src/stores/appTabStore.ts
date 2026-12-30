@@ -76,6 +76,8 @@ interface AppTabState {
   openPath: (path: string, title?: string) => void;
   /** Close every tab of a project, for example after deleting it */
   closeProjectTabs: (projectId: string) => void;
+  /** Go back to the project's overview if this page is open, for example after deleting it */
+  leavePage: (projectId: string, pageId: string) => void;
   closeTab: (tabId: string) => void;
   closeOtherTabs: (tabId: string) => void;
   closeTabsToRight: (tabId: string) => void;
@@ -185,6 +187,15 @@ export const useAppTabStore = create<AppTabState>((set, get) => ({
       get().closeTab(tab.id);
     }
   },
+
+  leavePage: (projectId, pageId) =>
+    set((s) => {
+      const route = `/projects/${projectId}/pages/${pageId}`;
+      if (!s.tabs.some((t) => t.route === route)) return {};
+      const tabs = s.tabs.map((t) => (t.route === route ? { ...t, route: `/projects/${projectId}` } : t));
+      saveState(tabs, s.activeTabId);
+      return { tabs };
+    }),
 
   closeTab: (tabId) =>
     set((s) => {

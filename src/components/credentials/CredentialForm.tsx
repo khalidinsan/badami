@@ -25,7 +25,7 @@ import { PasswordGenerator } from "./PasswordGenerator";
 import { useVault } from "@/hooks/useVault";
 import { confirmAction } from "@/lib/confirm";
 import { decryptStored } from "@/lib/credentialSecret";
-import { CREDENTIAL_FIELD_SCHEMAS, type FieldSchema } from "@/lib/credentialTypes";
+import { CREDENTIAL_FIELD_SCHEMAS, mappedColumns, type FieldSchema } from "@/lib/credentialTypes";
 import { errorText } from "@/lib/errors";
 import { useCredentialStore, type CredentialInput } from "@/stores/credentialStore";
 import type { CredentialType, CredentialEnvironment } from "@/types/credential";
@@ -116,11 +116,6 @@ async function loadSecrets(credentialId: string): Promise<StoredSecrets> {
 
 /** What to save. Secrets that did not change are left out, so they stay as they are. */
 function toInput(credential: CredentialRow | null, draft: Draft, saved: Draft): CredentialInput {
-  const schema = CREDENTIAL_FIELD_SCHEMAS[draft.type];
-  const mapped = (target: FieldSchema["mapTo"]) => {
-    const field = schema.find((f) => f.mapTo === target);
-    return (field && draft.fields[field.key]) || null;
-  };
   const savedVars = new Map(saved.envVars.map((v) => [v.id, v]));
   const hasEnvVars = draft.type === "env_vars";
   const envVars = hasEnvVars ? draft.envVars.filter((v) => v.key.trim()) : [];
@@ -131,9 +126,7 @@ function toInput(credential: CredentialRow | null, draft: Draft, saved: Draft): 
     project_id: draft.projectId === NO_PROJECT ? null : draft.projectId,
     type: draft.type,
     name: draft.name.trim(),
-    username: mapped("username"),
-    url: mapped("url"),
-    service_name: mapped("service_name"),
+    ...mappedColumns(draft.type, draft.fields),
     environment: draft.environment,
     tags: draft.tags
       .split(",")
@@ -141,7 +134,7 @@ function toInput(credential: CredentialRow | null, draft: Draft, saved: Draft): 
       .filter(Boolean),
     expires_at: draft.expiresAt || null,
     notes: draft.notes || null,
-    fields: schema.map(({ key, label, sensitive }) => {
+    fields: CREDENTIAL_FIELD_SCHEMAS[draft.type].map(({ key, label, sensitive }) => {
       const value = draft.fields[key] ?? "";
       const unchanged = credential !== null && value === (saved.fields[key] ?? "");
       return { key, label, sensitive, value: sensitive && unchanged ? null : value };

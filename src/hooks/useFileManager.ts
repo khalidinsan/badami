@@ -5,13 +5,12 @@ import { toast } from "sonner";
 import { v4 as uuidv4 } from "uuid";
 import type { FileEntry } from "@/types/server";
 import type { ServerCredentialRow } from "@/types/db";
-import * as serverQueries from "@/db/queries/servers";
 import { toastError } from "@/lib/errors";
 import { isSessionLost, readRemoteFile, sftpStatusEvent, writeRemoteFile } from "@/lib/remoteFiles";
-import { resolveFtpPassword, resolveServerAuth } from "@/lib/serverAuth";
+import { connectFiles, filesProtocol } from "@/lib/serverConnect";
 import { serverErrorText } from "@/lib/serverErrors";
+import { isCanceled, transferFile, type FileVersion } from "@/lib/serverTransfers";
 import { useServerStore } from "@/stores/serverStore";
-import { useSettingsStore } from "@/stores/settingsStore";
 import {
   isPermissionGranted,
   requestPermission,
@@ -37,11 +36,6 @@ export interface LocalFile {
   path: string;
   name: string;
 }
-
-/** What SFTP reports about a transferred file. FTP reports nothing. */
-type FileVersion = { mtime: number; size: number } | null;
-
-const isCanceled = (err: unknown) => String(err).startsWith("CANCELED:");
 
 export const isTransferActive = (t: TransferItem) =>
   t.status === "pending" || t.status === "transferring";
@@ -76,8 +70,7 @@ export function useFileManager({ server }: { server: ServerCredentialRow }) {
   const [loading, setLoading] = useState(false);
   const [transfers, setTransfers] = useState<TransferItem[]>([]);
 
-  const isSSH = server.protocol === "ssh";
-  const protocol = isSSH ? "sftp" : "ftp";
+  const protocol = filesProtocol(server);
 
   const statusRef = useRef<FileManagerStatus>("idle");
   const currentPathRef = useRef(currentPath);
@@ -183,17 +176,8 @@ export function useFileManager({ server }: { server: ServerCredentialRow }) {
     updateStatus("connecting");
     setConnectionError(null);
     const target = serverRef.current;
-    const login = { sessionId, host: target.host, port: target.port, username: target.username };
     try {
-      if (isSSH) {
-        const auth = await resolveServerAuth(target);
-        const keepaliveSecs =
-          Number(useSettingsStore.getState().getSetting("ssh_keepalive_interval", "30")) || 30;
-        await invoke("sftp_connect", { ...login, ...auth, keepaliveSecs });
-      } else {
-        const password = await resolveFtpPassword(target.id);
-        await invoke("ftp_connect", { ...login, password, useTls: target.protocol === "ftps" });
-      }
+      await connectFiles(target, sessionId);
     } catch (err) {
       setConnectionError(err);
       updateStatus("disconnected");
@@ -205,7 +189,7 @@ export function useFileManager({ server }: { server: ServerCredentialRow }) {
     updateStatus("connected");
     void useServerStore.getState().touchServerConnected(target.id);
     await openCurrentFolder();
-  }, [sessionId, isSSH, updateStatus, disconnectSession, openCurrentFolder]);
+  }, [sessionId, updateStatus, disconnectSession, openCurrentFolder]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -297,43 +281,25 @@ export function useFileManager({ server }: { server: ServerCredentialRow }) {
     async (item: TransferItem): Promise<FileVersion> => {
       if (cancelledRef.current.delete(item.id)) throw "CANCELED: The transfer was canceled.";
       updateTransfer(item.id, { status: "transferring", progress: 0, error: undefined });
-      const record = (status: "completed" | "failed" | "cancelled", error?: string) => {
-        updateTransfer(item.id, { status, error });
-        serverQueries
-          .createTransferEntry({
-            server_id: serverRef.current.id,
-            direction: item.direction,
-            local_path: item.localPath,
-            remote_path: item.remotePath,
-            file_size: null,
-            status,
-            error_message: error,
-          })
-          .catch((err) => console.error("Failed to record a transfer", err));
-      };
-
-      const unlisten = await listen<{ progress: number }>(
-        `transfer-progress-${item.id}`,
-        ({ payload }) => updateTransfer(item.id, { progress: payload.progress }),
-      );
       try {
-        const version = await run<FileVersion>(item.direction, {
-          remotePath: item.remotePath,
-          localPath: item.localPath,
-          transferId: item.id,
-          ...(isSSH && item.direction === "upload" && { expectedMtime: item.expectedMtime ?? null }),
-        });
-        record("completed");
+        const version = await guard(
+          transferFile({ ...item, serverId: serverRef.current.id, sessionId, protocol }, (progress) =>
+            updateTransfer(item.id, { progress }),
+          ),
+        );
+        updateTransfer(item.id, { status: "completed" });
         return version;
       } catch (err) {
-        if (isCanceled(err)) record("cancelled");
-        else record("failed", serverErrorText(err));
+        updateTransfer(
+          item.id,
+          isCanceled(err)
+            ? { status: "cancelled" }
+            : { status: "failed", error: serverErrorText(err) },
+        );
         throw err;
-      } finally {
-        unlisten();
       }
     },
-    [isSSH, run, updateTransfer],
+    [guard, protocol, sessionId, updateTransfer],
   );
 
   const enqueue = useCallback((items: Omit<TransferItem, "id" | "progress" | "status">[]) => {

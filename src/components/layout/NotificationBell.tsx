@@ -14,7 +14,7 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { EmptyState, ErrorState } from "@/components/ui/view-state";
 import { useNotifications } from "@/hooks/useNotifications";
-import { useOpenTarget } from "@/hooks/useOpenTarget";
+import { openTarget } from "@/lib/openTarget";
 import { cn } from "@/lib/utils";
 import type { NotificationRow } from "@/types/db";
 
@@ -36,7 +36,6 @@ const iconButton =
 export function NotificationBell() {
   const { unreadCount, notifications, error, refresh, markAsRead, markAllAsRead, clearAll } =
     useNotifications();
-  const openTarget = useOpenTarget();
   const [open, setOpen] = useState(false);
 
   const openNotification = (n: NotificationRow) => {

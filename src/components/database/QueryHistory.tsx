@@ -6,6 +6,7 @@ import * as dbQueries from "@/db/queries/dbClient";
 import type { DbQueryHistoryRow } from "@/types/db";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state";
 import { confirmAction } from "@/lib/confirm";
+import { useDataChanged } from "@/lib/dataEvents";
 import { toastError } from "@/lib/errors";
 
 interface QueryHistoryProps {
@@ -36,6 +37,8 @@ export function QueryHistory({ connectionId, onSelect, onClose }: QueryHistoryPr
   useEffect(() => {
     void load();
   }, [load]);
+  // The assistant can clear the history too
+  useDataChanged(["connections"], () => void load());
 
   const handleClear = async () => {
     const confirmed = await confirmAction({

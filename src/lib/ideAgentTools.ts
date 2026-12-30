@@ -158,10 +158,11 @@ export function toolPath(call: AiToolCall, workingDir: string): string | undefin
   return typeof path === "string" ? resolvePath(workingDir, path) : undefined;
 }
 
-function clip(text: string): string {
-  if (text.length <= MAX_OUTPUT) return text;
-  const half = MAX_OUTPUT / 2;
-  return `${text.slice(0, half)}\n[... ${text.length - MAX_OUTPUT} characters left out ...]\n${text.slice(-half)}`;
+/** Keep the start and the end of a long text, and say how much is left out. */
+export function clip(text: string, max = MAX_OUTPUT): string {
+  if (text.length <= max) return text;
+  const half = Math.floor(max / 2);
+  return `${text.slice(0, half)}\n[... ${text.length - 2 * half} characters left out ...]\n${text.slice(-half)}`;
 }
 
 function describeResult({ stdout, stderr, exit_code, truncated }: CommandResult): string {

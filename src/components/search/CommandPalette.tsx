@@ -42,7 +42,7 @@ interface SearchItem {
   type: "project" | "task" | "page" | "credential" | "server" | "api_collection" | "api_request" | "db_connection" | "command";
   title: string;
   subtitle?: string;
-  /** Opened with `useOpenTarget` in the main window */
+  /** Opened with `openTarget` in the main window */
   route: string;
 }
 

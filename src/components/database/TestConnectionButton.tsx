@@ -1,96 +1,43 @@
 import { useState, useEffect, useRef } from "react";
 import { Zap, CheckCircle2, XCircle, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { invoke } from "@tauri-apps/api/core";
-import { resolveCredentialField } from "@/lib/credentialSecret";
-import { resolveSshTunnel } from "@/lib/sshTunnel";
-import { errorText } from "@/lib/errors";
+import { testConnection, type ConnectionSettings, type TestResult } from "@/lib/dbConnections";
 import { cn } from "@/lib/utils";
 
-interface TestResult {
-  success: boolean;
-  message: string;
-  latency_ms: number;
-}
-
 interface TestConnectionButtonProps {
-  params: {
-    connection_id: string;
-    engine: string;
-    host?: string | null;
-    port?: number | null;
-    database_name?: string | null;
-    username?: string | null;
-    password?: string | null;
-    credential_id?: string | null;
-    credential_field?: string | null;
-    sqlite_file_path?: string | null;
-    use_ssl?: boolean;
-    ssl_mode?: string;
-    ssl_ca_path?: string;
-    ssl_cert_path?: string;
-    ssl_key_path?: string;
-    _use_ssh_tunnel?: boolean;
-    _ssh_server_id?: string | null;
-    _has_saved_password?: boolean;
-  };
+  /** Missing for a new connection. Finds the saved password when none was typed. */
+  connectionId?: string;
+  settings: ConnectionSettings;
+  password: string;
   onResult: (result: TestResult | null) => void;
 }
 
-export function TestConnectionButton({ params, onResult }: TestConnectionButtonProps) {
+export function TestConnectionButton({
+  connectionId,
+  settings,
+  password,
+  onResult,
+}: TestConnectionButtonProps) {
   const [testing, setTesting] = useState(false);
 
   const run = useRef(0);
 
   // A result only counts for the settings it was tested with
-  const settings = JSON.stringify(params);
+  const tested = JSON.stringify([settings, password]);
   useEffect(() => {
     run.current++;
     setTesting(false);
     onResult(null);
-  }, [settings, onResult]);
+  }, [tested, onResult]);
 
   const handleTest = async () => {
     const current = ++run.current;
-    const report = (result: TestResult) => {
-      if (run.current === current) onResult(result);
-    };
     setTesting(true);
     onResult(null);
-    try {
-      // If the form signals a saved keychain password exists but no explicit password
-      // was typed, fetch it from keychain before testing.
-      let effectivePassword = params.password ?? null;
-      if (!effectivePassword && params._has_saved_password && params.connection_id !== "test") {
-        effectivePassword = await invoke<string>("get_db_password", {
-          connectionId: params.connection_id,
-        }).catch(() => null);
-      }
-      if (params.engine !== "sqlite" && params.credential_id) {
-        effectivePassword = await resolveCredentialField(
-          params.credential_id,
-          params.credential_field ?? "password",
-        );
-      }
-      const {
-        _has_saved_password: _,
-        _use_ssh_tunnel: useSshTunnel,
-        _ssh_server_id: sshServerId,
-        ...testParams
-      } = params;
-      // No preferred port: the saved connection may already be using it.
-      const sshTunnel = useSshTunnel
-        ? await resolveSshTunnel(sshServerId ?? null, null)
-        : null;
-      const r = await invoke<TestResult>("dbc_test_connection", {
-        params: { ...testParams, password: effectivePassword, ssh_tunnel: sshTunnel },
-      });
-      report(r);
-    } catch (err) {
-      report({ success: false, message: errorText(err), latency_ms: 0 });
-    } finally {
-      if (run.current === current) setTesting(false);
-    }
+    const result = await testConnection(connectionId, settings, password || null);
+    if (run.current !== current) return;
+    onResult(result);
+    setTesting(false);
   };
 
   return (
@@ -111,7 +58,7 @@ export function TestConnectionButton({ params, onResult }: TestConnectionButtonP
 }
 
 // Exported separately so the parent can place it wherever it wants
-export function TestConnectionResult({ result }: { result: { success: boolean; message: string; latency_ms: number } | null }) {
+export function TestConnectionResult({ result }: { result: TestResult | null }) {
   if (!result) return null;
   return (
     <div

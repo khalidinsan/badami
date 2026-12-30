@@ -33,7 +33,8 @@ function encode(s: string): string {
     .join("");
 }
 
-function appendQuery(url: string, rows: { key: string; value: string }[]): string {
+/** Add parameters to a URL that can have some already, and a fragment. */
+export function appendQuery(url: string, rows: { key: string; value: string }[]): string {
   if (rows.length === 0) return url;
   const hashAt = url.indexOf("#");
   const base = hashAt === -1 ? url : url.slice(0, hashAt);

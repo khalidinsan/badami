@@ -62,9 +62,9 @@ export function ProjectLinkDialog({ site, onClose }: { site: SiteInfo; onClose: 
 
   const save = async (projectId: string | null) => {
     setBusy(true);
-    const saved = await linkSiteToProject(site, projectId);
+    const { error: failure } = await linkSiteToProject(site, projectId);
     setBusy(false);
-    if (saved) onClose();
+    if (!failure) onClose();
   };
 
   return (

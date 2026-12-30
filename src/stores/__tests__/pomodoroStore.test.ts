@@ -15,6 +15,18 @@ const storage = vi.hoisted(() => {
   vi.stubGlobal("localStorage", mock);
   return mock;
 });
+/** Events reach every window, a moment later */
+const listeners = vi.hoisted(() => [] as ((event: { payload: unknown }) => void)[]);
+vi.mock("@tauri-apps/api/event", () => ({
+  emit: async (_: string, payload: unknown) => {
+    await Promise.resolve();
+    for (const listener of [...listeners]) listener({ payload: structuredClone(payload) });
+  },
+  listen: async (_: string, listener: (event: { payload: unknown }) => void) => {
+    listeners.push(listener);
+    return () => {};
+  },
+}));
 vi.mock("@tauri-apps/plugin-notification", () => ({ sendNotification: vi.fn() }));
 vi.mock("@/db/queries/pomodoro", () => queries);
 vi.mock("@/db/queries/settings", () => ({
@@ -35,6 +47,7 @@ describe("pomodoro store", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     storage.clear();
+    listeners.length = 0;
     vi.useFakeTimers({ now: START });
     queries.createPomodoroSession.mockResolvedValue({ id: "s1" });
     queries.endPomodoroSession.mockResolvedValue(undefined);
@@ -93,5 +106,31 @@ describe("pomodoro store", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(store.getState()).toMatchObject({ status: "break", finishedTaskId: null });
     expect(queries.endPomodoroSession.mock.calls).toEqual([["s1", expect.any(String), false]]);
+  });
+
+  it("ends up with one session when two windows start at once", async () => {
+    const [main, today] = [await openStore(), await openStore()];
+    let id = 0;
+    queries.createPomodoroSession.mockImplementation(async () => ({ id: `s${++id}` }));
+    await Promise.all([main.getState().start("t1"), today.getState().start("t2")]);
+    await vi.advanceTimersByTimeAsync(0);
+
+    const { sessionId, linkedTaskId, unsaved } = main.getState();
+    expect(today.getState()).toMatchObject({ status: "working", sessionId, linkedTaskId });
+    expect(unsaved).toEqual([]);
+    const lost = sessionId === "s1" ? "s2" : "s1";
+    expect(queries.endPomodoroSession.mock.calls).toEqual([[lost, expect.any(String), false]]);
+  });
+
+  it("brings a window that missed a change up to date", async () => {
+    const main = await openStore();
+    const stored = localStorage.getItem("badami_pomodoro");
+    await main.getState().start("t1");
+    // The new window reads what was stored before the start
+    localStorage.setItem("badami_pomodoro", stored ?? "{}");
+    const today = await openStore();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(today.getState()).toMatchObject({ status: "working", sessionId: "s1" });
+    expect(main.getState().sessionId).toBe("s1");
   });
 });

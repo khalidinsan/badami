@@ -458,6 +458,26 @@ export async function getVariables(owner: VariableOwner): Promise<ApiVariable[]>
     : getCollectionVariables(owner.id);
 }
 
+/** Every variable, with the collection it belongs to, and its environment if it has one */
+export type OwnedVariable = ApiVariable & {
+  collection_id: string;
+  environment_id: string | null;
+};
+
+export async function getAllVariables(): Promise<OwnedVariable[]> {
+  const [inEnvironments, inCollections] = await Promise.all([
+    db
+      .selectFrom("api_env_variables as v")
+      .innerJoin("api_environments as e", "e.id", "v.environment_id")
+      .selectAll("v")
+      .select("e.collection_id")
+      .orderBy(sql`v.rowid`)
+      .execute(),
+    db.selectFrom("api_collection_variables").selectAll().orderBy(sql`rowid`).execute(),
+  ]);
+  return [...inEnvironments, ...inCollections.map((v) => ({ ...v, environment_id: null }))];
+}
+
 const overwrittenVariable = {
   var_key: sql<string>`excluded.var_key`,
   plain_value: sql<string | null>`excluded.plain_value`,
@@ -546,6 +566,29 @@ export async function getHistory(
     .orderBy("sent_at", "desc")
     .limit(limit)
     .execute();
+}
+
+/** One page of the history, newest first, and how many entries there are in total. */
+export async function getHistoryPage(
+  filter: { collectionId?: string; requestId?: string },
+  limit: number,
+  offset: number,
+): Promise<{ total: number; entries: ApiHistorySummary[] }> {
+  const rows = db
+    .selectFrom("api_history")
+    .$if(!!filter.collectionId, (qb) => qb.where("collection_id", "=", filter.collectionId!))
+    .$if(!!filter.requestId, (qb) => qb.where("request_id", "=", filter.requestId!));
+  const [{ total }, entries] = await Promise.all([
+    rows.select((eb) => eb.fn.countAll<number>().as("total")).executeTakeFirstOrThrow(),
+    rows
+      .select(HISTORY_SUMMARY)
+      .orderBy("sent_at", "desc")
+      .orderBy(sql`rowid`, "desc")
+      .limit(limit)
+      .offset(offset)
+      .execute(),
+  ]);
+  return { total, entries };
 }
 
 export async function getHistoryEntry(id: string): Promise<ApiHistoryRow | undefined> {

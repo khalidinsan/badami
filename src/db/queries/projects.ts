@@ -92,13 +92,39 @@ export async function updateProject(
   if (!result.numUpdatedRows) throw new Error("This project no longer exists.");
 }
 
-/** Pages are deleted with the project. Everything else is kept and unlinked. */
+/** Save the overview, unless it is no longer `from`. False when it was not saved. */
+export async function replaceProjectContent(
+  id: string,
+  from: string | null,
+  to: string | null,
+): Promise<boolean> {
+  const result = await db
+    .updateTable("projects")
+    .set({ content: to, updated_at: now() })
+    .where("id", "=", id)
+    .where("content", "is", from)
+    .executeTakeFirst();
+  return result.numUpdatedRows > 0n;
+}
+
+/** Pages and saved commands are deleted with the project. Everything else is kept and unlinked. */
 export async function deleteProject(id: string): Promise<void> {
   await db.deleteFrom("projects").where("id", "=", id).execute();
 }
 
+/** Ids of everything that is deleted with a project. */
+export async function getDeletedWithProject(id: string): Promise<string[]> {
+  const rows = await Promise.all(
+    (["pages", "saved_commands"] as const).map((table) =>
+      db.selectFrom(table).select("id").where("project_id", "=", id).orderBy("id").execute(),
+    ),
+  );
+  return rows.flat().map((row) => row.id);
+}
+
 const LINKED_TABLES = {
   pages: "pages",
+  commands: "saved_commands",
   tasks: "tasks",
   servers: "server_credentials",
   credentials: "credentials",

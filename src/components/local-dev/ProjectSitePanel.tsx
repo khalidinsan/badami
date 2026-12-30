@@ -99,7 +99,7 @@ export function ProjectSitePanel({ projectId }: ProjectSitePanelProps) {
     const site = servedSites.find((s) => `${s.name}::${s.path}` === pickSite);
     if (!site) return;
     setLinkBusy(true);
-    if (await linkSiteToProject(site, projectId)) {
+    if (!(await linkSiteToProject(site, projectId)).error) {
       setPickSite("");
       await reload();
     }
@@ -120,7 +120,7 @@ export function ProjectSitePanel({ projectId }: ProjectSitePanelProps) {
       conf_path: null,
       park_path: null,
     };
-    if (await linkSiteToProject(asInfo, null)) await reload();
+    if (!(await linkSiteToProject(asInfo, null)).error) await reload();
     setLinkBusy(false);
   };
 

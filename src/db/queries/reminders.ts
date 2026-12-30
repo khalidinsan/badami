@@ -47,6 +47,12 @@ export async function deleteReminder(id: string): Promise<void> {
   await db.deleteFrom("reminders").where("id", "=", id).execute();
 }
 
+/** Put back a deleted reminder exactly as it was. */
+export async function restoreReminder(reminder: ReminderRow): Promise<void> {
+  await touchTask(reminder.task_id);
+  await db.insertInto("reminders").values(reminder).execute();
+}
+
 export interface DueReminder {
   id: string;
   task_id: string;

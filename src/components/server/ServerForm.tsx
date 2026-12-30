@@ -17,26 +17,26 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { TestConnectionButton } from "./TestConnectionButton";
-import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { toast } from "sonner";
 import type { ServerCredentialRow } from "@/types/db";
-import type {
-  ServerProtocol,
-  ServerEnvironment,
-  AuthType,
-} from "@/types/server";
-import {
-  DEFAULT_PORTS,
-  ENVIRONMENT_LABELS,
-} from "@/types/server";
+import type { ServerProtocol, ServerEnvironment, AuthType } from "@/types/server";
+import { ENVIRONMENT_LABELS } from "@/types/server";
 import { useServerStore } from "@/stores/serverStore";
 import * as projectQueries from "@/db/queries/projects";
 import * as credentialQueries from "@/db/queries/credentials";
 import type { ProjectRow, CredentialRow } from "@/types/db";
 import { confirmAction } from "@/lib/confirm";
 import { errorText, toastError } from "@/lib/errors";
-import { resolveFtpPassword, resolveServerAuth } from "@/lib/serverAuth";
+import { testServerLogin } from "@/lib/serverConnect";
+import {
+  findProblem,
+  initialSettings,
+  protocolChange,
+  storeServerSecret,
+  toServerRow,
+  type ServerSettings,
+} from "@/lib/serverSettings";
 
 const COLORS = [
   "#ef4444", "#f97316", "#f59e0b", "#22c55e",
@@ -50,84 +50,6 @@ interface ServerFormProps {
   server?: ServerCredentialRow | null;
 }
 
-interface FormValues {
-  name: string;
-  environment: ServerEnvironment;
-  color: string;
-  protocol: ServerProtocol;
-  host: string;
-  port: number;
-  username: string;
-  authType: AuthType;
-  password: string;
-  pemKeyId: string | null;
-  pemFilePath: string;
-  passphrase: string;
-  initialDirectory: string;
-  projectId: string | null;
-  credentialId: string | null;
-}
-
-function initialValues(server: ServerCredentialRow | null, projectId: string | null): FormValues {
-  return {
-    name: server?.name ?? "",
-    environment: (server?.environment as ServerEnvironment) ?? "development",
-    color: server ? (server.color ?? "#6b7280") : "#3b82f6",
-    protocol: (server?.protocol as ServerProtocol) ?? "ssh",
-    host: server?.host ?? "",
-    port: server?.port ?? DEFAULT_PORTS.ssh,
-    username: server?.username ?? "",
-    authType: (server?.auth_type as AuthType) ?? "password",
-    password: "",
-    pemKeyId: server?.pem_key_id ?? null,
-    pemFilePath: server?.pem_file_path ?? "",
-    passphrase: "",
-    initialDirectory: server?.initial_directory ?? "/",
-    projectId: server ? server.project_id : projectId,
-    credentialId: server?.credential_id ?? null,
-  };
-}
-
-/** What is missing to connect, or null. */
-function findProblem(form: FormValues): string | null {
-  if (!form.host.trim()) return "Enter a host.";
-  if (!Number.isInteger(form.port) || form.port < 1 || form.port > 65535) {
-    return "Enter a port from 1 to 65535.";
-  }
-  if (!form.username.trim()) return "Enter a username.";
-  switch (form.authType) {
-    case "pem_file":
-    case "pem_passphrase":
-      return form.pemFilePath ? null : "Choose a PEM key file.";
-    case "pem_saved":
-      return form.pemKeyId ? null : "Choose a saved PEM key.";
-    case "credential":
-      return form.credentialId ? null : "Choose a credential.";
-    default:
-      return null;
-  }
-}
-
-/** The form as columns of the server row. Passwords go to the keychain. */
-function toRow(form: FormValues) {
-  const { authType } = form;
-  return {
-    project_id: form.projectId,
-    name: form.name.trim(),
-    environment: form.environment,
-    color: form.color,
-    protocol: form.protocol,
-    host: form.host.trim(),
-    port: form.port,
-    username: form.username.trim(),
-    auth_type: authType,
-    pem_key_id: authType === "pem_saved" ? form.pemKeyId : null,
-    pem_file_path: authType === "pem_file" || authType === "pem_passphrase" ? form.pemFilePath : null,
-    credential_id: authType === "credential" ? form.credentialId : null,
-    initial_directory: form.initialDirectory.trim() || "/",
-  };
-}
-
 export function ServerForm({
   open: isOpen,
   onOpenChange,
@@ -136,7 +58,7 @@ export function ServerForm({
 }: ServerFormProps) {
   const { createServer, updateServer, pemKeys, pemKeysError, loadPemKeys } = useServerStore();
 
-  const [form, setForm] = useState(() => initialValues(server, projectId));
+  const [form, setForm] = useState(() => initialSettings(server, projectId));
   /** Counts edits, to drop the result of a connection test */
   const [revision, setRevision] = useState(0);
   const pristineRef = useRef(form);
@@ -149,14 +71,14 @@ export function ServerForm({
   const [credentialsError, setCredentialsError] = useState<unknown>(null);
   const existing = server ?? added;
 
-  const change = (values: Partial<FormValues>) => {
+  const change = (values: Partial<ServerSettings>) => {
     setForm((prev) => ({ ...prev, ...values }));
     setRevision((r) => r + 1);
   };
 
   useEffect(() => {
     if (!isOpen) return;
-    const values = initialValues(server, projectId);
+    const values = initialSettings(server, projectId);
     pristineRef.current = values;
     setForm(values);
     setRevision((r) => r + 1);
@@ -190,14 +112,7 @@ export function ServerForm({
     };
   }, [isOpen, form.authType]);
 
-  const handleProtocolChange = (protocol: ServerProtocol) => {
-    change({
-      protocol,
-      // Keep a port the user chose
-      ...(form.port === DEFAULT_PORTS[form.protocol] && { port: DEFAULT_PORTS[protocol] }),
-      ...(protocol !== "ssh" && { authType: "password" as const }),
-    });
-  };
+  const handleProtocolChange = (protocol: ServerProtocol) => change(protocolChange(form, protocol));
 
   const handleBrowsePem = async () => {
     try {
@@ -212,19 +127,8 @@ export function ServerForm({
   };
 
   const handleTest = async () => {
-    const row = { id: existing?.id ?? "", ...toRow(form) };
-    const target = { host: row.host, port: row.port, username: row.username };
-    if (form.protocol === "ssh") {
-      const auth = await resolveServerAuth({ ...row, name: row.name || row.host }, form);
-      await invoke("test_server_connection", { ...target, ...auth });
-    } else {
-      const password = form.password || (existing ? await resolveFtpPassword(existing.id) : "");
-      await invoke("test_ftp_connection", {
-        ...target,
-        password,
-        useTls: form.protocol === "ftps",
-      });
-    }
+    const row = toServerRow(form);
+    await testServerLogin({ ...row, id: existing?.id ?? "", name: row.name || row.host }, form);
   };
 
   const problem = findProblem(form);
@@ -263,9 +167,9 @@ export function ServerForm({
     let saved = existing;
     try {
       if (saved) {
-        await updateServer(saved.id, toRow(form));
+        await updateServer(saved.id, toServerRow(form));
       } else {
-        saved = await createServer(toRow(form));
+        saved = await createServer(toServerRow(form));
         setAdded(saved);
       }
     } catch (err) {
@@ -274,16 +178,10 @@ export function ServerForm({
       return;
     }
 
-    let secret = "password";
     try {
-      if (form.password && form.authType === "password") {
-        await invoke("save_server_password", { serverId: saved.id, password: form.password });
-      }
-      if (form.passphrase && form.authType === "pem_passphrase") {
-        secret = "passphrase";
-        await invoke("save_server_passphrase", { serverId: saved.id, passphrase: form.passphrase });
-      }
+      await storeServerSecret(saved.id, form);
     } catch (err) {
+      const secret = form.authType === "password" ? "password" : "passphrase";
       setError(
         `The server was saved, but its ${secret} wasn't stored: ${errorText(err)} Save again to retry.`,
       );

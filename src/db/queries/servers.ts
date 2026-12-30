@@ -124,6 +124,34 @@ export async function deleteServer(id: string): Promise<void> {
     .execute();
 }
 
+/** What is deleted with a server, and the database connections that tunnel through it. */
+export async function getServerUsage(id: string) {
+  const [bookmarks, commands, transfers, tunnels] = await Promise.all([
+    db
+      .selectFrom("file_bookmarks")
+      .select(db.fn.countAll<number>().as("count"))
+      .where("server_id", "=", id)
+      .executeTakeFirst(),
+    db
+      .selectFrom("saved_commands")
+      .select(db.fn.countAll<number>().as("count"))
+      .where("server_id", "=", id)
+      .executeTakeFirst(),
+    db
+      .selectFrom("transfer_history")
+      .select(db.fn.countAll<number>().as("count"))
+      .where("server_id", "=", id)
+      .executeTakeFirst(),
+    db.selectFrom("db_connections").select("name").where("ssh_server_id", "=", id).execute(),
+  ]);
+  return {
+    bookmarks: Number(bookmarks?.count ?? 0),
+    commands: Number(commands?.count ?? 0),
+    transfers: Number(transfers?.count ?? 0),
+    tunnels: tunnels.map((t) => t.name),
+  };
+}
+
 export async function touchServerConnected(id: string): Promise<void> {
   await db
     .updateTable("server_credentials")
@@ -195,6 +223,14 @@ export async function getBookmarksByServer(
     .execute();
 }
 
+export async function getBookmarkById(id: string): Promise<FileBookmarkRow | undefined> {
+  return await db
+    .selectFrom("file_bookmarks")
+    .selectAll()
+    .where("id", "=", id)
+    .executeTakeFirst();
+}
+
 export async function createBookmark(data: {
   server_id: string;
   name: string;
@@ -214,11 +250,14 @@ export async function createBookmark(data: {
     })
     .execute();
 
-  return (await db
-    .selectFrom("file_bookmarks")
-    .selectAll()
-    .where("id", "=", id)
-    .executeTakeFirst())!;
+  return (await getBookmarkById(id))!;
+}
+
+export async function updateBookmark(
+  id: string,
+  data: { name?: string; remote_path?: string },
+): Promise<void> {
+  await db.updateTable("file_bookmarks").set(data).where("id", "=", id).execute();
 }
 
 export async function deleteBookmark(id: string): Promise<void> {

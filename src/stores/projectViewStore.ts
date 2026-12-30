@@ -54,6 +54,13 @@ export function useProjectView(projectId: string) {
   return [view, update] as const;
 }
 
+/** Bring one section of a project into view, also while the project isn't on screen. */
+export function showProjectSection(projectId: string, section: ProjectSection) {
+  useViewStore.setState(({ views }) => ({
+    views: { ...views, [projectId]: { ...(views[projectId] ?? DEFAULT_VIEW), section } },
+  }));
+}
+
 const scrollTops = new Map<string, number>();
 
 /** Props for a scroll container that returns to where it was left. */

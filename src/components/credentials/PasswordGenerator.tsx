@@ -16,8 +16,8 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { usePasswordGenerator, type PasswordOptions } from "@/hooks/usePasswordGenerator";
-import { copyText } from "@/lib/credentialSecret";
+import { usePasswordGenerator } from "@/hooks/usePasswordGenerator";
+import { copyText, type PasswordOptions } from "@/lib/credentialSecret";
 import { errorText } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 import { CopyButton } from "./CopyButton";

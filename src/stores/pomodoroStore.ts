@@ -1,5 +1,7 @@
 import { create } from "zustand";
+import { emit, listen } from "@tauri-apps/api/event";
 import { sendNotification } from "@tauri-apps/plugin-notification";
+import { v4 as uuidv4 } from "uuid";
 import type { PomodoroSessionRow } from "@/types/db";
 import * as pomodoroQueries from "@/db/queries/pomodoro";
 import * as settingsQueries from "@/db/queries/settings";
@@ -71,13 +73,24 @@ const STOPPED: SavedTimer = {
   unsaved: [],
 };
 
-function restoreTimer(): SavedTimer {
+function readStored(): Partial<SavedTimer> & { version?: Version } {
   try {
-    return { ...STOPPED, ...JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}") };
+    return JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}");
   } catch {
-    return STOPPED;
+    return {};
   }
 }
+
+function restoreTimer(): SavedTimer {
+  const { version: _, ...timer } = readStored();
+  return { ...STOPPED, ...timer };
+}
+
+const abandoned = (id: string): EndedSession => ({
+  id,
+  endedAt: new Date().toISOString(),
+  completed: false,
+});
 
 /** A setting in whole minutes, or the default when it holds something else. */
 export function parseMinutes(value: string | undefined, fallback: number): number {
@@ -162,6 +175,12 @@ export const usePomodoroStore = create<PomodoroState>((set, get) => {
           duration_min: workMin,
           break_min: breakMin,
         });
+        if (get().sessionId) {
+          // Another window started one in the meantime. That one counts.
+          set((s) => ({ unsaved: [...s.unsaved, abandoned(session.id)] }));
+          await get().saveEndedSessions();
+          return;
+        }
         const endsAt = Date.now() + workMin * 60_000;
         set({
           status: "working",
@@ -282,11 +301,66 @@ export const usePomodoroStore = create<PomodoroState>((set, get) => {
 
 const SAVED_KEYS = Object.keys(STOPPED) as (keyof SavedTimer)[];
 
+/** Which change made the timer what it is. The highest one counts in every window. */
+interface Version {
+  revision: number;
+  /** The window that made the change */
+  source: string;
+}
+const CHANGED = "pomodoro-changed";
+interface TimerChange {
+  version: Version;
+  timer: SavedTimer;
+}
+
+// Every window has its own store. The Today window shows the timer, and the
+// assistant in the main window can control it too.
+const source = uuidv4();
+let version: Version = readStored().version ?? { revision: 0, source: "" };
+let applying = false;
+
+const savedTimer = () => {
+  const state = usePomodoroStore.getState();
+  return Object.fromEntries(SAVED_KEYS.map((k) => [k, state[k]])) as unknown as SavedTimer;
+};
+const persist = () =>
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...savedTimer(), version }));
+const broadcast = () =>
+  void emit(CHANGED, { version, timer: savedTimer() } satisfies TimerChange).catch(() => {});
+
 usePomodoroStore.subscribe((state, previous) => {
   // The time that is left follows from `endsAt`, so plain ticks need no write.
-  if (SAVED_KEYS.every((k) => k === "secondsLeft" || state[k] === previous[k])) return;
-  localStorage.setItem(
-    STORAGE_KEY,
-    JSON.stringify(Object.fromEntries(SAVED_KEYS.map((k) => [k, state[k]]))),
-  );
+  if (applying || SAVED_KEYS.every((k) => k === "secondsLeft" || state[k] === previous[k])) return;
+  version = { revision: version.revision + 1, source };
+  persist();
+  broadcast();
 });
+
+listen<TimerChange>(CHANGED, ({ payload: { version: theirs, timer } }) => {
+  if (theirs.revision === version.revision && theirs.source === version.source) return;
+  const newer =
+    theirs.revision > version.revision ||
+    (theirs.revision === version.revision && theirs.source > version.source);
+  if (!newer) {
+    // That window missed something. It takes over this state.
+    broadcast();
+    return;
+  }
+  const { sessionId, unsaved, loadTodaySessions, saveEndedSessions } = usePomodoroStore.getState();
+  version = theirs;
+  applying = true;
+  usePomodoroStore.setState(timer);
+  applying = false;
+  persist();
+
+  // Both windows changed the timer at once, and the session of this one lost.
+  if (sessionId && sessionId !== timer.sessionId && !timer.unsaved.some((u) => u.id === sessionId)) {
+    usePomodoroStore.setState((s) => ({ unsaved: [...s.unsaved, abandoned(sessionId)] }));
+    void saveEndedSessions();
+  } else if (timer.unsaved.length < unsaved.length) {
+    void loadTodaySessions();
+  }
+})
+  // Tells the other windows what this one knows, and they answer when they know better.
+  .then(broadcast)
+  .catch(() => {});

@@ -1,11 +1,10 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import { AlertCircle, CheckCircle2, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { isTokenExpired } from "@/lib/apiRequest";
-import { findUnresolved, loadApiVariables, resolveApiString } from "@/lib/apiVariables";
+import { fetchOAuthToken } from "@/lib/apiSend";
 import { formatDateTime } from "@/lib/dateUtils";
 import { errorText, toastError } from "@/lib/errors";
 import { useApiStore } from "@/stores/apiStore";
@@ -17,30 +16,6 @@ interface OAuth2AuthProps {
   request: ApiRequestRow;
   config: OAuth2AuthConfig;
   onChange: (config: OAuth2AuthConfig) => void;
-}
-
-async function fetchToken(request: ApiRequestRow, config: OAuth2AuthConfig) {
-  const environment = useApiStore
-    .getState()
-    .environments[request.collection_id]?.find((e) => e.is_active === 1);
-  const variables = await loadApiVariables(request.collection_id, environment?.id ?? null);
-  const fields = [config.token_url, config.client_id, config.client_secret, config.scope];
-  const unresolved = findUnresolved(fields, variables);
-  if (unresolved.length > 0) throw new Error(`No value for ${unresolved.join(", ")}.`);
-
-  const [tokenUrl, clientId, clientSecret, scope] = await Promise.all(
-    fields.map((field) => resolveApiString(field, variables)),
-  );
-  const result = await invoke<{ access_token: string; expires_in?: number | string }>(
-    "api_fetch_oauth2_token",
-    { tokenUrl, clientId, clientSecret, scope },
-  );
-  const seconds = Number(result.expires_in);
-  return {
-    token: result.access_token,
-    // Optional: without it, the lifetime is not known.
-    expiresAt: seconds > 0 ? new Date(Date.now() + seconds * 1000).toISOString() : undefined,
-  };
 }
 
 export function OAuth2Auth({ request, config, onChange }: OAuth2AuthProps) {
@@ -60,7 +35,7 @@ export function OAuth2Auth({ request, config, onChange }: OAuth2AuthProps) {
     setFetching(true);
     setError("");
     try {
-      const { token, expiresAt } = await fetchToken(request, config);
+      const { token, expiresAt } = await fetchOAuthToken(request, config);
       setOAuthToken(request.id, token, expiresAt);
     } catch (err) {
       if (mounted.current) setError(errorText(err));

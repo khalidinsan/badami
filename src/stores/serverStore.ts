@@ -24,6 +24,9 @@ interface ServerState {
   createServer: (data: Parameters<typeof serverQueries.createServer>[0]) => Promise<ServerCredentialRow>;
   /** Rejects on failure. The caller reports it. */
   updateServer: (id: string, data: Parameters<typeof serverQueries.updateServer>[1]) => Promise<void>;
+  /** Delete a server with its saved secrets. Rejects on failure. The caller reports it. */
+  removeServer: (id: string) => Promise<void>;
+  /** Like `removeServer`, but reports the result itself. */
   deleteServer: (id: string) => Promise<void>;
   /** Update last_connected_at optimistically (no full reload). */
   touchServerConnected: (id: string) => Promise<void>;
@@ -76,7 +79,7 @@ export const useServerStore = create<ServerState>((set, get) => ({
     emitDataChanged("servers", id);
   },
 
-  deleteServer: async (id) => {
+  removeServer: async (id) => {
     const prevServers = get().servers;
     // Optimistic
     latestServerLoad++;
@@ -87,16 +90,23 @@ export const useServerStore = create<ServerState>((set, get) => ({
       await serverQueries.deleteServer(id);
     } catch (err) {
       set({ servers: prevServers });
-      toastError("Couldn't delete the server", err);
-      return;
+      throw err;
     }
-    toast.success("Server deleted");
     emitDataChanged("servers", id);
     // Last, so a failed delete keeps the secrets. They may not exist.
     await Promise.allSettled([
       invoke("delete_server_password", { serverId: id }),
       invoke("delete_server_passphrase", { serverId: id }),
     ]);
+  },
+
+  deleteServer: async (id) => {
+    try {
+      await get().removeServer(id);
+      toast.success("Server deleted");
+    } catch (err) {
+      toastError("Couldn't delete the server", err);
+    }
   },
 
   touchServerConnected: async (id) => {

@@ -24,7 +24,7 @@ export const useSyncStore = create<SyncInfo>(() => ({
   changed: false,
 }));
 
-async function refreshSyncInfo() {
+export async function refreshSyncInfo() {
   useSyncStore.setState(await invoke<SyncInfo>("db_get_sync_status"));
 }
 
@@ -50,13 +50,15 @@ export function watchSync() {
   return watching;
 }
 
-/** Sync now, or reach for the server again. A failure shows up in the store. */
-export async function syncNow() {
+/** Sync now, or reach for the server again. False when it failed, which shows up in the store. */
+export async function syncNow(): Promise<boolean> {
   try {
     await invoke("db_sync");
+    return true;
   } catch (err) {
     useSyncStore.setState({ status: "error", error: errorText(err) });
     await refreshSyncInfo().catch(() => {});
+    return false;
   }
 }
 

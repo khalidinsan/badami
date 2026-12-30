@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { v4 as uuidv4 } from "uuid";
 import { toast } from "sonner";
 import type { ProjectRow, ProjectCategoryRow } from "@/types/db";
 import * as projectQueries from "@/db/queries/projects";
@@ -33,7 +34,7 @@ interface ProjectState {
   /** Never rejects: a failure ends up in `error`. */
   loadProjects: () => Promise<void>;
   /** Rejects on failure. */
-  createProject: (data: ProjectFormData) => Promise<void>;
+  createProject: (data: ProjectFormData) => Promise<ProjectRow>;
   /** Optimistic. Rolls back and rejects on failure. */
   updateProject: (id: string, data: Partial<ProjectFormData>) => Promise<void>;
   /** Archive or restore, with an Undo. Reports its own failure. */
@@ -98,6 +99,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       set((s) => ({ projects: [...s.projects, project] }));
       emitDataChanged("projects", project.id);
       toast.success("Project created");
+      return project;
     } finally {
       writes++;
     }
@@ -177,13 +179,9 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     if (categories.some((c) => c.name.toLowerCase() === name.toLowerCase())) {
       throw new Error("This category already exists.");
     }
-    const slug = name.toLowerCase().replace(/\s+/g, "_").replace(/[^a-z0-9_]/g, "");
-    // Different names can share a slug, such as "C++" and "C#".
-    const free = slug && !categories.some((c) => c.id === slug);
-    const id = free ? slug : `${slug || "cat"}_${Date.now()}`;
     writes++;
     try {
-      const created = await categoryQueries.createProjectCategory({ id, name });
+      const created = await categoryQueries.createProjectCategory({ id: uuidv4(), name });
       set((s) => ({ categories: [...s.categories, created] }));
       emitDataChanged("projects");
       return created;
