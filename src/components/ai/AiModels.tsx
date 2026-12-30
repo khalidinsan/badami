@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { Boxes, Plus, RefreshCw } from "lucide-react";
-import { SaveMark, SettingsSection } from "@/components/settings/SettingsSection";
+import { Plus } from "lucide-react";
+import { SettingsSection } from "@/components/settings/SettingsSection";
 import { useSaved } from "@/components/settings/useSaved";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
+import { SearchField } from "@/components/ui/field";
+import { RefreshIcon, SavedMark } from "@/components/ui/motion";
 import {
   Select,
   SelectContent,
@@ -27,6 +28,7 @@ import {
 import { errorText, toastError } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 import { useSettingsStore } from "@/stores/settingsStore";
+import { modelDetails } from "./modelDetails";
 
 /** Rows shown per provider before asking to search; OpenRouter alone has hundreds. */
 const MAX_ROWS = 50;
@@ -102,7 +104,7 @@ export function AiModels() {
 
   if (providers.length === 0) {
     return (
-      <SettingsSection title="Models" icon={Boxes}>
+      <SettingsSection title="Models">
         <p className="text-[13px] text-muted-foreground">Add a provider above to see its models.</p>
       </SettingsSection>
     );
@@ -136,25 +138,23 @@ export function AiModels() {
   return (
     <SettingsSection
       title="Models"
-      icon={Boxes}
       desc="Tick a model to use it in AI Chat and the IDE agent. New chats start with the default."
-      actions={<SaveMark saved={saved} />}
+      actions={<SavedMark saved={saved} />}
     >
       <div className="flex items-center gap-2">
-        <Input
-          placeholder="Search models, or type a model ID"
-          aria-label="Search models, or type a model ID"
+        <SearchField
+          label="Search models, or type a model ID"
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          className="h-8 min-w-0 flex-1 rounded-full text-[13px] md:text-[13px]"
+          onChange={setSearch}
+          className="min-w-0 flex-1"
         />
         <Select value={selected.length > 0 || activeOnly ? filter : "all"} onValueChange={setFilter}>
-          <SelectTrigger size="sm" className="w-[150px] text-xs" aria-label="Filter models">
+          <SelectTrigger className="w-[160px]" aria-label="Filter models">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All providers</SelectItem>
-            <SelectItem value="active">Active ({activeModels.length})</SelectItem>
+            <SelectItem value="active" aside={activeModels.length}>Active</SelectItem>
             {providers.map((p) => (
               <SelectItem key={p.id} value={p.id}>
                 {p.name}
@@ -174,15 +174,17 @@ export function AiModels() {
             <section key={provider.id} aria-label={provider.name}>
               <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-border bg-well px-4 py-1.5">
                 <h3 className="min-w-0 truncate text-xs font-semibold">{provider.name}</h3>
-                <span className="flex-1 text-[11px] text-muted-foreground">{matches.length}</span>
+                <span key={matches.length} className="flex-1 animate-[view-state-in_160ms_ease-out] text-xs text-muted-foreground">
+                  {matches.length > 0 && `${matches.length} ${matches.length === 1 ? "model" : "models"}`}
+                </span>
                 <Button
                   variant="ghost"
                   size="xs"
                   onClick={() => load(provider, true)}
-                  loading={list?.loading}
+                  disabled={list?.loading}
                   aria-label={`Fetch models from ${provider.name}`}
                 >
-                  <RefreshCw />
+                  <RefreshIcon busy={!!list?.loading} />
                   {list?.loading ? "Fetching" : "Fetch"}
                 </Button>
               </div>
@@ -218,7 +220,7 @@ export function AiModels() {
               })}
               {matches.length > MAX_ROWS && (
                 <p className="px-4 py-2 text-[11px] text-muted-foreground">
-                  {matches.length - MAX_ROWS} more. Search to narrow the list.
+                  {matches.length - MAX_ROWS} more. Search to find them.
                 </p>
               )}
               {canAdd && (
@@ -231,7 +233,7 @@ export function AiModels() {
                   className="flex w-full items-center gap-1.5 px-4 py-2 text-left text-xs font-semibold text-blue-ink hover:bg-track"
                 >
                   <Plus className="size-3 shrink-0" />
-                  <span className="truncate">Add "{query}"</span>
+                  <span className="truncate">Add “{query}”</span>
                 </button>
               )}
             </section>
@@ -243,19 +245,6 @@ export function AiModels() {
       </div>
     </SettingsSection>
   );
-}
-
-function formatPrice(perToken: number): string {
-  const perMillion = perToken * 1_000_000;
-  if (perMillion === 0) return "Free";
-  if (perMillion < 0.01) return "<$0.01";
-  return `$${perMillion.toFixed(2)}`;
-}
-
-function formatTokens(count: number): string {
-  return count >= 1_000_000
-    ? `${+(count / 1_000_000).toFixed(1)}M`
-    : `${Math.round(count / 1000)}k`;
 }
 
 function ModelRow({
@@ -271,12 +260,7 @@ function ModelRow({
   onToggle: (active: boolean) => void;
   onMakeDefault: () => void;
 }) {
-  const details = [
-    model.name !== model.id && model.id,
-    model.pricing &&
-      `${formatPrice(model.pricing.prompt)} / ${formatPrice(model.pricing.completion)}`,
-    model.contextLength && formatTokens(model.contextLength),
-  ].filter(Boolean);
+  const details = [model.name !== model.id && model.id, modelDetails(model)].filter(Boolean);
 
   return (
     <div className="group flex items-center gap-2.5 px-4 py-1.5 transition-colors hover:bg-track">
@@ -285,14 +269,14 @@ function ModelRow({
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px] font-medium">{model.name}</span>
           {details.length > 0 && (
-            <span className="block truncate text-[11px] text-muted-foreground">
-              {details.join(" · ")}
+            <span className="block truncate text-xs text-muted-foreground">
+              {details.join(", ")}
             </span>
           )}
         </span>
       </label>
       {isDefault ? (
-        <Badge>Default</Badge>
+        <Badge className="motion-mark">Default</Badge>
       ) : (
         <Button
           variant="ghost"

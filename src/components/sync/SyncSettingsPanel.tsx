@@ -1,5 +1,7 @@
 import { useState } from "react";
 import {
+  Cloud,
+  CloudAlert,
   CloudOff,
   Database,
   HardDrive,
@@ -8,12 +10,13 @@ import {
   PanelLeft,
   RefreshCw,
   Rocket,
-  Timer,
 } from "lucide-react";
 import { Notice } from "@/components/settings/Notice";
 import { SwitchSetting } from "@/components/settings/SettingFields";
-import { SettingsRow, SettingsSection } from "@/components/settings/SettingsSection";
-import { useSaved } from "@/components/settings/useSaved";
+import { DangerZone, SettingsRow, SettingsSection } from "@/components/settings/SettingsSection";
+import { openSettings } from "@/components/settings/openSettings";
+import { NoticeSlot } from "@/components/ui/notice";
+import { useSettingAction } from "@/components/settings/useSettingAction";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -22,8 +25,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { confirmAction } from "@/lib/confirm";
-import { errorText, toastError } from "@/lib/errors";
+import { askQuestion, confirmAction } from "@/lib/confirm";
+import { errorText } from "@/lib/errors";
 import { isMacOS } from "@/lib/platform";
 import { useActivityStore } from "@/stores/activityStore";
 import { useCredentialStore } from "@/stores/credentialStore";
@@ -62,14 +65,21 @@ export function SyncSettingsPanel() {
   const [failure, setFailure] = useState<{ title: string; text: string } | null>(null);
   const busy = handling || !!running;
 
-  const confirmWithoutPassword = () =>
-    hasMasterPassword ||
-    confirmAction({
+  const confirmWithoutPassword = async () => {
+    if (hasMasterPassword) return true;
+    const answer = await askQuestion({
       title: "Turn on sync without a master password?",
       description:
-        "Saved credentials are locked to this computer until you set a master password. Your other devices will show their names, but can't read their secrets. You can set one now under Settings, Credential vault.",
+        "Your other computers will show the names of your credentials, but can't read their secrets.",
+      icon: Cloud,
+      tone: "amber",
+      destructive: true,
+      altLabel: "Set a password first",
       confirmLabel: "Turn on anyway",
     });
+    if (answer === "alt") openSettings("vault");
+    return answer === "confirm";
+  };
 
   const handleEnable = async (url: string, token: string | null) => {
     if (busy) return;
@@ -94,8 +104,9 @@ export function SyncSettingsPanel() {
       const confirmed = await confirmAction({
         title: "Turn off sync?",
         description: sync.read_only
-          ? "Your synced data isn't on this device, so you go on with the local copy from before sync was turned on. The synced data stays in your Turso database."
-          : "Your data is copied to this device first. After that, changes here and on your other devices no longer reach each other. The Turso database is not deleted.",
+          ? "Your synced data isn't here, so you go on with the old copy from before sync was turned on. The synced data stays in your Turso database."
+          : "Your data is copied here first and stays. Later changes don't reach your other computers. The Turso database is not deleted.",
+        icon: CloudOff,
         confirmLabel: "Turn off sync",
         destructive: sync.read_only,
       });
@@ -107,7 +118,8 @@ export function SyncSettingsPanel() {
         const goOn = await confirmAction({
           title: "Turn off sync without the latest changes?",
           description:
-            "The last sync failed, so recent changes may be missing on this device. They stay in your Turso database. You can cancel and try again when the server can be reached.",
+            "The last sync failed, so recent changes may be missing here. They stay in your Turso database.",
+          icon: CloudAlert,
           confirmLabel: "Turn off anyway",
           destructive: true,
         });
@@ -125,11 +137,13 @@ export function SyncSettingsPanel() {
     <>
       <SyncHero running={running} />
 
-      {failure && (
-        <Notice tone="danger" title={failure.title}>
-          {failure.text}
-        </Notice>
-      )}
+      <NoticeSlot>
+        {failure && (
+          <Notice tone="danger" title={failure.title}>
+            {failure.text}
+          </Notice>
+        )}
+      </NoticeSlot>
 
       {forgottenUrl && (
         <Notice
@@ -159,47 +173,40 @@ export function SyncSettingsPanel() {
 
       {sync.enabled ? (
         <>
-          <SettingsSection title="When to sync" icon={Timer}>
+          <SettingsSection title="When to sync">
             <IntervalSetting />
             <SwitchSetting
               settingKey="sync_on_launch"
-              label="Sync on app launch"
-              desc="Get the latest data when Badami starts"
+              label="When Badami starts"
+              desc="Get the latest changes"
               icon={Rocket}
               defaultValue
             />
             <SwitchSetting
               settingKey="sync_on_close"
-              label="Sync on app close"
-              desc="Get the latest changes before Badami quits"
+              label="When Badami closes"
+              desc="Get the latest changes before it quits"
               icon={LogOut}
               defaultValue
             />
             <SwitchSetting
               settingKey="sync_show_status"
-              label="Show sync status in sidebar"
-              desc="At the bottom of the sidebar"
+              label="Show it in the sidebar"
+              desc="At the bottom"
               icon={PanelLeft}
               defaultValue
             />
           </SettingsSection>
 
-          <SettingsSection title="Database" icon={Database}>
+          <SettingsSection title="Database">
             <SettingsRow
-              label="Turso database"
-              desc={
-                <>
-                  <span className="block font-mono break-all">{sync.url}</span>
-                  {sync.sync_db_size > 0 && `${formatBytes(sync.sync_db_size)} on this device`}
-                </>
-              }
+              label="Turso"
+              desc={<span className="font-mono break-all">{sync.url}</span>}
               icon={Database}
-            >
-              {null}
-            </SettingsRow>
+            />
             <SettingsRow
               label="Access token"
-              desc="Use a new one when the old one expired or was revoked"
+              desc="Use a new one when the old one expired"
               icon={KeyRound}
             >
               <Button
@@ -211,13 +218,15 @@ export function SyncSettingsPanel() {
                 Change token
               </Button>
             </SettingsRow>
+          </SettingsSection>
+          <DangerZone>
             <SettingsRow
               label="Turn off sync"
-              desc="Your data stays on this device, and the Turso database is not deleted"
+              desc="Your data stays here, and the Turso database stays too"
               icon={CloudOff}
             >
               <Button
-                variant="destructive"
+                variant={sync.read_only ? "destructive" : "outline"}
                 size="sm"
                 loading={busy}
                 disabled={sync.status === "syncing"}
@@ -226,7 +235,7 @@ export function SyncSettingsPanel() {
                 {handling ? "Turning off sync" : busy || sync.status === "syncing" ? "Syncing" : "Turn off sync"}
               </Button>
             </SettingsRow>
-          </SettingsSection>
+          </DangerZone>
           {changingToken && <ChangeTokenDialog onClose={() => setChangingToken(false)} />}
         </>
       ) : (
@@ -248,7 +257,7 @@ export function SyncSettingsPanel() {
           tone="info"
           icon={HardDrive}
           title="Local Dev stays on this Mac"
-          className="elev-card bg-card"
+          className="bg-track text-ink-2"
         >
           The runtime directory (
           <code className="font-mono text-xs">~/Library/Application Support/Badami/local-dev</code>),
@@ -262,38 +271,27 @@ export function SyncSettingsPanel() {
 
 function IntervalSetting() {
   const minutes = useSyncStore((s) => s.interval_minutes);
-  const { saved, markSaved } = useSaved();
-  const change = (next: number) => {
-    setSyncInterval(next).then(markSaved, (err) =>
-      toastError("Couldn't change the sync interval", err, () => change(next)),
-    );
-  };
+  const { row, run } = useSettingAction();
   return (
     <SettingsRow
-      label="Sync interval"
-      desc="How often Badami syncs in the background"
+      label="Interval"
+      desc="In the background"
       icon={RefreshCw}
       htmlFor="sync-interval"
-      saved={saved}
+      {...row}
     >
-      <Select value={String(minutes)} onValueChange={(v) => change(Number(v))}>
-        <SelectTrigger id="sync-interval" className="w-36">
+      <Select value={String(minutes)} onValueChange={(v) => void run("Couldn't change it", () => setSyncInterval(Number(v)))}>
+        <SelectTrigger id="sync-interval" className="w-48">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
           <SelectItem value="0">Manual only</SelectItem>
-          <SelectItem value="1">Every 1 min</SelectItem>
-          <SelectItem value="5">Every 5 min</SelectItem>
-          <SelectItem value="15">Every 15 min</SelectItem>
-          <SelectItem value="30">Every 30 min</SelectItem>
+          <SelectItem value="1">Every minute</SelectItem>
+          <SelectItem value="5">Every 5 minutes</SelectItem>
+          <SelectItem value="15">Every 15 minutes</SelectItem>
+          <SelectItem value="30">Every 30 minutes</SelectItem>
         </SelectContent>
       </Select>
     </SettingsRow>
   );
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }

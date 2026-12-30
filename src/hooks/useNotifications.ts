@@ -53,22 +53,33 @@ export function useNotifications() {
     try {
       const cleared = await notificationQueries.clearAll();
       emitDataChanged("notifications");
-      const undo = async () => {
-        try {
-          await notificationQueries.restoreNotifications(cleared);
-          emitDataChanged("notifications");
-        } catch (err) {
-          toastError("Couldn't restore the notifications", err, () => void undo());
-        }
-      };
-      toast.success("Notifications cleared", {
-        duration: 8_000,
-        action: { label: "Undo", onClick: () => void undo() },
-      });
+      offerUndo("Notifications cleared", cleared);
     } catch (err) {
       toastError("Couldn't clear the notifications", err);
     }
   }, []);
 
-  return { unreadCount, notifications, error, refresh, markAsRead, markAllAsRead, clearAll };
+  const remove = useCallback(async (id: string) => {
+    try {
+      const removed = await notificationQueries.deleteNotification(id);
+      emitDataChanged("notifications", id);
+      if (removed.length > 0) offerUndo("Notification removed", removed);
+    } catch (err) {
+      toastError("Couldn't remove the notification", err);
+    }
+  }, []);
+
+  return { unreadCount, notifications, error, refresh, markAsRead, markAllAsRead, clearAll, remove };
+}
+
+function offerUndo(title: string, rows: NotificationRow[]) {
+  const undo = async () => {
+    try {
+      await notificationQueries.restoreNotifications(rows);
+      emitDataChanged("notifications");
+    } catch (err) {
+      toastError("Couldn't restore the notifications", err, () => void undo());
+    }
+  };
+  toast.success(title, { action: { label: "Undo", onClick: () => void undo() } });
 }

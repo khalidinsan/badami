@@ -1,14 +1,8 @@
-import { History, Maximize2, PanelRight, PictureInPicture2, Sparkles, SquarePen, X } from "lucide-react";
+import { History, List, Maximize2, MessageCircle, PanelRight, PictureInPicture2, Sparkles, SquarePen, X } from "lucide-react";
 import type { ComponentProps } from "react";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { useAiChatStore } from "@/stores/aiChatStore";
 import { useAiWidgetStore } from "@/stores/aiWidgetStore";
@@ -91,16 +85,22 @@ function StateLine({ id }: { id: string }) {
   );
 }
 
-function HeaderButton({ label, className, ...props }: { label: string } & ComponentProps<typeof Button>) {
+function HeaderButton({
+  label,
+  tip = label,
+  className,
+  ...props
+}: { label: string; tip?: string } & ComponentProps<typeof Button>) {
   return (
-    <Button
-      variant="ghost"
-      size="icon-sm"
-      className={cn("size-7 shrink-0", className)}
-      aria-label={label}
-      title={label}
-      {...props}
-    />
+    <Tip label={tip} side="bottom">
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        className={cn("size-7 shrink-0", className)}
+        aria-label={label}
+        {...props}
+      />
+    </Tip>
   );
 }
 
@@ -114,31 +114,34 @@ function ChatMenu({ activeId, title }: { activeId: string; title: string }) {
       <DropdownMenuTrigger asChild>
         <HeaderButton
           label={`Chat: ${title}. Switch chat${hasUnread ? ", new reply in another chat" : ""}`}
-          title={isEmpty ? "No chats yet" : "Switch chat"}
+          tip={isEmpty ? "No chats yet" : "Switch chat"}
           disabled={isEmpty}
           className="relative"
         >
           <History />
-          {hasUnread && <span className="absolute top-0.5 right-0.5 size-2 rounded-full bg-almond" />}
+          {hasUnread && <span className="motion-mark absolute top-0.5 right-0.5 size-2 rounded-full bg-almond" />}
         </HeaderButton>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-[260px]">
-        <DropdownMenuLabel className="text-[11px] font-semibold text-muted-foreground">
-          Recent chats
-        </DropdownMenuLabel>
-        {conversations?.slice(0, RECENT).map((chat) => (
-          <DropdownMenuItem
-            key={chat.id}
-            onSelect={() => selectChat(chat.id)}
-            className={cn(chat.id === activeId && "font-semibold text-blue-ink")}
-          >
-            <span className="min-w-0 flex-1 truncate">{chat.title}</span>
-            <ChatMark id={chat.id} />
-          </DropdownMenuItem>
-        ))}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={openFullPage}>All chats</DropdownMenuItem>
-      </DropdownMenuContent>
+      {/* Solid: it opens from a glass panel */}
+      <DropdownMenuContent
+        align="end"
+        className="w-[280px] bg-card"
+        menu={() => ({
+          groups: [
+            {
+              label: "Recent chats",
+              items: conversations!.slice(0, RECENT).map((chat) => ({
+                label: chat.title,
+                icon: MessageCircle,
+                value: <ChatMark id={chat.id} />,
+                checked: chat.id === activeId,
+                onSelect: () => selectChat(chat.id),
+              })),
+            },
+            { items: [{ label: "All chats", icon: List, onSelect: openFullPage }] },
+          ],
+        })}
+      />
     </DropdownMenu>
   );
 }

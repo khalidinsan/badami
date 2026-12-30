@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useCallback } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   X,
   House,
@@ -19,6 +20,10 @@ import {
   Search,
   Sparkles,
   HardDrive,
+  ArrowRightToLine,
+  CircleX,
+  Pencil,
+  SquareX,
 } from "lucide-react";
 import {
   DndContext,
@@ -34,27 +39,27 @@ import {
   useSortable,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuSeparator,
-  ContextMenuTrigger,
-} from "@/components/ui/context-menu";
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { AppTile } from "@/components/ui/app-tile";
+import type { MenuDef } from "@/components/ui/menu";
+import { EASE_LEAVE, EASE_OUT, GLIDE } from "@/components/ui/motion";
+import { Tip } from "@/components/ui/tooltip";
 import { closeInnerTab, confirmCloseTabs } from "./TabActive";
-import { useAppTabStore, type AppTab, type AppTabType } from "@/stores/appTabStore";
+import { useAppTabStore, type AppTab } from "@/stores/appTabStore";
 import { useConfirmStore } from "@/lib/confirm";
 import { cn } from "@/lib/utils";
 import { isMacOS } from "@/lib/platform";
 import { Input } from "@/components/ui/input";
 import { Island } from "@/components/layout/Island";
 import { NotificationBell } from "@/components/layout/NotificationBell";
+import { openPage, tileOf, usePageGroups } from "./pages";
 import { TOOLBAR_BUTTON } from "./toolbarButton";
 
 const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
@@ -74,29 +79,6 @@ const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   Bot: Sparkles,
 };
 
-const NEW_TAB_OPTIONS_ALL: {
-  type: AppTabType;
-  title: string;
-  icon: string;
-  route: string;
-  macOnly?: boolean;
-}[] = [
-  { type: "home", title: "Home", icon: "House", route: "/home" },
-  { type: "planning", title: "Planning", icon: "CalendarDays", route: "/planning" },
-  { type: "projects", title: "Projects", icon: "FolderKanban", route: "/projects" },
-  { type: "tasks", title: "Tasks", icon: "CheckSquare", route: "/tasks" },
-  { type: "servers", title: "Servers", icon: "Server", route: "/servers" },
-  { type: "local-dev", title: "Local Dev", icon: "HardDrive", route: "/local-dev", macOnly: true },
-  { type: "credentials", title: "Credentials", icon: "KeyRound", route: "/credentials" },
-  { type: "api", title: "API", icon: "Globe", route: "/api" },
-  { type: "database", title: "Database", icon: "Database", route: "/database" },
-  { type: "ai", title: "AI Chat", icon: "Bot", route: "/ai" },
-  { type: "stats", title: "Statistics", icon: "BarChart3", route: "/stats" },
-  { type: "settings", title: "Settings", icon: "Settings", route: "/settings" },
-];
-
-const NEW_TAB_OPTIONS = NEW_TAB_OPTIONS_ALL.filter((o) => !o.macOnly || isMacOS());
-
 const OPEN_DIALOG =
   '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]';
 
@@ -105,14 +87,13 @@ const scrollBehavior = (): ScrollBehavior =>
 
 /** Top of the window: the open tabs, what Badami is doing, and search, AI, and notifications. */
 export function AppTabBar({ onSearch }: { onSearch: () => void }) {
-  const { tabs, activeTabId, setActiveTab, closeTab, closeOtherTabs, closeTabsToRight, closeAllTabs, openTab, renameTab, reorderTabs, pinTab, unpinTab } =
+  const { tabs, activeTabId, setActiveTab, closeTab, closeOtherTabs, closeTabsToRight, closeAllTabs, renameTab, reorderTabs, pinTab, unpinTab } =
     useAppTabStore();
   const scrollRef = useRef<HTMLDivElement>(null);
   const [showScrollLeft, setShowScrollLeft] = useState(false);
   const [showScrollRight, setShowScrollRight] = useState(false);
   const [renamingTabId, setRenamingTabId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
-  const renameInputRef = useRef<HTMLInputElement>(null);
 
   // dnd-kit sensors — require 5px movement before drag starts (prevents accidental drags on click)
   const sensors = useSensors(
@@ -169,11 +150,9 @@ export function AppTabBar({ onSearch }: { onSearch: () => void }) {
     }
   };
 
-  // Double-click to rename
-  const handleDoubleClick = (tab: AppTab) => {
+  const startRename = (tab: AppTab) => {
     setRenamingTabId(tab.id);
     setRenameValue(tab.title);
-    setTimeout(() => renameInputRef.current?.select(), 0);
   };
 
   const handleRenameSubmit = () => {
@@ -181,15 +160,6 @@ export function AppTabBar({ onSearch }: { onSearch: () => void }) {
       renameTab(renamingTabId, renameValue.trim());
     }
     setRenamingTabId(null);
-  };
-
-  const handleNewTab = (option: (typeof NEW_TAB_OPTIONS)[number]) => {
-    openTab({
-      type: option.type,
-      title: option.title,
-      icon: option.icon,
-      route: option.route,
-    }, true);
   };
 
   // ── Drag & Drop (dnd-kit) ──────────────────────────────────────
@@ -241,6 +211,56 @@ export function AppTabBar({ onSearch }: { onSearch: () => void }) {
   }, []);
 
   const tabIds = tabs.map((t) => t.id);
+  const anyPinned = tabs.some((t) => t.pinned);
+
+  const menuFor = (tab: AppTab, index: number): MenuDef => ({
+    header: {
+      lead: <AppTile name={tileOf(tab.type)} className="size-8" />,
+      title: tab.title,
+      subtitle: `${tab.pinned ? "Pinned, tab" : "Tab"} ${index + 1} of ${tabs.length}`,
+    },
+    tiles: [
+      tab.pinned
+        ? { label: "Unpin", icon: Pin, checked: true, onSelect: () => unpinTab(tab.id) }
+        : { label: "Pin", icon: Pin, onSelect: () => pinTab(tab.id) },
+      { label: "Rename", icon: Pencil, takesFocus: true, onSelect: () => startRename(tab) },
+    ],
+    groups: [
+      {
+        items: [
+          !tab.pinned && {
+            label: "Close",
+            icon: X,
+            // The shortcut closes the open tab
+            keys: tab.id === activeTabId ? (isMacOS() ? "⌘W" : "Ctrl+W") : undefined,
+            onSelect: () => void closeWhenSafe([tab], () => closeTab(tab.id)),
+          },
+          {
+            label: "Close others",
+            icon: SquareX,
+            disabled: !tabs.some((t) => t.id !== tab.id && !t.pinned),
+            onSelect: () =>
+              void closeWhenSafe(tabs.filter((t) => t.id !== tab.id), () => closeOtherTabs(tab.id)),
+          },
+          {
+            label: "Close to the right",
+            icon: ArrowRightToLine,
+            disabled: !tabs.slice(index + 1).some((t) => !t.pinned),
+            onSelect: () =>
+              void closeWhenSafe(tabs.slice(index + 1), () => closeTabsToRight(tab.id)),
+          },
+        ],
+      },
+    ],
+    danger: [
+      {
+        label: anyPinned ? "Close all but pinned" : "Close all tabs",
+        icon: CircleX,
+        disabled: tabs.every((t) => t.pinned),
+        onSelect: () => void closeWhenSafe(tabs, closeAllTabs),
+      },
+    ],
+  });
 
   const onAiPage = tabs.some((t) => t.id === activeTabId && t.type === "ai");
 
@@ -251,20 +271,12 @@ export function AppTabBar({ onSearch }: { onSearch: () => void }) {
       className="relative z-[41] flex h-[52px] shrink-0 items-center gap-1 px-4 select-none"
     >
       <div className="relative flex h-full min-w-0 flex-initial">
-        {/* Scroll left indicator */}
-        {showScrollLeft && (
-          <button
-            className={cn(SCROLL_BUTTON, "left-0")}
-            aria-label="Scroll tabs left"
-            onClick={() => scrollBy(-150)}
-          >
-            <ChevronLeft className="size-3.5" />
-          </button>
-        )}
+        <ScrollButton side="left" shown={showScrollLeft} onClick={() => scrollBy(-150)} />
 
         {/* Tabs scroll area */}
-        <div
+        <motion.div
           ref={scrollRef}
+          layoutScroll
           role="tablist"
           aria-label="Open tabs"
           className="flex h-full min-w-0 flex-initial scroll-px-7 items-center gap-1 overflow-x-auto overflow-y-hidden px-1"
@@ -272,73 +284,45 @@ export function AppTabBar({ onSearch }: { onSearch: () => void }) {
         >
           <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
             <SortableContext items={tabIds} strategy={horizontalListSortingStrategy}>
-              {tabs.map((tab) => (
-                <SortableTab
-                  key={tab.id}
-                  tab={tab}
-                  isActive={tab.id === activeTabId}
-                  isRenaming={renamingTabId === tab.id}
-                  renameValue={renameValue}
-                  renameInputRef={renamingTabId === tab.id ? renameInputRef : undefined}
-                  onRenameChange={setRenameValue}
-                  onRenameSubmit={handleRenameSubmit}
-                  onRenameCancel={() => setRenamingTabId(null)}
-                  onClick={() => handleTabClick(tab)}
-                  onMouseDown={(e) => handleMouseDown(e, tab.id)}
-                  onDoubleClick={() => handleDoubleClick(tab)}
-                  onClose={() => void closeWhenSafe([tab], () => closeTab(tab.id))}
-                  onPin={() => pinTab(tab.id)}
-                  onUnpin={() => unpinTab(tab.id)}
-                  onCloseOthers={() =>
-                    void closeWhenSafe(
-                      tabs.filter((t) => t.id !== tab.id),
-                      () => closeOtherTabs(tab.id),
-                    )
-                  }
-                  onCloseRight={() =>
-                    void closeWhenSafe(tabs.slice(tabs.indexOf(tab) + 1), () =>
-                      closeTabsToRight(tab.id),
-                    )
-                  }
-                  onCloseAll={() => void closeWhenSafe(tabs, closeAllTabs)}
-                  onRenameStart={() => handleDoubleClick(tab)}
-                />
-              ))}
+              <AnimatePresence initial={false} mode="popLayout">
+                {tabs.map((tab, index) => (
+                  <motion.div
+                    key={tab.id}
+                    role="presentation"
+                    layout="position"
+                    // Neighbours glide after closing and pinning. Dragging moves them by itself.
+                    layoutDependency={`${tabs.length} ${tabs.filter((t) => t.pinned).length}`}
+                    initial={{ opacity: 0, scale: 0.9 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0, transition: { duration: 0.12, ease: EASE_LEAVE } }}
+                    transition={{ duration: 0.2, ease: EASE_OUT }}
+                    className="shrink-0"
+                  >
+                    <SortableTab
+                      tab={tab}
+                      isActive={tab.id === activeTabId}
+                      isRenaming={renamingTabId === tab.id}
+                      renameValue={renameValue}
+                      onRenameChange={setRenameValue}
+                      onRenameSubmit={handleRenameSubmit}
+                      onRenameCancel={() => setRenamingTabId(null)}
+                      onClick={() => handleTabClick(tab)}
+                      onMouseDown={(e) => handleMouseDown(e, tab.id)}
+                      onDoubleClick={() => startRename(tab)}
+                      onClose={() => void closeWhenSafe([tab], () => closeTab(tab.id))}
+                      menu={() => menuFor(tab, index)}
+                    />
+                  </motion.div>
+                ))}
+              </AnimatePresence>
             </SortableContext>
           </DndContext>
-        </div>
+        </motion.div>
 
-        {/* Scroll right indicator */}
-        {showScrollRight && (
-          <button
-            className={cn(SCROLL_BUTTON, "right-0")}
-            aria-label="Scroll tabs right"
-            onClick={() => scrollBy(150)}
-          >
-            <ChevronRight className="size-3.5" />
-          </button>
-        )}
+        <ScrollButton side="right" shown={showScrollRight} onClick={() => scrollBy(150)} />
       </div>
 
-      {/* New tab button */}
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <button aria-label="New tab" title="New tab" className={cn(TOOLBAR_BUTTON, "size-8")}>
-            <Plus className="size-4" />
-          </button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start">
-          {NEW_TAB_OPTIONS.map((opt) => {
-            const Icon = ICON_MAP[opt.icon] ?? CalendarDays;
-            return (
-              <DropdownMenuItem key={opt.type} onClick={() => handleNewTab(opt)}>
-                <Icon className="mr-2 h-3.5 w-3.5" />
-                {opt.title}
-              </DropdownMenuItem>
-            );
-          })}
-        </DropdownMenuContent>
-      </DropdownMenu>
+      <NewTabMenu />
 
       <div data-tauri-drag-region className="h-full min-w-2 flex-1" />
       {/* Gives way before the tabs do, but stays wide enough for its buttons */}
@@ -348,23 +332,21 @@ export function AppTabBar({ onSearch }: { onSearch: () => void }) {
       <div data-tauri-drag-region className="h-full min-w-2 flex-1" />
 
       <div className="flex shrink-0 items-center gap-0.5">
-        <button
-          aria-label="Search"
-          title={`Search (${isMacOS() ? "⌘K" : "Ctrl+K"})`}
-          onClick={onSearch}
-          className={TOOLBAR_BUTTON}
-        >
-          <Search className="size-[18px]" />
-        </button>
-        <button
-          aria-label="AI Chat"
-          title="AI Chat"
-          aria-current={onAiPage ? "page" : undefined}
-          onClick={() => useAppTabStore.getState().openPath("/ai")}
-          className={cn(TOOLBAR_BUTTON, onAiPage && "bg-blue-soft text-blue-ink")}
-        >
-          <Sparkles className="size-[18px]" />
-        </button>
+        <Tip label="Search" keys={isMacOS() ? "⌘K" : "Ctrl+K"} side="bottom">
+          <button aria-label="Search" onClick={onSearch} className={TOOLBAR_BUTTON}>
+            <Search className="size-[18px]" />
+          </button>
+        </Tip>
+        <Tip label="AI Chat" side="bottom">
+          <button
+            aria-label="AI Chat"
+            aria-current={onAiPage ? "page" : undefined}
+            onClick={() => useAppTabStore.getState().openPath("/ai")}
+            className={cn(TOOLBAR_BUTTON, onAiPage && "bg-blue-soft text-blue-ink")}
+          >
+            <Sparkles className="size-[18px]" />
+          </button>
+        </Tip>
         <NotificationBell />
       </div>
     </div>
@@ -374,8 +356,79 @@ export function AppTabBar({ onSearch }: { onSearch: () => void }) {
 /** Less than this is only the padding at the end */
 const SCROLL_SLACK = 6;
 
-const SCROLL_BUTTON =
-  "elev-card absolute top-1/2 z-10 grid size-6 -translate-y-1/2 place-items-center rounded-full bg-card text-ink-2 transition-colors hover:text-foreground";
+function ScrollButton({ side, shown, onClick }: { side: "left" | "right"; shown: boolean; onClick: () => void }) {
+  return (
+    <AnimatePresence initial={false}>
+      {shown && (
+        <motion.button
+          type="button"
+          aria-label={`Scroll tabs ${side}`}
+          onClick={onClick}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.14 }}
+          className={cn(
+            "elev-card absolute top-1/2 z-10 grid size-6 -translate-y-1/2 place-items-center rounded-full bg-card text-ink-2 hover:text-foreground",
+            side === "left" ? "left-0" : "right-0",
+          )}
+        >
+          {side === "left" ? <ChevronLeft className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+        </motion.button>
+      )}
+    </AnimatePresence>
+  );
+}
+
+/** Every page, in the groups of the sidebar. Left and Right go to the other column. */
+function NewTabMenu() {
+  const [work, build, vault, badami] = usePageGroups();
+  const switchColumn = (e: React.KeyboardEvent<HTMLElement>) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    const from = (e.target as HTMLElement).closest<HTMLElement>("[data-column] [data-row]");
+    if (!from) return;
+    e.preventDefault();
+    const other = [...e.currentTarget.querySelectorAll<HTMLElement>("[data-column]")].find((c) => !c.contains(from));
+    const y = from.getBoundingClientRect().top;
+    const distance = (row: HTMLElement) => Math.abs(row.getBoundingClientRect().top - y);
+    [...(other?.querySelectorAll<HTMLElement>("[data-row]") ?? [])]
+      .sort((a, b) => distance(a) - distance(b))[0]
+      ?.focus();
+  };
+  return (
+    <DropdownMenu>
+      <Tip label="New tab" side="bottom">
+        <DropdownMenuTrigger asChild>
+          <button aria-label="New tab" className={cn(TOOLBAR_BUTTON, "size-8")}>
+            <Plus className="size-4" />
+          </button>
+        </DropdownMenuTrigger>
+      </Tip>
+      <DropdownMenuContent align="start" onKeyDown={switchColumn}>
+        <div className="grid grid-cols-[repeat(2,152px)] gap-x-2">
+          {[[work, vault], [build, badami]].map((column, i) => (
+            <div key={i} data-column="">
+              {column.map((group) => (
+                <div key={group.label} role="group" aria-label={group.label}>
+                  <DropdownMenuLabel>{group.label}</DropdownMenuLabel>
+                  {group.items.map((item) => (
+                    <DropdownMenuItem
+                      key={item.to}
+                      icon={<AppTile name={item.tile} className="size-[22px]" />}
+                      onSelect={() => openPage(item, true)}
+                    >
+                      {item.label}
+                    </DropdownMenuItem>
+                  ))}
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
 
 // ── Sortable Tab Item ─────────────────────────────────────────────
 
@@ -384,7 +437,6 @@ interface SortableTabProps {
   isActive: boolean;
   isRenaming: boolean;
   renameValue: string;
-  renameInputRef?: React.RefObject<HTMLInputElement | null>;
   onRenameChange: (v: string) => void;
   onRenameSubmit: () => void;
   onRenameCancel: () => void;
@@ -392,12 +444,7 @@ interface SortableTabProps {
   onMouseDown: (e: React.MouseEvent) => void;
   onDoubleClick: () => void;
   onClose: () => void;
-  onPin: () => void;
-  onUnpin: () => void;
-  onCloseOthers: () => void;
-  onCloseRight: () => void;
-  onCloseAll: () => void;
-  onRenameStart: () => void;
+  menu: () => MenuDef;
 }
 
 function SortableTab({
@@ -405,7 +452,6 @@ function SortableTab({
   isActive,
   isRenaming,
   renameValue,
-  renameInputRef,
   onRenameChange,
   onRenameSubmit,
   onRenameCancel,
@@ -413,19 +459,16 @@ function SortableTab({
   onMouseDown,
   onDoubleClick,
   onClose,
-  onPin,
-  onUnpin,
-  onCloseOthers,
-  onCloseRight,
-  onCloseAll,
-  onRenameStart,
+  menu,
 }: SortableTabProps) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: tab.id,
   });
 
   const style = {
-    transform: CSS.Transform.toString(transform),
+    transform: CSS.Transform.toString(
+      transform && { ...transform, ...(isDragging && { scaleX: 1.03, scaleY: 1.03 }) },
+    ),
     transition,
   };
 
@@ -439,11 +482,8 @@ function SortableTab({
       onClick();
     } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
       e.preventDefault();
-      const sibling =
-        e.key === "ArrowLeft"
-          ? e.currentTarget.previousElementSibling
-          : e.currentTarget.nextElementSibling;
-      if (sibling instanceof HTMLElement && sibling.role === "tab") sibling.focus();
+      const all = [...e.currentTarget.closest("[role=tablist]")!.querySelectorAll<HTMLElement>("[role=tab]")];
+      all[all.indexOf(e.currentTarget) + (e.key === "ArrowLeft" ? -1 : 1)]?.focus();
     }
   };
 
@@ -464,19 +504,28 @@ function SortableTab({
           onClick={onClick}
           onDoubleClick={onDoubleClick}
           className={cn(
-            "group relative flex h-8 shrink-0 cursor-pointer animate-[view-state-in_160ms_ease-out] items-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition-[background-color,color,box-shadow] duration-150 outline-none select-none focus-visible:ring-2 focus-visible:ring-ring/50",
+            "group relative flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition-[background-color,color,box-shadow] duration-150 outline-none select-none focus-visible:ring-2 focus-visible:ring-ring/50",
             isActive
-              ? "elev-card bg-card text-foreground"
+              ? "text-foreground"
               : "text-ink-2 hover:bg-card/60 hover:text-foreground",
-            isDragging && "opacity-50 z-50",
+            isDragging && "z-50 elev-raised bg-card",
           )}
         >
-          {tab.pinned && <Pin className="size-3 shrink-0 -rotate-45 text-muted-foreground" />}
-          <IconComp className={cn("size-3.5 shrink-0", isActive ? "text-primary" : "opacity-80")} />
+          {isActive && !isDragging && (
+            <motion.span
+              layoutId="tab-selection"
+              // Never on a plain re-render, such as another tab closing
+              layoutDependency={0}
+              transition={GLIDE}
+              className="elev-card absolute inset-0 rounded-full bg-card"
+            />
+          )}
+          {tab.pinned && <Pin className="motion-mark relative size-3 shrink-0 -rotate-45 text-muted-foreground" />}
+          <IconComp className={cn("relative size-3.5 shrink-0", isActive ? "text-primary" : "opacity-80")} />
 
           {isRenaming ? (
             <Input
-              ref={renameInputRef}
+              aria-label="Tab name"
               value={renameValue}
               onChange={(e) => onRenameChange(e.target.value)}
               onKeyDown={(e) => {
@@ -485,18 +534,19 @@ function SortableTab({
                 e.stopPropagation();
               }}
               onBlur={onRenameSubmit}
-              className="h-5 w-[90px] rounded-md border-0 bg-track px-1.5 text-[13px] focus-visible:ring-1 md:text-[13px]"
+              onFocus={(e) => e.currentTarget.select()}
+              className="relative h-6 w-[110px] rounded-lg px-1.5 text-[13px] md:text-[13px]"
               autoFocus
               onClick={(e) => e.stopPropagation()}
             />
           ) : (
-            <span className="max-w-[120px] truncate">{tab.title}</span>
+            <span className="relative max-w-[120px] truncate">{tab.title}</span>
           )}
 
           {!tab.pinned && !isRenaming && (
             <button
               aria-label={`Close ${tab.title}`}
-              className="-mr-1 grid size-4 shrink-0 place-items-center rounded-full opacity-0 transition-opacity hover:bg-track focus-visible:opacity-100 group-hover:opacity-70 group-focus-visible:opacity-70"
+              className="relative -mr-1 grid size-4 shrink-0 place-items-center rounded-full opacity-0 transition-opacity hover:bg-track focus-visible:opacity-100 group-hover:opacity-70 group-focus-visible:opacity-70"
               onClick={(e) => {
                 e.stopPropagation();
                 onClose();
@@ -508,38 +558,7 @@ function SortableTab({
           )}
         </div>
       </ContextMenuTrigger>
-      <ContextMenuContent>
-        {!tab.pinned ? (
-          <ContextMenuItem onClick={onPin}>
-            <Pin className="mr-2 h-3.5 w-3.5" />
-            Pin tab
-          </ContextMenuItem>
-        ) : (
-          <ContextMenuItem onClick={onUnpin}>
-            <Pin className="mr-2 h-3.5 w-3.5" />
-            Unpin tab
-          </ContextMenuItem>
-        )}
-        <ContextMenuItem onClick={onRenameStart}>
-          Rename
-        </ContextMenuItem>
-        <ContextMenuSeparator />
-        {!tab.pinned && (
-          <ContextMenuItem onClick={onClose}>
-            Close
-          </ContextMenuItem>
-        )}
-        <ContextMenuItem onClick={onCloseOthers}>
-          Close others
-        </ContextMenuItem>
-        <ContextMenuItem onClick={onCloseRight}>
-          Close to the right
-        </ContextMenuItem>
-        <ContextMenuSeparator />
-        <ContextMenuItem onClick={onCloseAll}>
-          Close all
-        </ContextMenuItem>
-      </ContextMenuContent>
+      <ContextMenuContent menu={menu} />
     </ContextMenu>
   );
 }

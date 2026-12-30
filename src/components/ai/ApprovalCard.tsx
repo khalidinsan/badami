@@ -1,8 +1,10 @@
 import { useId, useRef, useState, type ClipboardEvent } from "react";
-import { Check, ShieldAlert, X } from "lucide-react";
+import { Check, ShieldAlert, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { PasswordInput } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Plate } from "@/components/ui/plate";
 import { Textarea } from "@/components/ui/textarea";
 import type { Approval, ApprovalInput } from "@/lib/aiTools/types";
 import { cn } from "@/lib/utils";
@@ -29,7 +31,9 @@ export function ApprovalCard({
   const [shownAt] = useState(() => Date.now());
   const answered = useRef(false);
   const fieldId = useId();
-  const missing = inputs.some(({ key, optional }) => !optional && !values[key]?.trim());
+  const empty = inputs.filter(({ key, optional }) => !optional && !values[key]?.trim());
+  const missing = empty.length > 0;
+  const missingText = `Fill in ${empty.map((input) => `“${input.label}”`).join(" and ")} first`;
 
   const answer = (result: ApprovalAnswer) => {
     if (answered.current) return;
@@ -49,17 +53,18 @@ export function ApprovalCard({
         e.preventDefault();
         if (!destructive) allow();
       }}
-      className="elev-card space-y-3 rounded-2xl border-[1.5px] border-almond bg-card p-3.5 text-card-foreground"
+      className={cn(
+        "elev-card space-y-3 rounded-3xl border-[1.5px] bg-card p-4 text-card-foreground",
+        destructive ? "border-danger" : "border-almond",
+      )}
     >
       <div role="alert" className="flex items-center gap-3">
-        <span
-          className={cn(
-            "grid size-9 shrink-0 place-items-center self-start rounded-xl",
-            destructive ? "bg-danger-soft text-danger-ink" : "bg-almond-soft text-almond-ink",
-          )}
-        >
-          <ShieldAlert className="size-[18px]" aria-hidden />
-        </span>
+        <Plate
+          icon={destructive ? Trash2 : ShieldAlert}
+          tone={destructive ? "danger" : "almond"}
+          size="md"
+          className="motion-mark self-start"
+        />
         <div className="min-w-0 space-y-0.5">
           <p id={`${fieldId}-title`} className="text-sm font-semibold break-words">
             {title}
@@ -84,11 +89,9 @@ export function ApprovalCard({
 
       {inputs.map((input) => (
         <div key={input.key} className="space-y-1">
-          <label htmlFor={`${fieldId}-${input.key}`} className="text-xs font-medium">
+          <label htmlFor={`${fieldId}-${input.key}`} className="flex gap-1.5 text-xs font-medium text-ink-2">
             {input.label}
-            {input.optional && (
-              <span className="font-normal text-muted-foreground"> (optional)</span>
-            )}
+            {input.optional && <span className="font-normal text-muted-foreground">Optional</span>}
           </label>
           <Field
             id={`${fieldId}-${input.key}`}
@@ -99,7 +102,7 @@ export function ApprovalCard({
         </div>
       ))}
       {inputs.some((input) => input.secret) && (
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           Badami uses this directly. The AI never sees it.
         </p>
       )}
@@ -117,22 +120,22 @@ export function ApprovalCard({
       <div className="flex flex-wrap items-center gap-2">
         <Button
           type={destructive ? "button" : "submit"}
-          variant={destructive ? "destructive" : "default"}
+          variant={destructive ? "danger" : "default"}
           onClick={destructive ? allow : undefined}
           disabled={missing}
           className="h-auto min-h-9 max-w-full whitespace-normal"
         >
-          <Check aria-hidden />
+          {!destructive && <Check aria-hidden />}
           {confirmLabel}
         </Button>
         <Button type="button" variant="ghost" onClick={() => answer(null)}>
           <X aria-hidden />
           Not now
         </Button>
+        {missing && (
+          <p className="ml-auto text-xs text-muted-foreground">{missingText}</p>
+        )}
       </div>
-      {missing && (
-        <p className="text-xs text-muted-foreground">Fill in what is asked above to continue.</p>
-      )}
     </form>
   );
 }
@@ -183,13 +186,6 @@ function Field({
       />
     );
   }
-  return (
-    <Input
-      {...shared}
-      type={secret ? "password" : "text"}
-      onChange={(e) => onChange(e.target.value)}
-      onPaste={handlePaste}
-      className="h-8 text-xs md:text-xs"
-    />
-  );
+  const Control = secret ? PasswordInput : Input;
+  return <Control {...shared} onChange={(e) => onChange(e.target.value)} onPaste={handlePaste} />;
 }

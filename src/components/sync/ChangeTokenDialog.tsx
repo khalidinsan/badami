@@ -1,81 +1,78 @@
-import { useState } from "react";
-import { Notice } from "@/components/settings/Notice";
+import { useRef, useState } from "react";
+import { AppTile } from "@/components/ui/app-tile";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Label } from "@/components/ui/label";
+import { Dialog, DialogBody, DialogContent, DialogFoot, DialogForm, DialogHead } from "@/components/ui/dialog";
+import { Field, PasswordInput } from "@/components/ui/field";
+import { showFirstError } from "@/components/ui/motion";
 import { errorText } from "@/lib/errors";
 import { changeSyncToken, describeSyncError } from "@/stores/syncStore";
-import { SecretInput } from "./SecretInput";
 
 /** For a token that expired or was revoked. Sync stays on, with the same database. */
 export function ChangeTokenDialog({ onClose }: { onClose: () => void }) {
+  const form = useRef<HTMLFormElement>(null);
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<{ title: string; hint: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const fail = (text: string) => {
+    setError(text);
+    requestAnimationFrame(() => showFirstError(form.current));
+  };
 
   const save = async () => {
+    if (busy) return;
+    if (!token.trim()) return fail("Paste the new token first");
     setBusy(true);
-    setFailure(null);
+    setError(null);
     try {
       await changeSyncToken(token.trim());
       onClose();
     } catch (err) {
-      const problem = describeSyncError(errorText(err));
-      setFailure(
-        problem.title === "The server did not accept the access token"
-          ? { title: problem.title, hint: "Check that it was made for this database, and that you copied all of it." }
-          : problem,
-      );
+      const { title, hint, fix } = describeSyncError(errorText(err));
       setBusy(false);
+      fail(
+        fix === "token"
+          ? "The server did not accept this token. Check that it was made for this database, and that you copied all of it."
+          : `${title}. ${hint}`,
+      );
     }
   };
 
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
-      <DialogContent className="sm:max-w-[440px]">
-        <form
-          className="contents"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!busy && token.trim()) void save();
-          }}
-        >
-          <DialogTitle className="pr-8">Change the access token</DialogTitle>
-          <DialogDescription>
-            In the Turso dashboard, open your database and create a token for it. Your data stays as it is.
-          </DialogDescription>
-          <div className="space-y-2">
-            <Label htmlFor="new-sync-token">New database token</Label>
-            <SecretInput
-              id="new-sync-token"
-              value={token}
-              onChange={(value) => {
-                setToken(value);
-                setFailure(null);
-              }}
-              placeholder="eyJ"
-            />
-          </div>
-          {failure && (
-            <Notice tone="danger" title={failure.title}>
-              {failure.hint}
-            </Notice>
-          )}
-          <DialogFooter>
+      <DialogContent size="md" stay>
+        <DialogForm ref={form} onSubmit={() => void save()}>
+          <DialogHead
+            lead={<AppTile name="sync" className="size-10" />}
+            title="Change the access token"
+            description="Create one for your database in the Turso dashboard. Your data stays as it is."
+          />
+          <DialogBody>
+            <Field label="New access token" error={error}>
+              {(c) => (
+                <PasswordInput
+                  {...c}
+                  autoFocus
+                  value={token}
+                  onChange={(e) => {
+                    setToken(e.target.value);
+                    setError(null);
+                  }}
+                  placeholder="eyJ"
+                  className="font-mono text-[13px] md:text-[13px]"
+                />
+              )}
+            </Field>
+          </DialogBody>
+          <DialogFoot>
             <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>
               Cancel
             </Button>
-            <Button type="submit" loading={busy} disabled={!token.trim()}>
-              {busy ? "Checking the token" : "Use this token"}
+            <Button type="submit" loading={busy}>
+              {busy ? "Checking the token" : "Change token"}
             </Button>
-          </DialogFooter>
-        </form>
+          </DialogFoot>
+        </DialogForm>
       </DialogContent>
     </Dialog>
   );

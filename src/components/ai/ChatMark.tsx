@@ -1,4 +1,4 @@
-import { ShieldAlert } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Spinner } from "@/components/ui/spinner";
 import { useAiChatStore } from "@/stores/aiChatStore";
 import { useAiWidgetStore } from "@/stores/aiWidgetStore";
@@ -10,22 +10,18 @@ export function ChatMark({ id }: { id: string }) {
   const unread = useAiWidgetStore((s) => s.unread.includes(id));
   if (waiting) {
     return (
-      <span role="img" aria-label="Waiting for your answer" title="Waiting for your answer">
-        <ShieldAlert className="size-3.5 text-almond-ink" />
-      </span>
+      <Badge variant="almond" aria-label="Waiting for your answer">
+        Waiting
+      </Badge>
     );
   }
   if (running) {
     return (
-      <span role="img" aria-label="Replying" title="Replying">
+      <span role="img" aria-label="Replying">
         <Spinner className="size-3.5 text-primary" />
       </span>
     );
   }
   if (!unread) return null;
-  return (
-    <span className="shrink-0 rounded-md bg-almond-soft px-1.5 text-[11px] font-semibold text-almond-ink">
-      New
-    </span>
-  );
+  return <Badge variant="almond">New</Badge>;
 }

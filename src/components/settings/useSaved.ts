@@ -1,14 +1,7 @@
-import { useEffect, useState } from "react";
-
-const SHOWN_MS = 1800;
+import { useFlash } from "@/components/ui/motion";
 
 /** For the short "Saved" beside a control. Call `markSaved` once it is stored. */
 export function useSaved() {
-  const [savedAt, setSavedAt] = useState(0);
-  useEffect(() => {
-    if (!savedAt) return;
-    const timer = setTimeout(() => setSavedAt(0), SHOWN_MS);
-    return () => clearTimeout(timer);
-  }, [savedAt]);
-  return { saved: savedAt > 0, markSaved: () => setSavedAt(Date.now()) };
+  const [saved, markSaved] = useFlash();
+  return { saved, markSaved };
 }

@@ -4,33 +4,33 @@ import { listen } from "@tauri-apps/api/event";
 import { Command } from "cmdk";
 import {
   AppWindow,
+  Asterisk,
   Check,
   CircleAlert,
   Copy,
-  Ellipsis,
-  Globe,
+  ExternalLink,
   KeyRound,
   Keyboard,
   Search,
   Star,
   Timer,
   TriangleAlert,
+  User,
   type LucideIcon,
 } from "lucide-react";
 import { TYPE_META } from "@/components/credentials/credentialMeta";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Keys } from "@/components/ui/keys";
+import type { MenuDef } from "@/components/ui/menu";
+import { Collapse } from "@/components/ui/motion";
+import { Plate } from "@/components/ui/plate";
+import { Spinner } from "@/components/ui/spinner";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state";
 import { errorText } from "@/lib/errors";
 import { isModKey } from "@/lib/modKey";
 import { isMacOS } from "@/lib/platform";
 import { cn } from "@/lib/utils";
-import { Keys } from "./Keys";
 import { PermissionSteps } from "./PermissionSteps";
 import {
   actionLabel,
@@ -104,6 +104,8 @@ function Session() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [failure, setFailure] = useState("");
   const [copied, setCopied] = useState("");
+  /** Types now, into the app below */
+  const [isTyping, setIsTyping] = useState(false);
   /** Waits for the permission to type */
   const [asking, setAsking] = useState<Hit | null>(null);
   const busy = useRef(false);
@@ -165,9 +167,10 @@ function Session() {
     if (busy.current) return;
     busy.current = true;
     setFailure("");
+    setIsTyping(action === "fill" || action === "typePassword");
     try {
       await quickAccess.run(item.id, action);
-      if (action.startsWith("copy")) setCopied(actionLabel(action, item).replace("Copy", "Copied"));
+      if (action.startsWith("copy")) setCopied(actionLabel(action, item).replace("Copy", "Copied the"));
     } catch (err) {
       const text = errorText(err);
       if (text === "NO_PERMISSION") setAsking(item);
@@ -175,6 +178,7 @@ function Session() {
       else setFailure(text);
     } finally {
       busy.current = false;
+      setIsTyping(false);
     }
   };
 
@@ -188,13 +192,13 @@ function Session() {
 
   if (asking) {
     return (
-      <div className="flex h-full flex-col justify-center px-10">
+      <div className="motion-page flex h-full flex-col justify-center overflow-y-auto px-10 py-5">
         <h1 className="font-display text-xl font-bold">Allow Badami to type for you</h1>
         <p className="mt-1 mb-5 text-[13px] text-ink-2">
           macOS asks for this once. Without it you can still copy.
         </p>
         <PermissionSteps
-          lastStep="Press the shortcut again. Badami notices the change by itself."
+          lastStep="Press the shortcut again. Badami notices the change by itself"
           onAllowed={() => {
             setAsking(null);
             loadView();
@@ -254,6 +258,33 @@ function Session() {
   const item = items.find((hit) => hit.id === selected);
   const enterAction = item && view && enterActionFor(item, view.enter, typing);
 
+  const menuFor = (hit: Hit): MenuDef => {
+    const possible = actionsFor(hit, typing);
+    const enter = view && enterActionFor(hit, view.enter, typing);
+    const group = (names: Action[]) => ({
+      items: names
+        .filter((name) => possible.includes(name))
+        .map((name) => ({
+          label: actionLabel(name, hit),
+          icon: ACTIONS[name].icon,
+          keys: name === enter ? [ENTER_KEY] : ACTIONS[name].keys,
+          onSelect: () => void run(hit, name),
+        })),
+    });
+    return {
+      header: {
+        lead: <Plate icon={TYPE_META[hit.type]?.icon ?? KeyRound} />,
+        title: hit.name,
+        subtitle: hit.username ?? hit.serviceName,
+      },
+      groups: [
+        group(["fill", "typePassword"]),
+        group(["copyUsername", "copyPassword", "copyCode"]),
+        group(["openWebsite", "openItem"]),
+      ],
+    };
+  };
+
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.nativeEvent.isComposing || e.keyCode === 229 || menuOpen) return;
     if (e.key === "Enter") {
@@ -287,7 +318,7 @@ function Session() {
       value={selected}
       onValueChange={setSelected}
       onKeyDown={onKeyDown}
-      className="flex h-full flex-col"
+      className="flex h-full animate-[view-state-in_160ms_ease-out] flex-col"
     >
       <div className="flex shrink-0 items-center gap-3 border-b border-border px-5">
         <Search className="size-5 shrink-0 text-primary" />
@@ -306,11 +337,11 @@ function Session() {
         <Keys keys={["Esc"]} />
       </div>
 
-      {(failure || view?.notice) && (
+      <Collapse open={!!(failure || view?.notice)} className="shrink-0">
         <p
           role="alert"
           className={cn(
-            "flex shrink-0 items-center gap-2 px-5 py-2 text-xs",
+            "flex items-center gap-2 px-5 py-2.5 text-xs font-medium",
             failure ? "bg-danger-soft text-danger-ink" : "bg-warning-soft text-warning-ink",
           )}
         >
@@ -321,7 +352,7 @@ function Session() {
           )}
           {failure || `Last time: ${view?.notice}`}
         </p>
-      )}
+      </Collapse>
 
       <Command.List className="min-h-0 flex-1 scroll-py-2 overflow-auto p-2.5">
         {!results && <LoadingState compact label="Opening your vault" />}
@@ -361,17 +392,22 @@ function Session() {
         )}
       </Command.List>
 
-      <div className="flex h-12 shrink-0 items-center gap-2 border-t border-border px-4 text-xs text-ink-2">
+      <div className="flex h-12 shrink-0 items-center gap-2 bg-well px-4 text-xs text-ink-2">
         {copied ? (
           <p role="status" className="flex items-center gap-1.5 font-medium text-success-ink">
-            <Check className="size-3.5" />
+            <Check className="motion-mark size-3.5" />
             {copied}. The clipboard clears in 30 seconds.
+          </p>
+        ) : isTyping ? (
+          <p role="status" className="flex items-center gap-2 font-medium">
+            <Spinner className="size-3.5 text-primary" />
+            {view?.app ? `Typing in ${view.app}` : "Typing"}
           </p>
         ) : (
           item &&
           enterAction && (
             <>
-              <Keys keys={[isMacOS() ? "Return" : "Enter"]} />
+              <Keys keys={[ENTER_KEY]} />
               <span className="min-w-0 truncate">
                 {actionLabel(enterAction, item)}
                 {(enterAction === "fill" || enterAction === "typePassword") &&
@@ -381,33 +417,24 @@ function Session() {
               <span className="flex-1" />
               <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
                 <DropdownMenuTrigger asChild>
-                  <Button size="sm" variant="ghost" className="shrink-0">
-                    <Ellipsis />
+                  <Button size="sm" variant="secondary" className="shrink-0">
                     Actions
-                    <Keys keys={[isMacOS() ? "⌘" : "Ctrl", "K"]} />
+                    <Keys keys={[MOD, "K"]} className="[&_kbd]:bg-transparent [&_kbd]:px-0 [&_kbd]:text-blue-ink [&_kbd]:min-w-3" />
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent
                   align="end"
                   side="top"
-                  className="w-72"
+                  // Solid, and never higher than the window, which can't show what is outside
+                  className="max-h-[calc(100vh-24px)] w-72 bg-card"
+                  collisionPadding={12}
+                  menu={() => menuFor(item)}
                   // Back to the search field, not to the button
                   onCloseAutoFocus={(e) => {
                     e.preventDefault();
                     input.current?.focus();
                   }}
-                >
-                  {actionsFor(item, typing).map((action) => {
-                    const { icon: Icon, keys } = ACTIONS[action];
-                    return (
-                      <DropdownMenuItem key={action} onSelect={() => void run(item, action)}>
-                        <Icon />
-                        {actionLabel(action, item)}
-                        {keys && <Keys keys={keys} className="ml-auto" />}
-                      </DropdownMenuItem>
-                    );
-                  })}
-                </DropdownMenuContent>
+                />
               </DropdownMenu>
             </>
           )
@@ -418,13 +445,14 @@ function Session() {
 }
 
 const MOD = isMacOS() ? "⌘" : "Ctrl";
+const ENTER_KEY = isMacOS() ? "Return" : "Enter";
 const ACTIONS: Record<Action, { icon: LucideIcon; key?: string; keys?: string[] }> = {
   fill: { icon: Keyboard },
-  typePassword: { icon: KeyRound, keys: [MOD, isMacOS() ? "Return" : "Enter"] },
-  copyUsername: { icon: Copy, key: "u", keys: [MOD, "U"] },
+  typePassword: { icon: Asterisk, keys: [MOD, ENTER_KEY] },
+  copyUsername: { icon: User, key: "u", keys: [MOD, "U"] },
   copyPassword: { icon: Copy, key: "p", keys: [MOD, "P"] },
   copyCode: { icon: Timer, key: "t", keys: [MOD, "T"] },
-  openWebsite: { icon: Globe, key: "o", keys: [MOD, "O"] },
+  openWebsite: { icon: ExternalLink, key: "o", keys: [MOD, "O"] },
   openItem: { icon: AppWindow, key: "e", keys: [MOD, "E"] },
 };
 
@@ -446,7 +474,7 @@ function headingFor(item: Hit, previous: Hit | undefined, app?: string | null): 
 function Row({ item, onSelect }: { item: Hit; onSelect: () => void }) {
   const Icon = TYPE_META[item.type]?.icon ?? KeyRound;
   const address = item.url?.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
-  const details = [item.username, item.serviceName, address].filter(Boolean).join(" · ");
+  const details = [item.username, item.serviceName, address].filter(Boolean).join(", ");
   return (
     <Command.Item
       value={item.id}
@@ -465,7 +493,7 @@ function Row({ item, onSelect }: { item: Hit; onSelect: () => void }) {
         )}
       </span>
       {item.hasTotp && <Timer aria-label="Has a one-time code" className="size-3.5 shrink-0 opacity-70" />}
-      {item.favorite && <Star aria-label="Favorite" className="size-3.5 shrink-0 fill-current opacity-70" />}
+      {item.favorite && <Star aria-label="Favorite" className="size-3.5 shrink-0 fill-current text-almond group-data-[selected=true]:text-white" />}
     </Command.Item>
   );
 }

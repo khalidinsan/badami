@@ -8,6 +8,7 @@ import {
   fitHistory,
   historyBudget,
   newActivity,
+  isEmptyResult,
   resultError,
   systemPrompt,
   toApiMessages,
@@ -129,6 +130,7 @@ interface AiChatState {
   stop: (id: string) => void;
   /** Rejects when it can't be saved, and then the old title is back. */
   renameChat: (id: string, title: string) => Promise<void>;
+  /** Rejects when it is still there */
   deleteChat: (id: string) => Promise<void>;
 }
 
@@ -327,6 +329,7 @@ export const useAiChatStore = create<AiChatState>((set, get) => {
       change,
       canUndo: !!undo,
       error: status === "failed" ? resultError(content) : undefined,
+      foundNothing: isEmptyResult(content),
     });
     if (hasSecret) call.function.arguments = "{}";
     const saved = turn.stored;
@@ -721,8 +724,7 @@ export const useAiChatStore = create<AiChatState>((set, get) => {
         await aiQueries.deleteConversation(id);
       } catch (err) {
         patch(id, { deleting: false });
-        toastError("Couldn't delete the chat", err, () => void get().deleteChat(id));
-        return;
+        throw err;
       }
       forgetUndos(get().chats[id]?.messages ?? []);
       allowed.delete(id);

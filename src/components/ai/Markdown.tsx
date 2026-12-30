@@ -2,8 +2,8 @@ import { isValidElement, memo, useMemo, type ReactNode } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { parseItemUrl } from "@/lib/aiTools/items";
+import { CopyButton } from "@/components/ui/copy-button";
 import { cn } from "@/lib/utils";
-import { CopyButton } from "./CopyButton";
 import { ItemLink } from "./ItemLink";
 
 const FENCE = /^ *(?:(?:[-*+]|\d{1,9}[.)]) +)?(`{3,}(?!.*`)|~{3,})/;
@@ -80,7 +80,9 @@ function CodeBlock({ children }: { children?: ReactNode }) {
     <div className="not-prose my-2 overflow-hidden bg-console rounded-xl text-[#dce6ff]">
       <div className="flex items-center justify-between border-b border-white/10 py-0.5 pl-3 pr-1 text-[11px] text-[#8fa3d1]">
         <span>{/language-(\S+)/.exec(className)?.[1] ?? "text"}</span>
-        <CopyButton text={text} label="Copy code" className="text-[#8fa3d1] hover:bg-white/12 hover:text-white" />
+        <CopyButton text={text} label="Copy code" size="xs" className="text-[#8fa3d1] hover:bg-white/12 hover:text-white [&_svg]:text-inherit">
+          Copy
+        </CopyButton>
       </div>
       <pre className="overflow-x-auto px-3 py-2 font-mono text-xs leading-relaxed">
         <code>{text}</code>

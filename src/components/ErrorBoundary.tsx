@@ -1,7 +1,9 @@
 import { Component, Fragment, useState, type ErrorInfo, type ReactNode } from "react";
-import { Home, RefreshCw, RotateCcw } from "lucide-react";
+import { ChevronRight, Home, RefreshCw, RotateCcw } from "lucide-react";
 import { Art } from "@/components/ui/art";
 import { Button } from "@/components/ui/button";
+import { CopyButton } from "@/components/ui/copy-button";
+import { Collapse } from "@/components/ui/motion";
 import { flushAllAutosaves } from "@/lib/autosave";
 import { errorText } from "@/lib/errors";
 import { useAppTabStore } from "@/stores/appTabStore";
@@ -116,22 +118,19 @@ export function CrashScreen({
     <div
       role="alert"
       className={cn(
-        "flex h-full flex-col items-center gap-4 overflow-y-auto text-center [justify-content:safe_center]",
+        "motion-page flex h-full flex-col items-center gap-4 overflow-y-auto text-center [justify-content:safe_center]",
         compact ? "p-6" : "min-h-[240px] p-8",
       )}
     >
       <Art name="repair" className={compact ? "size-32" : "size-40"} />
       <div className="max-w-md space-y-1.5">
-        <h2 className="font-display text-xl font-bold text-foreground">
-          {label ? `Something went wrong in ${label}` : "Something went wrong"}
+        <h2 className="font-display text-2xl leading-8 font-bold text-balance text-foreground">
+          {unsaved ? "Some edits couldn't be saved" : label ? `Something went wrong in ${label}` : "Something went wrong"}
         </h2>
         <p className="text-sm text-ink-2">
           {unsaved
-            ? "Some recent edits could not be saved. They are lost when you reload."
-            : "Try again first. If that doesn't help, reload the app. Your saved data is safe."}
-        </p>
-        <p className="mt-3 max-h-32 overflow-y-auto rounded-xl bg-well px-3 py-2 font-mono text-xs break-words text-muted-foreground select-text">
-          {errorText(error)}
+            ? "They are lost when you reload. Copy what you need first."
+            : "Try again first. If that doesn't help, reload the app. What you saved is safe."}
         </p>
       </div>
       <div className="flex flex-wrap items-center justify-center gap-2">
@@ -140,18 +139,49 @@ export function CrashScreen({
           Try again
         </Button>
         <Button
-          variant={unsaved ? "destructive" : "outline"}
+          variant={unsaved ? "danger" : "secondary"}
           loading={saving}
           onClick={() => void handleReload()}
         >
           <RefreshCw />
-          {saving ? "Saving edits..." : unsaved ? "Reload anyway" : "Reload app"}
+          {saving ? "Saving your edits" : unsaved ? "Reload anyway" : "Reload app"}
         </Button>
         <Button variant="ghost" onClick={handleLeave}>
           <Home />
           {crashedOnHome ? "Go to Planning" : "Go to Home"}
         </Button>
       </div>
+      <DetailsRow text={errorText(error)} />
+    </div>
+  );
+}
+
+/** The untouched message, closed at first */
+export function DetailsRow({ text, copied = text }: { text: string; copied?: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="elev-card w-full max-w-md shrink-0 rounded-2xl bg-card p-1.5 text-left">
+      <div className="flex items-center">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+          className="flex h-8 flex-1 items-center gap-2 rounded-xl px-2.5 text-[13px] font-semibold text-ink-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <ChevronRight className={cn("size-4 transition-transform duration-200 ease-out-quint", open && "rotate-90")} />
+          Details
+        </button>
+        {open && (
+          <CopyButton label="Copy details" text={copied}>
+            Copy details
+          </CopyButton>
+        )}
+      </div>
+      <Collapse open={open}>
+        <pre className="max-h-40 overflow-auto px-2.5 pt-1 pb-2 font-mono text-xs break-words whitespace-pre-wrap text-ink-2 select-text">
+          {text}
+        </pre>
+      </Collapse>
     </div>
   );
 }

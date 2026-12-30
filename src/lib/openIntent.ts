@@ -14,10 +14,11 @@ export type IntentPage =
 
 /** What a page is asked to do once it is on screen. */
 export type OpenIntent = { type: "open"; id: string } | { type: "create" };
-/** Tasks can also be asked to show one of its lists. */
+/** Tasks can also be asked to show one of its lists, and Credentials to import passwords. */
 type IntentOf<P extends IntentPage> =
   | OpenIntent
-  | (P extends "tasks" ? { type: "list"; list: SmartListType } : never);
+  | (P extends "tasks" ? { type: "list"; list: SmartListType } : never)
+  | (P extends "credentials" ? { type: "import" } : never);
 
 const useIntentStore = create<{
   pending: { page: IntentPage; intent: IntentOf<IntentPage> } | null;

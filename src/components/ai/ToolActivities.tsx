@@ -1,7 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowUpRight, Ban, Check, ChevronDown, CircleAlert, ShieldAlert, Undo2 } from "lucide-react";
+import { Ban, Check, ChevronDown, CircleAlert, ShieldAlert, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Collapse, EASE_LEAVE, EASE_OUT, ListRow } from "@/components/ui/motion";
 import { Spinner } from "@/components/ui/spinner";
 import type { ToolActivity } from "@/lib/aiChat";
 import { errorText } from "@/lib/errors";
@@ -12,7 +13,6 @@ import { useComposerId } from "./Composer";
 import { showItem } from "./ItemLink";
 import { doneLabel, toolIcon } from "./toolLook";
 
-const SPRING = { type: "spring", stiffness: 420, damping: 34 } as const;
 /** More finished lines than this fold into one */
 const MAX_LINES = 4;
 
@@ -56,7 +56,8 @@ export function ToolActivities({
   }
 
   const folds = plain.size > MAX_LINES;
-  const shown = folds && !expanded ? lines.filter((l) => !isPlain(l.activity)) : lines;
+  const inFold = folds ? lines.filter((l) => isPlain(l.activity)) : [];
+  const shown = folds ? lines.filter((l) => !isPlain(l.activity)) : lines;
   let steps = 0;
   for (const { count } of plain.values()) steps += count;
 
@@ -81,40 +82,43 @@ export function ToolActivities({
                 <Check className="size-3.5" aria-hidden />
               </span>
               <span className="min-w-0 flex-1">{steps} steps done</span>
-              <span className="text-xs text-muted-foreground">{expanded ? "Hide" : "Show"}</span>
+              <span className="text-xs font-semibold text-blue-ink">{expanded ? "Hide" : "Show"}</span>
               <ChevronDown
                 className={cn(
-                  "mr-1 size-3.5 text-muted-foreground transition-transform duration-150",
+                  "mr-1 size-3.5 text-blue-ink transition-transform duration-200 ease-out-quint",
                   expanded && "rotate-180",
                 )}
                 aria-hidden
               />
             </button>
           )}
+          <Collapse open={expanded && folds}>
+            {inFold.map(({ activity, count }) => (
+              <ActivityLine key={activity.callId} chatId={chatId} activity={activity} count={count} />
+            ))}
+          </Collapse>
           <AnimatePresence initial={false}>
             {shown.map(({ activity, count }) => (
-              <motion.div
-                key={activity.callId}
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={SPRING}
-              >
+              <ListRow key={activity.callId}>
                 <ActivityLine chatId={chatId} activity={activity} count={count} />
-              </motion.div>
+              </ListRow>
             ))}
           </AnimatePresence>
         </div>
       )}
-      {pending && (
-        <motion.div
-          key={pending.callId}
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={SPRING}
-        >
-          <ApprovalCard approval={pending.approval} onAnswer={handleAnswer} />
-        </motion.div>
-      )}
+      <AnimatePresence mode="popLayout">
+        {pending && (
+          <motion.div
+            key={pending.callId}
+            initial={{ opacity: 0, y: 18, scale: 0.97 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 8, scale: 0.97, pointerEvents: "none", transition: { duration: 0.17, ease: EASE_LEAVE } }}
+            transition={{ duration: 0.42, ease: EASE_OUT }}
+          >
+            <ApprovalCard approval={pending.approval} onAnswer={handleAnswer} />
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
@@ -152,7 +156,7 @@ function ActivityLine({
   activity: ToolActivity;
   count: number;
 }) {
-  const { callId, name, status, label, change, canUndo, undo, error } = activity;
+  const { callId, name, status, label, change, canUndo, undo, error, foundNothing } = activity;
   const [undoError, setUndoError] = useState<string | null>(null);
   // Only a step that ends in front of the user gets the bounce.
   const [wasDone] = useState(status === "done");
@@ -170,10 +174,12 @@ function ActivityLine({
   };
 
   let result: ReactNode = null;
-  let mark: ReactNode;
+  let mark: ReactNode = null;
   if (undone) {
     result = "Undone";
     mark = <Undo2 className="size-4 shrink-0" aria-hidden />;
+  } else if (status === "done" && foundNothing) {
+    result = "Nothing found";
   } else if (status === "done") {
     result = count > 1 && `${count} times`;
     mark = (
@@ -192,7 +198,7 @@ function ActivityLine({
     result = "Waiting for you";
     mark = <ShieldAlert className="size-4 shrink-0 text-almond-ink" aria-hidden />;
   } else if (status === "failed") {
-    result = <span className="text-danger-ink">Failed</span>;
+    result = <span className="font-semibold text-danger-ink">Failed</span>;
     mark = <CircleAlert className="size-4 shrink-0 text-danger" aria-hidden />;
   } else {
     result = status === "rejected" ? "You said no" : "Stopped";
@@ -207,7 +213,11 @@ function ActivityLine({
       <span
         className={cn(
           "grid size-7 shrink-0 place-items-center rounded-lg",
-          status === "failed" ? "bg-danger-soft text-danger-ink" : "bg-blue-soft text-blue-ink",
+          status === "failed"
+            ? "bg-danger-soft text-danger-ink"
+            : foundNothing
+              ? "bg-track text-ink-2"
+              : "bg-blue-soft text-blue-ink",
         )}
       >
         <Icon className="size-3.5" aria-hidden />
@@ -228,16 +238,15 @@ function ActivityLine({
                 <Button
                   size="xs"
                   variant="ghost"
+                  className="text-blue-ink"
                   onClick={() => void showItem(item)}
                   aria-label={`Open ${item.title}`}
                 >
-                  <ArrowUpRight />
                   Open
                 </Button>
               )}
               {canUndo && !undone && (
-                <Button size="xs" variant="ghost" onClick={handleUndo} loading={undo === "undoing"}>
-                  <Undo2 />
+                <Button size="xs" variant="ghost" className="text-blue-ink" onClick={handleUndo} loading={undo === "undoing"}>
                   {undo === "undoing" ? "Undoing" : undoError ? "Try again" : "Undo"}
                 </Button>
               )}
@@ -254,8 +263,7 @@ function ActivityLine({
         {problem && (
           <p
             role={undoError ? "alert" : undefined}
-            title={problem}
-            className="line-clamp-3 pb-1 text-xs break-words text-danger-ink"
+            className="max-h-24 overflow-y-auto pb-1 text-xs break-words text-ink-2 select-text"
           >
             {problem}
           </p>

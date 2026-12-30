@@ -1,12 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { check, type DownloadEvent, type Update } from "@tauri-apps/plugin-updater";
-import { toast } from "sonner";
 import { create } from "zustand";
 import { openSettings } from "@/components/settings/openSettings";
 import { errorText } from "@/lib/errors";
 import { detectClientPlatform } from "@/lib/platform";
 import { prepareToQuit } from "@/lib/quit";
 import { useActivityStore } from "@/stores/activityStore";
+import { useServerSessionStore } from "@/stores/serverSessionStore";
 
 export type UpdaterStatus =
   | "idle"
@@ -58,6 +58,22 @@ function describeError(err: unknown): string {
   return text;
 }
 
+/** What a restart ends, or null */
+export function restartCost(sessions: number): string | null {
+  return sessions === 0 ? null : `This closes ${sessions} open server ${sessions === 1 ? "session" : "sessions"}`;
+}
+
+/** Stays until it is answered. The dot in the sidebar stays after "Later". */
+function askToRestart(version: string, restart: () => void) {
+  useActivityStore.getState().askActivity(ACTIVITY, {
+    title: `Badami ${version} is ready`,
+    detail: restartCost(useServerSessionStore.getState().tabs.length) ?? "Restart when it suits you",
+    action: { label: "Restart now", run: restart },
+    secondary: { label: "Later" },
+    onOpen: showUpdates,
+  });
+}
+
 /** Shared by Settings, About, and the update notice, so progress survives leaving a page. */
 export const useAppUpdater = create<UpdaterState>((set, get) => ({
   status: "idle",
@@ -77,9 +93,11 @@ export const useAppUpdater = create<UpdaterState>((set, get) => ({
         notes: update?.body ?? null,
       });
       if (update && silent) {
-        toast.info(`Badami ${update.version} is available`, {
-          duration: 10_000,
-          action: { label: "View", onClick: showUpdates },
+        useActivityStore.getState().askActivity(ACTIVITY, {
+          title: `Badami ${update.version} is available`,
+          detail: `You have ${update.currentVersion}`,
+          action: { label: "Download", run: () => void get().download() },
+          onOpen: showUpdates,
         });
       }
     } catch (err) {
@@ -111,7 +129,7 @@ export const useAppUpdater = create<UpdaterState>((set, get) => ({
         const progress = Math.min(100, Math.round((received / total) * 100));
         if (progress === get().progress) return;
         set({ progress });
-        island.updateActivity(ACTIVITY, { progress: progress / 100, detail: `${progress}%` });
+        island.updateActivity(ACTIVITY, { progress: progress / 100, detail: `${progress}%, you can keep working` });
       } else if (!installsOnRestart) {
         set({ status: "installing" });
         island.updateActivity(ACTIVITY, {
@@ -125,12 +143,7 @@ export const useAppUpdater = create<UpdaterState>((set, get) => ({
       if (installsOnRestart) await update.download(onEvent);
       else await update.downloadAndInstall(onEvent);
       set({ status: "ready" });
-      island.finishActivity(ACTIVITY, {
-        title: `Badami ${version} is ready`,
-        detail: "Restart when it suits you",
-        action: { label: "Restart now", run: () => void get().restart() },
-        onOpen: showUpdates,
-      });
+      askToRestart(version, () => void get().restart());
     } catch (err) {
       console.error("Update failed", err);
       const error = describeError(err);
@@ -150,6 +163,7 @@ export const useAppUpdater = create<UpdaterState>((set, get) => ({
     try {
       if (!(await prepareToQuit())) {
         set({ status: "ready" });
+        askToRestart(update.version, () => void get().restart());
         return;
       }
       if (installsOnRestart) await update.install();
@@ -157,7 +171,12 @@ export const useAppUpdater = create<UpdaterState>((set, get) => ({
     } catch (err) {
       console.error("Restart failed", err);
       set({ status: "ready" });
-      toast.error("Couldn't restart Badami", { description: describeError(err) });
+      useActivityStore.getState().failActivity(ACTIVITY, {
+        title: "Couldn't restart Badami",
+        detail: describeError(err),
+        action: { label: "Try again", run: () => void get().restart() },
+        onOpen: showUpdates,
+      });
     }
   },
 }));

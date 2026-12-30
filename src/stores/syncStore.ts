@@ -258,37 +258,60 @@ export async function setSyncInterval(minutes: number) {
   }
 }
 
+interface SyncProblem {
+  title: string;
+  /** Why, and what to do, for a place without buttons */
+  hint: string;
+  /** The same in two parts, for beside a button */
+  reason: string;
+  next: string;
+  /** The button that helps */
+  fix: "token" | "retry";
+}
+
 /** What went wrong and what to do, in plain words. */
-export function describeSyncError(error: string): { title: string; hint: string } {
+export function describeSyncError(error: string): SyncProblem {
+  const problem = (title: string, reason: string, next: string, fix: SyncProblem["fix"] = "retry", hint = `${reason} ${next}`.trim()): SyncProblem =>
+    ({ title, reason, next, fix, hint });
+
   if (/didn't keep the access token/i.test(error)) {
-    return {
-      title: "This computer can't store the access token",
-      hint: "Sync needs a system keychain that Badami supports. Nothing was changed.",
-    };
+    return problem(
+      "This computer can't store the access token",
+      "Sync needs a system keychain that Badami supports.",
+      "Nothing was changed.",
+    );
   }
   if (/token is missing/i.test(error)) {
-    return {
-      title: "The access token is missing from the keychain",
-      hint: "Create one in the Turso dashboard, then use Change token in Settings, Cloud sync. Your data stays as it is.",
-    };
+    return problem(
+      "The access token is missing from the keychain",
+      "Sync needs one for this database.",
+      "Create one in the Turso dashboard. Your data stays as it is.",
+      "token",
+      "Create one in the Turso dashboard, then use Change token in Settings, Cloud sync. Your data stays as it is.",
+    );
   }
   if (/keychain/i.test(error)) {
-    return {
-      title: "Badami can't use the system keychain",
-      hint: "The keychain is locked or access was denied. Your access token is not the problem. Try again, and allow access when your computer asks.",
-    };
+    return problem(
+      "Badami can't use the system keychain",
+      "The keychain is locked or access was denied.",
+      "Your access token is not the problem. Try again, and allow access when your computer asks.",
+    );
   }
   if (/unauthorized|\b401\b|\b403\b|forbidden|jwt/i.test(error)) {
-    return {
-      title: "The server did not accept the access token",
-      hint: "It may have expired or been revoked. Create a new one for this database in the Turso dashboard, then use Change token in Settings, Cloud sync.",
-    };
+    return problem(
+      "The server did not accept the access token",
+      "It may have expired or been revoked.",
+      "Create a new one in the Turso dashboard. Your data stays as it is.",
+      "token",
+      "It may have expired or been revoked. Create a new one for this database in the Turso dashboard, then use Change token in Settings, Cloud sync.",
+    );
   }
   if (/connect|dispatch error|dns error|timed out|can't be reached|connection/i.test(error)) {
-    return {
-      title: "Can't reach the sync server",
-      hint: "Check your internet connection. Badami keeps trying in the background.",
-    };
+    return problem(
+      "Can't reach the sync server",
+      "Check your internet connection.",
+      "Badami keeps trying in the background.",
+    );
   }
-  return { title: "Sync didn't work", hint: error };
+  return problem("Sync didn't work", error, "");
 }

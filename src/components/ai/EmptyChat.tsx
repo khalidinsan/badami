@@ -184,14 +184,14 @@ export function EmptyChat({ id, compact }: { id: string; compact?: boolean }) {
   return (
     <div
       className={cn(
-        "flex flex-1 flex-col items-center gap-6 [@media(max-height:780px)]:gap-4",
+        "motion-page flex flex-1 flex-col items-center gap-6 [@media(max-height:780px)]:gap-4",
         compact ? "justify-between" : "justify-center",
       )}
     >
       <div className={cn("flex flex-col items-center text-center", compact && "my-auto")}>
         <Art name="ai" className={cn(
             "[@media(max-height:560px)]:hidden",
-            compact ? "size-28" : "size-40 [@media(max-height:780px)]:size-20",
+            compact ? "size-28" : "size-40 [@media(max-height:780px)]:size-24",
           )} />
         <h2
           className={cn(
@@ -207,13 +207,13 @@ export function EmptyChat({ id, compact }: { id: string; compact?: boolean }) {
             : "I can work with your tasks, projects, servers, credentials, APIs, databases, and local dev. I ask first before anything risky."}
         </p>
       </div>
-      <div className={cn("grid w-full auto-rows-fr gap-2", !compact && "sm:grid-cols-2")}>
+      <div className={cn("grid w-full auto-rows-fr gap-2", !compact && "sm:grid-cols-2 [@media(max-height:560px)]:[&>:nth-child(n+5)]:hidden")}>
         {suggestions.map(([Icon, text]) => (
           <button
             key={text}
             type="button"
             onClick={() => ask(text)}
-            className="group surface-card flex items-center gap-2.5 p-2 text-left text-[13px] font-medium transition-[transform,background-color] duration-150 outline-none hover:bg-well focus-visible:ring-2 focus-visible:ring-ring/50 active:scale-[0.98]"
+            className="press-row group surface-card flex items-center gap-2.5 p-2 text-left text-[13px] font-medium outline-none hover:bg-well focus-visible:ring-2 focus-visible:ring-ring/50"
           >
             <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-blue-soft text-blue-ink">
               <Icon className="size-4" aria-hidden />

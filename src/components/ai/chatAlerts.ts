@@ -4,12 +4,11 @@ import { useAiWidgetStore, type AiNews, type AiStatus } from "@/stores/aiWidgetS
 import { useAppTabStore } from "@/stores/appTabStore";
 import { currentStep } from "./replySteps";
 
-const ISLAND_ID = "ai";
 const SLOW_AFTER_MS = 30_000;
 const NEWS_LENGTH = 160;
 
-/** What the Island shows for the chats: `ask:<callId>`, `run:<detail>`, or `ended` */
-let island: string | null = null;
+/** What the Island shows for each chat: `ask:<callId>`, `run:<detail>`, or `ended` */
+const island = new Map<string, string>();
 /** Chats whose reply ended while they weren't on screen, newest last */
 const unread = new Set<string>();
 /** Set while the widget opens for one chat, so it doesn't pick another */
@@ -52,85 +51,68 @@ function newsOf(id: string, { messages, notice }: Chat): AiNews | null {
   return text ? { chatId: id, text, open: () => showChat(id) } : null;
 }
 
-/** `ended` is the chat whose reply has just ended by itself. */
+const activityId = (chatId: string) => `ai:${chatId}`;
+const titleOf = (id: string) => useAiChatStore.getState().conversations?.find((c) => c.id === id)?.title;
+
+/** `ended` is the chat whose reply has just ended by itself. Each chat has its own activity. */
 function updateIsland(ended?: string) {
-  const { chats } = useAiChatStore.getState();
+  const { chats, stop } = useAiChatStore.getState();
   const { startActivity, updateActivity, finishActivity, failActivity, askActivity, dismissActivity } =
     useActivityStore.getState();
-
-  for (const [id, { run }] of Object.entries(chats)) {
-    const pending = run?.approval;
-    if (!pending || isSeen(id)) continue;
-    const key = `ask:${pending.callId}`;
-    if (island === key) return;
-    island = key;
-    const open = () => showChat(id);
-    askActivity(ISLAND_ID, {
-      title: "Badami AI needs your OK",
-      detail: pending.approval.title,
-      action: { label: "Review", run: open },
-      onOpen: open,
-    });
-    return;
-  }
-
   const visible = isChatVisible();
-  const running = Object.keys(chats).filter((id) => chats[id].run);
-  if (running.length > 0 && !visible) {
-    const { count, label } = currentStep(chats[running[0]].messages);
-    const detail =
-      running.length > 1
-        ? `${running.length} answers in progress`
-        : label
-          ? `Step ${count}: ${label}`
-          : "Thinking";
-    const key = `run:${detail}`;
-    if (island === key) return;
-    if (island?.startsWith("run:")) updateActivity(ISLAND_ID, { detail });
-    else {
-      startActivity({
-        id: ISLAND_ID,
-        title: "Badami AI is working",
-        detail,
-        slowAfterMs: SLOW_AFTER_MS,
-        slowDetail: "Still working on your answer",
-        onOpen: () => {
-          // The first one may have ended since.
-          const { chats: now } = useAiChatStore.getState();
-          const id = Object.keys(now).find((key) => now[key].run);
-          if (id) showChat(id);
-        },
-        onCancel: () => {
-          const state = useAiChatStore.getState();
-          for (const [id, { run }] of Object.entries(state.chats)) if (run) state.stop(id);
-        },
-      });
-    }
-    island = key;
-    return;
-  }
 
-  if (ended && chats[ended] && !visible) {
-    island = "ended";
-    const open = () => showChat(ended);
-    const { notice } = chats[ended];
-    if (notice) {
-      failActivity(ISLAND_ID, {
-        title: "Badami AI couldn't finish",
-        detail: notice.title,
-        action: { label: "Open chat", run: open },
+  for (const id of new Set([...Object.keys(chats), ...island.keys()])) {
+    const chat = chats[id] as Chat | undefined;
+    const activity = activityId(id);
+    const shown = island.get(id);
+    const open = () => showChat(id);
+    const pending = chat?.run?.approval;
+
+    if (pending && !isSeen(id)) {
+      const key = `ask:${pending.callId}`;
+      if (shown === key) continue;
+      island.set(id, key);
+      askActivity(activity, {
+        title: "Badami AI needs your OK",
+        detail: pending.approval.title,
+        action: { label: "Show", run: open },
         onOpen: open,
       });
-    } else {
-      finishActivity(ISLAND_ID, {
-        title: "Badami AI is done",
-        detail: "Your answer is ready",
-        onOpen: open,
-      });
+    } else if (chat?.run && !visible) {
+      const { count, label } = currentStep(chat.messages);
+      const detail = [titleOf(id), label ? `step ${count}: ${label}` : "thinking"].filter(Boolean).join(", ");
+      const text = detail.charAt(0).toUpperCase() + detail.slice(1);
+      const key = `run:${text}`;
+      if (shown === key) continue;
+      if (shown?.startsWith("run:")) updateActivity(activity, { detail: text });
+      else {
+        startActivity({
+          id: activity,
+          title: "Badami AI is working",
+          detail: text,
+          slowAfterMs: SLOW_AFTER_MS,
+          slowDetail: "Still working on your answer",
+          onOpen: open,
+          onCancel: () => stop(id),
+        });
+      }
+      island.set(id, key);
+    } else if (id === ended && chat && !visible) {
+      island.set(id, "ended");
+      if (chat.notice) {
+        failActivity(activity, {
+          title: "Badami AI couldn't finish",
+          detail: chat.notice.title,
+          action: { label: "Open chat", run: open },
+          onOpen: open,
+        });
+      } else {
+        finishActivity(activity, { title: "Badami AI is done", detail: titleOf(id) ?? "Your answer is ready", onOpen: open });
+      }
+    } else if (shown && (visible || shown !== "ended" || !chat)) {
+      island.delete(id);
+      dismissActivity(activity);
     }
-  } else if (island && (visible || island !== "ended")) {
-    island = null;
-    dismissActivity(ISLAND_ID);
   }
 }
 

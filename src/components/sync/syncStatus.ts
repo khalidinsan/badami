@@ -3,7 +3,6 @@ import {
   CloudAlert,
   CloudCheck,
   CloudOff,
-  Loader2,
   Lock,
   type LucideIcon,
 } from "lucide-react";
@@ -20,16 +19,16 @@ interface StatusLook {
 const LOOKS: Record<SyncStatus, StatusLook> = {
   disabled: { label: "Off", icon: CloudOff, dot: "bg-muted-foreground", ink: "text-muted-foreground" },
   pending: { label: "Not synced yet", icon: Cloud, dot: "bg-warning", ink: "text-warning-ink" },
-  syncing: { label: "Syncing...", icon: Loader2, dot: "bg-primary", ink: "text-blue-ink" },
+  syncing: { label: "Syncing", icon: Cloud, dot: "bg-primary", ink: "text-blue-ink" },
   synced: { label: "Synced", icon: CloudCheck, dot: "bg-success", ink: "text-success-ink" },
   offline: { label: "Offline", icon: CloudOff, dot: "bg-muted-foreground", ink: "text-muted-foreground" },
   error: { label: "Sync needs attention", icon: CloudAlert, dot: "bg-danger", ink: "text-danger-ink" },
 };
 const READ_ONLY: StatusLook = {
-  label: "Old copy, read-only",
+  label: "Old copy, read only",
   icon: Lock,
-  dot: "bg-danger",
-  ink: "text-danger-ink",
+  dot: "bg-warning",
+  ink: "text-warning-ink",
 };
 
 export function useSyncLook(): StatusLook {

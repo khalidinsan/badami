@@ -29,7 +29,7 @@ async function checkExpiry() {
       .filter((c) => c.days <= NOTICE_DAYS)
       .sort((a, b) => a.days - b.days);
     const describe = ({ name, days }: { name: string; days: number }) =>
-      `${name} (${days < 0 ? "expired" : days === 0 ? "today" : `${days}d`})`;
+      `${name} ${days < 0 ? "expired" : days === 0 ? "expires today" : `expires in ${days} ${days === 1 ? "day" : "days"}`}`;
     const more = expiring.length > 3 ? ` and ${expiring.length - 3} more` : "";
     return expiring.slice(0, 3).map(describe).join(", ") + more;
   };

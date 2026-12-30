@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { emit, emitTo, listen } from "@tauri-apps/api/event";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { Power } from "lucide-react";
 import { flushAllAutosaves } from "@/lib/autosave";
 import { confirmAction } from "@/lib/confirm";
 import { toastError } from "@/lib/errors";
@@ -75,7 +76,9 @@ export async function prepareToQuit(): Promise<boolean> {
   ].filter(Boolean);
   return confirmAction({
     title: "Quit before everything is finished?",
-    description: `${problems.join("\n")}\nThey will be lost if you quit now.`,
+    description: `${problems.join("\n")}\nThese are lost when you quit now.`,
+    icon: Power,
+    tone: "amber",
     confirmLabel: "Quit anyway",
     cancelLabel: "Keep Badami open",
     destructive: true,

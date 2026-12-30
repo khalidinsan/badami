@@ -12,7 +12,10 @@ import { AnimatePresence, motion } from "framer-motion";
 import { Sparkles, X } from "lucide-react";
 import { flushSync } from "react-dom";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { Button } from "@/components/ui/button";
+import { EASE_LEAVE, EASE_OUT } from "@/components/ui/motion";
 import { LoadingState } from "@/components/ui/view-state";
+import { Tip } from "@/components/ui/tooltip";
 import { isModKey } from "@/lib/modKey";
 import { isMacOS } from "@/lib/platform";
 import { cn } from "@/lib/utils";
@@ -87,13 +90,13 @@ function WidgetButton() {
   const unread = useAiWidgetStore((s) => s.unread.length);
   const badge = status === "waiting" ? "!" : unread > 0 ? unread : null;
   return (
+    <Tip label="Ask Badami AI" keys={isMacOS() ? "⌘J" : "Ctrl+J"} side="left">
     <motion.button
       type="button"
       data-ai-button
       onClick={openWidget}
       aria-label={`Badami AI${STATUS[status]}`}
       aria-expanded={false}
-      title={`Badami AI (${isMacOS() ? "⌘J" : "Ctrl+J"})`}
       initial={{ opacity: 0, scale: 0.6 }}
       animate={{ opacity: 1, scale: 1 }}
       exit={{ opacity: 0, scale: 0.6, transition: { duration: 0.12 } }}
@@ -119,6 +122,7 @@ function WidgetButton() {
         </motion.span>
       )}
     </motion.button>
+    </Tip>
   );
 }
 
@@ -135,27 +139,27 @@ function NewsBubble({ news }: { news: AiNews }) {
       role="status"
       initial={{ opacity: 0, scale: 0.9, x: 12 }}
       animate={{ opacity: 1, scale: 1, x: 0 }}
-      exit={{ opacity: 0, scale: 0.95, transition: { duration: 0.12 } }}
-      transition={{ type: "spring", stiffness: 420, damping: 34 }}
-      className="glass absolute right-[70px] bottom-0 w-[268px] origin-bottom-right rounded-2xl"
+      exit={{ opacity: 0, scale: 0.97, transition: { duration: 0.17, ease: EASE_LEAVE } }}
+      transition={{ duration: 0.42, ease: EASE_OUT }}
+      className="glass absolute right-[70px] bottom-0 flex w-[340px] max-w-[calc(100vw-110px)] origin-bottom-right items-center gap-2.5 rounded-2xl p-2.5"
     >
-      <button
-        type="button"
-        onClick={news.open}
-        className="block w-full space-y-0.5 rounded-2xl px-4 py-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-      >
-        <span className="block text-xs font-semibold text-blue-ink">Badami AI</span>
-        <span className="line-clamp-2 text-[13px] break-words">{news.text}</span>
-        <span className="block text-xs font-semibold text-blue-ink">Open answer</span>
-      </button>
+      <span className="bg-lead grid size-9 shrink-0 place-items-center rounded-xl text-white">
+        <Sparkles className="size-[18px]" aria-hidden />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="line-clamp-2 text-[13px] leading-[18px] font-semibold break-words">{news.text}</span>
+        <span className="block text-xs text-ink-2">Badami AI answered</span>
+      </span>
+      <Button size="sm" variant="secondary" onClick={news.open} aria-label="Open answer">
+        Open
+      </Button>
       <button
         type="button"
         onClick={dismissNews}
         aria-label="Dismiss"
-        title="Dismiss"
-        className="absolute top-1.5 right-1.5 grid size-6 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-track hover:text-foreground"
+        className="grid size-7 shrink-0 place-items-center rounded-full text-ink-2 hover:bg-track hover:text-foreground"
       >
-        <X className="size-3" />
+        <X className="size-4" />
       </button>
     </motion.div>
   );
@@ -239,15 +243,15 @@ export function AiWidget() {
             ref={ref}
             aria-label="Badami AI"
             onKeyDown={handleKeyDown}
-            initial={docked ? { opacity: 0, x: 24 } : { opacity: 0, scale: 0.85 }}
-            animate={{ opacity: 1, scale: 1, x: 0 }}
+            initial={docked ? { opacity: 0, x: 24 } : { opacity: 0, y: 18, scale: 0.94 }}
+            animate={{ opacity: 1, scale: 1, x: 0, y: 0 }}
             // A docked chat takes room from the page, which should get it back at once.
             exit={
               docked
                 ? { opacity: 0, transition: { duration: 0 } }
-                : { opacity: 0, scale: 0.9, transition: { duration: 0.14, ease: "easeIn" } }
+                : { opacity: 0, y: 8, scale: 0.97, transition: { duration: 0.17, ease: EASE_LEAVE } }
             }
-            transition={{ type: "spring", stiffness: 420, damping: 34 }}
+            transition={{ duration: 0.42, ease: EASE_OUT, opacity: { duration: 0.14 } }}
             style={
               docked
                 ? { width }
@@ -267,7 +271,7 @@ export function AiWidget() {
           >
             <ResizeHandles docked={docked} />
             <ErrorBoundary label="Badami AI" compact>
-              <Suspense fallback={<LoadingState label="Loading chat..." className="h-full" />}>
+              <Suspense fallback={<LoadingState label="Opening the chat" className="h-full" />}>
                 <WidgetChat docked={docked} onClose={closeWidget} />
               </Suspense>
             </ErrorBoundary>

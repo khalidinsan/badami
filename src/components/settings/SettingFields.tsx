@@ -1,107 +1,137 @@
 import { useEffect, useRef, useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import { Input } from "@/components/ui/input";
+import { NumberField } from "@/components/ui/number-field";
 import { Switch } from "@/components/ui/switch";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { SettingsRow } from "./SettingsSection";
-import { useSaved } from "./useSaved";
+import { useSettingAction } from "./useSettingAction";
 
 interface FieldProps {
   settingKey: string;
   label: string;
   desc?: string;
   icon?: LucideIcon;
+  indent?: boolean;
 }
 
-/**
- * Keep what is typed local and save on blur or Enter. `parse` returns the value
- * to store, or null to go back to the stored one.
- */
-function useDraft(settingKey: string, defaultValue: string, parse: (text: string) => string | null) {
-  const stored = useSettingsStore((s) => s.settings[settingKey] ?? defaultValue);
-  const [draft, setDraft] = useState(stored);
-  const { saved, markSaved } = useSaved();
-  const cancelled = useRef(false);
-  useEffect(() => setDraft(stored), [stored]);
+const NOT_SAVED = "Couldn't save it";
+/** Holding a button changes the number many times a second */
+const SAVE_AFTER_MS = 400;
 
-  const field = {
-    value: draft,
-    onChange: (e: React.ChangeEvent<HTMLInputElement>) => setDraft(e.target.value),
-    onBlur: () => {
-      const value = cancelled.current ? null : parse(draft.trim());
-      cancelled.current = false;
-      setDraft(value ?? stored);
-      if (value === null || value === stored) return;
-      void useSettingsStore
-        .getState()
-        .saveSetting(settingKey, value)
-        .then((ok) => {
-          if (ok) markSaved();
-          else setDraft(stored);
-        });
-    },
-    onKeyDown: (e: React.KeyboardEvent<HTMLInputElement>) => {
-      if (e.key !== "Enter" && e.key !== "Escape") return;
-      cancelled.current = e.key === "Escape";
-      e.currentTarget.blur();
-    },
-  };
-  return { field, saved };
-}
+const useStored = (key: string, defaultValue: string) => useSettingsStore((s) => s.settings[key] ?? defaultValue);
+const store = (key: string, value: string) => useSettingsStore.getState().setSetting(key, value);
 
 export function NumberSetting({
   settingKey,
   label,
   desc,
   icon,
+  indent,
   unit,
+  units,
   min,
   max,
   defaultValue,
-}: FieldProps & { unit?: string; min: number; max: number; defaultValue: number }) {
-  const { field, saved } = useDraft(settingKey, String(defaultValue), (text) => {
-    const number = Math.round(Number(text));
-    if (!text || !Number.isFinite(number)) return null;
-    return String(Math.min(max, Math.max(min, number)));
-  });
-  const range = `${min} to ${max}${unit ? ` ${unit}` : ""}`;
+}: FieldProps & {
+  /** Short, in the field: "min" */
+  unit?: string;
+  /** In the words below the name: "minutes" */
+  units?: string;
+  min: number;
+  max: number;
+  defaultValue: number;
+}) {
+  const stored = Number(useStored(settingKey, String(defaultValue)));
+  const [value, setValue] = useState(stored);
+  const [invalid, setInvalid] = useState(false);
+  const { row, run } = useSettingAction();
+  const waiting = useRef<{ timer: ReturnType<typeof setTimeout>; save: () => void }>(undefined);
+  useEffect(() => setValue(stored), [stored]);
+  // Leaving the page saves at once
+  useEffect(
+    () => () => {
+      if (!waiting.current) return;
+      clearTimeout(waiting.current.timer);
+      waiting.current.save();
+    },
+    [],
+  );
+
+  const change = (next: number) => {
+    setValue(next);
+    clearTimeout(waiting.current?.timer);
+    const save = () => {
+      waiting.current = undefined;
+      void run(NOT_SAVED, () => store(settingKey, String(next))).then(() =>
+        // Back to what is stored when it failed
+        setValue((shown) => (waiting.current ? shown : Number(useSettingsStore.getState().getSetting(settingKey, String(defaultValue))))),
+      );
+    };
+    waiting.current = { timer: setTimeout(save, SAVE_AFTER_MS), save };
+  };
+
+  const range = `${min} to ${max}${units ? ` ${units}` : ""}`;
   return (
-    <SettingsRow label={label} desc={desc ? `${desc}, ${range}` : range} icon={icon} htmlFor={settingKey} saved={saved}>
-      <Input {...field} id={settingKey} type="number" min={min} max={max} className="w-20 text-center" />
+    <SettingsRow
+      label={label}
+      desc={desc ? `${desc}, ${range}` : range}
+      icon={icon}
+      indent={indent}
+      htmlFor={settingKey}
+      {...row}
+      {...(invalid && { failure: { text: `Use ${range}` } })}
+    >
+      <NumberField id={settingKey} value={value} onChange={change} onInvalid={setInvalid} min={min} max={max} unit={unit} />
     </SettingsRow>
   );
 }
 
-export function TextSetting({
-  settingKey,
-  label,
-  desc,
-  icon,
-  defaultValue,
-}: FieldProps & { defaultValue: string }) {
-  const { field, saved } = useDraft(settingKey, defaultValue, (text) => text || defaultValue);
-  return (
-    <SettingsRow label={label} desc={desc} icon={icon} htmlFor={settingKey} saved={saved}>
-      <Input {...field} id={settingKey} placeholder={defaultValue} className="w-44" />
-    </SettingsRow>
-  );
-}
+/** Saves on blur or Enter. Escape goes back to what is stored. */
+export function TextSetting({ settingKey, label, desc, icon, defaultValue }: FieldProps & { defaultValue: string }) {
+  const stored = useStored(settingKey, defaultValue);
+  const [draft, setDraft] = useState(stored);
+  const { row, run } = useSettingAction();
+  const cancelled = useRef(false);
+  useEffect(() => setDraft(stored), [stored]);
 
-export function SwitchSetting({
-  settingKey,
-  label,
-  desc,
-  icon,
-  defaultValue,
-}: FieldProps & { defaultValue: boolean }) {
-  const checked = useSettingsStore((s) => (s.settings[settingKey] ?? String(defaultValue)) === "true");
-  const { saved, markSaved } = useSaved();
-  const change = async (on: boolean) => {
-    if (await useSettingsStore.getState().saveSetting(settingKey, String(on))) markSaved();
+  const save = async () => {
+    const value = cancelled.current ? stored : draft.trim() || defaultValue;
+    cancelled.current = false;
+    setDraft(value);
+    if (value === stored) return;
+    await run(NOT_SAVED, () => store(settingKey, value));
+    setDraft(useSettingsStore.getState().getSetting(settingKey, defaultValue));
   };
   return (
-    <SettingsRow label={label} desc={desc} icon={icon} htmlFor={settingKey} saved={saved}>
-      <Switch id={settingKey} checked={checked} onCheckedChange={(on) => void change(on)} />
+    <SettingsRow label={label} desc={desc} icon={icon} htmlFor={settingKey} {...row}>
+      <Input
+        id={settingKey}
+        value={draft}
+        placeholder={defaultValue}
+        className="w-44"
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => void save()}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter" && e.key !== "Escape") return;
+          cancelled.current = e.key === "Escape";
+          e.currentTarget.blur();
+        }}
+      />
+    </SettingsRow>
+  );
+}
+
+export function SwitchSetting({ settingKey, label, desc, icon, defaultValue }: FieldProps & { defaultValue: boolean }) {
+  const checked = useStored(settingKey, String(defaultValue)) === "true";
+  const { row, run } = useSettingAction();
+  return (
+    <SettingsRow label={label} desc={desc} icon={icon} htmlFor={settingKey} {...row}>
+      <Switch
+        id={settingKey}
+        checked={checked}
+        onCheckedChange={(on) => void run(on ? "Couldn't turn it on" : "Couldn't turn it off", () => store(settingKey, String(on)))}
+      />
     </SettingsRow>
   );
 }

@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useRef } from "react";
+import { SquareX } from "lucide-react";
 import { confirmAction } from "@/lib/confirm";
 import { useUnsavedWork } from "@/lib/quit";
 
@@ -58,7 +59,9 @@ export async function confirmCloseTabs(tabIds: string[]): Promise<boolean> {
   if (names.length === 0) return true;
   return confirmAction({
     title: "Close before everything is finished?",
-    description: `Not saved or still running: ${[...new Set(names)].join(", ")}. Closing now loses it.`,
+    description: `Not saved or still running: ${[...new Set(names)].join(", ")}. Closing loses it.`,
+    icon: SquareX,
+    tone: "amber",
     confirmLabel: "Close anyway",
     cancelLabel: "Keep open",
     destructive: true,

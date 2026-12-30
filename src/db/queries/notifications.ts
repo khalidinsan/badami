@@ -66,6 +66,11 @@ export async function markAllAsRead() {
   await db.updateTable('notifications').set({ read: 1 }).where('read', '=', 0).execute();
 }
 
+/** Delete one. Returns it, so that it can be restored. */
+export async function deleteNotification(id: string): Promise<NotificationRow[]> {
+  return await db.deleteFrom('notifications').where('id', '=', id).returningAll().execute();
+}
+
 /** Delete all notifications. Returns them, so that they can be restored. */
 export async function clearAll(): Promise<NotificationRow[]> {
   const rows = await db.selectFrom('notifications').selectAll().execute();

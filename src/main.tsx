@@ -1,25 +1,30 @@
 import React, { useState, useEffect, type ReactNode } from "react";
 import ReactDOM from "react-dom/client";
 import { RouterProvider, createRouter } from "@tanstack/react-router";
-import { MotionConfig } from "framer-motion";
+import { AnimatePresence, motion, MotionConfig } from "framer-motion";
+import { FolderOpen, House, Search } from "lucide-react";
+import { setPaletteOpen } from "@/components/search/paletteStore";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { routeTree } from "./routeTree.gen";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AppLogo } from "@/components/ui/app-logo";
-import { Art } from "@/components/ui/art";
+import { Art, type ArtName } from "@/components/ui/art";
 import { Button } from "@/components/ui/button";
+import { NoticeSlot, Notice } from "@/components/ui/notice";
 import { Spinner } from "@/components/ui/spinner";
+import { EmptyState } from "@/components/ui/view-state";
 import { initDatabase } from "@/db/client";
 import { createNotification } from "@/db/queries/notifications";
 import { moveKeysToDevice } from "@/lib/aiProviders";
 import { errorText } from "@/lib/errors";
+import { openTarget } from "@/lib/openTarget";
 import { installInAppDrag } from "@/lib/inAppDrag";
 import { useCredentialStore } from "@/stores/credentialStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { syncNow, useSyncStore, watchSync } from "@/stores/syncStore";
 import { applyTheme, initTheme } from "@/lib/theme";
-import { CrashScreen, ErrorBoundary } from "@/components/ErrorBoundary";
+import { CrashScreen, DetailsRow, ErrorBoundary } from "@/components/ErrorBoundary";
 import "./index.css";
 
 // Disable native browser right-click context menu globally.
@@ -34,9 +39,26 @@ const router = createRouter({
   routeTree,
   defaultErrorComponent: ({ error, reset }) => <CrashScreen error={error} onRetry={reset} />,
   defaultNotFoundComponent: () => (
-    <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
-      Page not found
-    </div>
+    <EmptyState
+      art="searchempty"
+      title="This page isn't here"
+      description="It may have been deleted or moved."
+      action={
+        isMainWindow && (
+          <div className="flex gap-2">
+            <Button onClick={() => openTarget("/home")}>
+              <House />
+              Go to Home
+            </Button>
+            <Button variant="secondary" onClick={() => setPaletteOpen(true)}>
+              <Search />
+              Search
+            </Button>
+          </div>
+        )
+      }
+      className="h-full"
+    />
   ),
 });
 
@@ -120,7 +142,7 @@ function AppWrapper() {
     return (
       <StartupScreen
         title="Badami couldn't open your data"
-        description="Nothing was deleted. Try again, or restart your computer if another copy of Badami is still running."
+        description="Nothing was deleted. Try again, or restart your computer if another Badami is still running."
         details={errorText(startup.error)}
       >
         <Button onClick={() => setAttempt((n) => n + 1)}>Try again</Button>
@@ -136,7 +158,7 @@ function AppWrapper() {
     return (
       <StartupScreen
         title="Badami opened with a problem"
-        description="Your data is still there, but some features may not work. Restart Badami to try again."
+        description="Your data is there, but some things may not work. Restart Badami to try again."
         details={startup.problems.join("\n\n")}
       >
         <Button onClick={() => setStartup({ stage: "open", problems: [] })}>Continue</Button>
@@ -157,14 +179,15 @@ function MissingSyncedData({ onUseOldCopy }: { onUseOldCopy: () => void }) {
   const error = useSyncStore((s) => s.error);
   return (
     <StartupScreen
-      title="Your synced data isn't on this device yet"
-      description="It has to be downloaded again, and the sync server can't be used right now. You can look at the local copy from before sync was turned on. It may be old, and changes to it are turned off."
+      art="sync"
+      title="Your synced data isn't on this computer yet"
+      description="The sync server can't be reached now. You can look at the old copy from before sync, without changing it."
       details={error}
     >
       <Button loading={syncing} onClick={() => void syncNow()}>
-        {syncing ? "Connecting..." : "Try again"}
+        {syncing ? "Connecting" : "Try again"}
       </Button>
-      <Button variant="outline" onClick={onUseOldCopy}>
+      <Button variant="secondary" onClick={onUseOldCopy}>
         View the old copy
       </Button>
     </StartupScreen>
@@ -172,64 +195,46 @@ function MissingSyncedData({ onUseOldCopy }: { onUseOldCopy: () => void }) {
 }
 
 function StartupScreen({
+  art = "repair",
   title,
   description,
   details,
   children,
 }: {
+  art?: ArtName;
   title: string;
   description: string;
   details: string | null;
   /** Buttons */
   children: ReactNode;
 }) {
-  const [note, setNote] = useState("");
-
-  const copyDetails = async () => {
-    try {
-      await navigator.clipboard.writeText(`${title}\n${details}`);
-      setNote("Copied");
-    } catch {
-      setNote("Couldn't copy. Select the text above instead.");
-    }
-  };
+  const [folderError, setFolderError] = useState<string | null>(null);
   const openDataFolder = async () => {
     try {
       await invoke("open_data_folder");
-      setNote("");
+      setFolderError(null);
     } catch (err) {
-      setNote(errorText(err));
+      setFolderError(errorText(err));
     }
   };
 
   return (
     <div role="alert" className="bg-aura h-screen overflow-y-auto text-foreground">
-      <div className="flex min-h-full flex-col items-center justify-center gap-4 p-8 text-center">
-        <Art name="repair" className="size-40" />
+      <div className="motion-page flex min-h-full flex-col items-center justify-center gap-4 p-8 text-center">
+        <Art name={art} className="size-40 [@media(max-height:560px)]:size-28" />
         <div className="max-w-md space-y-1.5">
-          <h1 className="font-display text-2xl font-bold">{title}</h1>
+          <h1 className="font-display text-[28px] leading-9 font-bold text-balance">{title}</h1>
           <p className="text-sm text-ink-2">{description}</p>
         </div>
         <div className="flex flex-wrap items-center justify-center gap-2">
           {children}
           <Button variant="ghost" onClick={() => void openDataFolder()}>
+            <FolderOpen />
             Open data folder
           </Button>
         </div>
-        {details && (
-          <details className="w-full max-w-md text-xs text-muted-foreground">
-            <summary className="cursor-pointer">Details</summary>
-            <pre className="elev-card mt-2 max-h-40 select-text overflow-auto whitespace-pre-wrap break-words rounded-xl bg-card p-3 text-left font-mono text-xs">
-              {details}
-            </pre>
-            <Button size="sm" variant="ghost" className="mt-1" onClick={() => void copyDetails()}>
-              Copy details
-            </Button>
-          </details>
-        )}
-        <p role="status" className="min-h-4 text-xs text-muted-foreground">
-          {note}
-        </p>
+        <NoticeSlot>{folderError && <Notice title="Couldn't open the data folder" className="text-left">{folderError}</Notice>}</NoticeSlot>
+        {details && <DetailsRow text={details} copied={`${title}\n${details}`} />}
       </div>
     </div>
   );
@@ -258,7 +263,17 @@ function SplashScreen() {
       </div>
       <span className="flex items-center gap-2 text-center text-sm text-ink-2">
         <Spinner className="text-primary" />
-        {slow ? "Still opening your data. This can take longer after an update." : "Opening your data"}
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.span
+            key={String(slow)}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+          >
+            {slow ? "Still opening your data. This can take longer after an update." : "Opening your data"}
+          </motion.span>
+        </AnimatePresence>
       </span>
     </div>
   );

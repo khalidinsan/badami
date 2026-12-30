@@ -7,6 +7,7 @@ import {
   Globe,
   HardDrive,
   KeyRound,
+  PlugZap,
   Server,
   type LucideIcon,
 } from "lucide-react";
@@ -33,7 +34,7 @@ export async function showItem(item: ItemTarget) {
     const approval = await openApproval(item.kind, item.id);
     if (approval) {
       const { title, description, confirmLabel } = approval;
-      if (!(await confirmAction({ title, description, confirmLabel }))) return;
+      if (!(await confirmAction({ title, description, confirmLabel, icon: PlugZap }))) return;
     }
     await openItem(item);
   } catch (err) {

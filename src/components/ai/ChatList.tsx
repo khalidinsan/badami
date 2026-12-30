@@ -1,9 +1,16 @@
 import { memo, useState } from "react";
+import dayjs from "dayjs";
 import { AnimatePresence, motion } from "framer-motion";
-import { Pencil, Plus, Trash2 } from "lucide-react";
+import { Ellipsis, MessageCircle, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { SearchField } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import type { MenuDef } from "@/components/ui/menu";
+import { Collapse, EASE_OUT, useFlash } from "@/components/ui/motion";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Tip } from "@/components/ui/tooltip";
 import { EmptyState, ErrorState } from "@/components/ui/view-state";
 import { confirmAction } from "@/lib/confirm";
 import { isToday } from "@/lib/dateUtils";
@@ -20,6 +27,7 @@ export function ChatList() {
   const error = useAiChatStore((s) => s.listError);
   const { loadConversations, newChat } = useAiChatStore.getState();
   const [search, setSearch] = useState("");
+  const [searching, setSearching] = useState(false);
 
   const canSearch = (conversations?.length ?? 0) >= SEARCH_FROM;
   const query = canSearch ? search.trim().toLowerCase() : "";
@@ -37,24 +45,32 @@ export function ChatList() {
       aria-label="Chats"
       className="surface-card flex w-[232px] shrink-0 flex-col overflow-hidden"
     >
-      <div className="space-y-2.5 p-3 pb-1.5">
-        <Button variant="secondary" onClick={newChat}>
-          <Plus />
-          New chat
-        </Button>
-        {canSearch && (
-          <Input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") setSearch("");
-            }}
-            placeholder="Search chats"
-            aria-label="Search chats"
-            className="h-8 rounded-full text-[13px] md:text-[13px]"
-          />
-        )}
+      <div className="p-3 pb-1.5">
+        <div className="flex items-center justify-between">
+          <Button size="sm" variant="secondary" onClick={newChat}>
+            <Plus />
+            New chat
+          </Button>
+          {canSearch && (
+            <Tip label={searching ? "Close the search" : "Search chats"}>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label={searching ? "Close the search" : "Search chats"}
+                aria-expanded={searching}
+                onClick={() => {
+                  setSearching(!searching);
+                  setSearch("");
+                }}
+              >
+                {searching ? <X /> : <Search />}
+              </Button>
+            </Tip>
+          )}
+        </div>
+        <Collapse open={canSearch && searching}>
+          <SearchField autoFocus value={search} onChange={setSearch} label="Search chats" className="pt-2.5" />
+        </Collapse>
       </div>
       <div className="flex-1 overflow-x-hidden overflow-y-auto px-3 pb-3">
         {!!error && (
@@ -69,10 +85,12 @@ export function ChatList() {
                   {chats.map((conversation) => (
                     <motion.div
                       key={conversation.id}
+                      // A chat with news glides up
+                      layout={chats.length < 100 ? "position" : false}
                       initial={{ opacity: 0, y: -6 }}
                       animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, x: -12, transition: { duration: 0.16 } }}
-                      transition={{ type: "spring", stiffness: 420, damping: 34 }}
+                      exit={{ opacity: 0, transition: { duration: 0.12 } }}
+                      transition={{ duration: 0.26, ease: EASE_OUT }}
                     >
                       <ChatRow conversation={conversation} />
                     </motion.div>
@@ -90,9 +108,10 @@ export function ChatList() {
         )}
         {found?.length === 0 && !error && (
           <EmptyState
-            compact
+            icon={MessageCircle}
             title={query ? "No chats found" : "No chats yet"}
             description={query ? "Try another word." : "Your first message starts one."}
+            className="min-h-0 px-2 py-8"
           />
         )}
       </div>
@@ -100,11 +119,13 @@ export function ChatList() {
   );
 }
 
-const rowButton =
-  "shrink-0 rounded-full p-1.5 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-60 hover:opacity-100";
+const when = (date: string) => {
+  const day = dayjs(date);
+  return isToday(date) ? `Today, ${day.format("HH:mm")}` : day.format("MMMM D, HH:mm");
+};
 
 const ChatRow = memo(function ChatRow({
-  conversation: { id, title },
+  conversation: { id, title, updated_at },
 }: {
   conversation: AiConversationRow;
 }) {
@@ -113,19 +134,20 @@ const ChatRow = memo(function ChatRow({
   const waiting = useAiChatStore((s) => !!s.chats[id]?.run?.approval);
   const deleting = useAiChatStore((s) => !!s.chats[id]?.deleting);
   const [renaming, setRenaming] = useState(false);
+  const [renamed, flash] = useFlash();
   const { selectChat, deleteChat, renameChat } = useAiChatStore.getState();
 
-  const handleDelete = async () => {
-    const confirmed = await confirmAction({
-      title: `Delete "${title}"?`,
-      description: running
-        ? "This stops the reply in progress and permanently deletes the chat."
-        : "This permanently deletes the chat and its messages.",
+  const handleDelete = () =>
+    void confirmAction({
+      title: `Delete “${title}”?`,
+      description: `The chat and its messages are gone for good.${running ? " Its reply stops too." : ""}`,
+      icon: MessageCircle,
       confirmLabel: "Delete chat",
       destructive: true,
+      run: () => deleteChat(id),
+      runningLabel: "Deleting",
+      failedTitle: "Couldn't delete the chat",
     });
-    if (confirmed) await deleteChat(id);
-  };
 
   const handleRename = async (value: string) => {
     setRenaming(false);
@@ -133,6 +155,7 @@ const ChatRow = memo(function ChatRow({
     if (!next || next === title) return;
     try {
       await renameChat(id, next);
+      flash();
     } catch (err) {
       toastError("Couldn't rename the chat", err, () => void handleRename(next));
     }
@@ -159,42 +182,54 @@ const ChatRow = memo(function ChatRow({
     );
   }
 
+  const menu = (): MenuDef => ({
+    header: { lead: MessageCircle, title, subtitle: when(updated_at) },
+    groups: [{ items: [{ label: "Rename", icon: Pencil, takesFocus: true, onSelect: () => setRenaming(true) }] }],
+    danger: [{ label: "Delete chat", icon: Trash2, onSelect: handleDelete }],
+  });
+
   return (
-    <div
-      className={cn(
-        "group flex items-center rounded-xl pr-1 text-[13px] transition-colors",
-        isActive ? "bg-blue-soft font-semibold text-blue-ink" : "hover:bg-well",
-        waiting && !isActive && "bg-almond-soft",
-        deleting && "pointer-events-none opacity-50",
-      )}
-    >
-      <button
-        className="flex min-w-0 flex-1 items-center gap-2 rounded-xl py-[7px] pl-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-        onClick={() => selectChat(id)}
-        onDoubleClick={() => setRenaming(true)}
-        aria-current={isActive || undefined}
-        disabled={deleting}
-        title={waiting ? `${title} (waiting for your answer)` : title}
-      >
-        <span className="min-w-0 flex-1 truncate">{deleting ? "Deleting..." : title}</span>
-        <ChatMark id={id} />
-      </button>
-      <button
-        className={rowButton}
-        onClick={() => setRenaming(true)}
-        aria-label={`Rename ${title}`}
-        disabled={deleting}
-      >
-        <Pencil className="h-3 w-3" />
-      </button>
-      <button
-        className={cn(rowButton, "hover:text-danger-ink")}
-        onClick={handleDelete}
-        aria-label={`Delete ${title}`}
-        disabled={deleting}
-      >
-        <Trash2 className="h-3 w-3" />
-      </button>
-    </div>
+    <ContextMenu>
+      <ContextMenuTrigger asChild disabled={deleting}>
+        <div
+          className={cn(
+            "group relative flex items-center rounded-xl text-[13px] transition-colors",
+            isActive ? "bg-blue-soft font-semibold text-blue-ink" : "hover:bg-well",
+            waiting && !isActive && "bg-almond-soft",
+            deleting && "pointer-events-none opacity-50",
+            renamed && "motion-glow",
+          )}
+        >
+          <button
+            type="button"
+            className="flex h-[34px] min-w-0 flex-1 items-center gap-2 rounded-xl pr-2.5 pl-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+            onClick={() => selectChat(id)}
+            onDoubleClick={() => setRenaming(true)}
+            aria-current={isActive || undefined}
+            disabled={deleting}
+            title={title}
+          >
+            <span className="min-w-0 flex-1 truncate">{deleting ? "Deleting" : title}</span>
+            <span className="transition-opacity group-focus-within:opacity-0 group-hover:opacity-0">
+              <ChatMark id={id} />
+            </span>
+          </button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                aria-label={`Actions for ${title}`}
+                disabled={deleting}
+                className="elev-card absolute right-1.5 grid size-6 place-items-center rounded-full bg-card text-ink-2 opacity-0 outline-none transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:ring-2 focus-visible:ring-ring aria-expanded:opacity-100"
+              >
+                <Ellipsis className="size-3.5" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" menu={menu} />
+          </DropdownMenu>
+        </div>
+      </ContextMenuTrigger>
+      <ContextMenuContent menu={menu} />
+    </ContextMenu>
   );
 });

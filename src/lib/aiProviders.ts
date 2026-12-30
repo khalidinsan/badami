@@ -256,11 +256,11 @@ export function normalizeBaseUrl(input: string, compatibility: AiCompatibility):
 
 /** What is still missing before this provider can be used, if anything. */
 export function providerProblem(provider: Omit<AiProvider, "id">): string | null {
-  if (provider.type !== "custom") return provider.apiKey.trim() ? null : "API key is required";
-  if (!provider.baseUrl.trim()) return "Base URL is required";
+  if (provider.type !== "custom") return provider.apiKey.trim() ? null : "Add the API key";
+  if (!provider.baseUrl.trim()) return "Add the address";
   return /^https?:\/\/[^/]/.test(provider.baseUrl.trim())
     ? null
-    : "Base URL must start with http:// or https://";
+    : "The address must start with http:// or https://";
 }
 
 /** Why a chat with this model can't start, if it can't. */

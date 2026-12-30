@@ -11,7 +11,7 @@ function SearchPage() {
   return (
     <>
       <CommandPalette isWindow onClose={() => void getCurrentWindow().close()} />
-      <Toaster richColors position="bottom-center" />
+      <Toaster position="center" />
     </>
   );
 }

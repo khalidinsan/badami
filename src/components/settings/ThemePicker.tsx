@@ -1,5 +1,6 @@
-import { Palette } from "lucide-react";
-import { SaveMark, SettingsSection } from "@/components/settings/SettingsSection";
+import { Check } from "lucide-react";
+import { SettingsSection } from "@/components/settings/SettingsSection";
+import { SavedMark } from "@/components/ui/motion";
 import { useSaved } from "@/components/settings/useSaved";
 import { saveTheme } from "@/lib/appSettings";
 import { toastError } from "@/lib/errors";
@@ -42,7 +43,7 @@ export function ThemePicker() {
   };
 
   return (
-    <SettingsSection title="Appearance" icon={Palette} actions={<SaveMark saved={saved} />}>
+    <SettingsSection title="Appearance" actions={<SavedMark saved={saved} />}>
       <div role="radiogroup" aria-label="Theme" className="grid grid-cols-3 gap-4">
         {THEMES.map((option) => {
           const selected = theme === option.value;
@@ -59,7 +60,7 @@ export function ThemePicker() {
               <span
                 aria-hidden
                 className={cn(
-                  "flex h-[92px] overflow-hidden rounded-xl ring-offset-2 ring-offset-card transition-transform duration-150 group-active:scale-[0.98] peer-focus-visible:ring-4 peer-focus-visible:ring-ring/50",
+                  "flex h-[92px] overflow-hidden rounded-xl ring-offset-2 ring-offset-card transition-[scale,box-shadow] duration-200 ease-out-quint group-active:scale-[0.98] peer-focus-visible:ring-4 peer-focus-visible:ring-ring/50",
                   option.page,
                   selected ? "ring-2 ring-primary" : "ring-1 ring-border",
                 )}
@@ -76,6 +77,7 @@ export function ThemePicker() {
                   selected ? "font-semibold text-blue-ink" : "text-ink-2",
                 )}
               >
+                {selected && <Check key="check" className="motion-mark mr-1 inline size-3.5" aria-hidden />}
                 {option.label}
               </span>
             </label>

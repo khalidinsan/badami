@@ -15,6 +15,8 @@ export interface ToolActivity {
   label: string;
   status: "running" | "waiting" | "done" | "failed" | "rejected" | "stopped";
   error?: string;
+  /** It worked, but there was nothing to find */
+  foundNothing?: boolean;
   change?: ToolChange;
   /** Only while the app stays open */
   canUndo?: boolean;
@@ -126,6 +128,9 @@ function readToolRow({ content }: AiMessageRow): ShownResult & { result: string 
   return { ...JSON.parse(content.slice(SHOWN.length, end)), result: content.slice(end + 1) };
 }
 
+/** Whether a list or a search came back empty, from the result that the model gets. */
+export const isEmptyResult = (result: string) => /^\{"total":0[,}]/.test(result);
+
 /** Why a tool failed, from the result that the model gets. */
 export function resultError(result: string): string | undefined {
   if (!result.startsWith('{"error":')) return undefined;
@@ -187,6 +192,7 @@ export function toChatMessages(rows: AiMessageRow[]): {
         return {
           ...newActivity(row.id, i, call, saved?.status ?? "stopped"),
           error: saved?.status === "failed" ? resultError(saved.result) : undefined,
+          foundNothing: !!saved && isEmptyResult(saved.result),
           change:
             saved?.change ??
             (saved?.status === "done" ? oldChange(call, saved.result) : undefined),

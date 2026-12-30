@@ -1,16 +1,8 @@
 import type { ReactNode } from "react";
-import { motion } from "framer-motion";
-import { CircleAlert, CircleCheck, Info, TriangleAlert, type LucideIcon } from "lucide-react";
-import { cn } from "@/lib/utils";
+import type { LucideIcon } from "lucide-react";
+import { Notice as BaseNotice } from "@/components/ui/notice";
 
-const TONES = {
-  info: { className: "bg-well text-ink-2", iconClass: "text-blue-ink", icon: Info },
-  success: { className: "bg-success-soft text-success-ink", iconClass: "", icon: CircleCheck },
-  warning: { className: "bg-warning-soft text-warning-ink", iconClass: "", icon: TriangleAlert },
-  danger: { className: "bg-danger-soft text-danger-ink", iconClass: "", icon: CircleAlert },
-};
-
-/** Something to know, inside a page or card: what happened and what to do next. */
+/** Something to know, inside a page or card: what happened and what to do next, with its buttons below. */
 export function Notice({
   tone,
   icon,
@@ -19,29 +11,26 @@ export function Notice({
   actions,
   className,
 }: {
-  tone: keyof typeof TONES;
+  tone: "info" | "success" | "warning" | "danger";
   icon?: LucideIcon;
   title?: ReactNode;
   children?: ReactNode;
   actions?: ReactNode;
   className?: string;
 }) {
-  const look = TONES[tone];
-  const Icon = icon ?? look.icon;
   return (
-    <motion.div
-      role={tone === "danger" ? "alert" : tone === "success" ? "status" : undefined}
-      initial={{ opacity: 0, y: -4 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ type: "spring", stiffness: 420, damping: 34 }}
-      className={cn("flex items-start gap-3 rounded-2xl px-4 py-3 text-[13px]", look.className, className)}
+    <BaseNotice
+      tone={tone === "info" ? "blue" : tone}
+      icon={icon}
+      title={title ?? <span className="font-normal text-ink-2">{children}</span>}
+      className={className}
     >
-      <Icon className={cn("mt-0.5 size-4 shrink-0", look.iconClass)} />
-      <div className="min-w-0 flex-1 space-y-0.5 break-words">
-        {title && <p className="font-semibold">{title}</p>}
-        {children && <div>{children}</div>}
-        {actions && <div className="flex flex-wrap gap-2 pt-2">{actions}</div>}
-      </div>
-    </motion.div>
+      {(title ? children : null) || actions ? (
+        <>
+          {title && children}
+          {actions && <div className="flex flex-wrap gap-2 pt-2.5">{actions}</div>}
+        </>
+      ) : null}
+    </BaseNotice>
   );
 }

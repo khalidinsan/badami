@@ -1,21 +1,17 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Link2 } from "lucide-react";
-import { VaultProblem } from "@/components/credentials/VaultGate";
-import { VaultLockScreen } from "@/components/credentials/VaultLockScreen";
+import { PlugZap } from "lucide-react";
+import { UnlockQuestion } from "@/components/credentials/UnlockDialog";
 import {
   AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
-  AlertDialogFooter,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { LoadingState } from "@/components/ui/view-state";
-import { useVault } from "@/hooks/useVault";
-import { toastError } from "@/lib/errors";
+import { Button } from "@/components/ui/button";
+import { Notice, NoticeSlot } from "@/components/ui/notice";
+import { Plate } from "@/components/ui/plate";
+import { errorText, toastError } from "@/lib/errors";
 import {
   getBrowserStatus,
   useRustEvent,
@@ -43,7 +39,7 @@ export function BrowserRequests() {
   return (
     <>
       <PairingDialog question={pairing} onAnswered={() => setPairing(null)} />
-      <UnlockDialog question={unlock} onClosed={() => setUnlock(null)} />
+      <BrowserUnlockDialog question={unlock} onClosed={() => setUnlock(null)} />
     </>
   );
 }
@@ -57,102 +53,87 @@ function PairingDialog({
 }) {
   // Keep the text while the dialog animates out
   const [shown, setShown] = useState(question);
-  if (question && question !== shown) setShown(question);
+  const [answering, setAnswering] = useState(false);
+  const [failure, setFailure] = useState<unknown>(null);
+  if (question && question !== shown) {
+    setShown(question);
+    setFailure(null);
+  }
   if (!shown) return null;
 
-  const answer = (accept: boolean) => {
-    if (!question) return;
-    invoke("browser_answer_pairing", { id: question.id, accept }).catch((err) =>
-      toastError("Couldn't answer the browser", err),
-    );
-    onAnswered();
+  const answer = async (accept: boolean) => {
+    if (!question || answering) return;
+    // A second no closes this, also when the browser can't be told
+    if (!accept && failure !== null) return onAnswered();
+    setAnswering(true);
+    setFailure(null);
+    try {
+      await invoke("browser_answer_pairing", { id: question.id, accept });
+      onAnswered();
+    } catch (err) {
+      console.error("Couldn't answer the browser", err);
+      setFailure(err);
+    } finally {
+      setAnswering(false);
+    }
   };
 
   return (
     <AlertDialog
       open={!!question}
       onOpenChange={(open) => {
-        if (!open) answer(false);
+        if (!open) void answer(false);
       }}
     >
-      <AlertDialogContent className="max-h-[calc(100vh-2rem)] overflow-y-auto data-[size=default]:sm:max-w-[440px]">
-        <div className="flex items-center gap-3.5">
-          <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-blue-soft text-blue-ink">
-            <Link2 className="size-5" />
-          </span>
-          <AlertDialogTitle className="min-w-0 leading-6 [overflow-wrap:anywhere]">
-            Connect {shown.browser}?
-          </AlertDialogTitle>
-        </div>
-        <AlertDialogDescription className="leading-5 text-ink-2">
+      <AlertDialogContent className="gap-0 text-center">
+        <Plate icon={PlugZap} size="lg" className="motion-mark mx-auto" />
+        <AlertDialogTitle className="mt-4">Connect {shown.browser}?</AlertDialogTitle>
+        <AlertDialogDescription className="pt-2">
           Check that the extension shows the same number. A connected browser can fill and save your logins.
         </AlertDialogDescription>
         <p
+          role="img"
           aria-label={`Number ${shown.code.split("").join(" ")}`}
-          className="rounded-2xl bg-well py-4 text-center font-mono text-3xl font-semibold tracking-[0.12em] tabular-nums"
+          className="flex justify-center gap-1.5 pt-4 font-display text-2xl font-bold tabular-nums"
         >
-          {shown.code.slice(0, 3)} {shown.code.slice(3)}
+          {shown.code.split("").map((digit, i) => (
+            <span key={i} className="grid h-12 w-10 place-items-center rounded-xl bg-well nth-[4]:ml-2.5">
+              {digit}
+            </span>
+          ))}
         </p>
-        <p className="text-xs text-muted-foreground">
-          If you didn't start this in your browser, choose Don't connect.
-        </p>
-        <AlertDialogFooter className="flex-row flex-wrap justify-end pt-1">
-          <AlertDialogCancel>Don't connect</AlertDialogCancel>
-          {/* Not a closing button, which would also refuse */}
-          <AlertDialogAction
-            onClick={(event) => {
-              event.preventDefault();
-              answer(true);
-            }}
-          >
-            Connect
-          </AlertDialogAction>
-        </AlertDialogFooter>
+        <p className="pt-3.5 text-xs text-muted-foreground">You didn't start this? Choose Don't connect.</p>
+        <NoticeSlot className="pt-4 text-left">
+          {failure !== null && <Notice title="Couldn't answer the browser">{errorText(failure)}</Notice>}
+        </NoticeSlot>
+        <div className="mt-5 flex gap-2.5">
+          <Button variant="neutral" className="h-10 flex-1" disabled={answering} onClick={() => void answer(false)}>
+            Don't connect
+          </Button>
+          <Button className="h-10 flex-1" loading={answering} onClick={() => void answer(true)}>
+            {answering ? "Connecting" : failure !== null ? "Try again" : "Connect"}
+          </Button>
+        </div>
       </AlertDialogContent>
     </AlertDialog>
   );
 }
 
-function UnlockDialog({
-  question,
-  onClosed,
-}: {
-  question: BrowserUnlock | null;
-  onClosed: () => void;
-}) {
-  const { vaultStatus } = useVault();
-  const [shown, setShown] = useState(question);
-  if (question && question !== shown) setShown(question);
-  if (!shown) return null;
-
+/** The same dialog as `askUnlock`. Closing it refuses. */
+function BrowserUnlockDialog({ question, onClosed }: { question: BrowserUnlock | null; onClosed: () => void }) {
+  if (!question) return null;
+  const { browser, site } = question;
   const close = () => {
+    // The dialog is gone by then
     invoke("browser_refuse_unlock").catch((err) => toastError("Couldn't answer the browser", err));
     onClosed();
   };
-
+  // Rust ends the question as soon as the vault is open
   return (
-    <Dialog
-      open={!!question}
-      onOpenChange={(open) => {
-        if (!open) close();
-      }}
-    >
-      <DialogContent className="flex max-h-[calc(100vh-2rem)] flex-col gap-2 sm:max-w-[440px]">
-        <DialogTitle className="pr-8 text-base [overflow-wrap:anywhere]">
-          {shown.site ? `${shown.browser} wants to fill ${shown.site}` : `${shown.browser} wants to use your vault`}
-        </DialogTitle>
-        <DialogDescription>Unlock Badami to go on, or close this to refuse.</DialogDescription>
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          {vaultStatus === "error" ? (
-            <VaultProblem />
-          ) : vaultStatus === "unknown" ? (
-            <LoadingState label="Opening the vault" />
-          ) : (
-            // Rust closes this as soon as the vault is open
-            <VaultLockScreen opened={vaultStatus === "unlocked"} />
-          )}
-        </div>
-      </DialogContent>
-    </Dialog>
+    <UnlockQuestion
+      title={site ? `${browser} wants to fill ${site}` : `${browser} wants to use your vault`}
+      description="Unlock Badami to go on, or close this to refuse."
+      onClose={close}
+    />
   );
 }

@@ -1,17 +1,18 @@
 import { useRef, useState } from "react";
-import { Cloud, Info, Wifi } from "lucide-react";
+import { CloudUpload, Info, PlugZap } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { Notice } from "@/components/settings/Notice";
 import { openSettings } from "@/components/settings/openSettings";
 import { SettingsSection } from "@/components/settings/SettingsSection";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { Field, PasswordInput } from "@/components/ui/field";
+import { Collapse, showFirstError, StepSlide } from "@/components/ui/motion";
+import { NoticeSlot } from "@/components/ui/notice";
 import { Segmented } from "@/components/ui/segmented";
 import { errorText } from "@/lib/errors";
 import { describeSyncError } from "@/stores/syncStore";
-import { SecretInput } from "./SecretInput";
-import { Steps } from "./Steps";
+import { Steps } from "@/components/settings/Steps";
 import { TursoDatabaseCreator } from "./TursoDatabaseCreator";
 
 type SetupTab = "quick" | "manual";
@@ -73,12 +74,20 @@ export function SyncSetup({
   };
 
   const missing = !url.trim() || !token.trim();
+  const form = useRef<HTMLDivElement>(null);
+  /** Pressed too early: the fields say what is missing */
+  const [tried, setTried] = useState(false);
+  const isComplete = () => {
+    if (!missing) return true;
+    setTried(true);
+    requestAnimationFrame(() => showFirstError(form.current));
+    return false;
+  };
 
   return (
     <SettingsSection
       title="Turn on sync"
-      icon={Cloud}
-      desc="Sync your data across devices using Turso (SQLite cloud)."
+      desc="One database for all your computers"
       actions={
         <Segmented
           label="How to set up sync"
@@ -106,6 +115,8 @@ export function SyncSetup({
         </Notice>
       )}
 
+      <div ref={form}>
+      <StepSlide step={tab === "quick" ? 0 : 1}>
       {tab === "quick" ? (
         <TursoDatabaseCreator
           onUseDatabase={(dbUrl, dbToken) => {
@@ -116,105 +127,120 @@ export function SyncSetup({
           }}
         />
       ) : (
-        <>
           <Steps
             label="Turn on sync"
-            steps={["Enter the database", "Test it", "Turn on sync"]}
             current={missing ? 0 : result?.ok ? 2 : 1}
+            steps={[
+              {
+                title: "Enter the database",
+                content: (
+                  <>
+                    <Field label="Address" error={tried && !url.trim() && "Enter the address of the database"}>
+                      {(c) => (
+                        <Input
+                          {...c}
+                          value={url}
+                          onChange={(e) => {
+                            setUrl(e.target.value);
+                            edited();
+                          }}
+                          placeholder="libsql://your-db.turso.io"
+                          autoCapitalize="off"
+                          autoCorrect="off"
+                          spellCheck={false}
+                          className="font-mono text-[13px] md:text-[13px]"
+                        />
+                      )}
+                    </Field>
+                    <Field label="Access token" error={tried && !token.trim() && "Enter the access token"}>
+                      {(c) => (
+                        <PasswordInput
+                          {...c}
+                          value={token}
+                          onChange={(e) => {
+                            setToken(e.target.value);
+                            edited();
+                          }}
+                          placeholder="eyJ"
+                          className="font-mono text-[13px] md:text-[13px]"
+                        />
+                      )}
+                    </Field>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="-ml-2.5 text-blue-ink"
+                      aria-expanded={showGuide}
+                      onClick={() => setShowGuide(!showGuide)}
+                    >
+                      <Info />
+                      Where do I find these?
+                    </Button>
+                    <Collapse open={showGuide}>
+                      <div className="space-y-2 rounded-2xl bg-well px-4 py-3 text-[13px] text-ink-2">
+                        <ol className="list-inside list-decimal space-y-1">
+                          <li>
+                            Create a free account at <span className="font-mono text-foreground">turso.tech</span>
+                          </li>
+                          <li>Create a new database in the Turso dashboard</li>
+                          <li>Create an access token for that database</li>
+                          <li>Paste the address and the token here</li>
+                        </ol>
+                        <p>Use the same address and token on all your computers.</p>
+                      </div>
+                    </Collapse>
+                  </>
+                ),
+              },
+              {
+                title: "Test it",
+                content: (
+                  <>
+                    {!result?.ok && (
+                      <Button variant="secondary" size="sm" loading={testing} onClick={() => isComplete() && void test()} disabled={busy}>
+                        <PlugZap />
+                        {testing ? "Testing" : "Test connection"}
+                      </Button>
+                    )}
+                    <NoticeSlot>
+                      {result &&
+                        (result.ok ? (
+                          <Notice tone="success" title="The connection works">
+                            Your database answered in {result.latency_ms} ms.
+                          </Notice>
+                        ) : (
+                          <Notice tone="danger" title="The connection didn't work">
+                            {testProblem(result.error)}
+                          </Notice>
+                        ))}
+                    </NoticeSlot>
+                  </>
+                ),
+              },
+              {
+                title: "Turn on sync",
+                content: (
+                  <>
+                    <p className="text-ink-2">
+                      Uploads the data of this computer. Badami can't be used while that runs, which can take a few
+                      minutes. After that, you can read everything while offline, but saving changes needs a connection.
+                    </p>
+                    <Button
+                      loading={busy}
+                      onClick={() => isComplete() && onEnable(url.trim(), token.trim())}
+                      disabled={testing}
+                    >
+                      <CloudUpload />
+                      {busy ? "Turning on sync" : "Turn on sync"}
+                    </Button>
+                  </>
+                ),
+              },
+            ]}
           />
-
-          <div className="space-y-1.5">
-            <Label htmlFor="sync-url">Turso database URL</Label>
-            <Input
-              id="sync-url"
-              value={url}
-              onChange={(e) => {
-                setUrl(e.target.value);
-                edited();
-              }}
-              placeholder="libsql://your-db.turso.io"
-              autoCapitalize="off"
-              autoCorrect="off"
-              spellCheck={false}
-              className="font-mono text-[13px] md:text-[13px]"
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="sync-token">Auth token</Label>
-            <SecretInput
-              id="sync-token"
-              value={token}
-              onChange={(value) => {
-                setToken(value);
-                edited();
-              }}
-              placeholder="eyJhbGciOiJFZERTQSIs..."
-            />
-          </div>
-
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-expanded={showGuide}
-            onClick={() => setShowGuide(!showGuide)}
-          >
-            <Info />
-            Where do I find these?
-          </Button>
-          {showGuide && (
-            <div className="space-y-2 rounded-2xl bg-well px-4 py-3 text-[13px] text-ink-2">
-              <ol className="list-inside list-decimal space-y-1">
-                <li>
-                  Create a free account at <span className="font-mono text-foreground">turso.tech</span>
-                </li>
-                <li>Create a new database from the Turso dashboard</li>
-                <li>Generate an auth token for that database</li>
-                <li>Paste the database URL and token here</li>
-              </ol>
-              <p>Use the same URL and token on all your devices to sync data between them.</p>
-            </div>
-          )}
-
-          {result &&
-            (result.ok ? (
-              <Notice tone="success" title="The connection works">
-                Your database answered in {result.latency_ms} ms.
-              </Notice>
-            ) : (
-              <Notice tone="danger" title="The connection didn't work">
-                {testProblem(result.error)}
-              </Notice>
-            ))}
-
-          <p className="text-xs text-muted-foreground">
-            Turning on sync uploads the data on this device. Badami can't be used while that runs,
-            which can take a few minutes. After that, you can read everything while offline, but
-            saving changes needs a connection.
-          </p>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="secondary"
-              loading={testing}
-              onClick={() => void test()}
-              disabled={busy || missing}
-            >
-              <Wifi />
-              {testing ? "Testing" : "Test connection"}
-            </Button>
-            <Button
-              loading={busy}
-              onClick={() => onEnable(url.trim(), token.trim())}
-              disabled={testing || missing}
-            >
-              {busy ? "Turning on sync" : "Turn on sync"}
-            </Button>
-            {missing && (
-              <span className="text-xs text-muted-foreground">Enter the URL and token first</span>
-            )}
-          </div>
-        </>
       )}
+      </StepSlide>
+      </div>
     </SettingsSection>
   );
 }

@@ -1,21 +1,27 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Keys } from "@/components/ui/keys";
 import { errorText } from "@/lib/errors";
-import { Keys } from "./Keys";
 import { quickAccess, shortcutFromKeys, shortcutKeys, type Status } from "./api";
 
 /** Shows the shortcut, and records a new one. */
 export function ShortcutRecorder({
   shortcut,
   onSaved,
+  onRecording,
   onError,
 }: {
   shortcut: string;
   onSaved: (status: Status) => void;
+  onRecording: (recording: boolean) => void;
   /** Why a combination can't be used, or empty when a new try starts */
   onError: (text: string) => void;
 }) {
-  const [recording, setRecording] = useState(false);
+  const [recording, setRecordingState] = useState(false);
+  const setRecording = (on: boolean) => {
+    setRecordingState(on);
+    onRecording(on);
+  };
   const [pressed, setPressed] = useState("");
 
   useEffect(() => {
@@ -66,10 +72,13 @@ export function ShortcutRecorder({
   return (
     <div className="flex shrink-0 items-center gap-2">
       <span aria-live="polite">
-        {recording && !pressed ? (
-          <span className="text-xs text-ink-2">Press the new shortcut</span>
+        {recording ? (
+          <span className="motion-page flex h-9 items-center gap-2 rounded-xl border-[1.5px] border-primary bg-blue-soft px-3 text-[13px] font-medium text-blue-ink ring-4 ring-ring/25">
+            <span className="size-2 rounded-full bg-primary" />
+            {pressed ? <Keys keys={shortcutKeys(pressed)} /> : "Press the new shortcut"}
+          </span>
         ) : (
-          <Keys keys={shortcutKeys(recording ? pressed : shortcut)} />
+          <Keys keys={shortcutKeys(shortcut)} className="[&_kbd]:h-7 [&_kbd]:min-w-7 [&_kbd]:px-2 [&_kbd]:text-xs" />
         )}
       </span>
       <Button

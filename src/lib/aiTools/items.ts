@@ -93,7 +93,7 @@ export async function openApproval(kind: OpenableKind, id: string): Promise<Appr
   const connection = await getConnectionById(id);
   if (!connection) return null;
   return {
-    title: `Open and connect to "${connection.name}"?`,
+    title: `Open and connect to “${connection.name}”?`,
     description: await describeTarget(connection),
     confirmLabel: "Connect",
     remember: await readGrant(connection),

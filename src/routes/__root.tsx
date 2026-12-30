@@ -1,10 +1,11 @@
 import { createRootRoute, Outlet, useLocation, useRouter } from "@tanstack/react-router";
-import { useState, useEffect, useRef } from "react";
+import { useEffect, useRef } from "react";
 import { MainLayout } from "@/components/layout/MainLayout";
 import { TabContentArea } from "@/components/layout/TabContentArea";
 import { ServerSessionHost } from "@/components/server/ServerSessionHost";
 import { useAppTabStore } from "@/stores/appTabStore";
 import { CommandPalette } from "@/components/search/CommandPalette";
+import { setPaletteOpen, usePalette } from "@/components/search/paletteStore";
 import { useWidgetWidth } from "@/components/ai/AiWidget";
 import { Toaster } from "@/components/ui/sonner";
 import { OnboardingDialog } from "@/components/OnboardingDialog";
@@ -60,7 +61,7 @@ function SecondaryWindow() {
 function MainWindow() {
   const location = useLocation();
   const router = useRouter();
-  const [paletteOpen, setPaletteOpen] = useState(false);
+  const paletteOpen = usePalette((s) => s.open);
   const activeTab = useAppTabStore((s) => s.tabs.find((t) => t.id === s.activeTabId));
 
   useQuitGuard();
@@ -171,7 +172,7 @@ function MainWindow() {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((isMacOS() ? e.metaKey : e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === "k") {
         e.preventDefault();
-        setPaletteOpen((v) => !v);
+        setPaletteOpen(!usePalette.getState().open);
       }
     };
     document.addEventListener("keydown", onKeyDown);
@@ -261,14 +262,9 @@ function MainWindow() {
   );
 }
 
-const TOAST_WIDTH = 356;
-
 /** Above the round AI button, or beside the open AI widget, whose message field is in the same corner. */
 function AppToaster() {
   const widget = useWidgetWidth();
   const isOpen = useAiWidgetStore((s) => s.open) && widget > 0;
-  const offset = isOpen
-    ? { bottom: 24, right: `clamp(24px, ${widget + 24}px, 100vw - ${TOAST_WIDTH + 24}px)` }
-    : { bottom: 88, right: 24 };
-  return <Toaster richColors position="bottom-right" offset={offset} />;
+  return isOpen ? <Toaster bottom={24} right={widget + 24} /> : <Toaster bottom={88} />;
 }

@@ -1,15 +1,17 @@
 import { useEffect, useRef, useState } from "react";
-import { CornerDownLeft, FlaskConical, Keyboard, PanelTopOpen, ShieldCheck } from "lucide-react";
+import { Check, CircleAlert, CornerDownLeft, Keyboard, Zap } from "lucide-react";
 import { useTabActive } from "@/components/layout/TabActive";
-import { Notice } from "@/components/settings/Notice";
+import { cn } from "@/lib/utils";
 import { SettingsRow, SettingsSection } from "@/components/settings/SettingsSection";
+import { useSettingAction } from "@/components/settings/useSettingAction";
 import { useSaved } from "@/components/settings/useSaved";
 import { Button } from "@/components/ui/button";
+import { Collapse } from "@/components/ui/motion";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { ErrorState, LoadingState } from "@/components/ui/view-state";
-import { errorText, toastError } from "@/lib/errors";
+import { errorText } from "@/lib/errors";
 import { PermissionSteps } from "./PermissionSteps";
 import { quickAccess, type EnterAction, type Status } from "./api";
 import { ShortcutRecorder } from "./ShortcutRecorder";
@@ -19,9 +21,10 @@ export function QuickAccessSettings() {
   const [status, setStatus] = useState<Status | null>(null);
   const [loadError, setLoadError] = useState<unknown>(null);
   const [shortcutError, setShortcutError] = useState("");
-  const [switching, setSwitching] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const enabled = useSettingAction();
   const shortcutSaved = useSaved();
-  const enterSaved = useSaved();
+  const enter = useSettingAction();
 
   const load = () =>
     quickAccess.status().then((next) => {
@@ -37,56 +40,44 @@ export function QuickAccessSettings() {
   if (!status) return <LoadingState label="Loading the settings" />;
 
   const canType = status.typing !== "unsupported";
-
-  const turn = async (on: boolean) => {
-    setSwitching(true);
-    try {
-      setStatus(await quickAccess.setEnabled(on));
-    } catch (err) {
-      toastError(on ? "Couldn't turn on Quick Access" : "Couldn't turn off Quick Access", err);
-    } finally {
-      setSwitching(false);
-    }
-  };
-  const changeEnter = async (action: EnterAction) => {
-    try {
-      setStatus(await quickAccess.setEnter(action));
-      enterSaved.markSaved();
-    } catch (err) {
-      toastError("Couldn't save the setting", err);
-    }
-  };
+  const shortcutProblem = recording ? null : shortcutError || status.problem;
 
   return (
     <>
       <SettingsSection
         title="Quick Access"
-        icon={Keyboard}
-        desc="Find a login from any app, without opening Badami"
+        desc="Find a login from any app"
       >
         <SettingsRow
           label="Quick Access"
           desc="Opens over the app you are using"
-          icon={PanelTopOpen}
+          icon={Zap}
           htmlFor="quick-access-enabled"
+          {...enabled.row}
         >
           <Switch
             id="quick-access-enabled"
             checked={status.enabled}
-            disabled={switching}
-            onCheckedChange={(on) => void turn(on)}
+            disabled={enabled.running}
+            onCheckedChange={(on) =>
+              void enabled.run(on ? "Couldn't turn it on" : "Couldn't turn it off", async () =>
+                setStatus(await quickAccess.setEnabled(on)),
+              )
+            }
           />
         </SettingsRow>
-        {status.enabled && (
-          <>
+        <Collapse open={status.enabled} className="-mt-4">
+          <div className="space-y-4 pt-4">
             <SettingsRow
               label="Shortcut"
-              desc="Works while Badami is in the background"
+              desc={recording ? "Esc keeps the old one" : "Works while Badami is in the background"}
               icon={Keyboard}
               saved={shortcutSaved.saved}
+              failure={shortcutProblem ? { text: shortcutProblem } : null}
             >
               <ShortcutRecorder
                 shortcut={status.shortcut}
+                onRecording={setRecording}
                 onError={setShortcutError}
                 onSaved={(next) => {
                   setStatus(next);
@@ -94,21 +85,18 @@ export function QuickAccessSettings() {
                 }}
               />
             </SettingsRow>
-            {(shortcutError || status.problem) && (
-              <Notice tone="warning" title={shortcutError ? "The shortcut wasn't changed" : "The shortcut doesn't work now"}>
-                {shortcutError || status.problem}
-              </Notice>
-            )}
             <SettingsRow
               label="Return key"
-              desc="What it does with the selected login"
+              desc="With the chosen login"
               icon={CornerDownLeft}
               htmlFor="quick-access-enter"
-              saved={enterSaved.saved}
+              {...enter.row}
             >
               {canType ? (
-                <Select value={status.enter} onValueChange={(value) => void changeEnter(value as EnterAction)}>
-                  <SelectTrigger id="quick-access-enter" className="w-64">
+                <Select value={status.enter} onValueChange={(value) =>
+                    void enter.run("Couldn't save it", async () => setStatus(await quickAccess.setEnter(value as EnterAction)))
+                  }>
+                  <SelectTrigger id="quick-access-enter" className="w-60">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -121,18 +109,17 @@ export function QuickAccessSettings() {
                 <span className="text-[13px] text-ink-2">Copies the password</span>
               )}
             </SettingsRow>
-          </>
-        )}
+          </div>
+        </Collapse>
       </SettingsSection>
 
       {status.enabled && status.typing === "permission" && (
         <SettingsSection
           title="Allow typing"
-          icon={ShieldCheck}
-          desc="macOS lets Badami type into other apps only after you allow it. Copying works without it."
+          desc="macOS asks for this once. Copying works without it."
         >
           <PermissionSteps
-            lastStep="Come back here. Badami notices it by itself."
+            lastStep="Come back here. Badami notices it by itself"
             onAllowed={() => void load()}
           />
         </SettingsSection>
@@ -162,7 +149,7 @@ function TypingTest({ sample }: { sample: string }) {
       await new Promise((resolve) => setTimeout(resolve, 300));
       setOutcome(
         input.current?.value === sample
-          ? { tone: "success", text: "Typing works." }
+          ? { tone: "success", text: "Typing works" }
           : { tone: "danger", text: "The text didn't arrive as it was sent. Use copy instead, and check the permission." },
       );
     } catch (err) {
@@ -173,7 +160,7 @@ function TypingTest({ sample }: { sample: string }) {
   };
 
   return (
-    <SettingsSection title="Try it" icon={FlaskConical} desc="Badami types a sample text into this field, not one of your passwords">
+    <SettingsSection title="Try it" desc="Badami types a sample text into this field, not one of your passwords">
       <div className="flex items-center gap-2">
         <Input
           ref={input}
@@ -189,7 +176,15 @@ function TypingTest({ sample }: { sample: string }) {
           {running ? "Typing" : "Type sample"}
         </Button>
       </div>
-      {outcome && <Notice tone={outcome.tone}>{outcome.text}</Notice>}
+      <Collapse open={!!outcome} className="-mt-4">
+        <p
+          role={outcome?.tone === "danger" ? "alert" : "status"}
+          className={cn("flex items-start gap-1.5 pt-2.5 text-xs font-medium", outcome?.tone === "danger" ? "text-danger-ink" : "text-success-ink")}
+        >
+          {outcome?.tone === "danger" ? <CircleAlert className="size-4 shrink-0" /> : <Check className="motion-mark size-4 shrink-0" />}
+          {outcome?.text}
+        </p>
+      </Collapse>
     </SettingsSection>
   );
 }

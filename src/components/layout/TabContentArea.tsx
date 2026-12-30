@@ -77,7 +77,7 @@ const TabPanel = memo(function TabPanel({
   const label = title || TAB_LABELS[type] || type;
   return (
     <div
-      className={isActive ? "h-full animate-[view-state-in_160ms_ease-out]" : "hidden"}
+      className={isActive ? "motion-page h-full" : "hidden"}
       aria-hidden={!isActive}
     >
       <ErrorBoundary label={label} compact>

@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { Download, ExternalLink, UserRound } from "lucide-react";
+import { ExternalLink } from "lucide-react";
 import { SettingsRow, SettingsSection } from "@/components/settings/SettingsSection";
 import { AppLogo } from "@/components/ui/app-logo";
 import { Button } from "@/components/ui/button";
@@ -38,11 +38,11 @@ export function AboutPage() {
             }
           />
 
-          <SettingsSection title="Updates" icon={Download}>
+          <SettingsSection title="Updates">
             <UpdateChecker />
           </SettingsSection>
 
-          <SettingsSection title="Made by" icon={UserRound}>
+          <SettingsSection title="Made by">
             <SettingsRow label="Khalid" desc="Find me here">
               <div className="flex flex-wrap justify-end gap-2">
                 {LINKS.map(({ label, url }) => (

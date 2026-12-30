@@ -58,13 +58,15 @@ export interface DueReminder {
   task_id: string;
   title: string;
   status: string;
+  due_date: string | null;
+  due_time: string | null;
 }
 
 export async function getDueReminders(): Promise<DueReminder[]> {
   return await db
     .selectFrom("reminders")
     .innerJoin("tasks", "tasks.id", "reminders.task_id")
-    .select(["reminders.id", "reminders.task_id", "tasks.title", "tasks.status"])
+    .select(["reminders.id", "reminders.task_id", "tasks.title", "tasks.status", "tasks.due_date", "tasks.due_time"])
     .where("reminders.remind_at", "<=", now())
     .where("reminders.is_sent", "=", 0)
     .orderBy("reminders.remind_at", "asc")

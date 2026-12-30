@@ -2,10 +2,10 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Download, RefreshCw } from "lucide-react";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
-import { Art } from "@/components/ui/art";
+import { AppTile } from "@/components/ui/app-tile";
 import { Button } from "@/components/ui/button";
-import { HeroCard } from "@/components/ui/page-header";
 import { StatusPill, type StatusTone } from "@/components/ui/status-pill";
+import { formatBytes } from "@/types/api";
 import type { SyncInfo } from "@/db/client";
 import type { Activity } from "@/stores/activityStore";
 import { describeSyncError, syncNow, useSyncStore } from "@/stores/syncStore";
@@ -17,7 +17,7 @@ interface Look {
   /** The state in one or two words */
   pill: string;
   title: ReactNode;
-  description: string;
+  description: ReactNode;
 }
 
 function describeState(sync: SyncInfo, running: Activity | undefined): Look {
@@ -81,10 +81,18 @@ function describeState(sync: SyncInfo, running: Activity | undefined): Look {
       tone: "ok",
       pill: "Synced",
       // Not read out again each minute; the pill tells when the state changes
-      title: <span aria-live="off">Synced {dayjs(sync.last_synced_at).fromNow()}</span>,
-      description: `This device has the latest from your database.${
-        sync.duration_ms != null ? ` The last sync took ${sync.duration_ms} ms.` : ""
-      }`,
+      title: "Synced",
+      description: (
+        <span aria-live="off">
+          {[
+            dayjs(sync.last_synced_at).fromNow(),
+            sync.sync_db_size > 0 && `${formatBytes(sync.sync_db_size)} on this computer`,
+            sync.duration_ms != null && `took ${sync.duration_ms} ms`,
+          ]
+            .filter(Boolean)
+            .join(", ")}
+        </span>
+      ),
     };
   }
   return {
@@ -113,26 +121,26 @@ export function SyncHero({ running }: { running: Activity | undefined }) {
   const lastWorked = failed && sync.last_synced_at;
 
   return (
-    <HeroCard
-      art={<Art name="sync" />}
-      title={look.title}
-      description={<p className="break-words">{look.description}</p>}
-      actions={
-        <>
-          {sync.enabled && (
-            <Button loading={busy} onClick={() => void syncNow()}>
-              {sync.read_only ? <Download /> : <RefreshCw />}
-              {busy ? "Working" : failed ? "Try again" : "Sync now"}
-            </Button>
-          )}
-          {/* While it works, the button already says so */}
-          {!(sync.enabled && busy) && <StatusPill tone={look.tone}>{look.pill}</StatusPill>}
-        </>
-      }
-    >
-      {lastWorked && (
-        <p className="text-xs text-muted-foreground">Last synced {dayjs(lastWorked).fromNow()}</p>
+    <section className="surface-card flex flex-wrap items-center gap-4 p-5">
+      <AppTile name="sync" className="size-12" />
+      <div className="min-w-52 flex-1" aria-live="polite">
+        <div key={look.pill} className="animate-[view-state-in_160ms_ease-out]">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="font-display text-[17px] leading-6 font-semibold">{look.title}</h2>
+            {look.tone !== "ok" && <StatusPill tone={look.tone}>{look.pill}</StatusPill>}
+          </div>
+          <p className="text-[13px] leading-[18px] break-words text-ink-2">
+            {look.description}
+            {lastWorked && ` Last synced ${dayjs(lastWorked).fromNow()}.`}
+          </p>
+        </div>
+      </div>
+      {sync.enabled && (
+        <Button size="sm" variant="secondary" loading={busy} onClick={() => void syncNow()}>
+          {sync.read_only ? <Download /> : <RefreshCw />}
+          {busy ? "Working" : failed ? "Try again" : "Sync now"}
+        </Button>
       )}
-    </HeroCard>
+    </section>
   );
 }

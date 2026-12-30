@@ -16,7 +16,7 @@ vi.mock("@/stores/aiChatStore", () => ({
 }));
 
 const status = () => useAiWidgetStore.getState().status;
-const island = () => useActivityStore.getState().activities.find((a) => a.id === "ai");
+const island = () => useActivityStore.getState().activities.find((a) => a.id.startsWith("ai:"));
 const ask = (id: string, callId: string | null) =>
   useAiChatStore.setState({
     chats: {
@@ -82,6 +82,17 @@ describe("a question in the Island", () => {
     expect(island()).toBeUndefined();
     expect(status()).toBe("waiting");
   });
+});
+
+it("gives each running chat its own activity, so one can be stopped alone", () => {
+  const stop = vi.fn();
+  useAppTabStore.getState().openPath("/tasks");
+  const run = { messages: [], run: { approval: null } };
+  useAiChatStore.setState({ stop, chats: { a: run, b: run } } as never);
+  const { activities } = useActivityStore.getState();
+  expect(activities.map((a) => a.id)).toEqual(["ai:a", "ai:b"]);
+  activities[1].onCancel!();
+  expect(stop.mock.calls).toEqual([["b"]]);
 });
 
 describe("a reply that ends out of sight", () => {

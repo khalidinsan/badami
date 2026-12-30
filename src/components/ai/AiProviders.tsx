@@ -1,19 +1,15 @@
 import { useRef, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
-import { Bot, Pencil, Plus, Trash2, Wifi } from "lucide-react";
-import { Notice } from "@/components/settings/Notice";
-import { IconPlate, SaveMark, SettingsSection } from "@/components/settings/SettingsSection";
+import { AnimatePresence } from "framer-motion";
+import { Bot, CircleAlert, Pencil, PlugZap, Plus, Trash2 } from "lucide-react";
+import { IconPlate, SettingsSection } from "@/components/settings/SettingsSection";
 import { useSaved } from "@/components/settings/useSaved";
+import { AppTile } from "@/components/ui/app-tile";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogFoot, DialogForm, DialogHead } from "@/components/ui/dialog";
+import { Field, PasswordInput } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { Collapse, ListRow, SavedMark, showFirstError } from "@/components/ui/motion";
+import { Notice, NoticeSlot } from "@/components/ui/notice";
 import {
   Select,
   SelectContent,
@@ -21,6 +17,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Tip } from "@/components/ui/tooltip";
 import { EmptyState } from "@/components/ui/view-state";
 import {
   AI_PROVIDER_TYPES,
@@ -36,7 +33,7 @@ import {
   type AiProviderType,
 } from "@/lib/aiProviders";
 import { confirmAction } from "@/lib/confirm";
-import { errorText, toastError } from "@/lib/errors";
+import { errorText } from "@/lib/errors";
 import { useSettingsStore } from "@/stores/settingsStore";
 
 /** Add, edit, and delete AI providers. */
@@ -48,34 +45,25 @@ export function AiProviders() {
   const activeCount = (id: string) =>
     activeModels.filter((ref) => parseModelRef(ref).providerId === id).length;
 
-  // The provider leaves the list at once, and comes back if deleting fails.
-  const remove = async (provider: AiProvider) => {
-    try {
-      await deleteProvider(provider.id);
-    } catch (err) {
-      toastError(`Couldn't delete ${provider.name}`, err, () => void remove(provider));
-    }
-  };
-
-  const handleDelete = async (provider: AiProvider) => {
-    const confirmed = await confirmAction({
-      title: `Delete ${provider.name}?`,
-      description:
-        "This removes its API key and takes its models out of the model picker. Your chats are kept.",
+  const handleDelete = (provider: AiProvider) =>
+    void confirmAction({
+      title: `Delete “${provider.name}”?`,
+      description: "Its API key goes too, and its models leave the model menu. Your chats stay.",
+      icon: Bot,
       confirmLabel: "Delete provider",
       destructive: true,
+      run: () => deleteProvider(provider.id),
+      runningLabel: "Deleting",
+      failedTitle: "Couldn't delete the provider",
     });
-    if (confirmed) await remove(provider);
-  };
 
   return (
     <SettingsSection
       title="AI providers"
-      icon={Bot}
-      desc="Services Badami can chat with. Keys stay on this device."
+      desc="Keys stay on this computer"
       actions={
         <>
-          <SaveMark saved={saved} />
+          <SavedMark saved={saved} />
           <Button size="sm" onClick={() => setEditing("new")}>
             <Plus />
             Add provider
@@ -91,22 +79,15 @@ export function AiProviders() {
           description="Add one to start using AI."
         />
       ) : (
-        <ul className="space-y-1">
+        <ul>
           <AnimatePresence initial={false}>
             {providers.map((provider) => {
               const problem = providerProblem(provider);
               const count = activeCount(provider.id);
               return (
-                <motion.li
-                  key={provider.id}
-                  layout
-                  initial={{ opacity: 0, y: -6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0 }}
-                  transition={{ type: "spring", stiffness: 420, damping: 34 }}
-                  className="flex items-center gap-3 py-1.5"
-                >
-                  <IconPlate icon={Bot} />
+                <ListRow key={provider.id}>
+                <li className="flex items-center gap-3 py-2">
+                  <IconPlate icon={problem ? CircleAlert : Bot} tone={problem ? "danger" : "blue"} />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-medium">{provider.name}</p>
                     <p className="truncate text-xs text-muted-foreground">
@@ -120,28 +101,33 @@ export function AiProviders() {
                           `${count} active model${count !== 1 ? "s" : ""}`,
                         ]
                           .filter((part) => part !== provider.name)
-                          .join(" · ")
+                          .join(", ")
                       )}
                     </p>
                   </div>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    onClick={() => setEditing(provider)}
-                    aria-label={`Edit ${provider.name}`}
-                  >
-                    <Pencil />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    className="hover:bg-danger-soft hover:text-danger-ink"
-                    onClick={() => handleDelete(provider)}
-                    aria-label={`Delete ${provider.name}`}
-                  >
-                    <Trash2 />
-                  </Button>
-                </motion.li>
+                  <Tip label="Edit">
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      onClick={() => setEditing(provider)}
+                      aria-label={`Edit ${provider.name}`}
+                    >
+                      <Pencil />
+                    </Button>
+                  </Tip>
+                  <Tip label="Delete">
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      className="hover:bg-danger-soft hover:text-danger-ink"
+                      onClick={() => handleDelete(provider)}
+                      aria-label={`Delete ${provider.name}`}
+                    >
+                      <Trash2 />
+                    </Button>
+                  </Tip>
+                </li>
+                </ListRow>
               );
             })}
           </AnimatePresence>
@@ -175,6 +161,9 @@ function ProviderDialog({
   const [compatibility, setCompatibility] = useState<AiCompatibility>(
     provider?.compatibility ?? "openai",
   );
+  const form = useRef<HTMLFormElement>(null);
+  /** Sent once too early: from then on the fields say what is missing */
+  const [tried, setTried] = useState(false);
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
   // Changes with every edit, so a test never reports on values that are gone.
@@ -197,7 +186,16 @@ function ProviderDialog({
     setResult(null);
   };
 
+  /** False, with the reason at its field, while something is missing */
+  const isComplete = () => {
+    if (!problem) return true;
+    setTried(true);
+    requestAnimationFrame(() => showFirstError(form.current));
+    return false;
+  };
+
   const handleTest = async () => {
+    if (!isComplete()) return;
     const tested = ++version.current;
     setTesting(true);
     setResult(null);
@@ -217,9 +215,8 @@ function ProviderDialog({
     }
   };
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (problem || saving) return;
+  const handleSave = async () => {
+    if (saving || !isComplete()) return;
     handleEdit(); // a running test no longer matters
     setSaving(true);
     try {
@@ -234,139 +231,147 @@ function ProviderDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && !saving && onClose()}>
-      <DialogContent className="sm:max-w-md" aria-describedby={undefined}>
-        <DialogHeader>
-          <DialogTitle>{provider ? "Edit provider" : "Add provider"}</DialogTitle>
-        </DialogHeader>
-        <form onSubmit={handleSave} onChange={handleEdit} className="space-y-4">
-          <div className="space-y-1.5">
-            <Label htmlFor="ai-type">Provider</Label>
-            <Select
-              value={type}
-              onValueChange={(v) => {
-                setType(v as AiProviderType);
-                handleEdit();
-              }}
-            >
-              <SelectTrigger id="ai-type" className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {Object.entries(AI_PROVIDER_TYPES).map(([value, info]) => (
-                  <SelectItem key={value} value={value}>
-                    {info.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div className="space-y-1.5">
-            <Label htmlFor="ai-name">Name</Label>
-            <Input
-              id="ai-name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder={label}
-            />
-          </div>
-
-          {type === "custom" && (
-            <>
-              <div className="space-y-1.5">
-                <Label htmlFor="ai-base-url">Base URL</Label>
-                <Input
-                  id="ai-base-url"
-                  value={baseUrl}
-                  onChange={(e) => setBaseUrl(e.target.value)}
-                  placeholder="http://localhost:11434/v1"
-                  className="font-mono text-xs"
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  spellCheck={false}
-                />
-                {!problem && (
-                  <p className="break-all text-xs text-muted-foreground">
-                    Requests go to {getConnection(draft).baseUrl}
-                    {compatibility === "anthropic" ? "/messages" : "/chat/completions"}
-                  </p>
+      <DialogContent size="lg" stay>
+        <DialogForm ref={form} onSubmit={() => void handleSave()} onChange={handleEdit}>
+          <DialogHead
+            lead={<AppTile name="ai" className="size-10" />}
+            title={provider ? `Edit “${provider.name}”` : "Add a provider"}
+            description="Keys stay on this computer and never sync."
+          />
+          <DialogBody className="space-y-4">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Provider">
+                {(c) => (
+                  <Select
+                    value={type}
+                    onValueChange={(v) => {
+                      setType(v as AiProviderType);
+                      handleEdit();
+                    }}
+                  >
+                    <SelectTrigger id={c.id} className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {Object.entries(AI_PROVIDER_TYPES).map(([value, info]) => (
+                        <SelectItem key={value} value={value}>
+                          {info.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 )}
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="ai-compatibility">Compatibility</Label>
-                <Select
-                  value={compatibility}
-                  onValueChange={(v) => {
-                    setCompatibility(v as AiCompatibility);
-                    handleEdit();
-                  }}
-                >
-                  <SelectTrigger id="ai-compatibility" className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="openai">OpenAI compatible</SelectItem>
-                    <SelectItem value="anthropic">Anthropic compatible</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </>
-          )}
-
-          <div className="space-y-1.5">
-            <Label htmlFor="ai-api-key">API key{type === "custom" && " (optional)"}</Label>
-            <Input
-              id="ai-api-key"
-              type="password"
-              value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)}
-              placeholder={keyPlaceholder}
-              className="font-mono text-xs"
-              autoComplete="off"
-            />
-            {keyUrl && (
-              <p className="text-xs text-muted-foreground">
-                Get your key from{" "}
-                <a
-                  href={keyUrl}
-                  className="font-semibold text-blue-ink hover:underline"
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  {keyUrl.replace("https://", "")}
-                </a>
-              </p>
-            )}
-          </div>
-
-          {result && (
-            <Notice tone={result.ok ? "success" : "danger"} title={result.title}>
-              {result.message}
-            </Notice>
-          )}
-          {problem && <p className="text-xs text-muted-foreground">{problem}</p>}
-
-          <DialogFooter className="sm:justify-between">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={handleTest}
-              loading={testing}
-              disabled={saving || !!problem}
-            >
-              <Wifi />
-              {testing ? "Testing" : "Test connection"}
-            </Button>
-            <div className="flex justify-end gap-2">
-              <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
-                Cancel
-              </Button>
-              <Button type="submit" loading={saving} disabled={!!problem}>
-                {saving ? "Saving" : provider ? "Save" : "Add provider"}
-              </Button>
+              </Field>
+              <Field label="Name" optional>
+                {(c) => <Input {...c} value={name} onChange={(e) => setName(e.target.value)} placeholder={label} />}
+              </Field>
             </div>
-          </DialogFooter>
-        </form>
+
+            <Collapse open={type === "custom"}>
+              <div className="grid gap-4 sm:grid-cols-[1fr_160px]">
+                <Field
+                  label="Address"
+                  error={tried && type === "custom" ? problem : undefined}
+                  hint={
+                    problem ? undefined : (
+                      <span className="break-all">
+                        Requests go to {getConnection(draft).baseUrl}
+                        {compatibility === "anthropic" ? "/messages" : "/chat/completions"}
+                      </span>
+                    )
+                  }
+                >
+                  {(c) => (
+                    <Input
+                      {...c}
+                      value={baseUrl}
+                      onChange={(e) => setBaseUrl(e.target.value)}
+                      placeholder="http://localhost:11434/v1"
+                      className="font-mono text-[13px]"
+                      autoCapitalize="off"
+                      autoCorrect="off"
+                      spellCheck={false}
+                    />
+                  )}
+                </Field>
+                <Field label="Works like">
+                  {(c) => (
+                    <Select
+                      value={compatibility}
+                      onValueChange={(v) => {
+                        setCompatibility(v as AiCompatibility);
+                        handleEdit();
+                      }}
+                    >
+                      <SelectTrigger id={c.id} className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="openai">OpenAI</SelectItem>
+                        <SelectItem value="anthropic">Anthropic</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  )}
+                </Field>
+              </div>
+            </Collapse>
+
+            <Field
+              label="API key"
+              optional={type === "custom"}
+              error={tried && type !== "custom" ? problem : undefined}
+              hint={
+                keyUrl && (
+                  <>
+                    Get your key from{" "}
+                    <a href={keyUrl} className="font-semibold text-blue-ink hover:underline" target="_blank" rel="noreferrer">
+                      {keyUrl.replace("https://", "")}
+                    </a>
+                  </>
+                )
+              }
+            >
+              {(c) => (
+                <PasswordInput
+                  {...c}
+                  value={apiKey}
+                  onChange={(e) => setApiKey(e.target.value)}
+                  placeholder={type === "custom" ? "Leave empty if the server needs none" : keyPlaceholder}
+                />
+              )}
+            </Field>
+
+            <NoticeSlot>
+              {result && (
+                <Notice tone={result.ok ? "success" : "danger"} title={result.title}>
+                  {result.message}
+                </Notice>
+              )}
+            </NoticeSlot>
+          </DialogBody>
+          <DialogFoot
+            left={
+              <Button
+                type="button"
+                variant="ghost"
+                className="text-blue-ink"
+                onClick={() => void handleTest()}
+                loading={testing}
+                disabled={saving}
+              >
+                <PlugZap />
+                {testing ? "Testing" : "Test connection"}
+              </Button>
+            }
+          >
+            <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
+              Cancel
+            </Button>
+            <Button type="submit" loading={saving}>
+              {saving ? "Saving" : provider ? "Save changes" : "Add provider"}
+            </Button>
+          </DialogFoot>
+        </DialogForm>
       </DialogContent>
     </Dialog>
   );

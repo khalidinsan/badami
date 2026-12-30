@@ -1,31 +1,34 @@
-import { useState, type ReactNode } from "react";
+import { useId, useState } from "react";
+import { AnimatePresence } from "framer-motion";
 import { invoke } from "@tauri-apps/api/core";
 import dayjs from "dayjs";
-import { ChevronDown, FolderOpen, Globe, Link2, Puzzle, Save } from "lucide-react";
-import { CopyButton } from "@/components/ai/CopyButton";
+import { ChevronDown, FolderOpen, Globe, Link2, Save } from "lucide-react";
+import { CopyButton } from "@/components/ui/copy-button";
 import { Button } from "@/components/ui/button";
+import { Collapse, ListRow } from "@/components/ui/motion";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusPill } from "@/components/ui/status-pill";
 import { Switch } from "@/components/ui/switch";
 import { ErrorState } from "@/components/ui/view-state";
 import { confirmAction } from "@/lib/confirm";
-import { errorText, toastError } from "@/lib/errors";
+import { errorText } from "@/lib/errors";
 import { isMacOS } from "@/lib/platform";
 import { cn } from "@/lib/utils";
-import { useBrowserStatus, type KnownBrowser, type PairedBrowser } from "./browserLink";
+import { useBrowserStatus, type BrowserStatus, type KnownBrowser, type PairedBrowser } from "./browserLink";
 import { Notice } from "./Notice";
 import { IconPlate, SettingsRow, SettingsSection } from "./SettingsSection";
-import { useSaved } from "./useSaved";
+import { Steps } from "./Steps";
+import { useSettingAction } from "./useSettingAction";
 
 export function BrowserSettings() {
   const { status, error, reload } = useBrowserStatus();
   const [turning, setTurning] = useState<"on" | "off" | null>(null);
-  const enabledSaved = useSaved();
-  const offerSaved = useSaved();
+  const enabled = useSettingAction();
+  const offer = useSettingAction();
 
   if (!status) {
     return (
-      <SettingsSection title="Browser extension" icon={Puzzle}>
+      <SettingsSection title="Browser extension">
         {error ? (
           <ErrorState compact title="Couldn't load the browser settings" error={error} onRetry={reload} />
         ) : (
@@ -35,37 +38,23 @@ export function BrowserSettings() {
     );
   }
 
-  const setEnabled = async (on: boolean) => {
+  const setEnabled = (on: boolean) => {
     setTurning(on ? "on" : "off");
-    try {
-      await invoke("browser_set_enabled", { on });
-      enabledSaved.markSaved();
-    } catch (err) {
-      toastError(on ? "Couldn't set up every browser" : "Couldn't turn off the browser extension", err);
-    } finally {
-      await reload();
-      setTurning(null);
-    }
-  };
-
-  const setOffer = async (on: boolean) => {
-    try {
-      await invoke("browser_set_offer_to_save", { on });
-      offerSaved.markSaved();
-    } catch (err) {
-      toastError("Couldn't save the setting", err);
-    }
-    await reload();
+    void enabled
+      .run(on ? "Couldn't set up every browser" : "Couldn't turn it off", () =>
+        invoke("browser_set_enabled", { on }).finally(reload),
+      )
+      .then(() => setTurning(null));
   };
 
   const installed = status.browsers.filter((browser) => browser.installed);
   const others = status.browsers.filter((browser) => !browser.installed);
+  const rows = listBrowsers(status);
 
   return (
     <>
       <SettingsSection
         title="Browser extension"
-        icon={Puzzle}
         desc="Fills and saves logins on websites. The vault stays in Badami, so Badami has to be open."
       >
         <SettingsRow
@@ -79,30 +68,34 @@ export function BrowserSettings() {
           }
           icon={Link2}
           htmlFor="browser-extension"
-          saved={enabledSaved.saved}
+          {...enabled.row}
         >
           <Switch
             id="browser-extension"
             checked={status.enabled}
             disabled={turning !== null}
-            onCheckedChange={(on) => void setEnabled(on)}
+            onCheckedChange={setEnabled}
           />
         </SettingsRow>
-        {status.enabled && (
+        <Collapse open={status.enabled} className="-mt-4">
+          <div className="pt-4">
           <SettingsRow
             label="Offer to save logins"
             desc="The extension asks after you sign in with a new or changed password"
             icon={Save}
             htmlFor="browser-offer-to-save"
-            saved={offerSaved.saved}
+            {...offer.row}
           >
             <Switch
               id="browser-offer-to-save"
               checked={status.offerToSave}
-              onCheckedChange={(on) => void setOffer(on)}
+              onCheckedChange={(on) =>
+                void offer.run("Couldn't save it", () => invoke("browser_set_offer_to_save", { on }).finally(reload))
+              }
             />
           </SettingsRow>
-        )}
+          </div>
+        </Collapse>
         {status.enabled && status.problem && (
           <Notice
             tone="warning"
@@ -118,81 +111,128 @@ export function BrowserSettings() {
         )}
       </SettingsSection>
 
-      {status.enabled && (
-        <SettingsSection title="Your browsers" icon={Globe} desc="Set up the extension in each browser you use">
-          {installed.map((browser) => (
-            <BrowserRow
-              key={browser.id}
-              browser={browser}
-              isPaired={status.paired.some((paired) => paired.browser === browser.id)}
-            />
-          ))}
-          {installed.length === 0 && (
+      <Collapse open={status.enabled || status.paired.length > 0}>
+        <SettingsSection
+          title="Your browsers"
+          desc={
+            status.enabled
+              ? "Set up the extension in each one. Each has its own key, and Remove stops it at once."
+              : "They can't reach Badami while the extension is off"
+          }
+        >
+          <AnimatePresence initial={false}>
+            {rows.map(({ key, browser, paired }) => (
+              <ListRow key={key}>
+                <BrowserRow browser={browser} paired={paired} canSetUp={status.enabled} onRemoved={reload} />
+              </ListRow>
+            ))}
+          </AnimatePresence>
+          {status.enabled && installed.length === 0 && (
             <p className="text-[13px] text-ink-2">
               Badami found no browser that it can work with. Open your browser once, then come back.
             </p>
           )}
-          {others.length > 0 && (
+          {status.enabled && others.length > 0 && (
             <p className="text-xs text-muted-foreground">
               Not installed: {others.map((browser) => browser.name).join(", ")}
             </p>
           )}
         </SettingsSection>
-      )}
-
-      {(status.enabled || status.paired.length > 0) && (
-        <SettingsSection
-          title="Connected browsers"
-          icon={Link2}
-          desc="Each one has its own key. Remove one to stop it at once."
-        >
-          {status.paired.length === 0 ? (
-            <p className="text-[13px] text-ink-2">
-              None yet. Open the extension in your browser and choose Connect.
-            </p>
-          ) : (
-            <ul className="space-y-3">
-              {status.paired.map((paired) => (
-                <PairedRow key={paired.id} paired={paired} onRemoved={reload} />
-              ))}
-            </ul>
-          )}
-        </SettingsSection>
-      )}
+      </Collapse>
     </>
   );
 }
 
-function BrowserRow({ browser, isPaired }: { browser: KnownBrowser; isPaired: boolean }) {
+interface Row {
+  key: string;
+  browser?: KnownBrowser;
+  paired?: PairedBrowser;
+}
+
+/** Installed browsers with what is connected in them, then connected ones that Badami doesn't know. */
+function listBrowsers({ enabled, browsers, paired }: BrowserStatus): Row[] {
+  const installed = enabled ? browsers.filter((b) => b.installed) : [];
+  const own = installed.flatMap((browser): Row[] => {
+    const connected = paired.filter((p) => p.browser === browser.id);
+    return connected.length > 0
+      ? connected.map((p) => ({ key: p.id, browser, paired: p }))
+      : [{ key: browser.id, browser }];
+  });
+  const rest = paired.filter((p) => !installed.some((b) => b.id === p.browser));
+  return [...own, ...rest.map((p) => ({ key: p.id, browser: browsers.find((b) => b.id === p.browser), paired: p }))];
+}
+
+function BrowserRow({
+  browser,
+  paired,
+  canSetUp,
+  onRemoved,
+}: Omit<Row, "key"> & { canSetUp: boolean; onRemoved: () => Promise<void> }) {
   const [open, setOpen] = useState(false);
-  const stepsId = `browser-steps-${browser.id}`;
+  const stepsId = useId();
+  const name = paired?.name ?? browser!.name;
+
+  const remove = () =>
+    void confirmAction({
+      title: `Remove “${name}”?`,
+      description: "It can't fill or save logins any more. Your logins stay, and you can connect it again.",
+      icon: Globe,
+      confirmLabel: "Remove browser",
+      cancelLabel: "Keep it",
+      destructive: true,
+      run: async () => {
+        await invoke("browser_forget", { id: paired!.id });
+        await onRemoved();
+      },
+      runningLabel: "Removing",
+      failedTitle: "Couldn't remove the browser",
+    });
+
   return (
     <div>
-      <div className="flex min-h-9 flex-wrap items-center gap-3">
+      <div className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-2">
         <IconPlate icon={Globe} />
-        <p className="min-w-0 flex-1 text-sm font-medium">{browser.name}</p>
-        {browser.connected ? (
-          <StatusPill tone="ok">{isPaired ? "Connected" : "Ready to connect"}</StatusPill>
-        ) : isPaired ? (
-          <StatusPill tone="idle">Not open now</StatusPill>
+        <div className="min-w-36 flex-1">
+          <p className="truncate text-sm font-medium">{name}</p>
+          <p className="text-xs text-muted-foreground">
+            {paired
+              ? `Connected on ${dayjs(paired.pairedAt).format("MMMM D, YYYY")}, last used ${dayjs(paired.lastUsedAt).fromNow()}`
+              : browser!.connected
+                ? "Open Badami in it, and choose Connect"
+                : "Needs the extension"}
+          </p>
+        </div>
+        {paired ? (
+          <StatusPill tone={browser?.connected ? "ok" : "idle"}>{browser?.connected ? "Connected" : "Not open now"}</StatusPill>
         ) : (
-          <StatusPill tone="new">Needs the extension</StatusPill>
+          browser!.connected && <StatusPill tone="ok">Ready to connect</StatusPill>
         )}
-        <Button
-          size="sm"
-          variant="ghost"
-          aria-expanded={open}
-          aria-controls={stepsId}
-          aria-label={`How to set up ${browser.name}`}
-          onClick={() => setOpen(!open)}
-        >
-          Set up
-          <ChevronDown className={cn("transition-transform", open && "rotate-180")} />
-        </Button>
+        {paired && (
+          <Button size="sm" variant="ghost" aria-label={`Remove ${name}`} onClick={remove}>
+            Remove
+          </Button>
+        )}
+        {canSetUp && browser && (
+          <Button
+            size="sm"
+            variant={paired ? "ghost" : "secondary"}
+            aria-expanded={open}
+            aria-controls={stepsId}
+            aria-label={`How to set up ${browser.name}`}
+            onClick={() => setOpen(!open)}
+          >
+            <ChevronDown className={cn("transition-transform duration-200 ease-out-quint", open && "rotate-180")} />
+            Set up
+          </Button>
+        )}
       </div>
-      {open && (
-        <div id={stepsId} className="mt-3 sm:ml-12">
-          <SetupSteps browser={browser} />
+      {browser && (
+        <div id={stepsId}>
+          <Collapse open={open && canSetUp}>
+            <div className="pt-3">
+              <SetupSteps browser={browser} />
+            </div>
+          </Collapse>
         </div>
       )}
     </div>
@@ -231,113 +271,70 @@ function SetupSteps({ browser }: { browser: KnownBrowser }) {
 
   return (
     <div className="space-y-3 rounded-2xl bg-well p-4">
-      <ol className="space-y-3">
-        <Step number={1}>
-          <p>Show the folder with the extension. Keep it, because the browser loads the extension from there.</p>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" variant="secondary" loading={preparing} onClick={() => void showFolder()}>
-              {!preparing && <FolderOpen />}
-              {preparing ? "Copying the extension" : "Show the folder"}
-            </Button>
-            {folder && <Address text={folder} label="folder path" />}
-          </div>
-          {problem && (
-            <p role="alert" className="text-xs text-danger-ink">
-              {problem}
-            </p>
-          )}
-        </Step>
-        <Step number={2}>
-          <p>
-            Open this page in {browser.name}
-            {isFirefox ? "." : ", and turn on Developer mode."}
-          </p>
-          <Address text={page} label="page address" />
-        </Step>
-        <Step number={3}>
-          {isFirefox ? (
-            <p>
-              Choose <b>Load Temporary Add-on</b> and pick the file <b>manifest.json</b> in the folder <b>firefox</b>.
-            </p>
-          ) : (
-            <p>
-              Choose <b>Load unpacked</b> and pick the folder <b>chromium</b>.
-              {isMacOS() && " In the file window, press Cmd+Shift+G to paste the folder path."}
-            </p>
-          )}
-        </Step>
-        <Step number={4}>
-          <p>
-            Open Badami from the extensions button in {browser.name} and choose <b>Connect</b>. Badami then asks you to
-            confirm.
-          </p>
-        </Step>
-      </ol>
+      <Steps
+        current={folder ? 1 : 0}
+        steps={[
+          {
+            title: "Show the folder, and keep it. The browser loads the extension from there.",
+            content: (
+              <>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button size="sm" variant="outline" loading={preparing} onClick={() => void showFolder()}>
+                    <FolderOpen />
+                    {preparing ? "Copying the extension" : "Show folder"}
+                  </Button>
+                  {folder && <Address text={folder} label="folder path" />}
+                </div>
+                {problem && (
+                  <p role="alert" className="text-xs text-danger-ink">
+                    {problem}
+                  </p>
+                )}
+              </>
+            ),
+          },
+          {
+            title: `Open this page in ${browser.name}${isFirefox ? "" : ", and turn on Developer mode"}`,
+            content: <Address text={page} label="page address" />,
+          },
+          {
+            title: isFirefox ? (
+              <>
+                Choose <b>Load Temporary Add-on</b> and pick the file <b>manifest.json</b> in the folder <b>firefox</b>
+              </>
+            ) : (
+              <>
+                Choose <b>Load unpacked</b> and pick the folder <b>chromium</b>.
+                {isMacOS() && " In the file window, press Cmd+Shift+G to paste the folder path."}
+              </>
+            ),
+          },
+          {
+            title: (
+              <>
+                Open Badami from the extensions button in {browser.name} and choose <b>Connect</b>. Badami then asks you
+                to confirm.
+              </>
+            ),
+          },
+        ]}
+      />
       {isFirefox && (
         <p className="text-xs text-warning-ink">
-          Firefox removes the extension when it closes, because it isn't signed yet. Load it again after a restart.
+          Firefox forgets the extension when it closes, because it isn't signed yet. Load it again after a restart.
         </p>
       )}
     </div>
   );
 }
 
-function Step({ number, children }: { number: number; children: ReactNode }) {
-  return (
-    <li className="flex gap-3 text-[13px] text-ink-2">
-      <span
-        aria-hidden
-        className="grid size-5 shrink-0 place-items-center rounded-full bg-blue-soft text-[11px] font-semibold text-blue-ink"
-      >
-        {number}
-      </span>
-      <div className="min-w-0 flex-1 space-y-2">{children}</div>
-    </li>
-  );
-}
-
 function Address({ text, label }: { text: string; label: string }) {
   return (
-    <span className="inline-flex max-w-full items-center gap-1 rounded-lg bg-card py-0.5 pr-0.5 pl-2.5">
+    <span className="inline-flex max-w-full items-center gap-1 rounded-xl bg-card py-0.5 pr-0.5 pl-2.5">
       <code className="min-w-0 truncate font-mono text-xs select-all" title={text}>
         {text}
       </code>
       <CopyButton text={text} label={`Copy ${label}`} />
     </span>
-  );
-}
-
-function PairedRow({ paired, onRemoved }: { paired: PairedBrowser; onRemoved: () => Promise<void> }) {
-  const [removing, setRemoving] = useState(false);
-  const remove = async () => {
-    const confirmed = await confirmAction({
-      title: `Remove ${paired.name}?`,
-      description: "It can't fill or save logins any more. Your logins stay in Badami, and you can connect it again.",
-      confirmLabel: "Remove browser",
-      destructive: true,
-    });
-    if (!confirmed) return;
-    setRemoving(true);
-    try {
-      await invoke("browser_forget", { id: paired.id });
-    } catch (err) {
-      toastError("Couldn't remove the browser", err);
-    }
-    await onRemoved();
-    setRemoving(false);
-  };
-  return (
-    <li className="flex min-h-9 items-center gap-3">
-      <IconPlate icon={Globe} />
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-medium">{paired.name}</p>
-        <p className="text-xs text-muted-foreground">
-          Connected on {dayjs(paired.pairedAt).format("D MMM YYYY")}, last used {dayjs(paired.lastUsedAt).fromNow()}
-        </p>
-      </div>
-      <Button size="sm" variant="ghost" loading={removing} aria-label={`Remove ${paired.name}`} onClick={() => void remove()}>
-        {removing ? "Removing" : "Remove"}
-      </Button>
-    </li>
   );
 }

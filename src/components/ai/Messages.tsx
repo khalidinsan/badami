@@ -1,16 +1,20 @@
 import { memo, useDeferredValue, useEffect, useRef, useState, type ReactNode } from "react";
-import { motion } from "framer-motion";
-import { AlertCircle, ArrowDown, Pencil, RotateCcw } from "lucide-react";
+import { AnimatePresence, motion } from "framer-motion";
+import { ArrowDown, ArrowUp, Pencil, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { CopyButton } from "@/components/ui/copy-button";
+import { EASE_LEAVE, EASE_OUT } from "@/components/ui/motion";
+import { Notice, NoticeSlot } from "@/components/ui/notice";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
-import { ErrorState, LoadingState } from "@/components/ui/view-state";
+import { Tip } from "@/components/ui/tooltip";
+import { ErrorState } from "@/components/ui/view-state";
 import type { ChatMessage } from "@/lib/aiChat";
 import { confirmAction } from "@/lib/confirm";
-import { toastError } from "@/lib/errors";
+import { errorText, toastError } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 import { useAiChatStore, type ChatNotice } from "@/stores/aiChatStore";
 import { SettingsButton, useAutoHeight, useChatModel, useComposerId } from "./Composer";
-import { CopyButton, iconButton } from "./CopyButton";
 import { EmptyChat } from "./EmptyChat";
 import { Markdown } from "./Markdown";
 import { ToolActivities } from "./ToolActivities";
@@ -114,7 +118,7 @@ export function Messages({
             (isEmpty || load !== "ready") && "min-h-full",
           )}
         >
-          {load === "loading" && <LoadingState label="Loading messages..." className="flex-1" />}
+          {load === "loading" && <ChatSkeleton />}
           {load === "error" && (
             <ErrorState
               title="Couldn't load this chat"
@@ -152,17 +156,42 @@ export function Messages({
           {notice && <NoticeRow id={id} notice={notice} />}
         </div>
       </div>
-      {showJump && (
-        <Button
-          size="sm"
-          variant="outline"
-          className="elev-raised absolute bottom-[calc(var(--composer,0px)+0.75rem)] left-1/2 -translate-x-1/2"
-          onClick={scrollToBottom}
-        >
-          <ArrowDown />
-          {waiting ? "Waiting for your answer" : "Jump to latest"}
-        </Button>
-      )}
+      <AnimatePresence>
+        {showJump && (
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 6, transition: { duration: 0.12, ease: EASE_LEAVE } }}
+            transition={{ duration: 0.26, ease: EASE_OUT }}
+            className="pointer-events-none absolute inset-x-0 bottom-[calc(var(--composer,0px)+0.75rem)] flex justify-center"
+          >
+            <Button size="sm" variant="outline" className="elev-raised pointer-events-auto" onClick={scrollToBottom}>
+              <ArrowDown />
+              {waiting ? "Waiting for your answer" : "Jump to latest"}
+            </Button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+/** The shape of a chat */
+function ChatSkeleton() {
+  return (
+    <div role="status" className="view-state-delayed space-y-5">
+      <span className="sr-only">Opening the chat</span>
+      <Skeleton className="ml-auto h-10 w-2/5 rounded-2xl" />
+      <div className="space-y-2">
+        <Skeleton className="h-3.5 w-11/12" />
+        <Skeleton className="h-3.5 w-4/5" />
+        <Skeleton className="h-3.5 w-3/5" />
+      </div>
+      <Skeleton className="ml-auto h-10 w-1/3 rounded-2xl" />
+      <div className="space-y-2">
+        <Skeleton className="h-3.5 w-10/12" />
+        <Skeleton className="h-3.5 w-2/3" />
+      </div>
     </div>
   );
 }
@@ -206,31 +235,24 @@ function NoticeRow({ id, notice }: { id: string; notice: ChatNotice }) {
   const retry = useAiChatStore((s) => s.retry);
   const { title, detail, settings, retryLabel } = notice;
   return (
-    <div
-      role="alert"
-      className="surface-card mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 p-3"
+    <Notice
+      tone="danger"
+      title={title}
+      className="motion-page mt-4"
     >
-      <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-warning-soft text-warning-ink">
-        <AlertCircle className="size-4" aria-hidden />
-      </span>
-      <div className="min-w-[180px] flex-1">
-        <p className="text-[13px] font-semibold">{title}</p>
-        {detail && <p className="break-words text-xs text-muted-foreground">{detail}</p>}
-      </div>
-      <div className="flex gap-2">
-        {settings && <SettingsButton />}
-        {retryLabel && (
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => retry(id)}
-          >
-            <RotateCcw />
-            {retryLabel}
-          </Button>
-        )}
-      </div>
-    </div>
+      {detail}
+      {(settings || retryLabel) && (
+        <span className="flex flex-wrap gap-2 pt-2.5">
+          {settings && <SettingsButton />}
+          {retryLabel && (
+            <Button size="sm" variant={settings ? "ghost" : "outline"} onClick={() => retry(id)}>
+              <RotateCcw />
+              {retryLabel}
+            </Button>
+          )}
+        </span>
+      )}
+    </Notice>
   );
 }
 
@@ -247,6 +269,7 @@ function hasChanges(messages: ChatMessage[], from: number) {
     .some((m) => m.activities?.some((a) => a.change && a.undo !== "undone"));
 }
 
+/** Rejects when the old answer is still there */
 async function regenerate(chatId: string) {
   const { chats, regenerate } = useAiChatStore.getState();
   const messages = chats[chatId]?.messages ?? [];
@@ -254,16 +277,13 @@ async function regenerate(chatId: string) {
     const confirmed = await confirmAction({
       title: "Answer again?",
       description:
-        "The changes this answer made in Badami stay, but you can no longer undo them here. The new answer may make them again.",
+        "What this answer changed in Badami stays, but you can't undo it here any more. The new answer may do it again.",
+      icon: RotateCcw,
       confirmLabel: "Answer again",
     });
     if (!confirmed) return;
   }
-  try {
-    await regenerate(chatId);
-  } catch (err) {
-    toastError("Couldn't answer again", err);
-  }
+  await regenerate(chatId);
 }
 
 const MessageItem = memo(function MessageItem({
@@ -283,6 +303,15 @@ const MessageItem = memo(function MessageItem({
   const isUser = message.role === "user";
   /** The text to start editing with */
   const [editing, setEditing] = useState<string | null>(null);
+
+  const [againError, setAgainError] = useState<unknown>(null);
+  const answerAgain = () => {
+    setAgainError(null);
+    regenerate(chatId).catch((err) => {
+      console.error("Couldn't answer again", err);
+      setAgainError(err);
+    });
+  };
 
   const closeEditor = () => {
     setEditing(null);
@@ -313,21 +342,16 @@ const MessageItem = memo(function MessageItem({
   }
 
   const regenerateButton = canRegenerate && (
-    <button
-      type="button"
-      className={iconButton}
-      onClick={() => void regenerate(chatId)}
-      aria-label="Answer again"
-      title="Answer again"
-    >
-      <RotateCcw className="h-3 w-3" />
-    </button>
+    <Button type="button" variant="ghost" size="sm" className="h-7 text-xs" onClick={answerAgain}>
+      <RotateCcw className="size-3.5" />
+      Answer again
+    </Button>
   );
 
   return (
     <div className="space-y-2.5">
       {content && (
-        <Bubble isUser={isUser} className={canRegenerate ? "pb-8" : undefined}>
+        <Bubble isUser={isUser} className={canRegenerate ? "pb-9" : undefined}>
           {isUser ? (
             <div className="whitespace-pre-wrap break-words leading-relaxed">{content}</div>
           ) : (
@@ -342,18 +366,25 @@ const MessageItem = memo(function MessageItem({
                 : "elev-card pointer-events-none -bottom-5 bg-card p-0.5 opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-within:opacity-100",
             )}
           >
-            <CopyButton text={content} label="Copy message" />
+            {canRegenerate ? (
+              <CopyButton text={content} label="Copy message" className="h-7 text-xs">Copy</CopyButton>
+            ) : (
+              <CopyButton text={content} label="Copy message" className="size-7" />
+            )}
             {isUser && (
-              <button
-                type="button"
-                className={iconButton}
-                onClick={() => setEditing(content)}
-                disabled={locked}
-                aria-label="Edit message"
-                title="Edit message"
-              >
-                <Pencil className="h-3 w-3" />
-              </button>
+              <Tip label="Edit message">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  className="size-7"
+                  onClick={() => setEditing(content)}
+                  disabled={locked}
+                  aria-label="Edit message"
+                >
+                  <Pencil className="size-3.5" />
+                </Button>
+              </Tip>
             )}
             {regenerateButton}
           </div>
@@ -364,6 +395,16 @@ const MessageItem = memo(function MessageItem({
       )}
       {activities && <ToolActivities chatId={chatId} activities={activities} />}
       {!content && regenerateButton && <div>{regenerateButton}</div>}
+      <NoticeSlot>
+        {againError !== null && (
+          <Notice
+            title="Couldn't answer again"
+            action={<Button size="sm" variant="outline" onClick={answerAgain}>Try again</Button>}
+          >
+            {errorText(againError)}
+          </Notice>
+        )}
+      </NoticeSlot>
     </div>
   );
 });
@@ -398,7 +439,7 @@ function MessageEditor({
 
   return (
     <div
-      className="surface-card space-y-2.5 p-3"
+      className="motion-page space-y-2.5 rounded-2xl bg-well p-3"
       onKeyDown={(e) => {
         if (e.key === "Escape" && !e.nativeEvent.isComposing) {
           e.stopPropagation();
@@ -419,19 +460,20 @@ function MessageEditor({
           }
         }}
         aria-label="Edit message"
-        className="block w-full resize-none rounded-xl bg-well px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+        className="block w-full resize-none rounded-xl border border-ring bg-card px-3 py-2 text-sm ring-1 ring-ring outline-none"
         rows={1}
       />
       <div className="flex flex-wrap items-center justify-end gap-2">
         <p className="min-w-[180px] flex-1 text-xs text-muted-foreground">
-          Everything after this message is removed from the chat.
+          The answers below it are replaced.
           {changesStay &&
-            " Changes already made in Badami stay, but you can no longer undo them here."}
+            " What they changed in Badami stays, but you can't undo it here any more."}
         </p>
         <Button size="sm" variant="ghost" onClick={onClose}>
           Cancel
         </Button>
         <Button size="sm" onClick={handleSave} disabled={!canSave}>
+          <ArrowUp />
           Send
         </Button>
       </div>

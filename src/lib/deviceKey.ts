@@ -1,3 +1,4 @@
+import { KeyRound } from "lucide-react";
 import { confirmAction } from "@/lib/confirm";
 import { errorText } from "@/lib/errors";
 import { useCredentialStore } from "@/stores/credentialStore";
@@ -11,7 +12,8 @@ export async function confirmNewDeviceKey(): Promise<boolean> {
   const confirmed = await confirmAction({
     title: "Continue without the old secrets?",
     description:
-      "The key that this computer used for saved secrets is gone from its keychain. A new key will be made. Secrets saved with the old key stay stored, but can't be read any more.",
+      "Their key is gone from the keychain of this computer. They stay stored, but can't be read any more.",
+    icon: KeyRound,
     confirmLabel: "Make a new key",
     destructive: true,
   });
