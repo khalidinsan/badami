@@ -1,0 +1,19 @@
+* { box-sizing: border-box; scrollbar-width: thin; }
+html { background: var(--color-card); }
+body { margin: 0; color: var(--color-foreground); font: 14px/20px var(--font-sans); -webkit-font-smoothing: antialiased; overflow: hidden; }
+main { padding: 6px; }
+svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.logins { max-height: 208px; overflow-y: auto; }
+.logins + .more { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--color-border); }
+.row {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 6px 8px; border: 0; border-radius: var(--radius-xl);
+  background: none; color: inherit; font: inherit; text-align: left;
+}
+button.row { cursor: pointer; }
+button.row:hover, button.row:focus-visible { background: var(--color-blue-soft); outline: 0; }
+.tile { width: 32px; height: 32px; border-radius: var(--radius-md); display: grid; place-items: center; flex: none; color: var(--color-blue-ink); background: var(--color-blue-soft); }
+.row:hover .tile, .row:focus-visible .tile { background: var(--color-card); }
+.names { flex: 1; min-width: 0; }
+.names > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.name { font-size: 14px; line-height: 19px; font-weight: 600; }
+.sub { font-size: 12px; line-height: 16px; color: var(--color-ink-2); }

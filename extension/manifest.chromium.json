@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "Badami",
+  "version": "1.1.1",
+  "description": "Fills your logins from the Badami app on this computer.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyyeo8poRbelImG6rkRvlgtzg1/4bwhPyPtnaVACryr7XF0KT3dOW231Q49Jx6mPHBAUROzU8IaNdjJfTT75V8ydB5SRPlWWmNk4mMsdTFh8Fm0djlKUn4yj/WE1hStKcmRO2r9HbCeGDTzeiltjdzP0HNlfoXGmwIMJG0qRrF3fQc1GNWNvhWrtKufltvD94Tt9u1Aljd/hqdqbJAtjSXZ7E7vGll378/T234Abf2OigbOCUcQlXWpEkhYWFJ1vhoaB4J9CBjMkvDmacc8MlS+Zz1iKKbggsJ9VbbEWMnd+BhlIlolUt1eGWHP5jvLpVLHBzrLpjxJENsNc5qSTLkQIDAQAB",
+  "minimum_chrome_version": "127",
+  "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },
+  "action": { "default_title": "Badami", "default_popup": "popup.html", "default_icon": { "16": "icons/16.png", "32": "icons/32.png" } },
+  "background": { "service_worker": "background.js" },
+  "permissions": ["nativeMessaging", "activeTab", "scripting", "storage", "contextMenus"],
+  "optional_host_permissions": ["https://*/*", "http://*/*"],
+  "web_accessible_resources": [{ "resources": ["menu.html"], "matches": ["https://*/*", "http://*/*"], "use_dynamic_url": true }],
+  "content_security_policy": { "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'" },
+  "commands": {
+    "fill": {
+      "suggested_key": { "default": "Ctrl+Shift+L", "mac": "Command+Shift+L" },
+      "description": "Fill the login for this page"
+    }
+  }
+}

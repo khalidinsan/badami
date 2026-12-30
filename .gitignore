@@ -15,6 +15,9 @@ dist-ssr/
 src-tauri/target/
 src-tauri/gen/
 !src-tauri/gen/schemas/
+# Built by `npm run build:extension`
+src-tauri/resources/browser-extension/*
+!src-tauri/resources/browser-extension/.gitkeep
 
 # ─── Rust ─────────────────────────────────────────────────────
 **/*.rs.bk

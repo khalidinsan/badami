@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "Badami",
+  "version": "1.1.1",
+  "description": "Fills your logins from the Badami app on this computer.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "browser@badami.app",
+      "strict_min_version": "142.0",
+      "data_collection_permissions": { "required": ["none"] }
+    }
+  },
+  "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },
+  "action": { "default_title": "Badami", "default_popup": "popup.html", "default_icon": { "16": "icons/16.png", "32": "icons/32.png" } },
+  "background": { "scripts": ["background.js"] },
+  "permissions": ["nativeMessaging", "activeTab", "scripting", "storage", "contextMenus"],
+  "optional_host_permissions": ["https://*/*", "http://*/*"],
+  "content_security_policy": { "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'" },
+  "commands": {
+    "fill": {
+      "suggested_key": { "default": "Ctrl+Shift+L", "mac": "Command+Shift+L" },
+      "description": "Fill the login for this page"
+    }
+  }
+}
