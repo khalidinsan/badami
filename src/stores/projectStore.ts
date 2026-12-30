@@ -1,3 +1,5 @@
+import { createElement } from "react";
+import { Archive, ArchiveRestore } from "lucide-react";
 import { create } from "zustand";
 import { v4 as uuidv4 } from "uuid";
 import { toast } from "sonner";
@@ -44,6 +46,8 @@ interface ProjectState {
 
   /** Rejects on failure, also when the name is taken. */
   createCategory: (name: string) => Promise<ProjectCategoryRow>;
+  /** Rejects on failure, also when the name is taken. */
+  renameCategory: (id: string, name: string) => Promise<void>;
   /** Rejects on failure. */
   deleteCategory: (id: string) => Promise<void>;
 }
@@ -98,7 +102,6 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       const project = await projectQueries.createProject(data);
       set((s) => ({ projects: [...s.projects, project] }));
       emitDataChanged("projects", project.id);
-      toast.success("Project created");
       return project;
     } finally {
       writes++;
@@ -128,15 +131,17 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   },
 
   setArchived: async (id, archived) => {
-    const previous = get().projects.find((p) => p.id === id)?.status;
-    if (!previous) return;
+    const project = get().projects.find((p) => p.id === id);
+    if (!project) return;
+    const previous = project.status;
     try {
       await get().updateProject(id, { status: archived ? "archived" : "active" });
     } catch (err) {
-      toastError(archived ? "Couldn't archive project" : "Couldn't restore project", err);
+      toastError(archived ? "Couldn't archive the project" : "Couldn't restore the project", err);
       return;
     }
-    toast.success(archived ? "Project archived" : "Project restored", {
+    toast.success(`${project.name} ${archived ? "archived" : "restored"}`, {
+      icon: createElement(archived ? Archive : ArchiveRestore),
       action: {
         label: "Undo",
         onClick: () => {
@@ -171,7 +176,6 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     for (const kind of ["tasks", "servers", "credentials", "connections", "api"] as const) {
       emitDataChanged(kind);
     }
-    toast.success("Project deleted");
   },
 
   createCategory: async (name) => {
@@ -185,6 +189,20 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       set((s) => ({ categories: [...s.categories, created] }));
       emitDataChanged("projects");
       return created;
+    } finally {
+      writes++;
+    }
+  },
+
+  renameCategory: async (id, name) => {
+    if (get().categories.some((c) => c.id !== id && c.name.toLowerCase() === name.toLowerCase())) {
+      throw new Error("This category already exists.");
+    }
+    writes++;
+    try {
+      await categoryQueries.renameProjectCategory(id, name);
+      set((s) => ({ categories: s.categories.map((c) => (c.id === id ? { ...c, name } : c)) }));
+      emitDataChanged("projects");
     } finally {
       writes++;
     }

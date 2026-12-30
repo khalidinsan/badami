@@ -4,54 +4,14 @@ import { useAppTabStore } from "@/stores/appTabStore";
 import { Badge } from "@/components/ui/badge";
 import { ProgressBar } from "@/components/ui/progress";
 import { StatusPill } from "@/components/ui/status-pill";
-import { ActionMenuButton, type MenuAction } from "./ActionMenu";
+import type { MenuDef } from "@/components/ui/menu";
+import { ActionMenuButton } from "./ActionMenu";
 import { editedAgo } from "./editedAgo";
 import { projectStatus } from "./projectStatus";
 import type { ProjectSummary } from "./useProjectSummaries";
-import {
-  Folder,
-  Rocket,
-  Lightbulb,
-  Target,
-  Smartphone,
-  Globe,
-  Palette,
-  BarChart3,
-  Wrench,
-  FileText,
-  Building2,
-  Zap,
-} from "lucide-react";
-
-/** The colours a user can give a project, as the background of its plate */
-export const PROJECT_ICON_COLORS: Record<string, string> = {
-  red: "bg-linear-to-br from-red-400 to-red-600",
-  orange: "bg-linear-to-br from-orange-300 to-orange-500",
-  yellow: "bg-linear-to-br from-yellow-400 to-yellow-600",
-  green: "bg-linear-to-br from-emerald-400 to-emerald-600",
-  blue: "bg-lead",
-  purple: "bg-linear-to-br from-purple-400 to-purple-600",
-  pink: "bg-linear-to-br from-pink-400 to-pink-600",
-  indigo: "bg-linear-to-br from-indigo-400 to-indigo-600",
-};
-
-export const PROJECT_ICONS: Record<
-  string,
-  React.ComponentType<{ className?: string }>
-> = {
-  folder: Folder,
-  rocket: Rocket,
-  lightbulb: Lightbulb,
-  target: Target,
-  smartphone: Smartphone,
-  globe: Globe,
-  palette: Palette,
-  chart: BarChart3,
-  wrench: Wrench,
-  file: FileText,
-  building: Building2,
-  zap: Zap,
-};
+import { Folder } from "lucide-react";
+import { isProjectImage } from "./projectImage";
+import { PROJECT_COLORS, PROJECT_ICONS } from "./projectLook";
 
 /** The icon of a project on its own colour */
 export function ProjectPlate({
@@ -64,12 +24,16 @@ export function ProjectPlate({
     <span
       aria-hidden
       className={cn(
-        "grid size-10 shrink-0 place-items-center rounded-xl text-white shadow-[inset_0_1px_0_#ffffff59] [&_svg]:size-[45%]",
-        PROJECT_ICON_COLORS[color ?? ""] ?? "bg-linear-to-br from-slate-500 to-slate-700",
+        "grid size-10 shrink-0 place-items-center overflow-hidden rounded-xl text-white shadow-[inset_0_1px_0_#ffffff59] [&_svg]:size-[45%]",
+        PROJECT_COLORS[color ?? ""]?.className ?? "bg-linear-to-br from-slate-500 to-slate-700",
         className,
       )}
     >
-      <Icon />
+      {isProjectImage(icon) ? (
+        <img src={icon} alt="" draggable={false} className="size-full object-cover" />
+      ) : (
+        <Icon />
+      )}
     </span>
   );
 }
@@ -96,10 +60,12 @@ interface ProjectCardProps {
   categories: ProjectCategoryRow[];
   /** Missing while it loads */
   summary?: ProjectSummary;
-  actions: MenuAction[];
+  menu: () => MenuDef;
+  /** Just created: lit for a moment */
+  isNew?: boolean;
 }
 
-export function ProjectCard({ project, categories, summary, actions }: ProjectCardProps) {
+export function ProjectCard({ project, categories, summary, menu, isNew }: ProjectCardProps) {
   const categoryName = categories.find((c) => c.id === project.category)?.name;
   const description = projectDescription(project);
   const status = projectStatus(project.status);
@@ -107,14 +73,20 @@ export function ProjectCard({ project, categories, summary, actions }: ProjectCa
     summary && summary.editedAt > project.updated_at ? summary.editedAt : project.updated_at;
 
   return (
-    <div className="surface-card relative flex h-full min-h-[186px] flex-col p-[18px] transition-[box-shadow,transform] duration-150 ease-out hover:elev-raised has-[h2_button:active]:scale-[0.985]">
+    <div
+      ref={isNew ? (node) => node?.scrollIntoView({ block: "nearest" }) : undefined}
+      className={cn(
+        "surface-card relative flex h-full min-h-[186px] flex-col p-[18px] transition-[box-shadow,transform] duration-150 ease-out hover:elev-raised active:scale-[0.985]",
+        isNew && "motion-glow",
+      )}
+    >
       <div className="flex items-start gap-2">
         <ProjectPlate icon={project.icon} color={project.color} />
         <span className="flex-1" />
         {project.status !== "active" && <StatusPill tone={status.tone}>{status.label}</StatusPill>}
         <ActionMenuButton
           label={`Actions for ${project.name}`}
-          actions={actions}
+          menu={menu}
           className="relative z-10 -mt-1 -mr-1.5"
         />
       </div>
@@ -123,7 +95,9 @@ export function ProjectCard({ project, categories, summary, actions }: ProjectCa
         {/* Covers the card, so a click anywhere opens the project. */}
         <button
           type="button"
-          onClick={() => useAppTabStore.getState().openPath(`/projects/${project.id}`, project.name)}
+          onClick={() =>
+            useAppTabStore.getState().openPath(`/projects/${project.id}`, project.name)
+          }
           className="block w-full truncate text-left outline-none after:absolute after:inset-0 after:rounded-2xl focus-visible:after:ring-2 focus-visible:after:ring-ring"
         >
           {project.name}
@@ -133,7 +107,9 @@ export function ProjectCard({ project, categories, summary, actions }: ProjectCa
         {editedAgo(editedAt)}
         {categoryName && `, ${categoryName}`}
       </p>
-      {description && <p className="mt-1.5 line-clamp-2 text-[13px] leading-[18px] text-ink-2">{description}</p>}
+      {description && (
+        <p className="mt-1.5 line-clamp-2 text-[13px] leading-[18px] text-ink-2">{description}</p>
+      )}
 
       {!!summary?.links.length && (
         <div className="mt-3 flex flex-wrap gap-1.5">

@@ -33,6 +33,15 @@ export async function createProjectCategory(data: {
     .executeTakeFirst())!;
 }
 
+export async function renameProjectCategory(id: string, name: string): Promise<void> {
+  const result = await db
+    .updateTable("project_categories")
+    .set({ name })
+    .where("id", "=", id)
+    .executeTakeFirst();
+  if (!result.numUpdatedRows) throw new Error("This category no longer exists.");
+}
+
 export async function deleteProjectCategory(id: string): Promise<void> {
   await db.deleteFrom("project_categories").where("id", "=", id).execute();
   await db

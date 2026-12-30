@@ -1,50 +1,37 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
-import {
-  AlertCircle,
-  AlertTriangle,
-  ArrowUp,
-  Calendar,
-  CalendarDays,
-  Flame,
-  LayoutGrid,
-  List,
-  Minus,
-  Plus,
-} from "lucide-react";
+import dayjs from "dayjs";
+import { AnimatePresence, motion } from "framer-motion";
+import { CalendarDays, LayoutGrid, List, Plus } from "lucide-react";
 import { CalendarView } from "@/components/planning/CalendarView";
 import { TaskBoard } from "@/components/tasks/TaskBoard";
 import { TaskCheckbox } from "@/components/tasks/TaskCheckbox";
 import { TaskDetailDrawer } from "@/components/tasks/TaskDetailDrawer";
+import { TaskContextMenu, TaskMenuButton, type TaskMenuOptions } from "@/components/tasks/TaskMenu";
+import { dueInfo, isClosed, shownPriority } from "@/components/tasks/taskDisplay";
 import { TaskTree } from "@/components/tasks/TaskTree";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { CloseButton } from "@/components/ui/dialog";
+import { EASE_LEAVE, EASE_OUT } from "@/components/ui/motion";
 import { Segmented } from "@/components/ui/segmented";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState, ErrorState } from "@/components/ui/view-state";
 import * as taskQueries from "@/db/queries/tasks";
-import type { CalendarEventData } from "@/db/queries/planning";
+import { calendarEvent } from "@/db/queries/planning";
 import { useDataChanged } from "@/lib/dataEvents";
 import { formatDate } from "@/lib/dateUtils";
 import { toastError } from "@/lib/errors";
-import { setTaskStatus } from "@/lib/taskActions";
+import { requestStep, tickTask } from "@/lib/taskChanges";
 import { cn } from "@/lib/utils";
 import { useProjectView, type ProjectTaskView } from "@/stores/projectViewStore";
 import { useTaskStore } from "@/stores/taskStore";
 import type { ProjectRow, TaskRow } from "@/types/db";
 import type { TaskStatus } from "@/types/task";
 
-const PRIORITY_CONFIG: Record<
-  string,
-  { icon: ComponentType<{ className?: string }>; color: string; label: string }
-> = {
-  urgent: { icon: Flame, color: "text-danger", label: "Urgent" },
-  high: { icon: ArrowUp, color: "text-almond", label: "High priority" },
-  medium: { icon: AlertTriangle, color: "text-warning", label: "Medium priority" },
-  low: { icon: AlertCircle, color: "text-primary", label: "Low priority" },
-  none: { icon: Minus, color: "text-muted-foreground", label: "No priority" },
-};
-
-const view = (value: ProjectTaskView, label: string, Icon: ComponentType<{ className?: string }>) => ({
+const view = (
+  value: ProjectTaskView,
+  label: string,
+  Icon: ComponentType<{ className?: string }>,
+) => ({
   value,
   label: (
     <>
@@ -91,20 +78,22 @@ export function useProjectTasks(projectId: string) {
   /** Shows the new status at once, and goes back if it can't be saved. */
   const changeStatus = useCallback(async (id: string, status: TaskStatus) => {
     let previous: string | undefined;
-    setTasks((rows) =>
-      rows?.map((t) => {
-        if (t.id !== id) return t;
-        previous = t.status;
-        return { ...t, status };
-      }) ?? rows,
+    setTasks(
+      (rows) =>
+        rows?.map((t) => {
+          if (t.id !== id) return t;
+          previous = t.status;
+          return { ...t, status };
+        }) ?? rows,
     );
     try {
-      await setTaskStatus(id, status);
+      await tickTask(id, status);
     } catch (err) {
-      setTasks((rows) =>
-        rows?.map((t) =>
-          t.id === id && t.status === status && previous ? { ...t, status: previous } : t,
-        ) ?? rows,
+      setTasks(
+        (rows) =>
+          rows?.map((t) =>
+            t.id === id && t.status === status && previous ? { ...t, status: previous } : t,
+          ) ?? rows,
       );
       toastError("Couldn't change the task", err);
     }
@@ -145,16 +134,15 @@ export function ProjectTasks({
     }
   };
 
-  const calendarEvents = useMemo<CalendarEventData[]>(
-    () =>
-      (tasks ?? []).filter((t) => t.due_date).map((t) => ({
-        id: t.id,
-        date: t.due_date!,
-        title: t.title,
-        isDone: t.status === "done" || t.status === "cancelled",
-      })),
+  const calendarEvents = useMemo(
+    () => (tasks ?? []).filter((t) => t.due_date).map(calendarEvent),
     [tasks],
   );
+
+  const openWithStep = (id: string) => {
+    requestStep(id);
+    setSelectedTaskId(id);
+  };
 
   const calendarDateTasks = useMemo(
     () => (calendarDate ? (tasks ?? []).filter((t) => t.due_date === calendarDate) : []),
@@ -213,7 +201,7 @@ export function ProjectTasks({
           </div>
         )
       ) : taskView === "list" ? (
-        <div className="min-h-0 flex-1 overflow-auto px-4 pt-2 pb-24">
+        <div className="motion-page min-h-0 flex-1 overflow-auto px-4 pt-2 pb-24">
           {tasks.length === 0 ? (
             <EmptyState
               art="focus"
@@ -229,57 +217,78 @@ export function ProjectTasks({
           ) : (
             <TaskTree
               tasks={tasks}
+              menuKeys="row"
               selectedTaskId={selectedTaskId}
               onSelectTask={setSelectedTaskId}
             />
           )}
         </div>
       ) : taskView === "board" ? (
-        <div className="mx-4 mt-2 mb-4 min-h-0 flex-1 overflow-auto rounded-2xl bg-well px-4 pt-2 pb-24">
+        <div className="motion-page mx-4 mt-2 mb-4 min-h-0 flex-1 overflow-auto rounded-2xl bg-well px-4 pt-2 pb-24">
           <TaskBoard
             tasks={tasks}
             projects={NO_PROJECTS}
             selectedTaskId={selectedTaskId}
+            menuKeys="row"
             onSelectTask={setSelectedTaskId}
+            onAddStep={openWithStep}
             onMoveTask={(id, status) => void changeStatus(id, status)}
             onAddTask={() => taskInputRef.current?.focus()}
           />
         </div>
       ) : (
-        <div className="flex flex-1 overflow-hidden">
+        <div className="motion-page flex flex-1 overflow-hidden">
           <div className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-4 pt-2 pb-4">
             <CalendarView
               selectedDate={calendarDate}
               calendarEvents={calendarEvents}
               onDateClick={(date) => updateView({ calendarDate: date })}
+              onOpenTask={setSelectedTaskId}
             />
           </div>
-          {calendarDate && (
-            <div className="mr-4 mb-4 flex w-64 shrink-0 flex-col rounded-2xl bg-well">
-              <div className="flex items-center gap-2 px-4 pt-3.5 pb-1.5">
-                <Calendar className="size-4 text-ink-2" />
-                <span className="font-display text-[15px] font-semibold">{formatDate(calendarDate)}</span>
-              </div>
-              <div className="flex-1 overflow-auto p-2 pb-24">
-                {calendarDateTasks.length === 0 ? (
-                  <p className="py-6 text-center text-xs text-muted-foreground">
-                    No tasks due this day. Add one in the field above.
-                  </p>
-                ) : (
-                  <div className="space-y-0.5">
-                    {calendarDateTasks.map((task) => (
-                      <CalendarTaskRow
-                        key={task.id}
-                        task={task}
-                        onStatusChange={(status) => changeStatus(task.id, status)}
-                        onSelect={() => setSelectedTaskId(task.id)}
-                      />
-                    ))}
+          <AnimatePresence initial={false}>
+            {calendarDate && (
+              <motion.div
+                key="day"
+                initial={{ opacity: 0, x: 24 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: 24, transition: { duration: 0.2, ease: EASE_LEAVE } }}
+                transition={{ duration: 0.44, ease: EASE_OUT, opacity: { duration: 0.16 } }}
+                className="mr-4 mb-4 flex w-68 shrink-0 flex-col rounded-2xl bg-well"
+              >
+                <div className="flex items-start gap-2 pt-3.5 pr-3 pb-1.5 pl-4">
+                  <div className="min-w-0 flex-1">
+                    <h2 className="font-display text-[15px] leading-5 font-semibold">
+                      {dayjs(calendarDate).format("dddd")}
+                    </h2>
+                    <p className="text-xs text-muted-foreground">
+                      {dayjs(calendarDate).format("MMMM D")}
+                    </p>
                   </div>
-                )}
-              </div>
-            </div>
-          )}
+                  <CloseButton onClick={() => updateView({ calendarDate: null })} />
+                </div>
+                <div className="flex-1 overflow-auto p-2 pb-24">
+                  {calendarDateTasks.length === 0 ? (
+                    <p className="py-6 text-center text-xs text-muted-foreground">
+                      No tasks due this day. Add one in the field above.
+                    </p>
+                  ) : (
+                    <div className="space-y-0.5">
+                      {calendarDateTasks.map((task) => (
+                        <CalendarTaskRow
+                          key={task.id}
+                          task={task}
+                          onStatusChange={(status) => changeStatus(task.id, status)}
+                          onSelect={() => setSelectedTaskId(task.id)}
+                          onAddStep={() => openWithStep(task.id)}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       )}
 
@@ -294,33 +303,47 @@ function CalendarTaskRow({
   task,
   onStatusChange,
   onSelect,
+  onAddStep,
 }: {
   task: TaskRow;
   onStatusChange: (status: TaskStatus) => void;
   onSelect: () => void;
+  onAddStep: () => void;
 }) {
-  const isDone = task.status === "done" || task.status === "cancelled";
-  const { icon: PriorityIcon, color, label } = PRIORITY_CONFIG[task.priority] ?? PRIORITY_CONFIG.none;
+  const priority = shownPriority(task);
+  const time = dueInfo(task) && task.due_time?.slice(0, 5);
+  const menu: TaskMenuOptions = { task, keys: "row", onOpen: onSelect, onAddStep };
 
   return (
-    <div className="flex items-center gap-2.5 rounded-xl px-2 py-1.5 transition-colors hover:bg-card">
-      <TaskCheckbox status={task.status as TaskStatus} onChange={onStatusChange} />
-      <span title={label} role="img" aria-label={label}>
-        <PriorityIcon className={cn("size-3.5 shrink-0", color)} />
-      </span>
-      <button
-        type="button"
-        onClick={onSelect}
-        className={cn(
-          "min-w-0 flex-1 truncate text-left text-sm",
-          isDone && "text-muted-foreground line-through",
+    <TaskContextMenu {...menu}>
+      <div className="group flex min-h-9 items-center gap-2.5 rounded-xl px-2 py-1 transition-colors hover:bg-card">
+        <TaskCheckbox
+          status={task.status as TaskStatus}
+          onChange={onStatusChange}
+          label={task.title}
+        />
+        <button
+          type="button"
+          onClick={onSelect}
+          className={cn(
+            "min-w-0 flex-1 truncate rounded-md text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            isClosed(task) && "text-muted-foreground line-through",
+          )}
+        >
+          {task.title}
+        </button>
+        {priority && (
+          <priority.icon
+            aria-label={`Priority: ${priority.label}`}
+            className={cn("size-3.5 shrink-0", priority.color)}
+          />
         )}
-      >
-        {task.title}
-      </button>
-      {task.status === "in_progress" && (
-        <Badge>Doing</Badge>
-      )}
-    </div>
+        {time && <span className="shrink-0 text-xs text-ink-2 tabular-nums">{time}</span>}
+        <TaskMenuButton
+          {...menu}
+          className="-mr-1 -ml-1.5 opacity-0 focus-visible:opacity-100 group-hover:opacity-100"
+        />
+      </div>
+    </TaskContextMenu>
   );
 }

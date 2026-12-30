@@ -1,18 +1,18 @@
 import { createFileRoute, Link, useParams } from "@tanstack/react-router";
 import { useState } from "react";
-import { FileText, Trash2 } from "lucide-react";
+import { ArrowLeft, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { SavedMark, useFlash } from "@/components/ui/motion";
+import { Tip } from "@/components/ui/tooltip";
+import { ValueMenu } from "@/components/tasks/PropertyRow";
 import { EmptyState, ErrorState } from "@/components/ui/view-state";
 import { BlockNoteEditor } from "@/components/editor/BlockNoteEditor";
 import { TitleField } from "@/components/editor/TitleField";
-import { DocumentCard, DocumentMessage, DocumentSkeleton } from "@/components/projects/DocumentCard";
+import {
+  DocumentCard,
+  DocumentMessage,
+  DocumentSkeleton,
+} from "@/components/projects/DocumentCard";
 import { editedAgo } from "@/components/projects/editedAgo";
 import { PAGE_CATEGORIES, useProjectPages } from "@/components/projects/ProjectPagesContext";
 import { SaveStatus } from "@/components/projects/SaveStatus";
@@ -22,11 +22,10 @@ import { pageContentKey, pageTitleKey, useDraftAutosave } from "@/lib/contentDra
 import { useShowing } from "@/lib/currentView";
 import { emitDataChanged } from "@/lib/dataEvents";
 import { toastError } from "@/lib/errors";
+import { useProjectStore } from "@/stores/projectStore";
 import { useSavedScroll } from "@/stores/projectViewStore";
 
-export const Route = createFileRoute(
-  "/projects/$projectId/pages/$pageId",
-)({
+export const Route = createFileRoute("/projects/$projectId/pages/$pageId")({
   component: PageDetail,
 });
 
@@ -43,6 +42,8 @@ function PageDetail() {
 function PageEditor({ projectId, pageId }: { projectId: string; pageId: string }) {
   const { pages, patchPage, deletePage } = useProjectPages();
   const [deleting, setDeleting] = useState(false);
+  const [categorySaved, flashCategory] = useFlash();
+  const projectName = useProjectStore((s) => s.projects.find((p) => p.id === projectId)?.name);
 
   const title = pages.find((p) => p.id === pageId)?.title;
   useShowing(title === undefined ? null : { kind: "page", id: pageId, title });
@@ -58,7 +59,7 @@ function PageEditor({ projectId, pageId }: { projectId: string; pageId: string }
     },
   });
   const titleAutosave = useDraftAutosave(pageTitleKey(pageId), "the page title", async (title) => {
-    await pageQueries.updatePage(pageId, { title: title.trim() || "Untitled Page" });
+    await pageQueries.updatePage(pageId, { title: title.trim() || "Untitled page" });
     emitDataChanged("pages", pageId);
   });
   const scroll = useSavedScroll(`page:${pageId}`, state.status === "ready");
@@ -75,13 +76,14 @@ function PageEditor({ projectId, pageId }: { projectId: string; pageId: string }
     return (
       <DocumentMessage>
         <EmptyState
-          icon={FileText}
-          title="Page not found"
-          description="It may have been deleted."
+          art="searchempty"
+          title="This page no longer exists"
+          description="It was deleted, here or on another device."
           action={
-            <Button variant="outline" asChild>
+            <Button variant="secondary" asChild>
               <Link to="/projects/$projectId" params={{ projectId }}>
-                Back to overview
+                <ArrowLeft />
+                Back to {projectName ?? "the project"}
               </Link>
             </Button>
           }
@@ -92,11 +94,15 @@ function PageEditor({ projectId, pageId }: { projectId: string; pageId: string }
 
   const page = pages.find((p) => p.id === pageId) ?? state.row;
 
+  const category =
+    PAGE_CATEGORIES.find((c) => c.value === (page.category ?? "notes")) ?? PAGE_CATEGORIES[4];
+
   const handleCategoryChange = async (category: string) => {
     patchPage(pageId, { category });
     try {
       await pageQueries.updatePage(pageId, { category });
       emitDataChanged("pages", pageId);
+      flashCategory();
     } catch (err) {
       patchPage(pageId, { category: page.category });
       toastError("Couldn't change the category", err);
@@ -114,37 +120,42 @@ function PageEditor({ projectId, pageId }: { projectId: string; pageId: string }
       scroll={scroll}
       meta={
         <>
-          <Select value={page.category ?? "notes"} onValueChange={handleCategoryChange}>
-            <SelectTrigger
-              aria-label="Page category"
-              className="shrink-0 gap-1 rounded-md border-0 bg-almond-soft px-2 py-0 text-xs font-semibold text-almond-ink data-[size=default]:h-6 dark:bg-almond-soft dark:hover:bg-almond-soft [&_svg:not([class*='text-'])]:text-almond-ink"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {PAGE_CATEGORIES.map((cat) => (
-                <SelectItem key={cat.value} value={cat.value}>
-                  {cat.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <ValueMenu
+            look="chip"
+            arrow
+            label={`Page category: ${category.label}`}
+            className="h-6 rounded-md bg-almond-soft px-2 font-semibold text-almond-ink hover:bg-almond-soft hover:brightness-95 aria-expanded:bg-almond-soft [&>svg]:text-almond-ink [&>svg]:opacity-100"
+            groups={() => [
+              {
+                items: PAGE_CATEGORIES.map((c) => ({
+                  label: c.label,
+                  icon: c.icon,
+                  checked: c === category,
+                  onSelect: () => void handleCategoryChange(c.value),
+                })),
+              },
+            ]}
+          >
+            {category.label}
+          </ValueMenu>
+          {categorySaved && <SavedMark saved />}
           <SaveStatus
             autosaves={[titleAutosave, autosave]}
             idle={editedAgo(state.row.updated_at)}
             className="flex-1"
           />
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Delete page"
-            title="Delete page"
-            className="hover:bg-danger-soft hover:text-danger-ink"
-            onClick={handleDelete}
-            disabled={deleting}
-          >
-            <Trash2 />
-          </Button>
+          <Tip label="Delete page">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Delete page"
+              className="hover:bg-danger-soft hover:text-danger-ink"
+              onClick={handleDelete}
+              disabled={deleting}
+            >
+              <Trash2 />
+            </Button>
+          </Tip>
         </>
       }
     >
@@ -155,10 +166,10 @@ function PageEditor({ projectId, pageId }: { projectId: string; pageId: string }
           titleAutosave.schedule(title);
         }}
         onBlur={() => {
-          if (!page.title.trim()) patchPage(pageId, { title: "Untitled Page" });
+          if (!page.title.trim()) patchPage(pageId, { title: "Untitled page" });
         }}
         label="Page title"
-        placeholder="Untitled Page"
+        placeholder="Untitled page"
         className="mb-2 px-14 text-[30px] leading-10 @2xl:text-[40px] @2xl:leading-[52px]"
       />
       <BlockNoteEditor

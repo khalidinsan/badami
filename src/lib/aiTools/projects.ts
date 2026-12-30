@@ -1,4 +1,5 @@
-import { PROJECT_ICON_COLORS, PROJECT_ICONS } from "@/components/projects/ProjectCard";
+import { isProjectImage } from "@/components/projects/projectImage";
+import { PROJECT_COLORS, PROJECT_ICONS } from "@/components/projects/projectLook";
 import { PAGE_CATEGORIES } from "@/components/projects/ProjectPagesContext";
 import { describeLoss } from "@/components/projects/confirmDeleteProject";
 import { PROJECT_STATUSES } from "@/components/projects/projectStatus";
@@ -205,7 +206,7 @@ const getProject: ToolSpec = {
         description,
         status: project.status,
         category: categories.find((c) => c.id === project.category)?.name ?? null,
-        icon: project.icon,
+        icon: isProjectImage(project.icon) ? "own picture" : project.icon,
         color: project.color,
         created_at: project.created_at,
         updated_at: project.updated_at,
@@ -263,7 +264,7 @@ const saveProject: ToolSpec = {
     name: { type: "string", description: "Needed for a new project" },
     description: { type: "string", description: "One or two plain sentences. null clears it." },
     icon: { type: "string", enum: Object.keys(PROJECT_ICONS) },
-    color: { type: "string", enum: Object.keys(PROJECT_ICON_COLORS) },
+    color: { type: "string", enum: Object.keys(PROJECT_COLORS) },
     category: { type: "string", description: "Id or name of an existing category. null clears it." },
     status: { type: "string", enum: STATUSES },
   },

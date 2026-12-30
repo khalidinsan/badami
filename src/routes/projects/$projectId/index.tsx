@@ -1,7 +1,11 @@
 import { createFileRoute, useParams } from "@tanstack/react-router";
-import { FolderKanban, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { BlockNoteEditor } from "@/components/editor/BlockNoteEditor";
-import { DocumentCard, DocumentMessage, DocumentSkeleton } from "@/components/projects/DocumentCard";
+import {
+  DocumentCard,
+  DocumentMessage,
+  DocumentSkeleton,
+} from "@/components/projects/DocumentCard";
 import { editedAgo } from "@/components/projects/editedAgo";
 import { projectDescription } from "@/components/projects/ProjectCard";
 import { useProjectPages } from "@/components/projects/ProjectPagesContext";
@@ -57,7 +61,11 @@ function OverviewEditor({ projectId }: { projectId: string }) {
   if (state.status === "missing") {
     return (
       <DocumentMessage>
-        <EmptyState icon={FolderKanban} title="This project no longer exists" />
+        <EmptyState
+          art="searchempty"
+          title="This project no longer exists"
+          description="It was deleted, here or on another device."
+        />
       </DocumentMessage>
     );
   }
@@ -78,12 +86,14 @@ function OverviewEditor({ projectId }: { projectId: string }) {
       }
     >
       <div className="px-14 pb-3">
-        <h2 className="font-display text-[34px] leading-[42px] font-bold break-words">{project.name}</h2>
+        <h2 className="font-display text-[34px] leading-[42px] font-bold break-words">
+          {project.name}
+        </h2>
         {description && (
           <p className="mt-1.5 text-sm whitespace-pre-wrap text-muted-foreground">{description}</p>
         )}
         {isNew && !state.content && autosave.status === "idle" && (
-          <div className="mt-5 flex items-center gap-5 rounded-2xl bg-well px-5 py-4">
+          <div className="motion-page mt-5 flex items-center gap-5 rounded-2xl bg-well px-5 py-4">
             <Art name="projects" className="size-24" />
             <div className="min-w-0 space-y-1">
               <p className="font-display text-[17px] font-semibold">This project is empty</p>
