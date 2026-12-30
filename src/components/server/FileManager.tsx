@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Eye, FileUp, FolderOpen, Upload } from "lucide-react";
+import { ArrowLeft, Eye, FolderSearch, Upload } from "lucide-react";
 import { useTabActive, useTabKeydown } from "@/components/layout/TabActive";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { EmptyState, ErrorState } from "@/components/ui/view-state";
+import { EASE_OUT } from "@/components/ui/motion";
+import { Notice, NoticeSlot } from "@/components/ui/notice";
+import { EmptyState } from "@/components/ui/view-state";
 import { isDirty, useFileEditor } from "@/hooks/useFileEditor";
 import { useFileManager } from "@/hooks/useFileManager";
 import { isTransferActive } from "@/hooks/useFileTransfers";
@@ -12,7 +14,7 @@ import { confirmAction, useConfirmStore } from "@/lib/confirm";
 import { isMacOS } from "@/lib/platform";
 import { useUnsavedWork } from "@/lib/quit";
 import { baseName, parentPath } from "@/lib/remoteFiles";
-import { serverErrorText } from "@/lib/serverErrors";
+import { explainRefusal } from "@/lib/serverErrors";
 import { cn } from "@/lib/utils";
 import { useServerSessionStore } from "@/stores/serverSessionStore";
 import { useSettingsStore } from "@/stores/settingsStore";
@@ -22,6 +24,7 @@ import { FileEditorModal } from "./FileEditorModal";
 import { setFileClipboard, useFileClipboard } from "./files/clipboard";
 import { FileDialogs } from "./files/FileDialogs";
 import { FileFooter } from "./files/FileFooter";
+import { HIDDEN_CHOSEN, SHOW_HIDDEN } from "./files/hiddenFiles";
 import { FileMenu } from "./files/FileMenu";
 import { entryMenu, folderMenu, type FileCommands, type MenuContext } from "./files/fileMenus";
 import { FileTable } from "./files/FileTable";
@@ -37,6 +40,7 @@ import { useFileUploads } from "./files/useFileUploads";
 import { isCounted, useFolderSizes } from "./files/useFolderSizes";
 import { useFreeSpace } from "./files/useFreeSpace";
 import { useRowDrag } from "./files/useRowDrag";
+import { LoadFailed } from "./LoadFailed";
 import { FileSearchPanel } from "./FileSearchPanel";
 import { TransferHistory } from "./TransferHistory";
 import { TransferQueue } from "./TransferQueue";
@@ -86,9 +90,14 @@ export function FileManager({ server, sessionTabId, onOpenTerminal }: FileManage
   const uploads = useFileUploads(fm, server.name, dropZoneRef, isActive);
   const space = useFreeSpace(fm.sessionId, browser.path, browser.entries, ssh && connected);
 
-  const [showHidden, setShowHidden] = useState(
-    () => useSettingsStore.getState().getSetting("file_manager_show_hidden", "false") === "true",
-  );
+  const showHidden = useSettingsStore((s) => s.getSetting(SHOW_HIDDEN, "false")) === "true";
+  /** The file tree in Code follows it. */
+  const setShowHidden = (show: boolean) =>
+    void useSettingsStore
+      .getState()
+      .saveSetting(SHOW_HIDDEN, String(show))
+      .then((saved) => saved && useSettingsStore.getState().saveSetting(HIDDEN_CHOSEN, "true"));
+  const toggleHidden = () => setShowHidden(!showHidden);
   const [sort, setSort] = useState(loadSort);
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -102,6 +111,12 @@ export function FileManager({ server, sessionTabId, onOpenTerminal }: FileManage
     const timer = setTimeout(() => void connect(), 0);
     return () => clearTimeout(timer);
   }, [connect]);
+
+  useEffect(() => {
+    const { setReconnect } = useServerSessionStore.getState();
+    setReconnect(sessionTabId, () => void connect());
+    return () => setReconnect(sessionTabId, null);
+  }, [sessionTabId, connect]);
 
   const setSessionStatus = useServerSessionStore((s) => s.setStatus);
   useEffect(() => setSessionStatus(sessionTabId, fm.status), [setSessionStatus, sessionTabId, fm.status]);
@@ -198,7 +213,7 @@ export function FileManager({ server, sessionTabId, onOpenTerminal }: FileManage
       void fm.refresh();
     },
   };
-  const context: MenuContext = { ssh, connected, canPaste: clipboard !== null, folder };
+  const context: MenuContext = { ssh, connected, serverName: server.name, pasteCount: clipboard?.entries.length ?? 0, folder };
 
   const goUp = () => {
     if (folder !== "/") actions.navigate(parentPath(folder), folder);
@@ -227,7 +242,12 @@ export function FileManager({ server, sessionTabId, onOpenTerminal }: FileManage
   /** The editor covers the list. Minimized, it doesn't. */
   const [editorShown, setEditorShown] = useState(false);
   const dialogOpen = actions.dialog !== null || actions.conflict !== null || uploads.pending !== null;
-  const focusList = useCallback(() => listRef.current?.focus({ preventScroll: true }), []);
+  /** Something else needs the keys now: a dialog would take them back and select its whole field */
+  const keysTaken = useRef(false);
+  keysTaken.current = dialogOpen || editorShown;
+  const focusList = useCallback(() => {
+    if (!keysTaken.current) listRef.current?.focus({ preventScroll: true });
+  }, []);
 
   // The list gets the keys back after a dialog, and in a folder that just opened,
   // also from the button that opened it. Never from where the user types.
@@ -275,6 +295,8 @@ export function FileManager({ server, sessionTabId, onOpenTerminal }: FileManage
           confirmLabel: "Stop and close",
           cancelLabel: "Keep open",
           destructive: true,
+          icon: Upload,
+          tone: "amber",
         })
       );
     });
@@ -289,30 +311,36 @@ export function FileManager({ server, sessionTabId, onOpenTerminal }: FileManage
     saveSort(next);
   };
 
-  const emptyFolder = (
-    <EmptyState
-      icon={FolderOpen}
-      title="This folder is empty"
-      description={
-        all.length > 0
-          ? `Except for ${plural(all.length, "hidden item")}.`
-          : "Drop files here to upload them."
-      }
-      action={
-        all.length > 0 ? (
-          <Button variant="outline" size="sm" onClick={() => setShowHidden(true)}>
+  const emptyFolder =
+    all.length > 0 ? (
+      <EmptyState
+        art="projects"
+        title="Only hidden files here"
+        description={`${plural(all.length, "hidden item")} ${all.length === 1 ? "is" : "are"} not shown.`}
+        action={
+          <Button variant="secondary" onClick={toggleHidden}>
             <Eye />
             Show hidden files
           </Button>
-        ) : (
-          <Button variant="outline" size="sm" onClick={commands.uploadFiles} disabled={!connected}>
-            <Upload />
-            Upload files
-          </Button>
-        )
-      }
-    />
-  );
+        }
+      />
+    ) : (
+      <EmptyState
+        art="projects"
+        title="This folder is empty"
+        description="Drop files here to upload them."
+        action={
+          connected && (
+            <Button onClick={commands.uploadFiles}>
+              <Upload />
+              Upload files
+            </Button>
+          )
+        }
+      />
+    );
+  const lostLine =
+    fm.status === "connected" ? "connected" : fm.status === "connecting" ? "connecting" : ("lost" as const);
 
   return (
     <div className="surface-card @container relative flex h-full flex-col overflow-hidden">
@@ -337,7 +365,7 @@ export function FileManager({ server, sessionTabId, onOpenTerminal }: FileManage
             searchOpen={searchOpen}
             onToggleSearch={() => setSearchOpen(!searchOpen)}
             showHidden={showHidden}
-            onToggleHidden={() => setShowHidden(!showHidden)}
+            onToggleHidden={toggleHidden}
             historyOpen={historyOpen}
             onToggleHistory={() => setHistoryOpen(!historyOpen)}
             onNavigate={actions.navigate}
@@ -347,14 +375,29 @@ export function FileManager({ server, sessionTabId, onOpenTerminal }: FileManage
           />
 
           {/* Lost connection: the files stay visible */}
-          {!connected && (
-            <ConnectionLost
-              server={server}
-              reconnecting={fm.status === "connecting"}
-              error={fm.connectionError}
-              onReconnect={() => void connect()}
-            />
-          )}
+          <ConnectionLost
+            server={server}
+            status={lostLine}
+            error={fm.connectionError}
+            onReconnect={() => void connect()}
+          />
+          <NoticeSlot className="px-3 pb-2">
+            {fm.elsewhere && fm.elsewhere.path === browser.path && (
+              <Notice
+                tone="warning"
+                icon={FolderSearch}
+                title={`Couldn't open ${fm.elsewhere.wanted}`}
+                action={
+                  <Button size="sm" variant="ghost" className="text-blue-ink" onClick={fm.forgetElsewhere}>
+                    Got it
+                  </Button>
+                }
+              >
+                {explainRefusal(fm.elsewhere.reason, { username: server.username, action: "read" }).text} This is{" "}
+                {fm.elsewhere.path} instead.
+              </Notice>
+            )}
+          </NoticeSlot>
 
           {/* File list, and where files can be dropped */}
           <div ref={dropZoneRef} className="relative min-h-0 flex-1 overflow-hidden">
@@ -363,12 +406,12 @@ export function FileManager({ server, sessionTabId, onOpenTerminal }: FileManage
                 <motion.div
                   initial={{ opacity: 0, scale: 0.98 }}
                   animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.98 }}
-                  transition={{ duration: 0.16, ease: "easeOut" }}
-                  className="pointer-events-none absolute inset-2 z-10 flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-primary bg-blue-soft/95 px-6 text-center text-blue-ink"
+                  exit={{ opacity: 0, transition: { duration: 0.12 } }}
+                  transition={{ duration: 0.2, ease: EASE_OUT }}
+                  className="pointer-events-none absolute inset-2 z-10 flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-primary bg-blue-soft/95 px-6 text-center text-blue-ink"
                 >
-                  <FileUp className="size-8" />
-                  <p className="font-display text-[17px] font-semibold">
+                  <Upload className="size-8" />
+                  <p className="font-display text-xl font-bold text-foreground">
                     {connected ? "Drop to upload" : "Not connected"}
                   </p>
                   <p className="max-w-full text-[13px] break-words">
@@ -382,17 +425,26 @@ export function FileManager({ server, sessionTabId, onOpenTerminal }: FileManage
 
             {!browser.entries ? (
               fm.listError ? (
-                <ErrorState
-                  title={`Couldn't open ${folder}`}
-                  error={serverErrorText(fm.listError)}
+                <LoadFailed
+                  className="h-full overflow-y-auto"
+                  title="Couldn't open this folder"
+                  error={fm.listError}
+                  username={server.username}
                   onRetry={() => void fm.openCurrentFolder()}
+                  // Every folder above it was tried too, so the way back is the list of servers
+                  actions={
+                    <Button variant="secondary" onClick={() => useServerSessionStore.getState().setVisible(false)}>
+                      <ArrowLeft />
+                      Go to servers
+                    </Button>
+                  }
                 />
               ) : (
                 <FileRowsSkeleton />
               )
             ) : entries.length === 0 ? (
               <div
-                className={cn("h-full overflow-y-auto transition-opacity", browser.opening && "opacity-50 delay-150")}
+                className={cn("h-full overflow-y-auto transition-opacity", browser.opening && "opacity-60 delay-[120ms]")}
                 onContextMenu={(e) => setMenuAt({ x: e.clientX, y: e.clientY })}
               >
                 {emptyFolder}
@@ -418,12 +470,13 @@ export function FileManager({ server, sessionTabId, onOpenTerminal }: FileManage
 
           <AnimatePresence initial={false}>
             {historyOpen && (
-              <TransferHistory key="history" serverId={server.id} onClose={() => setHistoryOpen(false)} />
+              <TransferHistory key="history" serverId={server.id} serverName={server.name} onClose={() => setHistoryOpen(false)} />
             )}
             {fm.transfers.length > 0 && (
               <TransferQueue
                 key="queue"
                 transfers={fm.transfers}
+                username={server.username}
                 onClear={fm.clearFinishedTransfers}
                 onCancel={fm.cancelTransfer}
                 onRetry={fm.retry}
@@ -439,7 +492,7 @@ export function FileManager({ server, sessionTabId, onOpenTerminal }: FileManage
               space={space}
               commands={commands}
               context={context}
-              pasteCount={clipboard?.entries.length ?? 0}
+              onStopMeasure={(entry) => sizes.stop(entry.path)}
               onForgetPaste={() => setFileClipboard(null)}
               onClear={() => {
                 setSelection(NOTHING);
@@ -476,7 +529,7 @@ export function FileManager({ server, sessionTabId, onOpenTerminal }: FileManage
 
           <FileMenu
             at={menuAt}
-            groups={selected.length > 0 ? entryMenu(selected, commands, context) : folderMenu(commands, context)}
+            menu={() => (selected.length > 0 ? entryMenu(selected, commands, context) : folderMenu(commands, context))}
             onClose={() => {
               setMenuAt(null);
               // Not only when it has faded out: the next key may come before that.
@@ -495,10 +548,14 @@ export function FileManager({ server, sessionTabId, onOpenTerminal }: FileManage
         uploads={uploads}
         sizes={sizes}
         serverName={server.name}
+        username={server.username}
       />
-      {editor.tabs.length > 0 && (
-        <FileEditorModal editor={editor} serverName={server.name} onShown={setEditorShown} />
-      )}
+      <FileEditorModal
+        editor={editor}
+        serverName={server.name}
+        onCopyPath={(path) => actions.copyPaths([{ path }])}
+        onShown={setEditorShown}
+      />
     </div>
   );
 }

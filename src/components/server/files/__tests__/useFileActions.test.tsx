@@ -29,6 +29,7 @@ import { useFileActions, type FileActions } from "../useFileActions";
 const editor = { follow: vi.fn(), drop: vi.fn() };
 const external = { follow: vi.fn(), drop: vi.fn() };
 const onChanged = vi.fn();
+const reveal = vi.fn();
 let transfers: ReturnType<typeof useFileTransfers>;
 let actions: FileActions;
 let root: Root;
@@ -44,7 +45,7 @@ const session = {
 };
 function Harness() {
   transfers = useFileTransfers(session);
-  const fm = { ...transfers, protocol: "sftp", home: "/home/dina", browser: { path: "/www" } };
+  const fm = { ...transfers, protocol: "sftp", home: "/home/dina", browser: { path: "/www", now: { current: { path: "/www" } }, reveal } };
   actions = useFileActions(
     fm as unknown as FileManagerSession,
     editor as unknown as FileEditor,
@@ -163,4 +164,6 @@ test("links that an archive may not bring along are said to be left out", async 
     title: "Extracted site.zip",
     detail: "Left out 1 link that leads out of the folder.",
   });
+  // What is new in the folder on screen is shown
+  expect(reveal).toHaveBeenCalledExactlyOnceWith("/www/site");
 });

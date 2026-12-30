@@ -1,8 +1,10 @@
 import { useEffect, useRef } from "react";
 import { motion } from "framer-motion";
-import { Pencil, RotateCw, X } from "lucide-react";
+import { Pencil, RotateCw, Terminal, X } from "lucide-react";
 import { Art } from "@/components/ui/art";
 import { Button } from "@/components/ui/button";
+import { EASE_LEAVE, EASE_OUT, GLIDE } from "@/components/ui/motion";
+import { Plate } from "@/components/ui/plate";
 import { Spinner } from "@/components/ui/spinner";
 import type { SshSessionState } from "@/hooks/useSshSession";
 import { explainConnectionError } from "@/lib/serverConnect";
@@ -109,7 +111,6 @@ export function ReconnectCard({
   }, []);
 
   const gap = trying && !waiting ? 4 : 12;
-  const spring = { type: "spring" as const, stiffness: 420, damping: 34 };
   const size = compact ? "sm" : "default";
   return (
     <motion.div
@@ -123,26 +124,30 @@ export function ReconnectCard({
         ref={cardRef}
         tabIndex={-1}
         aria-label={title}
-        initial={{ scale: 0.96, y: 10 }}
-        animate={{ scale: 1, y: 0 }}
-        exit={{ scale: 0.98 }}
-        transition={spring}
+        initial={{ scale: 0.94, y: 18 }}
+        animate={{ scale: 1, y: 0, transition: { duration: 0.42, ease: EASE_OUT } }}
+        exit={{ scale: 0.97, y: 8, transition: { duration: 0.17, ease: EASE_LEAVE } }}
         className={cn(
           "elev-pop m-auto flex w-full flex-col items-center bg-card text-center text-foreground outline-none",
           compact ? "max-w-[340px] gap-2 rounded-2xl px-3 py-2.5" : "max-w-[440px] gap-4 rounded-3xl px-6 py-5",
         )}
       >
-        <div
-          className={cn("flex h-16 items-center justify-center [@media(max-height:640px)]:hidden", compact && "hidden")}
-          aria-hidden
-        >
-          <motion.div animate={{ x: -gap }} transition={spring}>
-            <Art name="plug-left" className="h-auto w-24" />
-          </motion.div>
-          <motion.div animate={{ x: gap }} transition={spring}>
-            <Art name="plug-right" className="h-auto w-24" />
-          </motion.div>
-        </div>
+        {ending?.kind === "closed" && !trying ? (
+          // Nothing went wrong, so no broken plug
+          <Plate icon={Terminal} size="lg" className={cn("motion-mark", compact && "hidden")} />
+        ) : (
+          <div
+            className={cn("flex h-16 items-center justify-center [@media(max-height:640px)]:hidden", compact && "hidden")}
+            aria-hidden
+          >
+            <motion.div animate={{ x: -gap }} transition={GLIDE}>
+              <Art name="plug-left" className="h-auto w-24" />
+            </motion.div>
+            <motion.div animate={{ x: gap }} transition={GLIDE}>
+              <Art name="plug-right" className="h-auto w-24" />
+            </motion.div>
+          </div>
+        )}
         <div className="w-full space-y-1">
           {/* The countdown stays out of the live region, or it is read every second. */}
           <h2 role="status" className={cn("font-display font-bold", compact ? "text-[15px]" : "text-xl")}>
@@ -169,13 +174,13 @@ export function ReconnectCard({
             </Button>
           )}
           {trying && (
-            <Button variant="outline" size={size} onClick={onStop}>
+            <Button variant="secondary" size={size} onClick={onStop}>
               <X />
               Stop
             </Button>
           )}
           {ending?.kind === "failed" && !trying && (
-            <Button variant="outline" size={size} onClick={onEdit}>
+            <Button variant="secondary" size={size} onClick={onEdit}>
               <Pencil />
               Edit server
             </Button>

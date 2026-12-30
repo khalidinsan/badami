@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
+import { Collapse, EASE_OUT, ListRow } from "@/components/ui/motion";
+import { Tip } from "@/components/ui/tooltip";
+import { explainRefusal } from "@/lib/serverErrors";
 import {
   Ban,
   Check,
@@ -34,6 +37,8 @@ import { plural } from "./files/format";
 
 interface TransferQueueProps {
   transfers: QueueItem[];
+  /** Who is signed in, for what the server refuses */
+  username: string;
   onClear: () => void;
   onCancel: (item: QueueItem) => void;
   onRetry: (item: QueueItem) => void;
@@ -53,7 +58,7 @@ function titleOf(state: "running" | "done" | "failed", items: QueueItem[]): stri
 const CLOSE_AFTER_MS = 4000;
 
 /** What the card says about everything that runs together, or how it all ended. */
-function summarize(transfers: QueueItem[]) {
+function summarize(transfers: QueueItem[], username: string) {
   const runs = new Set(transfers.filter(isTransferActive).map((t) => t.run));
   if (runs.size > 0) {
     const items = transfers.filter((t) => runs.has(t.run) && t.status !== "cancelled");
@@ -71,22 +76,31 @@ function summarize(transfers: QueueItem[]) {
   const failed = transfers.filter((t) => t.status === "failed");
   const done = transfers.filter((t) => t.status === "completed");
   if (failed.length > 0) {
+    // The same reason for all is said once, up here
+    const reason = failed.every((t) => t.error === failed[0].error) ? failed[0].error : undefined;
     return {
       title: titleOf("failed", failed),
-      detail: done.length > 0 ? `${titleOf("done", done)}.` : "The reason is below.",
+      detail:
+        reason !== undefined
+          ? explainRefusal(reason, { username }).text
+          : done.length > 0
+            ? `${titleOf("done", done)}.`
+            : "For different reasons.",
       failed: true,
+      sharedReason: reason !== undefined,
     };
   }
   return done.length > 0
-    ? { title: titleOf("done", done), detail: "Everything is done." }
-    : { title: "Stopped", detail: "You canceled it." };
+    ? { title: titleOf("done", done), detail: "Everything is done" }
+    : { title: "Stopped", detail: "You canceled it", stopped: true };
 }
 
-export function TransferQueue({ transfers, onClear, onCancel, onRetry }: TransferQueueProps) {
+export function TransferQueue({ transfers, username, onClear, onCancel, onRetry }: TransferQueueProps) {
   const active = transfers.filter(isTransferActive);
+  const retriable = transfers.filter((t) => t.status === "failed" && canRetry(t));
   const failedCount = transfers.filter((t) => t.status === "failed").length;
   const [open, setOpen] = useState(false);
-  const { title, detail, progress, failed } = summarize(transfers);
+  const { title, detail, progress, failed, stopped, sharedReason } = summarize(transfers, username);
   const showList = open || failedCount > 0;
   const canClear = finishedTransfers(transfers).length > 0;
 
@@ -109,76 +123,96 @@ export function TransferQueue({ transfers, onClear, onCancel, onRetry }: Transfe
       onPointerLeave={() => setHovered(false)}
       onFocus={() => setFocused(true)}
       onBlur={(e) => setFocused(e.currentTarget.contains(e.relatedTarget))}
-      initial={{ opacity: 0, y: 16 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: 16 }}
-      transition={{ type: "spring", stiffness: 420, damping: 34 }}
-      // Room on the right for the floating AI button
-      className="mr-20 mt-2 mb-3 ml-3 shrink-0 rounded-xl bg-well p-3 [@media(max-height:560px)]:mt-1 [@media(max-height:560px)]:mb-1.5 [@media(max-height:560px)]:px-3 [@media(max-height:560px)]:py-1.5"
+      initial={{ height: 0, opacity: 0 }}
+      animate={{ height: "auto", opacity: 1 }}
+      exit={{ height: 0, opacity: 0, transition: { duration: 0.2, ease: EASE_OUT } }}
+      transition={{ duration: 0.26, ease: EASE_OUT }}
+      className="shrink-0 overflow-hidden"
     >
-      <div className="flex items-center gap-3">
-        {active.length > 0 ? (
-          <Art name="sync" className="size-11 [@media(max-height:560px)]:size-8" />
-        ) : (
-          <motion.span
-            initial={{ scale: 0.4 }}
-            animate={{ scale: 1 }}
-            transition={{ type: "spring", stiffness: 480, damping: 18 }}
-            className={cn(
-              "grid size-8 shrink-0 place-items-center rounded-full",
-              failed ? "bg-danger-soft text-danger-ink" : "bg-success-soft text-success-ink",
-            )}
-          >
-            {failed ? <CircleAlert className="size-4" /> : <Check className="size-4" strokeWidth={3} />}
-          </motion.span>
-        )}
-        <div className="min-w-0 flex-1" role="status">
-          <p className="truncate text-[13px] font-semibold">{title}</p>
-          <p className="truncate text-xs text-muted-foreground tabular-nums">{detail}</p>
+      <div className="mx-3 mt-2 mb-3 rounded-2xl bg-well p-3 [@media(max-height:560px)]:mt-1 [@media(max-height:560px)]:mb-1.5 [@media(max-height:560px)]:py-1.5">
+        <div className="flex items-center gap-3">
+          {active.length > 0 ? (
+            <Art name="sync" className="size-11 [@media(max-height:560px)]:size-8" />
+          ) : (
+            <motion.span
+              initial={{ scale: 0.4 }}
+              animate={{ scale: 1 }}
+              transition={{ type: "spring", stiffness: 480, damping: 18 }}
+              className={cn(
+                "grid size-8 shrink-0 place-items-center rounded-full",
+                failed
+                  ? "bg-danger-soft text-danger-ink"
+                  : stopped
+                    ? "bg-track text-ink-2"
+                    : "bg-success-soft text-success-ink",
+              )}
+            >
+              {failed ? <CircleAlert className="size-4" /> : stopped ? <Ban className="size-4" /> : <Check className="size-4" strokeWidth={3} />}
+            </motion.span>
+          )}
+          <div className="min-w-0 flex-1" role="status">
+            <p className="truncate text-[13px] font-semibold">{title}</p>
+            <p className={cn("text-xs text-muted-foreground tabular-nums", failed ? "break-words" : "truncate")}>{detail}</p>
+          </div>
+          {failedCount === 0 && !stopped && (
+            <Tip label={open ? "Hide the files" : "Show the files"}>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-expanded={open}
+                aria-label={open ? "Hide the files" : "Show the files"}
+                onClick={() => setOpen(!open)}
+              >
+                <ChevronDown className={cn("transition-transform duration-200 ease-out-quint", !open && "rotate-180")} />
+              </Button>
+            </Tip>
+          )}
+          {retriable.length > 1 && (
+            <Button variant="secondary" size="sm" onClick={() => retriable.forEach(onRetry)}>
+              <RotateCcw />
+              Try all again
+            </Button>
+          )}
+          {canClear && (
+            <Button variant="ghost" size="sm" onClick={onClear}>
+              Clear finished
+            </Button>
+          )}
+          {active.length > 0 && (
+            <Tip label={active.length === 1 ? "Cancel" : "Cancel all"}>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={active.length === 1 ? "Cancel" : "Cancel all"}
+                // The waiting ones first, so that none starts in between
+                onClick={() => [...active].reverse().forEach(onCancel)}
+              >
+                <X />
+              </Button>
+            </Tip>
+          )}
         </div>
-        {failedCount === 0 && (
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-expanded={open}
-            aria-label={open ? "Hide the files" : "Show the files"}
-            title={open ? "Hide the files" : "Show the files"}
-            onClick={() => setOpen(!open)}
-          >
-            <ChevronDown className={cn("transition-transform", !open && "rotate-180")} />
-          </Button>
-        )}
-        {canClear && (
-          <Button variant="ghost" size="sm" onClick={onClear}>
-            <Trash2 />
-            Clear finished
-          </Button>
-        )}
-        {active.length > 0 && (
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={active.length === 1 ? "Cancel" : "Cancel all"}
-            title={active.length === 1 ? "Cancel" : "Cancel all"}
-            // The waiting ones first, so that none starts in between
-            onClick={() => [...active].reverse().forEach(onCancel)}
-          >
-            <X />
-          </Button>
-        )}
-      </div>
-      {active.length > 0 && <ProgressBar className="mt-2.5" value={progress} label={title} />}
+        {active.length > 0 && <ProgressBar className="mt-2.5" value={progress} label={title} />}
 
-      {showList && (
-        <ul className="mt-2 max-h-36 overflow-y-auto border-t border-border pt-2 [@media(max-height:560px)]:mt-1 [@media(max-height:560px)]:max-h-14 [@media(max-height:560px)]:pt-1">
-          <AnimatePresence initial={false}>
-            {/* What went wrong first: the list is short in a small window */}
-            {[...transfers].sort((a, b) => Number(b.status === "failed") - Number(a.status === "failed")).map((item) => (
-              <TransferRow key={item.id} item={item} onCancel={onCancel} onRetry={onRetry} />
-            ))}
-          </AnimatePresence>
-        </ul>
-      )}
+        <Collapse open={showList}>
+          {/* Room on the right for the floating AI button */}
+          <ul className="mt-2 max-h-36 overflow-y-auto pr-16 [@media(max-height:560px)]:mt-1 [@media(max-height:560px)]:max-h-14">
+            <AnimatePresence initial={false}>
+              {/* What went wrong first: the list is short in a small window */}
+              {[...transfers].sort((a, b) => Number(b.status === "failed") - Number(a.status === "failed")).map((item) => (
+                <ListRow key={item.id}>
+                  <TransferRow
+                    item={item}
+                    reason={sharedReason || !item.error ? undefined : explainRefusal(item.error, { username }).text}
+                    onCancel={onCancel}
+                    onRetry={onRetry}
+                  />
+                </ListRow>
+              ))}
+            </AnimatePresence>
+          </ul>
+        </Collapse>
+      </div>
     </motion.section>
   );
 }
@@ -205,34 +239,32 @@ function describe(item: QueueItem) {
   return { Icon: down ? Download : Upload, kind: down ? "Download" : "Upload", text: item.fileName, title: item.remotePath };
 }
 
+// A file from a code editor is uploaded again by saving it there
+const canRetry = (item: QueueItem) => isTask(item) || item.expectedMtime === undefined;
+
 function TransferRow({
   item,
+  reason,
   onCancel,
   onRetry,
 }: {
   item: QueueItem;
+  /** Why it failed, unless it is said for all */
+  reason?: string;
   onCancel: (item: QueueItem) => void;
   onRetry: (item: QueueItem) => void;
 }) {
   const { Icon, kind, text, title } = describe(item);
-  // A file from a code editor is uploaded again by saving it there
-  const canRetry = isTask(item) || item.expectedMtime === undefined;
   return (
-    <motion.li
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.16 }}
-      className="flex min-h-8 items-center gap-2 px-1 text-xs"
-    >
+    <li className="flex min-h-9 items-center gap-2 px-1 text-[13px]">
       <Icon className="size-3.5 shrink-0 text-blue-ink" aria-label={kind} />
       <div className="min-w-0 flex-1">
         <p className="truncate" title={title}>
           {text}
         </p>
-        {item.error && (
-          <p className="break-words text-[11px] text-danger-ink" role="alert">
-            {item.error}
+        {reason && (
+          <p className="text-xs break-words text-danger-ink" role="alert">
+            {reason}
           </p>
         )}
       </div>
@@ -241,7 +273,7 @@ function TransferRow({
       {item.status === "transferring" && (
         <>
           <ProgressBar
-            className="w-16"
+            className="w-20"
             value={item.progress > 0 ? item.progress / 100 : undefined}
             label={item.fileName}
           />
@@ -256,7 +288,6 @@ function TransferRow({
           size="icon-xs"
           onClick={() => onCancel(item)}
           aria-label={`Cancel ${item.fileName}`}
-          title="Cancel"
         >
           <X />
         </Button>
@@ -271,12 +302,12 @@ function TransferRow({
           <Ban className="size-3.5" /> Canceled
         </span>
       )}
-      {item.status === "failed" && canRetry && (
+      {item.status === "failed" && canRetry(item) && (
         <Button variant="ghost" size="xs" onClick={() => onRetry(item)}>
           <RotateCcw />
-          Retry
+          Try again
         </Button>
       )}
-    </motion.li>
+    </li>
   );
 }

@@ -4,6 +4,7 @@ import type { FileManagerSession } from "@/hooks/useFileManager";
 import { isWithin, joinRemotePath, parentPath } from "@/lib/remoteFiles";
 import { CompressDialog, ExtractDialog } from "./dialogs/ArchiveDialogs";
 import { DeleteDialog } from "./dialogs/DeleteDialog";
+import { UsernameContext } from "./dialogs/FormDialog";
 import { DownloadUrlDialog, LinkDialog, NewEntryDialog, RenameDialog } from "./dialogs/NameDialogs";
 import { PermissionsDialog } from "./dialogs/PermissionsDialog";
 import { CannotOpenDialog, ImagePreview, TextPreview } from "./dialogs/PreviewDialogs";
@@ -14,7 +15,6 @@ import type { FileActions } from "./useFileActions";
 import type { FileUploads } from "./useFileUploads";
 import type { useFolderSizes } from "./useFolderSizes";
 
-
 interface FileDialogsProps {
   fm: FileManagerSession;
   editor: FileEditor;
@@ -23,10 +23,19 @@ interface FileDialogsProps {
   uploads: FileUploads;
   sizes: ReturnType<typeof useFolderSizes>;
   serverName: string;
+  username: string;
 }
 
 /** The dialog that is open, if any. Questions of running work wait for their turn. */
-export function FileDialogs({ fm, editor, external, actions, uploads, sizes, serverName }: FileDialogsProps) {
+export function FileDialogs(props: FileDialogsProps) {
+  return (
+    <UsernameContext value={props.username}>
+      <OpenDialog {...props} />
+    </UsernameContext>
+  );
+}
+
+function OpenDialog({ fm, editor, external, actions, uploads, sizes, serverName, username }: FileDialogsProps) {
   const { dialog, setDialog, conflict } = actions;
   const ssh = fm.protocol === "sftp";
   const onClose = () => setDialog(null);
@@ -102,6 +111,7 @@ export function FileDialogs({ fm, editor, external, actions, uploads, sizes, ser
         <DeleteDialog
           entries={entries}
           serverName={serverName}
+          username={username}
           measure={ssh ? fm.measure : null}
           unsaved={editor.tabs
             .filter((t) => isDirty(t) && paths.some((p) => isWithin(t.path, p)))
@@ -188,7 +198,11 @@ export function FileDialogs({ fm, editor, external, actions, uploads, sizes, ser
       return dialog.type === "image" ? (
         <ImagePreview {...common} read={fm.readImage} />
       ) : (
-        <TextPreview {...common} content={dialog.content} />
+        <TextPreview
+          {...common}
+          read={fm.readFile}
+          onNotText={(reason) => setDialog({ type: "cannotOpen", entry, reason })}
+        />
       );
     }
     case "cannotOpen":

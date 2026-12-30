@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createElement, useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { Code, FileDiff } from "lucide-react";
 import { toast } from "sonner";
 import { v4 as uuidv4 } from "uuid";
 import type { FileManagerSession } from "@/hooks/useFileManager";
@@ -70,7 +71,9 @@ export function useExternalEditor(fm: FileManagerSession, serverName: string) {
       const replace = await confirmAction({
         title: `${name} changed on ${serverName}`,
         description:
-          "Someone or something else changed this file since you opened it in your code editor. Overwrite it with your version?",
+          "Something else changed it since you opened it. Overwrite it with your version?",
+        icon: FileDiff,
+        tone: "amber",
         confirmLabel: "Overwrite",
         cancelLabel: "Don't upload",
         destructive: true,
@@ -108,7 +111,7 @@ export function useExternalEditor(fm: FileManagerSession, serverName: string) {
       const names = [...watched.values()].map((f) => f.local.name).join(", ");
       watched.clear();
       toast.info(`Changes to ${names} are no longer uploaded`, {
-        description: `The Files session on ${serverName} was closed.`,
+        description: `The Files session on ${serverName} was closed`,
       });
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the session ends
@@ -146,7 +149,8 @@ export function useExternalEditor(fm: FileManagerSession, serverName: string) {
         });
         await openInCodeEditor(path);
         toast.info(`Opened ${name} in your code editor`, {
-          description: `Each time you save it, it is uploaded to ${serverName}.`,
+          description: `Each time you save it, it goes to ${serverName}`,
+          icon: createElement(Code),
         });
       } catch (err) {
         toastError(`Couldn't open ${name} in a code editor`, serverErrorText(err));

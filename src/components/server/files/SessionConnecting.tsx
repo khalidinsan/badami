@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { List, RefreshCw, WifiOff, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConnectionPanel, type StepState } from "@/components/ui/connection-panel";
+import { useFlash } from "@/components/ui/motion";
+import { Notice, NoticeSlot } from "@/components/ui/notice";
 import { Spinner } from "@/components/ui/spinner";
 import { explainConnectionError } from "@/lib/serverConnect";
-import { cn } from "@/lib/utils";
 import { useServerSessionStore } from "@/stores/serverSessionStore";
 import type { ServerCredentialRow } from "@/types/db";
 
@@ -80,7 +81,7 @@ export function SessionConnecting({
                 <RefreshCw />
                 Try again
               </Button>
-              <Button variant="outline" onClick={() => setVisible(false)}>
+              <Button variant="secondary" onClick={() => setVisible(false)}>
                 <List />
                 Go to servers
               </Button>
@@ -89,7 +90,7 @@ export function SessionConnecting({
               </Button>
             </>
           ) : (
-            <Button variant="outline" onClick={() => void closeTab(sessionTabId)}>
+            <Button variant="secondary" onClick={() => void closeTab(sessionTabId)}>
               <X />
               Stop
             </Button>
@@ -100,38 +101,53 @@ export function SessionConnecting({
   );
 }
 
-/** The connection was lost, but what was loaded is still on screen. */
+/** The connection was lost, but what was loaded is still on screen. Says for a moment that it is back. */
 export function ConnectionLost({
   server,
-  reconnecting,
+  status,
   error,
   onReconnect,
+  className = "px-3 pb-2",
 }: {
   server: ServerCredentialRow;
-  reconnecting: boolean;
+  status: "connected" | "connecting" | "lost";
   error: unknown;
   onReconnect: () => void;
+  /** Space around it, while it is there */
+  className?: string;
 }) {
+  const [back, flashBack] = useFlash();
+  const wasLost = useRef(false);
+  useEffect(() => {
+    if (status !== "connected") wasLost.current = true;
+    else if (wasLost.current) {
+      wasLost.current = false;
+      flashBack();
+    }
+  }, [status]);
+
   return (
-    <div
-      role="status"
-      className={cn(
-        "mx-3 mb-2 flex shrink-0 items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] transition-colors",
-        reconnecting ? "bg-blue-soft text-blue-ink" : "bg-warning-soft text-warning-ink",
+    <NoticeSlot className={className}>
+      {status === "connecting" ? (
+        <Notice tone="blue" icon={<Spinner />} title={`Reconnecting to ${server.name}`} />
+      ) : status === "lost" ? (
+        <Notice
+          tone="warning"
+          icon={WifiOff}
+          title="Not connected"
+          raw={explainConnectionError(error ?? "The connection ended.", server).raw}
+          action={
+            <Button size="sm" variant="secondary" onClick={onReconnect}>
+              <RefreshCw />
+              Reconnect
+            </Button>
+          }
+        >
+          You can still look around.
+        </Notice>
+      ) : (
+        back && <Notice tone="success" title="Connected again" />
       )}
-    >
-      {reconnecting ? <Spinner /> : <WifiOff className="size-4 shrink-0" />}
-      <span className="min-w-0 flex-1 break-words">
-        {reconnecting
-          ? `Reconnecting to ${server.name}`
-          : `Not connected. ${explainConnectionError(error ?? "The connection ended.", server).raw}`}
-      </span>
-      {!reconnecting && (
-        <Button size="sm" variant="outline" onClick={onReconnect}>
-          <RefreshCw />
-          Reconnect
-        </Button>
-      )}
-    </div>
+    </NoticeSlot>
   );
 }

@@ -38,7 +38,7 @@ export function SaveState({ saving, dirty }: { saving: boolean; dirty: boolean }
         </>
       ) : dirty ? (
         <>
-          <span className="size-2 rounded-full bg-almond" /> Unsaved changes
+          <span className="size-2 rounded-full bg-almond" /> Not saved
         </>
       ) : (
         <>

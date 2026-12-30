@@ -1,7 +1,6 @@
 import { useState, useCallback, useRef, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { toast } from "sonner";
 import { v4 as uuidv4 } from "uuid";
 import { announceFolderChanges, onFolderChanges } from "@/components/server/files/folderChanges";
 import { useFileBrowser } from "@/components/server/files/useFileBrowser";
@@ -45,6 +44,8 @@ export function useFileManager({
   /** Why the last connection failed or ended */
   const [connectionError, setConnectionError] = useState<unknown>(null);
   const [listError, setListError] = useState<unknown>(null);
+  /** The wanted folder couldn't be opened, so this one is shown */
+  const [elsewhere, setElsewhere] = useState<{ wanted: string; path: string; reason: unknown } | null>(null);
   /** Home folder of the user on the server, when it is known */
   const [home, setHome] = useState<string | null>(null);
 
@@ -113,11 +114,10 @@ export function useFileManager({
    */
   const settle = useCallback(
     async (folder: string) => {
+      setElsewhere(null);
       const other = await openNearest(folder);
       if (!other) return;
-      toast.info(`Couldn't open ${folder}, so this is ${other.path} instead.`, {
-        description: serverErrorText(other.reason),
-      });
+      setElsewhere({ wanted: folder, ...other });
     },
     [openNearest],
   );
@@ -332,6 +332,8 @@ export function useFileManager({
     home,
     browser,
     listError,
+    elsewhere,
+    forgetElsewhere: useCallback(() => setElsewhere(null), []),
     connect,
     openCurrentFolder,
     refresh,

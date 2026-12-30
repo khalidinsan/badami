@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { motion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 import { FolderOpen, PanelLeft, Search, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { drawerMotion } from "@/components/ui/motion";
 import { Spinner } from "@/components/ui/spinner";
-import { useCloseInnerTab, useTabKeydown } from "@/components/layout/TabActive";
+import { Tip } from "@/components/ui/tooltip";
+import { useCloseInnerTab, useTabActive, useTabKeydown } from "@/components/layout/TabActive";
 import { useShowing } from "@/lib/currentView";
+import { withMod } from "../files/shortcuts";
 import { isMacOS } from "@/lib/platform";
 import { useUnsavedWork } from "@/lib/quit";
 import { cn } from "@/lib/utils";
@@ -31,11 +34,13 @@ export function RemoteIDE({ server, sessionTabId }: Props) {
   useEffect(() => session.setServer(server), [session, server]);
 
   useEffect(() => {
-    const { setCloseGuard } = useServerSessionStore.getState();
+    const { setCloseGuard, setReconnect } = useServerSessionStore.getState();
+    setReconnect(sessionTabId, () => void session.connect().catch(() => {}));
     setCloseGuard(sessionTabId, () => session.confirmLeave());
     session.start();
     return () => {
       setCloseGuard(sessionTabId, null);
+      setReconnect(sessionTabId, null);
       session.stop();
     };
   }, [session, sessionTabId]);
@@ -85,29 +90,19 @@ function Ide({ server }: { server: ServerCredentialRow }) {
 
   return (
     <div className="flex h-full flex-col">
-      {status !== "connected" && (
-        <div className="shrink-0 pt-3">
-          <ConnectionLost
-            server={server}
-            reconnecting={status !== "disconnected"}
-            error={connectionError}
-            onReconnect={retry}
-          />
-        </div>
-      )}
+      <ConnectionLost
+        className="shrink-0 px-3 pt-3"
+        server={server}
+        status={status === "connected" ? "connected" : status === "disconnected" ? "lost" : "connecting"}
+        error={connectionError}
+        onReconnect={retry}
+      />
       <div className="min-h-0 flex-1">
         {workingDir ? <Workspace key={workingDir} workingDir={workingDir} /> : <FolderPicker />}
       </div>
     </div>
   );
 }
-
-/** A side panel slides in from its own edge. */
-const panel = (from: number) => ({
-  initial: { opacity: 0, x: from },
-  animate: { opacity: 1, x: 0 },
-  transition: { type: "spring" as const, stiffness: 420, damping: 34 },
-});
 
 function Workspace({ workingDir }: { workingDir: string }) {
   const session = useIdeSession();
@@ -126,6 +121,7 @@ function Workspace({ workingDir }: { workingDir: string }) {
   const { toggleSidebar, toggleAiSidebar } = session.store.getState();
   const [cursor, setCursor] = useState({ line: 1, col: 1 });
   const [quickOpen, setQuickOpen] = useState(false);
+  const { isActive } = useTabActive();
   const [fileDragging, setFileDragging] = useState(false);
   const [reveal, setReveal] = useState<{ path: string } | null>(null);
   const [treeWidth, setTreeWidth] = useState(220);
@@ -178,16 +174,17 @@ function Workspace({ workingDir }: { workingDir: string }) {
   return (
     <div className="relative flex h-full flex-col">
       <div className="flex shrink-0 items-center gap-1 px-3 py-2.5">
-        <Button
-          variant={sidebarOpen ? "secondary" : "ghost"}
-          size="icon-sm"
-          onClick={toggleSidebar}
-          aria-label="Toggle file tree"
-          aria-pressed={sidebarOpen}
-          title={`Toggle file tree (${mac ? "⌘B" : "Ctrl+B"})`}
-        >
-          <PanelLeft />
-        </Button>
+        <Tip label="File tree" keys={withMod("B")}>
+          <Button
+            variant={sidebarOpen ? "secondary" : "ghost"}
+            size="icon-sm"
+            onClick={toggleSidebar}
+            aria-label="Toggle file tree"
+            aria-pressed={sidebarOpen}
+          >
+            <PanelLeft />
+          </Button>
+        </Tip>
         <span className="min-w-0 truncate px-2 font-mono text-xs text-ink-2" title={workingDir}>
           {workingDir}
         </span>
@@ -195,52 +192,50 @@ function Workspace({ workingDir }: { workingDir: string }) {
           <FolderOpen />
           Change folder
         </Button>
-        <Button
-          className="ml-auto"
-          variant="ghost"
-          size="sm"
-          onClick={() => setQuickOpen(true)}
-          title={`Go to a file (${mac ? "⌘P" : "Ctrl+P"})`}
-        >
-          <Search />
-          Go to file
-        </Button>
-        <Button
-          variant={aiSidebarOpen ? "secondary" : "ghost"}
-          size="sm"
-          onClick={toggleAiSidebar}
-          aria-label={
-            agentWaiting
-              ? "Toggle AI agent. It is waiting for you."
-              : agentRunning
-                ? "Toggle AI agent. It is working."
-                : "Toggle AI agent"
-          }
-          aria-pressed={aiSidebarOpen}
-          title={`Toggle AI agent (${mac ? "⌘⇧B" : "Ctrl+Shift+B"})`}
-        >
-          {agentRunning && !agentWaiting ? <Spinner /> : <Sparkles />}
-          AI agent
-          {(agentWaiting || agentRunning) && (
-            <span
-              className={cn(
-                "text-[11px] font-medium",
-                agentWaiting ? "text-almond-ink" : "text-muted-foreground",
-              )}
-            >
-              {agentWaiting ? "needs your answer" : "working"}
-            </span>
-          )}
-        </Button>
+        <Tip label="Go to a file" keys={withMod("P")}>
+          <Button className="ml-auto" variant="ghost" size="sm" onClick={() => setQuickOpen(true)}>
+            <Search />
+            Go to file
+          </Button>
+        </Tip>
+        <Tip label="AI agent" keys={mac ? "⇧⌘B" : "Ctrl+Shift+B"}>
+          <Button
+            variant={aiSidebarOpen ? "secondary" : "ghost"}
+            size="sm"
+            onClick={toggleAiSidebar}
+            aria-label={
+              agentWaiting
+                ? "Toggle AI agent. It is waiting for you."
+                : agentRunning
+                  ? "Toggle AI agent. It is working."
+                  : "Toggle AI agent"
+            }
+            aria-pressed={aiSidebarOpen}
+          >
+            {agentRunning && !agentWaiting ? <Spinner /> : <Sparkles />}
+            AI agent
+            {(agentWaiting || agentRunning) && (
+              <span
+                className={cn(
+                  "text-[11px] font-medium",
+                  agentWaiting ? "text-almond-ink" : "text-muted-foreground",
+                )}
+              >
+                {agentWaiting ? "needs your answer" : "working"}
+              </span>
+            )}
+          </Button>
+        </Tip>
       </div>
 
-      <div className="flex flex-1 overflow-hidden">
-        {sidebarOpen && (
-          <>
+      <div className="relative flex flex-1 overflow-hidden">
+        <AnimatePresence initial={false} mode="popLayout">
+          {sidebarOpen && (
             <motion.div
-              {...panel(-16)}
+              key="tree"
+              {...drawerMotion("left")}
               style={{ width: treeWidth }}
-              className="min-w-[130px] overflow-auto border-r border-border"
+              className="z-10 min-w-[130px] overflow-auto border-r border-border bg-card"
             >
               <IdeFileTree
                 workingDir={workingDir}
@@ -252,27 +247,34 @@ function Workspace({ workingDir }: { workingDir: string }) {
                 onDragStateChange={setFileDragging}
               />
             </motion.div>
-            <ResizeHandle
-              onResize={(delta) => setTreeWidth((w) => Math.max(150, Math.min(400, w + delta)))}
-            />
-          </>
+          )}
+        </AnimatePresence>
+        {sidebarOpen && (
+          <ResizeHandle
+            onResize={(delta) => setTreeWidth((w) => Math.max(150, Math.min(400, w + delta)))}
+          />
         )}
         <div className="flex min-h-0 min-w-[220px] flex-1 flex-col overflow-hidden">
-          <IdeEditor onCursorChange={handleCursor} />
+          <IdeEditor onCursorChange={handleCursor} onGoToFile={() => setQuickOpen(true)} />
         </div>
         {aiSidebarOpen && (
-          <>
-            <ResizeHandle
-              onResize={(delta) => setAiWidth((w) => Math.max(250, Math.min(500, w - delta)))}
-            />
-            <motion.div {...panel(16)} style={{ width: aiWidth }} className="min-w-[230px]">
+          <ResizeHandle onResize={(delta) => setAiWidth((w) => Math.max(250, Math.min(500, w - delta)))} />
+        )}
+        <AnimatePresence initial={false} mode="popLayout">
+          {aiSidebarOpen && (
+            <motion.div
+              key="agent"
+              {...drawerMotion("right")}
+              style={{ width: aiWidth }}
+              className="z-10 min-w-[230px] bg-card"
+            >
               <IdeAiSidebar showDropZone={fileDragging} onOpenFile={openFromAgent} />
             </motion.div>
-          </>
-        )}
+          )}
+        </AnimatePresence>
       </div>
       <IdeStatusBar tab={activeTab} line={cursor.line} col={cursor.col} />
-      {quickOpen && <IdeQuickOpen workingDir={workingDir} onClose={() => setQuickOpen(false)} />}
+      {quickOpen && isActive && <IdeQuickOpen workingDir={workingDir} onClose={() => setQuickOpen(false)} />}
     </div>
   );
 }

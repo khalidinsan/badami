@@ -1,157 +1,99 @@
-import { useEffect, useId, useState } from "react";
-import { KeyRound, Trash2, Upload } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogFooter,
-} from "@/components/ui/dialog";
-import { EmptyState, ErrorState } from "@/components/ui/view-state";
-import { Skeleton } from "@/components/ui/skeleton";
-import { useServerStore } from "@/stores/serverStore";
-import { invoke } from "@tauri-apps/api/core";
-import { open } from "@tauri-apps/plugin-dialog";
-import { readTextFile } from "@tauri-apps/plugin-fs";
-import { toast } from "sonner";
-import { confirmAction } from "@/lib/confirm";
-import { emitDataChanged } from "@/lib/dataEvents";
-import { withDeviceKey } from "@/lib/deviceKey";
-import { errorText, toastError } from "@/lib/errors";
-import type { PemKeyRow } from "@/types/db";
-import * as serverQueries from "@/db/queries/servers";
+import { useEffect, useState } from "react";
+import { AnimatePresence } from "framer-motion";
 import dayjs from "dayjs";
+import { KeyRound, Trash2, Upload } from "lucide-react";
+import { Art } from "@/components/ui/art";
+import { Button } from "@/components/ui/button";
+import { ListRow } from "@/components/ui/motion";
+import { Notice } from "@/components/ui/notice";
+import { Plate } from "@/components/ui/plate";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Tip } from "@/components/ui/tooltip";
+import { confirmAction } from "@/lib/confirm";
+import { explainRefusal } from "@/lib/serverErrors";
+import { cn } from "@/lib/utils";
+import { useServerStore } from "@/stores/serverStore";
+import type { PemKeyRow } from "@/types/db";
+import { ImportKeyDialog } from "./ImportKeyDialog";
 
+/** The private keys of servers, in Settings. */
 export function PemKeyManager() {
   const { pemKeys, pemKeysLoaded, pemKeysError, loadPemKeys, deletePemKey } = useServerStore();
-  const id = useId();
-  const [importOpen, setImportOpen] = useState(false);
-  const [alias, setAlias] = useState("");
-  const [comment, setComment] = useState("");
-  const [filePath, setFilePath] = useState("");
   const [importing, setImporting] = useState(false);
-  const [importError, setImportError] = useState("");
+  const [added, setAdded] = useState<string | null>(null);
 
   useEffect(() => {
-    loadPemKeys();
-  }, []);
+    void loadPemKeys();
+  }, [loadPemKeys]);
 
-  const openImport = () => {
-    setAlias("");
-    setComment("");
-    setFilePath("");
-    setImportError("");
-    setImportOpen(true);
-  };
-
-  const handleBrowse = async () => {
-    try {
-      // No filter: many private keys, such as id_ed25519, have no extension
-      const selected = await open({ title: "Select private key file" });
-      if (!selected) return;
-      setFilePath(selected);
-      setImportError("");
-      if (!alias) setAlias(selected.split(/[\\/]/).pop()!.replace(/(.)\.[^.]+$/, "$1"));
-    } catch (err) {
-      toastError("Couldn't open the file picker", err);
-    }
-  };
-
-  const handleImport = async () => {
-    if (importing) return;
-    const name = alias.trim();
-    if (!name) return setImportError("Enter a name.");
-    if (!filePath) return setImportError("Choose a key file.");
-    if (pemKeys.some((k) => k.alias === name)) {
-      return setImportError(`A key named "${name}" already exists. Choose another name.`);
-    }
-    setImporting(true);
-    setImportError("");
-    try {
-      const pemContent = await readTextFile(filePath);
-      if (!pemContent.includes("PRIVATE KEY-----")) {
-        throw new Error(
-          "This file isn't a private key in PEM or OpenSSH format. Convert a .ppk file with PuTTYgen first.",
-        );
-      }
-      const imported = await withDeviceKey(async () => {
-        const [encryptedData, iv] = await invoke<[number[], number[]]>("encrypt_pem_key", {
-          pemContent,
-        });
-        await serverQueries.createPemKey({
-          alias: name,
-          encrypted_data: encryptedData,
-          iv,
-          comment: comment.trim() || null,
-        });
-      });
-      if (!imported) return;
-      toast.success("PEM key imported");
-      setImportOpen(false);
-      emitDataChanged("servers");
-      loadPemKeys();
-    } catch (err) {
-      setImportError(errorText(err));
-    } finally {
-      setImporting(false);
-    }
-  };
-
-  const handleDelete = async (key: PemKeyRow) => {
-    const confirmed = await confirmAction({
-      title: `Delete "${key.alias}"?`,
-      description:
-        "Servers that use this key can't connect until you give them another one. You can't undo this.",
+  const remove = (key: PemKeyRow) =>
+    void confirmAction({
+      title: `Delete ${key.alias}?`,
+      description: "Servers that use this key can't connect until you give them another one. You can't undo this.",
+      icon: KeyRound,
       confirmLabel: "Delete key",
       destructive: true,
+      run: () => deletePemKey(key.id),
+      runningLabel: "Deleting",
+      failedTitle: "Couldn't delete the key",
     });
-    if (confirmed) deletePemKey(key.id);
-  };
+
+  const importButton = (
+    <Button size="sm" variant="secondary" onClick={() => setImporting(true)}>
+      <Upload />
+      Import key
+    </Button>
+  );
+  const empty = pemKeysLoaded && pemKeys.length === 0;
+  const refusal = pemKeysError !== null ? explainRefusal(pemKeysError) : null;
 
   return (
     <div>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <p className="text-[13px] text-muted-foreground">
-          PEM keys are encrypted with a key that only this computer has.
-        </p>
-        <Button size="sm" variant="secondary" onClick={openImport}>
-          <Upload />
-          Import key
-        </Button>
+        <p className="text-[13px] text-muted-foreground">Encrypted with a key that only this computer has.</p>
+        {!empty && importButton}
       </div>
 
-      {!pemKeysLoaded ? (
-        pemKeysError !== null ? (
-          <ErrorState title="Couldn't load PEM keys" error={pemKeysError} onRetry={loadPemKeys} compact />
-        ) : (
-          <div role="status" className="view-state-delayed space-y-2">
-            <span className="sr-only">Loading your keys</span>
-            <Skeleton className="h-14 rounded-2xl" />
-            <Skeleton className="h-14 rounded-2xl" />
-          </div>
-        )
-      ) : pemKeys.length === 0 ? (
-        <EmptyState
-          icon={KeyRound}
-          title="No keys yet"
-          description="Import a private key once, then choose it for any server."
-          compact
-          className="rounded-2xl bg-well"
-        />
-      ) : (
-        <div className="space-y-2">
-          {pemKeys.map((key) => (
+      {refusal && (
+        <Notice
+          title="Couldn't load your keys"
+          raw={refusal.raw}
+          className="mb-2"
+          action={
+            <Button size="sm" variant="ghost" className="text-blue-ink" onClick={() => void loadPemKeys()}>
+              Try again
+            </Button>
+          }
+        >
+          {refusal.text}
+        </Notice>
+      )}
+      {!pemKeysLoaded && !refusal && (
+        <div role="status" className="view-state-delayed space-y-2">
+          <span className="sr-only">Loading your keys</span>
+          <Skeleton className="h-14 rounded-2xl" />
+          <Skeleton className="h-14 rounded-2xl opacity-60" />
+        </div>
+      )}
+      {empty && (
+        <div className="flex flex-col items-center gap-2 rounded-2xl bg-well px-6 py-6 text-center">
+          <Art name="vault" className="size-24" />
+          <p className="font-display text-[17px] font-semibold">No keys yet</p>
+          <p className="mb-1 text-[13px] text-ink-2">Import a private key once, then choose it for any server.</p>
+          {importButton}
+        </div>
+      )}
+      <AnimatePresence initial={false}>
+        {pemKeys.map((key) => (
+          <ListRow key={key.id}>
             <div
-              key={key.id}
-              className="flex items-center justify-between gap-2 rounded-2xl bg-well px-3 py-2.5"
+              className={cn(
+                "mb-2 flex items-center justify-between gap-2 rounded-2xl bg-well px-3 py-2.5",
+                key.id === added && "motion-glow",
+              )}
             >
               <div className="flex min-w-0 items-center gap-3">
-                <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-blue-soft text-blue-ink">
-                  <KeyRound className="size-4" />
-                </span>
+                <Plate icon={KeyRound} />
                 <div className="min-w-0">
                   <p className="truncate text-sm font-medium">{key.alias}</p>
                   <p className="truncate text-xs text-muted-foreground">
@@ -160,74 +102,23 @@ export function PemKeyManager() {
                   </p>
                 </div>
               </div>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="hover:bg-danger-soft hover:text-danger-ink"
-                aria-label={`Delete ${key.alias}`}
-                onClick={() => handleDelete(key)}
-              >
-                <Trash2 />
-              </Button>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* Import Dialog */}
-      <Dialog open={importOpen} onOpenChange={(next) => !importing && setImportOpen(next)}>
-        <DialogContent className="sm:max-w-md" aria-describedby={undefined}>
-          <DialogHeader>
-            <DialogTitle>Import PEM key</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-3 py-2">
-            <div className="space-y-1.5">
-              <Label htmlFor={`${id}-alias`} className="text-[13px]">Name</Label>
-              <Input
-                id={`${id}-alias`}
-                value={alias}
-                onChange={(e) => setAlias(e.target.value)}
-                placeholder="AWS production key"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor={`${id}-file`} className="text-[13px]">Key file</Label>
-              <div className="flex gap-2">
-                <Input
-                  id={`${id}-file`}
-                  value={filePath}
-                  readOnly
-                  placeholder="Select a private key file"
-                  className="flex-1"
-                />
-                <Button type="button" variant="outline" onClick={handleBrowse}>
-                  Browse
+              <Tip label="Delete key">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="hover:bg-danger-soft hover:text-danger-ink"
+                  aria-label={`Delete ${key.alias}`}
+                  onClick={() => remove(key)}
+                >
+                  <Trash2 />
                 </Button>
-              </div>
+              </Tip>
             </div>
-            <div className="space-y-1.5">
-              <Label htmlFor={`${id}-comment`} className="text-[13px]">Comment (optional)</Label>
-              <Input
-                id={`${id}-comment`}
-                value={comment}
-                onChange={(e) => setComment(e.target.value)}
-                placeholder="Notes about this key"
-              />
-            </div>
-            {importError && (
-              <p role="alert" className="rounded-xl bg-danger-soft px-3 py-2 text-[13px] break-words text-danger-ink">{importError}</p>
-            )}
-          </div>
-          <DialogFooter>
-            <Button variant="outline" disabled={importing} onClick={() => setImportOpen(false)}>
-              Cancel
-            </Button>
-            <Button onClick={handleImport} loading={importing}>
-              {importing ? "Importing" : "Import key"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          </ListRow>
+        ))}
+      </AnimatePresence>
+
+      {importing && <ImportKeyDialog onClose={() => setImporting(false)} onImported={setAdded} />}
     </div>
   );
 }

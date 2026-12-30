@@ -1,6 +1,7 @@
 import { lazy, Suspense } from "react";
 import type { EditorProps } from "@monaco-editor/react";
 import type { editor } from "monaco-editor";
+import "./monaco.css";
 import { Skeleton } from "@/components/ui/skeleton";
 
 const THEME = "badami-console";
@@ -41,7 +42,7 @@ const CONSOLE_THEME: editor.IStandaloneThemeData = {
     "editorCursor.foreground": "#a9cbff",
     "editorIndentGuide.background1": "#223052",
     "editorIndentGuide.activeBackground1": "#5f719d",
-    "editorWidget.background": "#17244c",
+    "editorWidget.background": "#18243f",
     "editorWidget.border": "#ffffff17",
     "editorSuggestWidget.selectedBackground": "#1a2e63",
     "editorSuggestWidget.selectedForeground": "#9dbcff",
@@ -49,6 +50,24 @@ const CONSOLE_THEME: editor.IStandaloneThemeData = {
     "editorBracketHighlight.foreground2": "#a9cbff",
     "editorBracketHighlight.foreground3": "#8fd8f0",
     "minimap.background": "#0e1733",
+    // The find bar, suggestions, and Monaco's own menus: the dark popup of Badami
+    "widget.shadow": "#00000066",
+    "input.background": "#0e1733",
+    "input.border": "#ffffff1f",
+    "input.placeholderForeground": "#8fa3d1",
+    "inputOption.activeBackground": "#1d3a85",
+    "inputOption.activeForeground": "#ffffff",
+    "inputOption.activeBorder": "#00000000",
+    "editor.findMatchBackground": "#b3661a",
+    "editor.findMatchHighlightBackground": "#574a1f",
+    "menu.background": "#18243f",
+    "menu.foreground": "#dce6ff",
+    "menu.selectionBackground": "#1d3266",
+    "menu.selectionForeground": "#ffffff",
+    "menu.separatorBackground": "#ffffff1a",
+    "menu.border": "#ffffff26",
+    "quickInput.background": "#18243f",
+    "quickInputList.focusBackground": "#1d3266",
     focusBorder: "#4c82ff",
   },
 };

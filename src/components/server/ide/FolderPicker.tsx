@@ -3,14 +3,17 @@ import { ChevronLeft, ChevronRight, Folder, FolderOpen, Home } from "lucide-reac
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
-import { EmptyState, ErrorState } from "@/components/ui/view-state";
-import { serverErrorText } from "@/lib/serverErrors";
+import { Notice } from "@/components/ui/notice";
+import { Plate } from "@/components/ui/plate";
+import { Spinner } from "@/components/ui/spinner";
+import { Tip } from "@/components/ui/tooltip";
+import { explainRefusal } from "@/lib/serverErrors";
 import type { FileEntry } from "@/types/server";
 import { useIdeSession } from "./ideSession";
 
 type View =
   | { state: "loading" }
-  | { state: "error"; error: string; retry: () => void }
+  | { state: "error"; error: unknown; retry: () => void }
   | { state: "ready"; folders: FileEntry[] };
 
 /** Choose the folder to work in. */
@@ -33,7 +36,7 @@ export function FolderPicker() {
         setView({ state: "ready", folders: items.filter((i) => i.kind === "directory") });
       } catch (err) {
         if (request !== lastRequest.current) return;
-        setView({ state: "error", error: serverErrorText(err), retry: () => void show(findPath) });
+        setView({ state: "error", error: err, retry: () => void show(findPath) });
       }
     },
     [session],
@@ -45,6 +48,9 @@ export function FolderPicker() {
       lastRequest.current++;
     };
   }, [show, session]);
+
+  const refusal =
+    view.state === "error" ? explainRefusal(view.error, { username: session.username(), action: "read" }) : null;
 
   return (
     <div className="flex h-full flex-col items-center overflow-y-auto px-6 py-6">
@@ -58,25 +64,22 @@ export function FolderPicker() {
 
         <div className="w-full overflow-hidden rounded-2xl bg-well">
           <div className="flex items-center gap-1 border-b border-border p-2">
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Parent folder"
-              title="Parent folder"
-              disabled={!path || path === "/"}
-              onClick={() => void show(() => path!.slice(0, path!.lastIndexOf("/")) || "/")}
-            >
-              <ChevronLeft />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Home folder"
-              title="Home folder"
-              onClick={() => void show(session.homeDir)}
-            >
-              <Home />
-            </Button>
+            <Tip label="Parent folder">
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Parent folder"
+                disabled={!path || path === "/"}
+                onClick={() => void show(() => path!.slice(0, path!.lastIndexOf("/")) || "/")}
+              >
+                <ChevronLeft />
+              </Button>
+            </Tip>
+            <Tip label="Home folder">
+              <Button variant="ghost" size="icon-sm" aria-label="Home folder" onClick={() => void show(session.homeDir)}>
+                <Home />
+              </Button>
+            </Tip>
             <span className="min-w-0 flex-1 truncate px-1 font-mono text-xs" title={path ?? ""}>
               {path}
             </span>
@@ -91,20 +94,31 @@ export function FolderPicker() {
                 ))}
               </div>
             ) : view.state === "error" ? (
-              <ErrorState
-                compact
-                title="Couldn't open this folder"
-                error={view.error}
-                onRetry={view.retry}
-              />
-            ) : view.folders.length === 0 ? (
-              <EmptyState compact icon={FolderOpen} title="No folders inside" description="You can still open this one." />
-            ) : (
               <div className="p-1.5">
+                <Notice
+                  title="Couldn't open this folder"
+                  raw={refusal!.raw}
+                  action={
+                    <Button size="xs" variant="ghost" className="text-blue-ink" onClick={view.retry}>
+                      Try again
+                    </Button>
+                  }
+                >
+                  {refusal!.text} You can go up, or start from home.
+                </Notice>
+              </div>
+            ) : view.folders.length === 0 ? (
+              <div className="flex h-[240px] flex-col items-center justify-center gap-1 text-center">
+                <Plate icon={FolderOpen} size="md" className="mb-2" />
+                <p className="text-[13px] font-semibold">No folders inside</p>
+                <p className="text-xs text-muted-foreground">You can still open this one.</p>
+              </div>
+            ) : (
+              <div className="animate-[ov-fade-in_160ms_ease-out] p-1.5">
                 {view.folders.map((f) => (
                   <button
                     key={f.path}
-                    className="group flex h-9 w-full items-center gap-2.5 rounded-xl px-3 text-left text-[13px] font-medium outline-none transition-colors hover:bg-track focus-visible:ring-2 focus-visible:ring-ring"
+                    className="group flex h-9 w-full items-center gap-2.5 rounded-xl px-3 text-left text-[13px] font-medium outline-none transition-colors hover:bg-blue-soft focus-visible:ring-2 focus-visible:ring-ring"
                     onClick={() => void show(() => f.path)}
                   >
                     <Folder className="size-4 shrink-0 fill-primary text-primary" />
@@ -117,10 +131,18 @@ export function FolderPicker() {
           </ScrollArea>
         </div>
 
-        <Button size="lg" disabled={view.state !== "ready"} onClick={() => session.openFolder(path!)}>
-          <FolderOpen />
-          {view.state === "loading" ? "Loading the folder" : "Open this folder"}
-        </Button>
+        {view.state === "loading" ? (
+          <p role="status" className="flex h-10 items-center gap-2 text-[13px] font-semibold text-blue-ink">
+            <Spinner />
+            Loading the folder
+          </p>
+        ) : (
+          // After a failure it tries the same folder again
+          <Button size="lg" onClick={() => (view.state === "error" ? view.retry() : session.openFolder(path!))}>
+            <FolderOpen />
+            Open this folder
+          </Button>
+        )}
       </div>
     </div>
   );

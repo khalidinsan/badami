@@ -4,6 +4,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
@@ -25,6 +26,7 @@ import type { useRowDrag } from "./useRowDrag";
 
 const TYPING_MS = 800;
 const DOUBLE_CLICK_MS = 1000;
+const GLOW_MS = 1200;
 
 export interface TableCommands {
   open: (entry: FileEntry) => void;
@@ -86,10 +88,9 @@ function HeaderCell({
           active && "text-foreground",
         )}
         onClick={() => onSort(column)}
-        title={`Sort by ${label.toLowerCase()}`}
       >
         <span className="truncate">{label}</span>
-        {active && <Arrow className="size-3 shrink-0" />}
+        {active && <Arrow className="motion-mark size-3 shrink-0" />}
       </button>
     </div>
   );
@@ -136,16 +137,24 @@ export function FileTable({
   useLayoutEffect(() => {
     if (arrival.scroll === undefined || !scrollerRef.current) return;
     scrollerRef.current.scrollTop = arrival.scroll;
+    scrollerRef.current.animate([{ opacity: 0.6 }, { opacity: 1 }], { duration: 160, easing: "ease-out" });
     lastIndex.current = -1;
   }, [arrival, scrollerRef]);
 
   // A new entry is only in the next listing.
   const revealed = useRef<object | null>(null);
+  const [fresh, setFresh] = useState<string | null>(null);
+  useEffect(() => {
+    if (!fresh) return;
+    const timer = setTimeout(() => setFresh(null), GLOW_MS);
+    return () => clearTimeout(timer);
+  }, [fresh]);
   useEffect(() => {
     if (!arrival.reveal || revealed.current === arrival) return;
     const index = paths.indexOf(arrival.reveal);
     if (index === -1) return;
     revealed.current = arrival;
+    setFresh(arrival.reveal);
     virtualizer.scrollToIndex(index, { align: "center" });
   }, [arrival, paths, virtualizer]);
 
@@ -353,7 +362,6 @@ export function FileTable({
             checked={all ? true : some ? "indeterminate" : false}
             onCheckedChange={() => setSelection(all ? NOTHING : selectAll(selection, paths))}
             aria-label={all ? "Select nothing" : "Select all"}
-            title={all ? "Select nothing" : "Select all"}
             className={cn(some && !all && "border-primary bg-primary/30 [&_svg]:hidden")}
           />
         </div>
@@ -380,7 +388,7 @@ export function FileTable({
         role="rowgroup"
         className={cn(
           "min-h-0 flex-1 overflow-y-auto outline-none transition-opacity",
-          browser.opening !== null && "opacity-50 delay-150",
+          browser.opening !== null && "opacity-60 delay-[120ms]",
         )}
         onScroll={(e) => {
           browser.scroll.current = e.currentTarget.scrollTop;
@@ -402,6 +410,7 @@ export function FileTable({
                 selected={selection.paths.has(entry.path)}
                 current={index === cursorIndex}
                 cut={cut.has(entry.path)}
+                fresh={fresh === entry.path}
                 dropTarget={drag.target === entry.path}
                 busyLabel={busy[entry.path] ?? (browser.opening === entry.path ? "Opening" : undefined)}
                 size={sizes.get(entry.path)}

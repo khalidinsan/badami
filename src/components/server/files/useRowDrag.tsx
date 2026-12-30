@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Copy, FolderInput } from "lucide-react";
+import { motion } from "framer-motion";
+import { EASE_OUT } from "@/components/ui/motion";
 import { isMacOS } from "@/lib/platform";
 import { baseName, parentPath } from "@/lib/remoteFiles";
 import { plural } from "./format";
@@ -117,16 +119,19 @@ export function useRowDrag(
   const ghost =
     drag &&
     createPortal(
-      <div
+      <motion.div
         role="status"
-        className="bg-lead elev-blue pointer-events-none fixed z-[60] flex max-w-72 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-white"
+        initial={{ opacity: 0, scale: 0.9 }}
+        animate={{ opacity: 1, scale: 1 }}
+        transition={{ duration: 0.14, ease: EASE_OUT }}
+        className="bg-lead elev-blue pointer-events-none fixed z-[60] flex max-w-80 items-center gap-1.5 rounded-full px-3.5 py-2 text-[13px] font-semibold text-white"
         style={{ left: drag.x + 12, top: drag.y - 8 }}
       >
         <Icon className="size-3.5 shrink-0" />
         <span className="truncate">
           {drag.target ? `${drag.copy ? "Copy" : "Move"} ${what} to ${baseName(drag.target)}` : what}
         </span>
-      </div>,
+      </motion.div>,
       document.body,
     );
 

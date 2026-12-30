@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { motion } from "framer-motion";
-import { File, Search } from "lucide-react";
+import { Search } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { Keys } from "@/components/ui/keys";
+import { Notice } from "@/components/ui/notice";
 import { Spinner } from "@/components/ui/spinner";
-import { ErrorState } from "@/components/ui/view-state";
 import { shellQuote } from "@/lib/remoteFiles";
 import { serverErrorText } from "@/lib/serverErrors";
 import { baseName } from "@/stores/ideStore";
+import { fileIcon } from "../files/fileIcon";
 import { cn } from "@/lib/utils";
 import { useIdeSession } from "./ideSession";
 
@@ -78,8 +81,7 @@ export function IdeQuickOpen({ workingDir, onClose }: Props) {
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     const count = files?.length ?? 0;
-    if (e.key === "Escape") onClose();
-    else if (e.key === "ArrowDown") setActiveIndex((i) => Math.max(0, Math.min(i + 1, count - 1)));
+    if (e.key === "ArrowDown") setActiveIndex((i) => Math.max(0, Math.min(i + 1, count - 1)));
     else if (e.key === "ArrowUp") setActiveIndex((i) => Math.max(i - 1, 0));
     // While searching, the list still belongs to the previous query.
     else if (e.key === "Enter") {
@@ -89,19 +91,14 @@ export function IdeQuickOpen({ workingDir, onClose }: Props) {
   };
 
   return (
-    <div
-      className="absolute inset-0 z-[100] flex items-start justify-center bg-[#0b1430]/25 pt-[10%]"
-      onMouseDown={onClose}
-    >
-      <motion.div
-        role="dialog"
-        aria-label="Go to file"
-        initial={{ opacity: 0, y: -10, scale: 0.98 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        transition={{ type: "spring", stiffness: 420, damping: 34 }}
-        className="glass w-[520px] max-w-[90%] overflow-hidden rounded-3xl"
-        onMouseDown={(e) => e.stopPropagation()}
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent
+        size="lg"
+        showCloseButton={false}
+        aria-describedby={undefined}
+        className="top-[14%] translate-y-0"
       >
+        <DialogTitle className="sr-only">Go to a file</DialogTitle>
         <div className="flex items-center gap-2.5 border-b border-border px-4">
           {searching ? (
             <Spinner className="text-primary" />
@@ -114,7 +111,7 @@ export function IdeQuickOpen({ workingDir, onClose }: Props) {
             onKeyDown={handleKeyDown}
             placeholder="Go to a file"
             aria-label="File name"
-            className="min-w-0 flex-1 bg-transparent py-3.5 text-sm outline-none placeholder:text-muted-foreground"
+            className="min-w-0 flex-1 bg-transparent py-4 text-sm outline-none placeholder:text-muted-foreground"
             autoFocus
           />
           {searching && (
@@ -122,15 +119,20 @@ export function IdeQuickOpen({ workingDir, onClose }: Props) {
               Searching
             </span>
           )}
+          {!searching && <Keys keys="Esc" />}
         </div>
-        <div className="max-h-[320px] overflow-y-auto p-1.5">
+        <div className="max-h-[min(360px,60vh)] overflow-y-auto p-1.5">
           {error ? (
-            <ErrorState
-              compact
+            <Notice
               title="Couldn't search this folder"
-              error={error}
-              onRetry={() => setAttempt((n) => n + 1)}
-            />
+              action={
+                <Button size="xs" variant="ghost" className="text-blue-ink" onClick={() => setAttempt((n) => n + 1)}>
+                  Try again
+                </Button>
+              }
+            >
+              {error}
+            </Notice>
           ) : !files ? (
             <p className="px-3 py-3 text-[13px] text-muted-foreground">Looking through the folder</p>
           ) : files.length === 0 ? (
@@ -141,7 +143,9 @@ export function IdeQuickOpen({ workingDir, onClose }: Props) {
             )
           ) : (
             <>
-              {files.map((file, i) => (
+              {files.map((file, i) => {
+                const Icon = fileIcon({ name: baseName(file), kind: "file" });
+                return (
                 <button
                   key={file}
                   ref={i === activeIndex ? activeRef : undefined}
@@ -151,13 +155,15 @@ export function IdeQuickOpen({ workingDir, onClose }: Props) {
                   )}
                   onClick={() => open(file)}
                 >
-                  <File className="size-4 shrink-0 text-ink-2" />
+                  <Icon className={cn("size-4 shrink-0", i !== activeIndex && "text-ink-2")} />
                   <span className="shrink-0 font-medium">{baseName(file)}</span>
-                  <span className="min-w-0 truncate text-xs text-muted-foreground" title={file}>
+                  <span className="min-w-0 truncate font-mono text-xs text-muted-foreground" title={file}>
                     {file.slice(0, -baseName(file).length - 1)}
                   </span>
+                  {i === activeIndex && <Keys keys="↩" className="ml-auto" />}
                 </button>
-              ))}
+                );
+              })}
               {files.length >= LIMIT && (
                 <div className="px-3 py-2 text-xs text-muted-foreground">
                   Showing {LIMIT} files. Type more to narrow the search.
@@ -166,7 +172,7 @@ export function IdeQuickOpen({ workingDir, onClose }: Props) {
             </>
           )}
         </div>
-      </motion.div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

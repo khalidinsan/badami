@@ -67,6 +67,8 @@ export interface QueuedTransfer extends NamedTransfer {
   retry?: () => void;
   /** Show where it happens */
   onOpen?: () => void;
+  /** Session tab whose queue shows it too. The Island leaves it out while that is on screen. */
+  shownIn?: string;
 }
 
 interface Tracked extends QueuedTransfer {
@@ -123,6 +125,8 @@ function showBatch(current: Batch) {
     slowDetail: "Nothing has arrived yet, still trying",
     onCancel: () => cancelBatch(current),
     onOpen: items.find((t) => t.onOpen)?.onOpen,
+    // Of several sessions, only the Island tells everything
+    shownIn: items.every((t) => t.shownIn === items[0].shownIn) ? items[0].shownIn : undefined,
   });
 }
 
@@ -359,13 +363,15 @@ const TASK_SLOW_AFTER_MS = 60_000;
  * Taken names (`isFileExists`) are left to the caller when `asksAboutConflicts`.
  */
 export async function runFileTask(
-  { id, sessionId, task, retry, onOpen }: {
+  { id, sessionId, task, retry, onOpen, shownIn }: {
     /** Also what `cancel_transfer` takes */
     id: string;
     sessionId: string;
     task: FileTask;
     retry: () => void;
     onOpen: () => void;
+    /** Session tab whose queue shows it too */
+    shownIn?: string;
   },
   onProgress: (percent: number) => void,
 ): Promise<FileTaskResult> {
@@ -382,6 +388,7 @@ export async function runFileTask(
     slowDetail: "Still working on the server",
     onCancel: () => void cancelRemoteTask(id).catch(() => {}),
     onOpen,
+    shownIn,
   });
 
   let unlisten: (() => void) | undefined;

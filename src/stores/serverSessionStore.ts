@@ -41,6 +41,7 @@ function readLastSessions(): LastSession[] {
 
 type CloseGuard = () => Promise<boolean>;
 const closeGuards = new Map<string, CloseGuard>();
+const reconnects = new Map<string, () => void>();
 /** Sessions whose close guard is asking the user */
 const closing = new Set<string>();
 
@@ -58,8 +59,13 @@ interface ServerSessionState {
   openSession: (server: ServerCredentialRow, type: SessionType) => void;
   /** Always start a new session. */
   addTab: (server: ServerCredentialRow, type: SessionType, initialCdPath?: string) => void;
-  /** Close a session, unless its close guard says no. */
-  closeTab: (id: string) => Promise<void>;
+  /** Close a session, unless its close guard says no. False when it stays open. */
+  closeTab: (id: string) => Promise<boolean>;
+  /** Close them one after another. Stops at the first one that stays open. */
+  closeTabs: (ids: string[]) => Promise<void>;
+  /** How to connect this session again, for its tab menu. */
+  setReconnect: (id: string, reconnect: (() => void) | null) => void;
+  reconnect: (id: string) => void;
   /**
    * Set while closing the session would lose something, such as unsaved files
    * or a running transfer. The guard asks the user and resolves to false to
@@ -105,10 +111,10 @@ export const useServerSessionStore = create<ServerSessionState>((set, get) => ({
   closeTab: async (id) => {
     const guard = closeGuards.get(id);
     if (guard) {
-      if (closing.has(id)) return;
+      if (closing.has(id)) return false;
       closing.add(id);
       const mayClose = await guard().finally(() => closing.delete(id));
-      if (!mayClose) return;
+      if (!mayClose) return false;
     }
     closeGuards.delete(id);
     set((s) => {
@@ -119,7 +125,19 @@ export const useServerSessionStore = create<ServerSessionState>((set, get) => ({
         visible: s.visible && tabs.length > 0,
       };
     });
+    return true;
   },
+  closeTabs: async (ids) => {
+    for (const id of ids) {
+      if (!(await get().closeTab(id))) return;
+    }
+  },
+
+  setReconnect: (id, reconnect) => {
+    if (reconnect) reconnects.set(id, reconnect);
+    else reconnects.delete(id);
+  },
+  reconnect: (id) => reconnects.get(id)?.(),
 
   setCloseGuard: (id, guard) => {
     if (guard) closeGuards.set(id, guard);

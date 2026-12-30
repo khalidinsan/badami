@@ -1,503 +1,700 @@
-import { useState, useEffect, useId, useRef } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { open } from "@tauri-apps/plugin-dialog";
+import {
+  Check,
+  CircleAlert,
+  CircleSlash,
+  Code2,
+  FileKey,
+  Folder,
+  FolderLock,
+  FolderOpen,
+  KeyRound,
+  LockKeyhole,
+  RectangleEllipsis,
+  RotateCw,
+  Upload,
+  User,
+  Vault,
+} from "lucide-react";
+import { toast } from "sonner";
+import { VaultLocked } from "@/components/credentials/VaultLocked";
+import { AppTile } from "@/components/ui/app-tile";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogFooter,
+  DialogFoot,
+  DialogForm,
+  DialogHead,
+  useLeaveGuard,
 } from "@/components/ui/dialog";
-import { Button } from "@/components/ui/button";
+import { Field, PasswordInput } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { TestConnectionButton } from "./TestConnectionButton";
-import { cn } from "@/lib/utils";
-import { open } from "@tauri-apps/plugin-dialog";
-import { toast } from "sonner";
-import type { ServerCredentialRow } from "@/types/db";
-import type { ServerProtocol, ServerEnvironment, AuthType } from "@/types/server";
-import { ENVIRONMENT_LABELS } from "@/types/server";
-import { useServerStore } from "@/stores/serverStore";
+import { Collapse, showFirstError } from "@/components/ui/motion";
+import { Notice, NoticeSlot } from "@/components/ui/notice";
+import type { IconLike } from "@/components/ui/plate";
+import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Spinner } from "@/components/ui/spinner";
 import * as projectQueries from "@/db/queries/projects";
-import type { ProjectRow } from "@/types/db";
-import { VaultLocked } from "@/components/credentials/VaultLocked";
 import { useCredentials } from "@/hooks/useCredentials";
 import { useVault } from "@/hooks/useVault";
-import { confirmAction } from "@/lib/confirm";
-import { errorText, toastError } from "@/lib/errors";
+import { isMacOS } from "@/lib/platform";
 import { testServerLogin } from "@/lib/serverConnect";
+import { explainRefusal, type Refusal } from "@/lib/serverErrors";
 import {
-  findProblem,
+  findProblems,
   initialSettings,
   protocolChange,
   storeServerSecret,
   toServerRow,
   type ServerSettings,
+  type SettingsProblems,
 } from "@/lib/serverSettings";
+import { cn } from "@/lib/utils";
+import { useServerStore } from "@/stores/serverStore";
+import type { ProjectRow, ServerCredentialRow } from "@/types/db";
+import { ENVIRONMENT_LABELS, type AuthType, type ServerEnvironment, type ServerProtocol } from "@/types/server";
+import { ConnectionTestButton, ConnectionTestNotice, useConnectionTest } from "./ConnectionTest";
+import { ImportKeyDialog } from "./ImportKeyDialog";
+import { closeServerForm, useServerForm } from "./openServerForm";
+import { ENVIRONMENT_BADGES } from "./ServerCard";
 
 const COLORS = [
-  "#ef4444", "#f97316", "#f59e0b", "#22c55e",
-  "#06b6d4", "#3b82f6", "#8b5cf6", "#ec4899", "#6b7280",
+  { value: "#ef4444", name: "Red" },
+  { value: "#f97316", name: "Orange" },
+  { value: "#f59e0b", name: "Amber" },
+  { value: "#22c55e", name: "Green" },
+  { value: "#06b6d4", name: "Cyan" },
+  { value: "#3b82f6", name: "Blue" },
+  { value: "#8b5cf6", name: "Purple" },
+  { value: "#ec4899", name: "Pink" },
+  { value: "#6b7280", name: "Gray" },
 ];
 
-interface ServerFormProps {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  projectId?: string | null;
-  server?: ServerCredentialRow | null;
+const PROTOCOLS: { value: ServerProtocol; label: string; sub: string; icon: IconLike }[] = [
+  { value: "ssh", label: "SSH", sub: "Terminal, files, code", icon: Code2 },
+  { value: "ftp", label: "FTP", sub: "Files only", icon: FolderOpen },
+  { value: "ftps", label: "FTPS", sub: "Files, encrypted", icon: FolderLock },
+];
+
+const SIGN_IN: { value: AuthType; label: string; sub?: string; icon: IconLike }[] = [
+  { value: "password", label: "Password", icon: RectangleEllipsis },
+  { value: "pem_file", label: "Key from a file", icon: FileKey },
+  { value: "pem_saved", label: "Saved key", icon: KeyRound },
+  { value: "pem_passphrase", label: "Key with a passphrase", icon: LockKeyhole },
+  { value: "credential", label: "Credential", sub: "From your vault", icon: Vault },
+];
+
+/** How a field is called in a sentence */
+const FIELD_WORDS: Partial<Record<keyof ServerSettings, string>> = {
+  username: "user name",
+  pemFilePath: "key file",
+  pemKeyId: "saved key",
+  credentialId: "credential",
+};
+
+const NO_PROJECT = "__none__";
+const RETRY = "__retry__";
+const IMPORT = "__import__";
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="not-first:mt-5">
+      <h3 className="flex items-center gap-3 text-[13px] leading-[18px] font-semibold">
+        {title}
+        <span aria-hidden className="h-px flex-1 bg-border" />
+      </h3>
+      {children}
+    </section>
+  );
 }
 
-export function ServerForm({
-  open: isOpen,
-  onOpenChange,
-  projectId = null,
-  server = null,
-}: ServerFormProps) {
-  const { createServer, updateServer, pemKeys, pemKeysError, loadPemKeys } = useServerStore();
+function WithIcon({ icon: Icon, children }: { icon: typeof User; children: ReactNode }) {
+  return (
+    <div className="relative">
+      {children}
+      <Icon aria-hidden className="pointer-events-none absolute top-2.5 left-3 size-4 text-ink-2" />
+    </div>
+  );
+}
 
-  const [form, setForm] = useState(() => initialSettings(server, projectId));
-  /** Counts edits, to drop the result of a connection test */
-  const [revision, setRevision] = useState(0);
-  const pristineRef = useRef(form);
-  /** Added by this form, but its password could not be stored. Saving again updates it. */
-  const [added, setAdded] = useState<ServerCredentialRow | null>(null);
+function ColorField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  const chosen = COLORS.find((c) => c.value === value);
+  const move = (e: KeyboardEvent<HTMLDivElement>) => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const next = (Math.max(0, COLORS.findIndex((c) => c.value === value)) + step + COLORS.length) % COLORS.length;
+    onChange(COLORS[next].value);
+    e.currentTarget.querySelectorAll("button")[next].focus();
+  };
+  return (
+    <div className="min-w-0">
+      <div aria-hidden className="mb-1.5 flex items-center gap-1.5 text-xs leading-4">
+        <span className="font-medium text-ink-2">Color</span>
+        <span className="text-muted-foreground">{chosen?.name ?? value}</span>
+      </div>
+      <div role="radiogroup" aria-label="Color" onKeyDown={move} className="flex h-9 items-center justify-between">
+        {COLORS.map((c, i) => {
+          const on = c.value === value;
+          return (
+            <button
+              key={c.value}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              aria-label={c.name}
+              tabIndex={on || (!chosen && i === 0) ? 0 : -1}
+              onClick={() => onChange(c.value)}
+              className="press grid size-[22px] shrink-0 place-items-center rounded-full text-white outline-2 outline-offset-2 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-[5px] focus-visible:ring-offset-card"
+              style={{ backgroundColor: c.value, outlineColor: on ? c.value : "transparent" }}
+            >
+              {on && <Check className="motion-mark size-3 text-white" strokeWidth={3} />}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/** Shows the form that `openServerForm` asked for. Mount once. */
+export function ServerFormHost() {
+  const request = useServerForm((s) => s.request);
+  return request && <ServerForm {...request} key={request.key} />;
+}
+
+function ServerForm({
+  server = null,
+  projectId = null,
+  onSaved,
+}: {
+  server?: ServerCredentialRow | null;
+  projectId?: string | null;
+  onSaved?: (id: string) => void;
+}) {
+  const { createServer, updateServer, pemKeys, pemKeysLoaded, pemKeysError, loadPemKeys } = useServerStore();
+  const [initial] = useState(() => initialSettings(server, projectId));
+  const [form, setForm] = useState(initial);
+  const [problems, setProblems] = useState<SettingsProblems>({});
+  /** Added or changed by this form, but its password could not be stored. Saving again retries that. */
+  const [halfSaved, setHalfSaved] = useState<ServerCredentialRow | null>(null);
+  const [failure, setFailure] = useState<({ title: string } & Refusal) | null>(null);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [projects, setProjects] = useState<ProjectRow[]>([]);
-  const { credentials: allCredentials, error: credentialsError, reload: loadCredentials } = useCredentials();
-  const vaultLocked = !useVault().isOpen;
-  const credentials = allCredentials.filter((c) => c.type === "server_access" && !c.damaged);
-  const existing = server ?? added;
-  const id = useId();
+  const [importing, setImporting] = useState(false);
+  const [projects, setProjects] = useState<ProjectRow[] | null>(null);
+  const [projectsError, setProjectsError] = useState<unknown>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const { test, start, clear } = useConnectionTest();
+
+  const credentialList = useCredentials();
+  const { isOpen: vaultOpen } = useVault();
+  const credentials = credentialList.credentials.filter((c) => c.type === "server_access" && !c.damaged);
+  const existing = server ?? halfSaved;
+  const ssh = form.protocol === "ssh";
 
   const change = (values: Partial<ServerSettings>) => {
     setForm((prev) => ({ ...prev, ...values }));
-    setRevision((r) => r + 1);
-    setError(null);
+    setProblems((prev) => {
+      const rest = { ...prev };
+      for (const key of Object.keys(values)) delete rest[key as keyof ServerSettings];
+      // Another way to sign in asks for other fields
+      if (values.authType || values.protocol) {
+        for (const key of ["password", "pemFilePath", "pemKeyId", "credentialId"] as const) delete rest[key];
+      }
+      return rest;
+    });
+    setFailure(null);
+    clear();
   };
 
+  const loadProjects = () => {
+    setProjectsError(null);
+    projectQueries.getProjects().then(setProjects, setProjectsError);
+  };
   useEffect(() => {
-    if (!isOpen) return;
-    const values = initialSettings(server, projectId);
-    pristineRef.current = values;
-    setForm(values);
-    setRevision((r) => r + 1);
-    setAdded(null);
-    setError(null);
-    loadPemKeys();
-    // Projects for the project picker (only in global context)
-    if (!projectId) {
-      projectQueries
-        .getProjects()
-        .then(setProjects)
-        .catch((err) => toastError("Couldn't load the projects", err));
-    }
-  }, [isOpen, server, projectId, loadPemKeys]);
+    void loadPemKeys();
+    if (!projectId) loadProjects();
+  }, [projectId, loadPemKeys]);
 
-  // Load credentials when auth type = credential
+  const loadCredentials = credentialList.reload;
   useEffect(() => {
-    if (!isOpen || form.authType !== "credential") return;
-    void loadCredentials();
-  }, [isOpen, form.authType, loadCredentials]);
+    if (form.authType === "credential") void loadCredentials();
+  }, [form.authType, loadCredentials]);
 
-  const handleProtocolChange = (protocol: ServerProtocol) => change(protocolChange(form, protocol));
+  const guard = useLeaveGuard({
+    dirty: JSON.stringify(form) !== JSON.stringify(initial),
+    onClose: closeServerForm,
+    title: halfSaved ? "Close without storing the password?" : undefined,
+    description: halfSaved
+      ? `${form.name.trim()} was saved, but you need to enter its password again before you can connect.`
+      : `What you entered for ${form.name.trim() || "this server"} will be lost.`,
+    leaveLabel: halfSaved ? "Close" : undefined,
+  });
 
-  const handleBrowsePem = async () => {
+  /** True when something is missing. Marks it, and puts the cursor there. */
+  const mark = (found: SettingsProblems) => {
+    setProblems(found);
+    setFailure(null);
+    if (Object.keys(found).length === 0) return false;
+    clear();
+    requestAnimationFrame(() => showFirstError(formRef.current));
+    return true;
+  };
+
+  const chooseKeyFile = async () => {
     try {
       const selected = await open({
         title: "Choose a private key file",
-        filters: [{ name: "Key Files", extensions: ["pem", "key", "ppk"] }],
+        filters: [{ name: "Key files", extensions: ["pem", "key", "ppk"] }],
       });
       if (selected) change({ pemFilePath: selected });
     } catch (err) {
-      toastError("Couldn't choose a key file", err);
+      setProblems((p) => ({ ...p, pemFilePath: `Couldn't open the file picker: ${explainRefusal(err).text}` }));
     }
   };
 
-  const handleTest = async () => {
+  const runTest = () => {
+    // A server can be tried before it has a name
+    const { name: _name, ...missing } = findProblems(form);
+    // A new server has no saved password to test with. FTP can be anonymous.
+    if (!existing && ssh && form.authType === "password" && !form.password) {
+      missing.password = "Enter the password to test the connection";
+    }
+    if (mark(missing)) return;
     const row = toServerRow(form);
-    await testServerLogin({ ...row, id: existing?.id ?? "", name: row.name || row.host }, form);
+    const target = { ...row, id: existing?.id ?? "", name: row.name || row.host };
+    void start(target, () => testServerLogin(target, form));
   };
 
-  const problem = findProblem(form);
-  const missing = form.name.trim() ? problem : "Enter a name.";
-  // A new server has no saved password to test with. FTP can be anonymous.
-  const needsPassword =
-    !existing && form.protocol === "ssh" && form.authType === "password" && !form.password;
-
-  const handleClose = async (nextOpen: boolean) => {
-    if (nextOpen || saving) return;
-    const dirty = JSON.stringify(form) !== JSON.stringify(pristineRef.current);
-    if (
-      dirty &&
-      !(await confirmAction({
-        title: added ? "Close without storing the password?" : "Discard your changes?",
-        description: added
-          ? "The server was added, but you need to enter its password again before you can connect."
-          : "What you entered in this form will be lost.",
-        confirmLabel: added ? "Close" : "Discard",
-        cancelLabel: "Keep editing",
-        destructive: true,
-      }))
-    ) {
-      return;
-    }
-    onOpenChange(false);
-  };
-
-  const handleSubmit = async () => {
-    if (saving) return;
-    if (missing) {
-      setError(missing);
-      return;
-    }
+  const submit = async () => {
+    if (saving || mark(findProblems(form))) return;
+    clear();
     setSaving(true);
-    setError(null);
     let saved = existing;
     try {
-      if (saved) {
-        await updateServer(saved.id, toServerRow(form));
-      } else {
-        saved = await createServer(toServerRow(form));
-        setAdded(saved);
-      }
+      if (saved) await updateServer(saved.id, toServerRow(form));
+      else saved = await createServer(toServerRow(form));
     } catch (err) {
-      setError(`The server wasn't saved: ${errorText(err)}`);
+      setFailure({ title: "The server wasn't saved", ...explainRefusal(err) });
       setSaving(false);
       return;
     }
-
     try {
       await storeServerSecret(saved.id, form);
     } catch (err) {
       const secret = form.authType === "password" ? "password" : "passphrase";
-      setError(
-        `The server was saved, but its ${secret} wasn't stored: ${errorText(err)} Save again to retry.`,
-      );
+      setHalfSaved(saved);
+      setFailure({
+        title: `The server was saved, its ${secret} wasn't`,
+        text: "The keychain said no. Save again to store it.",
+        raw: explainRefusal(err).raw ?? explainRefusal(err).text,
+      });
       setSaving(false);
       return;
     }
-    setSaving(false);
-    toast.success(server ? "Server updated" : "Server added");
-    onOpenChange(false);
+    closeServerForm();
+    if (onSaved) onSaved(saved.id);
+    else toast.success(`${form.name.trim()} ${server ? "updated" : "added"}`);
   };
 
+  const missing = Object.keys(problems) as (keyof ServerSettings)[];
+  const missingWords = missing.map((key) => FIELD_WORDS[key] ?? key);
+  const missingText = [missingWords.slice(0, -1).join(", "), missingWords[missingWords.length - 1]].filter(Boolean).join(" and ");
+
+  const project = projects?.find((p) => p.id === form.projectId);
+  const key = pemKeys.find((k) => k.id === form.pemKeyId);
+  const credential = credentials.find((c) => c.id === form.credentialId);
+  const signIn = SIGN_IN.find((s) => s.value === form.authType) ?? SIGN_IN[0];
+  const keptHint = existing ? "Leave empty to keep the saved one" : undefined;
+  const keysRefusal = pemKeysError ? explainRefusal(pemKeysError).text : null;
+
   return (
-    <Dialog open={isOpen} onOpenChange={handleClose}>
-      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>{existing ? "Edit server" : "Add server"}</DialogTitle>
-          <DialogDescription>
-            {existing
-              ? "Open sessions use the changes the next time they connect."
-              : "Badami keeps the password in your system's keychain."}
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className="space-y-4 py-2">
-          {/* Name */}
-          <div className="space-y-1.5">
-            <Label htmlFor={`${id}-name`} className="text-[13px]">Name</Label>
-            <Input
-              id={`${id}-name`}
-              value={form.name}
-              onChange={(e) => change({ name: e.target.value })}
-              placeholder="Production"
+    <>
+      <Dialog open onOpenChange={(next) => !saving && guard.onOpenChange(next)}>
+        <DialogContent size="lg" stay>
+          <DialogForm ref={formRef} onSubmit={() => void submit()}>
+            <DialogHead
+              lead={<AppTile name="servers" className="size-10" />}
+              title={server ? `Edit ${server.name}` : "Add server"}
+              description={
+                server
+                  ? "Open sessions use the changes the next time they connect."
+                  : `Your password stays in ${isMacOS() ? "this Mac's" : "your system's"} keychain.`
+              }
             />
-          </div>
-
-          {/* Project (only in global context, no projectId prop) */}
-          {!projectId && (
-            <div className="space-y-1.5">
-              <Label htmlFor={`${id}-project`} className="text-[13px]">Project (optional)</Label>
-              <Select
-                value={form.projectId ?? "__none__"}
-                onValueChange={(v) => change({ projectId: v === "__none__" ? null : v })}
-              >
-                <SelectTrigger id={`${id}-project`} className="w-full">
-                  <SelectValue placeholder="No project" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="__none__">No project</SelectItem>
-                  {projects.map((p) => (
-                    <SelectItem key={p.id} value={p.id}>
-                      {p.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          )}
-
-          {/* Environment + Color */}
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <Label htmlFor={`${id}-environment`} className="text-[13px]">Environment</Label>
-              <Select value={form.environment} onValueChange={(v) => change({ environment: v as ServerEnvironment })}>
-                <SelectTrigger id={`${id}-environment`} className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {(Object.entries(ENVIRONMENT_LABELS) as [ServerEnvironment, string][]).map(
-                    ([val, label]) => (
-                      <SelectItem key={val} value={val}>
-                        {label}
-                      </SelectItem>
-                    ),
+            <DialogBody>
+              <Section title="Where">
+                <Field label="Name" error={problems.name} className="mt-3">
+                  {(c) => (
+                    <Input {...c} value={form.name} onChange={(e) => change({ name: e.target.value })} placeholder="Production" />
                   )}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1.5">
-              <Label className="text-[13px]">Color</Label>
-              <div className="flex h-9 flex-wrap items-center gap-[5px]">
-                {COLORS.map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    className={cn(
-                      "size-5 rounded-full ring-offset-2 ring-offset-card outline-none transition-transform duration-150 hover:scale-110 focus-visible:ring-2 focus-visible:ring-ring active:scale-95",
-                      form.color === c && "ring-2 ring-foreground",
+                </Field>
+                <div className="mt-3.5 grid grid-cols-[112px_1fr_84px] gap-3">
+                  <Field label="Protocol">
+                    {(c) => (
+                      <Select
+                        value={form.protocol}
+                        onValueChange={(v) => v && change(protocolChange(form, v as ServerProtocol))}
+                      >
+                        <SelectTrigger {...c} className="w-full">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {PROTOCOLS.map((p) => (
+                            <SelectItem key={p.value} value={p.value} icon={p.icon} sub={p.sub}>
+                              {p.label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
                     )}
-                    style={{ backgroundColor: c }}
-                    aria-label={`Color ${c}`}
-                    aria-pressed={form.color === c}
-                    onClick={() => change({ color: c })}
-                  />
-                ))}
-              </div>
-            </div>
-          </div>
+                  </Field>
+                  <Field label="Host" error={problems.host}>
+                    {(c) => (
+                      <Input
+                        {...c}
+                        value={form.host}
+                        onChange={(e) => change({ host: e.target.value })}
+                        placeholder="192.168.1.1 or domain.com"
+                        spellCheck={false}
+                        autoCapitalize="off"
+                      />
+                    )}
+                  </Field>
+                  <Field label="Port" error={problems.port}>
+                    {(c) => (
+                      <Input
+                        {...c}
+                        inputMode="numeric"
+                        maxLength={5}
+                        value={form.port || ""}
+                        onChange={(e) => change({ port: Number(e.target.value.replace(/\D/g, "")) })}
+                        className="tabular-nums"
+                      />
+                    )}
+                  </Field>
+                </div>
+              </Section>
 
-          {/* Protocol + Host + Port */}
-          <div className="grid grid-cols-[120px_1fr_80px] gap-3">
-            <div className="space-y-1.5">
-              <Label htmlFor={`${id}-protocol`} className="text-[13px]">Protocol</Label>
-              <Select value={form.protocol} onValueChange={(v) => handleProtocolChange(v as ServerProtocol)}>
-                <SelectTrigger id={`${id}-protocol`} className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="ssh">SSH</SelectItem>
-                  <SelectItem value="ftp">FTP</SelectItem>
-                  <SelectItem value="ftps">FTPS</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor={`${id}-host`} className="text-[13px]">Host</Label>
-              <Input
-                id={`${id}-host`}
-                value={form.host}
-                onChange={(e) => change({ host: e.target.value })}
-                placeholder="192.168.1.1 or domain.com"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor={`${id}-port`} className="text-[13px]">Port</Label>
-              <Input
-                id={`${id}-port`}
-                type="number"
-                value={form.port || ""}
-                onChange={(e) => change({ port: Number(e.target.value) })}
-                min={1}
-                max={65535}
-              />
-            </div>
-          </div>
+              <Section title="Sign in">
+                <div className="mt-3 grid grid-cols-2 gap-3">
+                  <Field label="User name" error={problems.username}>
+                    {(c) => (
+                      <WithIcon icon={User}>
+                        <Input
+                          {...c}
+                          value={form.username}
+                          onChange={(e) => change({ username: e.target.value })}
+                          placeholder="root"
+                          spellCheck={false}
+                          autoCapitalize="off"
+                          className="pl-9"
+                        />
+                      </WithIcon>
+                    )}
+                  </Field>
+                  <Field label="Sign in with">
+                    {(c) =>
+                      ssh ? (
+                        <Select value={form.authType} onValueChange={(v) => v && change({ authType: v as AuthType })}>
+                          <SelectTrigger {...c} className="w-full">
+                            <SelectValue>{signIn.label}</SelectValue>
+                          </SelectTrigger>
+                          <SelectContent>
+                            {SIGN_IN.map((s) => (
+                              <SelectItem key={s.value} value={s.value} icon={s.icon} sub={s.sub}>
+                                {s.label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      ) : (
+                        <p id={c.id} className="flex h-9 items-center gap-2 text-sm">
+                          <RectangleEllipsis aria-hidden className="size-4 text-ink-2" />
+                          Password
+                        </p>
+                      )
+                    }
+                  </Field>
+                </div>
 
-          {/* Username */}
-          <div className="space-y-1.5">
-            <Label htmlFor={`${id}-username`} className="text-[13px]">User name</Label>
-            <Input
-              id={`${id}-username`}
-              value={form.username}
-              onChange={(e) => change({ username: e.target.value })}
-              placeholder="root"
-            />
-          </div>
+                <Collapse open={form.authType === "password"}>
+                  <Field label="Password" error={problems.password} className="pt-3.5">
+                    {(c) => (
+                      <WithIcon icon={LockKeyhole}>
+                        <PasswordInput
+                          {...c}
+                          value={form.password}
+                          onChange={(e) => change({ password: e.target.value })}
+                          placeholder={keptHint ?? "Password on the server"}
+                          className="pl-9"
+                        />
+                      </WithIcon>
+                    )}
+                  </Field>
+                </Collapse>
 
-          {/* Auth Type */}
-          <div className="space-y-1.5">
-            <Label htmlFor={`${id}-auth`} className="text-[13px]">Sign in with</Label>
-            <Select value={form.authType} onValueChange={(v) => change({ authType: v as AuthType })}>
-              <SelectTrigger id={`${id}-auth`} className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="password">Password</SelectItem>
-                {form.protocol === "ssh" && (
-                  <>
-                    <SelectItem value="pem_file">Private key file</SelectItem>
-                    <SelectItem value="pem_saved">Saved key</SelectItem>
-                    <SelectItem value="pem_passphrase">Private key with passphrase</SelectItem>
-                    <SelectItem value="credential">Credential</SelectItem>
-                  </>
-                )}
-              </SelectContent>
-            </Select>
-          </div>
+                <Collapse open={form.authType === "pem_file" || form.authType === "pem_passphrase"}>
+                  <Field label="Key file" error={problems.pemFilePath} className="pt-3.5">
+                    {(c) => (
+                      <div className="flex gap-2">
+                        <Input {...c} value={form.pemFilePath} readOnly placeholder="No file chosen" className="font-mono text-[13px]" />
+                        <Button type="button" variant="secondary" onClick={() => void chooseKeyFile()}>
+                          Choose file
+                        </Button>
+                      </div>
+                    )}
+                  </Field>
+                </Collapse>
+                <Collapse open={form.authType === "pem_passphrase"}>
+                  <Field label="Passphrase" hint="Only for a key with a passphrase" className="pt-3.5">
+                    {(c) => (
+                      <WithIcon icon={LockKeyhole}>
+                        <PasswordInput
+                          {...c}
+                          value={form.passphrase}
+                          onChange={(e) => change({ passphrase: e.target.value })}
+                          placeholder={keptHint ?? "Passphrase of the key"}
+                          className="pl-9"
+                        />
+                      </WithIcon>
+                    )}
+                  </Field>
+                </Collapse>
 
-          {/* Auth fields */}
-          {form.authType === "password" && (
-            <div className="space-y-1.5">
-              <Label htmlFor={`${id}-password`} className="text-[13px]">Password</Label>
-              <Input
-                id={`${id}-password`}
-                type="password"
-                value={form.password}
-                onChange={(e) => change({ password: e.target.value })}
-                placeholder={existing ? "Leave empty to keep the saved one" : "Password on the server"}
-              />
-            </div>
-          )}
+                <Collapse open={form.authType === "pem_saved"}>
+                  <Field
+                    label="Saved key"
+                    error={problems.pemKeyId}
+                    hint={form.pemKeyId && !key && pemKeysLoaded ? "It isn't in your list any more" : undefined}
+                    className="pt-3.5"
+                  >
+                    {(c) => (
+                      <Select
+                        value={form.pemKeyId ?? ""}
+                        onValueChange={(v) => {
+                          if (v === IMPORT) setImporting(true);
+                          else if (v === RETRY) void loadPemKeys();
+                          else if (v) change({ pemKeyId: v });
+                        }}
+                      >
+                        <SelectTrigger {...c} className="w-full">
+                          <SelectValue placeholder="Choose a saved key">
+                            {key?.alias ?? (form.pemKeyId ? "The one chosen before" : undefined)}
+                          </SelectValue>
+                        </SelectTrigger>
+                        <SelectContent>
+                          {pemKeys.map((k) => (
+                            <SelectItem key={k.id} value={k.id} icon={KeyRound}>
+                              {k.alias}
+                            </SelectItem>
+                          ))}
+                          {keysRefusal ? (
+                            <SelectItem value={RETRY} icon={RotateCw} sub={keysRefusal}>
+                              Couldn't load your keys. Try again
+                            </SelectItem>
+                          ) : (
+                            pemKeysLoaded &&
+                            pemKeys.length === 0 && (
+                              <div className="px-2.5 py-1.5 text-[13px]">
+                                <p className="font-semibold">No saved keys yet</p>
+                                <p className="text-xs text-muted-foreground">Import one, then choose it for any server.</p>
+                              </div>
+                            )
+                          )}
+                          <SelectSeparator />
+                          <SelectItem value={IMPORT} icon={Upload}>
+                            Import a key
+                          </SelectItem>
+                        </SelectContent>
+                      </Select>
+                    )}
+                  </Field>
+                </Collapse>
 
-          {(form.authType === "pem_file" || form.authType === "pem_passphrase") && (
-            <div className="space-y-1.5">
-              <Label htmlFor={`${id}-pem-file`} className="text-[13px]">Private key file</Label>
-              <div className="flex gap-2">
-                <Input
-                  id={`${id}-pem-file`}
-                  value={form.pemFilePath}
-                  onChange={(e) => change({ pemFilePath: e.target.value })}
-                  placeholder="/path/to/key.pem"
-                  className="flex-1"
-                  readOnly
-                />
-                <Button type="button" variant="outline" onClick={handleBrowsePem}>
-                  Browse
-                </Button>
-              </div>
-            </div>
-          )}
+                <Collapse open={form.authType === "credential"}>
+                  <Field
+                    label="Credential"
+                    error={problems.credentialId}
+                    hint={
+                      vaultOpen && credentialList.loaded && form.credentialId && !credential
+                        ? "It isn't in your list any more"
+                        : undefined
+                    }
+                    className="pt-3.5"
+                  >
+                    {(c) =>
+                      vaultOpen ? (
+                        <Select
+                          value={form.credentialId ?? ""}
+                          onValueChange={(v) => {
+                            if (v === RETRY) void loadCredentials();
+                            else if (v) change({ credentialId: v });
+                          }}
+                        >
+                          <SelectTrigger {...c} className="w-full">
+                            <SelectValue placeholder="Choose a credential">
+                              {credential
+                                ? [credential.name, credential.service_name].filter(Boolean).join(", ")
+                                : form.credentialId
+                                  ? "The one chosen before"
+                                  : undefined}
+                            </SelectValue>
+                          </SelectTrigger>
+                          <SelectContent>
+                            {credentials.map((item) => (
+                              <SelectItem key={item.id} value={item.id} icon={Vault} sub={item.service_name || undefined}>
+                                {item.name}
+                              </SelectItem>
+                            ))}
+                            {credentialList.error ? (
+                              <SelectItem value={RETRY} icon={RotateCw} sub={explainRefusal(credentialList.error).text}>
+                                Couldn't load your credentials. Try again
+                              </SelectItem>
+                            ) : (
+                              credentials.length === 0 && (
+                                <div className="px-2.5 py-1.5 text-[13px]">
+                                  <p className="font-semibold">No server credentials yet</p>
+                                  <p className="text-xs text-muted-foreground">Add one in Credentials first.</p>
+                                </div>
+                              )
+                            )}
+                          </SelectContent>
+                        </Select>
+                      ) : (
+                        <VaultLocked
+                          text={
+                            form.credentialId
+                              ? "A credential is chosen. Its name shows when the vault is open."
+                              : "Your credentials are locked. Unlock the vault to choose one."
+                          }
+                          reason="Unlock the vault to see and choose credentials."
+                        />
+                      )
+                    }
+                  </Field>
+                </Collapse>
+              </Section>
 
-          {form.authType === "pem_saved" && (
-            <div className="space-y-1.5">
-              <Label htmlFor={`${id}-pem-saved`} className="text-[13px]">Saved key</Label>
-              <Select
-                value={form.pemKeyId ?? ""}
-                onValueChange={(v) => change({ pemKeyId: v || null })}
-              >
-                <SelectTrigger id={`${id}-pem-saved`} className="w-full">
-                  <SelectValue placeholder="Choose a saved key" />
-                </SelectTrigger>
-                <SelectContent>
-                  {pemKeys.map((k) => (
-                    <SelectItem key={k.id} value={k.id}>
-                      {k.alias}
-                    </SelectItem>
-                  ))}
-                  {pemKeys.length === 0 && (
-                    <div className="px-2 py-1.5 text-xs text-muted-foreground">
-                      {pemKeysError
-                        ? `Couldn't load the saved keys: ${errorText(pemKeysError)}`
-                        : "No saved keys. Import one from Settings."}
-                    </div>
+              <Section title="In your list">
+                <div className={cn("mt-3 grid gap-3", !projectId && "grid-cols-2")}>
+                  {!projectId && (
+                    <Field label="Project" optional>
+                      {(c) => (
+                        <Select
+                          value={form.projectId ?? NO_PROJECT}
+                          onValueChange={(v) => {
+                            if (v === RETRY) loadProjects();
+                            else if (v) change({ projectId: v === NO_PROJECT ? null : v });
+                          }}
+                        >
+                          <SelectTrigger {...c} className="w-full">
+                            <SelectValue>
+                              {!form.projectId
+                                ? "No project"
+                                : (project?.name ?? (projects || projectsError ? "The one chosen before" : "Loading your projects"))}
+                            </SelectValue>
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value={NO_PROJECT} icon={CircleSlash}>
+                              No project
+                            </SelectItem>
+                            {projects?.map((p) => (
+                              <SelectItem key={p.id} value={p.id} icon={Folder}>
+                                {p.name}
+                              </SelectItem>
+                            ))}
+                            {projectsError ? (
+                              <SelectItem value={RETRY} icon={CircleAlert} sub={explainRefusal(projectsError).text}>
+                                Couldn't load your projects. Try again
+                              </SelectItem>
+                            ) : (
+                              !projects && (
+                                <div className="flex items-center gap-2.5 px-2.5 py-2 text-[13px] text-ink-2">
+                                  <Spinner className="text-blue-ink" />
+                                  Loading your projects
+                                </div>
+                              )
+                            )}
+                          </SelectContent>
+                        </Select>
+                      )}
+                    </Field>
                   )}
-                </SelectContent>
-              </Select>
-            </div>
-          )}
+                  <Field label="Environment">
+                    {(c) => (
+                      <Select
+                        value={form.environment}
+                        onValueChange={(v) => v && change({ environment: v as ServerEnvironment })}
+                      >
+                        <SelectTrigger {...c} className="w-full">
+                          <SelectValue>{ENVIRONMENT_LABELS[form.environment] ?? form.environment}</SelectValue>
+                        </SelectTrigger>
+                        <SelectContent>
+                          {(Object.entries(ENVIRONMENT_LABELS) as [ServerEnvironment, string][]).map(([value, label]) => (
+                            <SelectItem key={value} value={value}>
+                              <Badge variant={ENVIRONMENT_BADGES[value]}>{label}</Badge>
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    )}
+                  </Field>
+                </div>
+                <div className="mt-3.5 grid grid-cols-2 gap-3">
+                  <ColorField value={form.color} onChange={(color) => change({ color })} />
+                  <Field label="Start folder" optional>
+                    {(c) => (
+                      <Input
+                        {...c}
+                        value={form.initialDirectory}
+                        onChange={(e) => change({ initialDirectory: e.target.value })}
+                        placeholder="/var/www/html"
+                        spellCheck={false}
+                        className="font-mono text-[13px]"
+                      />
+                    )}
+                  </Field>
+                </div>
+              </Section>
+            </DialogBody>
 
-          {form.authType === "pem_passphrase" && (
-            <div className="space-y-1.5">
-              <Label htmlFor={`${id}-passphrase`} className="text-[13px]">Passphrase</Label>
-              <Input
-                id={`${id}-passphrase`}
-                type="password"
-                value={form.passphrase}
-                onChange={(e) => change({ passphrase: e.target.value })}
-                placeholder={existing ? "Leave empty to keep the saved one" : "Passphrase of the key"}
-              />
-            </div>
-          )}
-
-          {form.authType === "credential" && (
-            <div className="space-y-1.5">
-              <Label htmlFor={`${id}-credential`} className="text-[13px]">Credential</Label>
-              {vaultLocked ? (
-                <VaultLocked
-                  text={
-                    form.credentialId
-                      ? "A credential is chosen. Its name shows when the vault is open."
-                      : "Your credentials are locked."
-                  }
-                  reason="Unlock the vault to see and choose credentials."
-                />
+            <NoticeSlot className="px-6 pb-3">
+              {failure ? (
+                <Notice title={failure.title} raw={failure.raw}>
+                  {failure.text}
+                </Notice>
+              ) : missing.length > 0 ? (
+                <Notice title={missing.length === 1 ? "1 field still needs you" : `${missing.length} fields still need you`}>
+                  {missingText[0].toUpperCase() + missingText.slice(1)}
+                  {missing.length > 1 ? ". The cursor is in the first one." : "."}
+                </Notice>
               ) : (
-              <Select
-                value={form.credentialId ?? "__none__"}
-                onValueChange={(v) => change({ credentialId: v === "__none__" ? null : v })}
-              >
-                <SelectTrigger id={`${id}-credential`} className="w-full">
-                  <SelectValue placeholder="Choose a credential" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="__none__">Choose a credential</SelectItem>
-                  {form.credentialId && !credentials.some((c) => c.id === form.credentialId) && (
-                    <SelectItem value={form.credentialId}>The present credential</SelectItem>
-                  )}
-                  {credentials.map((c) => (
-                    <SelectItem key={c.id} value={c.id}>
-                      {c.name}{c.service_name ? `, ${c.service_name}` : ""}
-                    </SelectItem>
-                  ))}
-                  {credentials.length === 0 && (
-                    <div className="px-2 py-1.5 text-xs text-muted-foreground">
-                      {credentialsError
-                        ? `Couldn't load the credentials: ${errorText(credentialsError)}`
-                        : "No server access credentials yet. Create one in Credentials first."}
-                    </div>
-                  )}
-                </SelectContent>
-              </Select>
+                test.state !== "idle" && (
+                  <ConnectionTestNotice test={test} host={form.host.trim()} username={form.username.trim()} />
+                )
               )}
-            </div>
-          )}
-
-          {/* Initial Directory */}
-          <div className="space-y-1.5">
-            <Label htmlFor={`${id}-directory`} className="text-[13px]">Start folder</Label>
-            <Input
-              id={`${id}-directory`}
-              value={form.initialDirectory}
-              onChange={(e) => change({ initialDirectory: e.target.value })}
-              placeholder="/var/www/html"
-            />
-          </div>
-
-          {/* Test Connection */}
-          <TestConnectionButton
-            key={revision}
-            server={{ name: form.name.trim() || form.host.trim(), host: form.host.trim(), port: form.port }}
-            onTest={handleTest}
-            disabled={saving || problem !== null || needsPassword}
-            hint={problem ?? (needsPassword ? "Enter the password to test the connection." : null)}
-          />
-
-          {error && (
-            <p role="alert" className="rounded-xl bg-danger-soft px-3 py-2 text-[13px] break-words text-danger-ink">
-              {error}
-            </p>
-          )}
-        </div>
-
-        <DialogFooter className="sticky -bottom-6 -mx-[23px] -mb-[23px] bg-card px-[23px] pt-3 pb-5">
-          <Button variant="outline" onClick={() => void handleClose(false)} disabled={saving}>
-            Cancel
-          </Button>
-          <Button onClick={handleSubmit} loading={saving}>
-            {saving ? "Saving" : existing ? "Save changes" : "Add server"}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+            </NoticeSlot>
+            <DialogFoot
+              left={<ConnectionTestButton test={test} disabled={saving} onTest={runTest} onStop={clear} />}
+            >
+              <Button type="button" variant="ghost" disabled={saving} onClick={guard.leave}>
+                Cancel
+              </Button>
+              <Button type="submit" loading={saving}>
+                {saving ? "Saving" : halfSaved ? "Save again" : server ? "Save changes" : "Add server"}
+              </Button>
+            </DialogFoot>
+          </DialogForm>
+        </DialogContent>
+      </Dialog>
+      {importing && (
+        <ImportKeyDialog onClose={() => setImporting(false)} onImported={(id) => change({ pemKeyId: id })} />
+      )}
+    </>
   );
 }

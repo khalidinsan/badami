@@ -62,24 +62,22 @@ export function protocolChange(
   };
 }
 
-/** What is missing to connect, or null. */
-export function findProblem(settings: ServerSettings): string | null {
-  if (!settings.host.trim()) return "Enter a host.";
-  if (!Number.isInteger(settings.port) || settings.port < 1 || settings.port > 65535) {
-    return "Enter a port from 1 to 65535.";
+export type SettingsProblems = Partial<Record<keyof ServerSettings, string>>;
+
+/** What is missing or wrong, by field and in their order in the form. */
+export function findProblems(settings: ServerSettings): SettingsProblems {
+  const { name, host, port, username, authType } = settings;
+  const problems: SettingsProblems = {};
+  if (!name.trim()) problems.name = "Enter a name";
+  if (!host.trim()) problems.host = "Enter the address of the server";
+  if (!Number.isInteger(port) || port < 1 || port > 65535) problems.port = "Enter 1 to 65535";
+  if (!username.trim()) problems.username = "Enter a user name";
+  if ((authType === "pem_file" || authType === "pem_passphrase") && !settings.pemFilePath) {
+    problems.pemFilePath = "Choose a key file";
   }
-  if (!settings.username.trim()) return "Enter a username.";
-  switch (settings.authType) {
-    case "pem_file":
-    case "pem_passphrase":
-      return settings.pemFilePath ? null : "Choose a PEM key file.";
-    case "pem_saved":
-      return settings.pemKeyId ? null : "Choose a saved PEM key.";
-    case "credential":
-      return settings.credentialId ? null : "Choose a credential.";
-    default:
-      return null;
-  }
+  if (authType === "pem_saved" && !settings.pemKeyId) problems.pemKeyId = "Choose a saved key";
+  if (authType === "credential" && !settings.credentialId) problems.credentialId = "Choose a credential";
+  return problems;
 }
 
 /** The settings as columns of the server row. Passwords go to the keychain. */

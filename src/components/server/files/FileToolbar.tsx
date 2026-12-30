@@ -4,22 +4,17 @@ import {
   ChevronLeft,
   ChevronRight,
   Ellipsis,
-  Eye,
-  EyeOff,
-  HardDrive,
-  History,
-  Home,
   Plus,
-  RefreshCw,
   Search,
   Upload,
   type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
+import { RefreshIcon } from "@/components/ui/motion";
+import { Tip } from "@/components/ui/tooltip";
 import { FavoritesButton } from "./FavoritesButton";
 import { MenuButton } from "./FileMenu";
-import { folderMenu, newMenu, uploadMenu, type FileCommands, type MenuAction, type MenuContext } from "./fileMenus";
+import { moreMenu, newMenu, uploadMenu, type FileCommands, type MenuContext } from "./fileMenus";
 import { PathBar } from "./PathBar";
 import { KEYS } from "./shortcuts";
 import type { FileBrowser } from "./useFileBrowser";
@@ -64,80 +59,71 @@ export function FileToolbar({
 }: FileToolbarProps) {
   const { connected, ssh } = context;
   const loading = browser.refreshing || browser.opening !== null;
-  const tool = (label: string, Icon: LucideIcon, onClick: () => void, disabled: boolean) => (
-    <Button variant="ghost" size="icon-sm" onClick={onClick} disabled={disabled} aria-label={label} title={label}>
-      <Icon />
-    </Button>
+  const tool = (label: string, keys: string, Icon: LucideIcon, onClick: () => void, disabled: boolean) => (
+    <Tip label={label} keys={keys}>
+      <Button variant="ghost" size="icon-sm" onClick={onClick} disabled={disabled} aria-label={label}>
+        <Icon />
+      </Button>
+    </Tip>
   );
-
-  const places: MenuAction[] = [
-    ...(home ? [{ label: "Home folder", icon: Home, run: () => onNavigate(home), disabled: !connected }] : []),
-    { label: "Top folder", icon: HardDrive, run: () => onNavigate("/"), disabled: !connected },
-  ];
-  const view: MenuAction[] = [
-    {
-      label: showHidden ? "Hide hidden files" : "Show hidden files",
-      icon: showHidden ? EyeOff : Eye,
-      run: onToggleHidden,
-    },
-    {
-      label: historyOpen ? "Hide transfer history" : "Transfer history",
-      icon: History,
-      run: onToggleHistory,
-    },
-  ];
-  // New and Upload have their own buttons.
-  const more = folderMenu(commands, context).slice(-1);
 
   return (
     <div className="flex shrink-0 items-center gap-x-1 px-3 py-2.5">
       <div className="flex items-center">
-        {tool(`Back (${KEYS.back})`, ChevronLeft, () => onTravel(-1), !connected || !browser.canGoBack)}
-        {tool(`Forward (${KEYS.forward})`, ChevronRight, () => onTravel(1), !connected || !browser.canGoForward)}
-        {tool(`Parent folder (${KEYS.up})`, ArrowUp, onUp, !connected || browser.path === "/")}
+        {tool("Back", KEYS.back, ChevronLeft, () => onTravel(-1), !connected || !browser.canGoBack)}
+        {tool("Forward", KEYS.forward, ChevronRight, () => onTravel(1), !connected || !browser.canGoForward)}
+        {tool("Parent folder", KEYS.up, ArrowUp, onUp, !connected || browser.path === "/")}
       </div>
 
       <PathBar path={browser.path} disabled={!connected} dropTarget={dropTarget} onNavigate={onNavigate} />
 
       <div className="flex items-center gap-0.5">
         <FavoritesButton serverId={serverId} path={browser.path} disabled={!connected} onOpen={onNavigate} />
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          onClick={commands.refresh}
-          disabled={!connected}
-          aria-label={loading ? "Loading" : "Refresh"}
-          title={loading ? "Loading" : "Refresh"}
-        >
-          <RefreshCw className={cn(loading && "animate-spin")} />
-        </Button>
-        {ssh && (
+        <Tip label={loading ? "Loading" : "Refresh"}>
           <Button
-            variant={searchOpen ? "secondary" : "ghost"}
+            variant="ghost"
             size="icon-sm"
-            onClick={onToggleSearch}
+            onClick={commands.refresh}
             disabled={!connected}
-            aria-pressed={searchOpen}
-            aria-label={`Search files (${KEYS.find})`}
-            title={`Search files (${KEYS.find})`}
+            aria-label={loading ? "Loading" : "Refresh"}
           >
-            <Search />
+            <RefreshIcon busy={loading} />
           </Button>
+        </Tip>
+        {ssh && (
+          <Tip label="Search files" keys={KEYS.find}>
+            <Button
+              variant={searchOpen ? "secondary" : "ghost"}
+              size="icon-sm"
+              onClick={onToggleSearch}
+              disabled={!connected}
+              aria-pressed={searchOpen}
+              aria-label="Search files"
+            >
+              <Search />
+            </Button>
+          </Tip>
         )}
-        <MenuButton groups={[places, view, ...more]} onClosed={onMenuClosed}>
-          <Button variant="ghost" size="icon-sm" aria-label="More" title="More">
+        <MenuButton
+          tip="More"
+          menu={() =>
+            moreMenu(commands, context, { home, onNavigate, showHidden, onToggleHidden, historyOpen, onToggleHistory })
+          }
+          onClosed={onMenuClosed}
+        >
+          <Button variant="ghost" size="icon-sm" aria-label="More">
             <Ellipsis />
           </Button>
         </MenuButton>
-        <MenuButton groups={newMenu(commands, context)} onClosed={onMenuClosed}>
-          <Button variant="outline" size="sm" className="ml-1" disabled={!connected} aria-label="New" title="New">
+        <MenuButton menu={() => newMenu(commands, context)} onClosed={onMenuClosed}>
+          <Button variant="outline" size="sm" className="ml-1" disabled={!connected} aria-label="New">
             <Plus />
             <span className="hidden @2xl:inline">New</span>
             <ChevronDown className="size-3!" />
           </Button>
         </MenuButton>
-        <MenuButton groups={uploadMenu(commands, context)} onClosed={onMenuClosed}>
-          <Button variant="secondary" size="sm" className="ml-1" disabled={!connected} aria-label="Upload" title="Upload">
+        <MenuButton menu={() => uploadMenu(commands, context)} onClosed={onMenuClosed}>
+          <Button variant="secondary" size="sm" className="ml-1" disabled={!connected} aria-label="Upload">
             <Upload />
             <span className="hidden @2xl:inline">Upload</span>
             <ChevronDown className="size-3!" />

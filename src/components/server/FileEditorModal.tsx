@@ -2,14 +2,20 @@ import { useState, useRef, useEffect, useLayoutEffect } from "react";
 import { createPortal } from "react-dom";
 import type { OnMount } from "@monaco-editor/react";
 import Editor from "@/lib/monaco";
-import { motion } from "framer-motion";
-import { AArrowDown, AArrowUp, FileCode2, Maximize2, Minimize2, Minus, Save, WrapText, X } from "lucide-react";
+import { AnimatePresence, motion, useIsPresent } from "framer-motion";
+import { AArrowDown, AArrowUp, FileCode2, Maximize2, Minimize2, Minus, Save, WrapText, X, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { CloseButton } from "@/components/ui/dialog";
+import { EASE_LEAVE, EASE_OUT } from "@/components/ui/motion";
+import { Tip } from "@/components/ui/tooltip";
 import { LoadingState } from "@/components/ui/view-state";
 import { cn } from "@/lib/utils";
 import { detectLanguage } from "@/lib/editorLanguage";
 import { useCloseInnerTab, useTabActive } from "@/components/layout/TabActive";
 import { isDirty, type FileEditor } from "@/hooks/useFileEditor";
+import { EditorTextMenu } from "./files/EditorTextMenu";
+import { FileTabs } from "./files/FileTabs";
+import { languageName } from "./files/format";
 import { SaveState } from "./files/SaveState";
 import { modelPath, useEditorModels } from "./files/useEditorModels";
 import { useWindowButtons } from "./files/useWindowButtons";
@@ -18,6 +24,7 @@ interface FileEditorModalProps {
   editor: FileEditor;
   /** Shown beside the title, because several servers can be open */
   serverName: string;
+  onCopyPath: (path: string) => void;
   /** Whether it covers the list: false while it's minimized, and once it's closed */
   onShown: (shown: boolean) => void;
 }
@@ -25,13 +32,23 @@ interface FileEditorModalProps {
 type EditorInstance = Parameters<OnMount>[0];
 type ModalState = "normal" | "minimized" | "fullscreen";
 
-const appear = {
-  initial: { opacity: 0, y: 16 },
-  animate: { opacity: 1, y: 0 },
-  transition: { type: "spring", stiffness: 420, damping: 34 },
-} as const;
+const HIDDEN = { opacity: 0, y: 16, transition: { duration: 0.17, ease: EASE_LEAVE } };
+const SHOWN = { opacity: 1, y: 0, transition: { duration: 0.34, ease: EASE_OUT } };
 
-export function FileEditorModal({ editor, serverName, onShown }: FileEditorModalProps) {
+/** The editor over the file list, while files are open. It leaves with the files it had last. */
+export function FileEditorModal(props: FileEditorModalProps) {
+  return <AnimatePresence>{props.editor.tabs.length > 0 && <EditorWindow key="editor" {...props} />}</AnimatePresence>;
+}
+
+const tool = (label: string, Icon: LucideIcon, onClick: () => void, on?: boolean) => (
+  <Tip label={label}>
+    <Button variant={on ? "secondary" : "ghost"} size="icon-sm" onClick={onClick} aria-label={label} aria-pressed={on}>
+      <Icon />
+    </Button>
+  </Tip>
+);
+
+function EditorWindow({ editor, serverName, onCopyPath, onShown }: FileEditorModalProps) {
   const { tabs, activeId, target, openCount } = editor;
 
   const [instance, setInstance] = useState<EditorInstance | null>(null);
@@ -90,6 +107,11 @@ export function FileEditorModal({ editor, serverName, onShown }: FileEditorModal
   const windowButtons = useWindowButtons();
   const fullscreen = modalState === "fullscreen" && pageActive;
   const open = modalState !== "minimized";
+  /** False while it leaves with its last files */
+  const present = useIsPresent();
+  /** In the page: also while it fades out into the pill */
+  const [attached, setAttached] = useState(true);
+  if (open && !attached) setAttached(true);
   const slotRef = useRef<HTMLDivElement>(null);
   const [host] = useState(() => {
     const element = document.createElement("div");
@@ -101,7 +123,7 @@ export function FileEditorModal({ editor, serverName, onShown }: FileEditorModal
   /** Without a size, the editor forgets how far it was scrolled. */
   const lastView = useRef<{ model: unknown; state: ReturnType<EditorInstance["saveViewState"]> } | null>(null);
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!attached) return;
     (fullscreen ? document.body : slotRef.current)?.appendChild(host);
     const shown = instanceRef.current;
     if (shown && lastView.current && shown.getModel() === lastView.current.model) {
@@ -114,45 +136,48 @@ export function FileEditorModal({ editor, serverName, onShown }: FileEditorModal
       lastView.current = leaving && { model: leaving.getModel(), state: leaving.saveViewState() };
       host.remove();
     };
-  }, [host, open, fullscreen]);
+  }, [host, attached, fullscreen]);
+
+  // The keys go back to the list at once
+  useLayoutEffect(() => {
+    if (open && present) return;
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && host.contains(focused)) focused.blur();
+  }, [host, open, present]);
 
   // Before the next key press, which goes to what is on screen
   useLayoutEffect(() => {
-    onShown(open);
+    onShown(open && present);
     return () => onShown(false);
-  }, [onShown, open]);
+  }, [onShown, open, present]);
 
   const unsaved = tabs.filter(isDirty).length;
 
   const pill = (
     <motion.div
-      {...appear}
+      initial={HIDDEN}
+      animate={SHOWN}
+      exit={{ ...HIDDEN, transition: { duration: 0.12, ease: EASE_LEAVE } }}
       // Beside the floating AI button, above the footer of the list
       className="glass absolute right-24 bottom-16 z-30 flex h-11 items-center gap-1 rounded-full pr-1.5 pl-4"
     >
       <FileCode2 className="size-4 text-blue-ink" />
       <span className="mr-2 ml-1 max-w-60 truncate text-[13px] font-medium">
         {tabs.length === 1 ? tabs[0].name : `${tabs.length} files`} open
-        {unsaved > 0 && <span className="text-almond-ink">, {unsaved} unsaved</span>}
+        {unsaved > 0 && <span className="text-almond-ink">, {tabs.length === 1 ? "not saved" : `${unsaved} not saved`}</span>}
       </span>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        onClick={() => setModalState("normal")}
-        aria-label="Restore editor"
-        title="Restore"
-      >
-        <Maximize2 />
-      </Button>
-      <Button variant="ghost" size="icon-sm" onClick={closeAll} aria-label="Close editor" title="Close">
-        <X />
-      </Button>
+      {tool("Restore editor", Maximize2, () => setModalState("normal"))}
+      {tool("Close editor", X, closeAll)}
     </motion.div>
   );
 
   const panel = (
     <motion.section
-      {...appear}
+      initial={HIDDEN}
+      animate={open ? SHOWN : HIDDEN}
+      exit={HIDDEN}
+      onAnimationComplete={() => !open && setAttached(false)}
+      inert={!open || !present}
       aria-label={`Editor, ${serverName}`}
       className={cn(
         "flex flex-col overflow-hidden bg-card",
@@ -163,120 +188,48 @@ export function FileEditorModal({ editor, serverName, onShown }: FileEditorModal
       {/* Title and window buttons */}
       <div
         data-tauri-drag-region={fullscreen || undefined}
-        className={cn("flex shrink-0 items-center gap-1 pt-3 pr-3 pb-2 pl-5", fullscreen && windowButtons && "pl-24")}
+        className={cn("flex shrink-0 items-center gap-1 pt-3 pr-3 pb-2 pl-[18px]", fullscreen && windowButtons && "pl-24")}
       >
         <h2 className="pointer-events-none font-display min-w-0 flex-1 truncate text-[17px] font-semibold">
           Files on {serverName}
         </h2>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          onClick={() => setModalState("minimized")}
-          aria-label="Minimize editor"
-          title="Minimize"
-        >
-          <Minus />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          onClick={() => setModalState(fullscreen ? "normal" : "fullscreen")}
-          aria-label={fullscreen ? "Leave full screen" : "Full screen"}
-          title={fullscreen ? "Leave full screen" : "Full screen"}
-        >
-          {fullscreen ? <Minimize2 /> : <Maximize2 />}
-        </Button>
-        <Button variant="ghost" size="icon-sm" onClick={closeAll} aria-label="Close editor" title="Close">
-          <X />
-        </Button>
+        {tool("Minimize editor", Minus, () => setModalState("minimized"))}
+        {tool(fullscreen ? "Leave full screen" : "Full screen", fullscreen ? Minimize2 : Maximize2, () =>
+          setModalState(fullscreen ? "normal" : "fullscreen"),
+        )}
+        <CloseButton label="Close editor" onClick={closeAll} className="ml-1" />
       </div>
 
-      {/* Open files */}
-      <div className="flex shrink-0 items-center gap-1 overflow-x-auto px-3 pb-2">
-        {tabs.map((tab) => {
-          const isActive = tab.id === activeId;
-          return (
-            <div
-              key={tab.id}
-              className={cn(
-                "group flex h-8 shrink-0 items-center rounded-xl pr-1.5 text-[13px] transition-colors",
-                isActive ? "bg-blue-soft text-blue-ink" : "text-ink-2 hover:bg-well hover:text-foreground",
-              )}
-            >
-              <button
-                className="flex h-full items-center gap-1.5 rounded-xl pr-1 pl-3 outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                aria-pressed={isActive}
-                onClick={() => editor.activate(tab.id)}
-                title={tab.path}
-              >
-                {isDirty(tab) && (
-                  <span
-                    role="img"
-                    className="size-2 shrink-0 rounded-full bg-almond"
-                    aria-label="Unsaved changes"
-                  />
-                )}
-                <span className={cn("max-w-[180px] truncate", isActive && "font-semibold")}>{tab.name}</span>
-              </button>
-              <button
-                className="grid size-5 shrink-0 place-items-center rounded-full opacity-60 transition-opacity hover:bg-track hover:opacity-100 focus-visible:opacity-100"
-                aria-label={`Close ${tab.name}`}
-                onClick={() => void editor.close([tab.id])}
-              >
-                <X className="size-3" />
-              </button>
-            </div>
-          );
-        })}
-      </div>
+      <FileTabs
+        tabs={tabs.map((t) => ({ id: t.id, name: t.name, path: t.path, dirty: isDirty(t) }))}
+        activeId={activeId}
+        onActivate={editor.activate}
+        onClose={(ids) => void editor.close(ids)}
+        onCopyPath={onCopyPath}
+      />
 
       {/* The file: where it is, whether it is saved, and how it looks */}
       {activeTab && (
-        <div className="flex shrink-0 items-center gap-1 border-y border-border py-1.5 pr-3 pl-5">
+        <div className="flex shrink-0 items-center gap-1 border-y border-border py-1.5 pr-3 pl-[18px]">
           <span
             className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground"
             title={activeTab.path}
           >
             {activeTab.path}
           </span>
-          <span className="px-2 text-xs text-muted-foreground">{language}</span>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            onClick={() => setFontSize((s) => Math.max(10, s - 1))}
-            aria-label="Smaller text"
-            title="Smaller text"
-          >
-            <AArrowDown />
-          </Button>
+          <span className="px-2 text-xs text-muted-foreground">{languageName(language)}</span>
+          {tool("Smaller text", AArrowDown, () => setFontSize((s) => Math.max(10, s - 1)))}
           <span className="w-5 text-center text-xs text-muted-foreground tabular-nums">{fontSize}</span>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            onClick={() => setFontSize((s) => Math.min(24, s + 1))}
-            aria-label="Larger text"
-            title="Larger text"
-          >
-            <AArrowUp />
-          </Button>
-          <Button
-            variant={wordWrap === "on" ? "secondary" : "ghost"}
-            size="icon-sm"
-            onClick={() => setWordWrap((w) => (w === "on" ? "off" : "on"))}
-            aria-label="Toggle word wrap"
-            aria-pressed={wordWrap === "on"}
-            title="Toggle word wrap"
-          >
-            <WrapText />
-          </Button>
+          {tool("Larger text", AArrowUp, () => setFontSize((s) => Math.min(24, s + 1)))}
+          {tool("Wrap long lines", WrapText, () => setWordWrap((w) => (w === "on" ? "off" : "on")), wordWrap === "on")}
           <span className="mx-2">
             <SaveState key={activeTab.id} saving={activeTab.saving} dirty={isDirty(activeTab)} />
           </span>
           <Button
             size="sm"
+            variant={isDirty(activeTab) ? "default" : "ghost"}
             onClick={() => void editor.save(activeTab.id)}
             disabled={activeTab.saving || !isDirty(activeTab)}
-            title={isDirty(activeTab) ? "Save (⌘S)" : "Nothing to save"}
           >
             <Save />
             Save
@@ -298,6 +251,9 @@ export function FileEditorModal({ editor, serverName, onShown }: FileEditorModal
             options={{
               fontSize,
               fontFamily: '"JetBrains Mono", "Fira Code", "Menlo", "Courier New", monospace',
+              contextmenu: false,
+              glyphMargin: false,
+              lineNumbersMinChars: 3,
               minimap: { enabled: false },
               wordWrap,
               scrollBeyondLastLine: false,
@@ -316,6 +272,11 @@ export function FileEditorModal({ editor, serverName, onShown }: FileEditorModal
           </div>
         )}
       </div>
+      <EditorTextMenu
+        editor={instance}
+        canSave={!!activeTab && isDirty(activeTab)}
+        onSave={() => save.current()}
+      />
     </motion.section>
   );
 
@@ -323,7 +284,7 @@ export function FileEditorModal({ editor, serverName, onShown }: FileEditorModal
     <>
       <div ref={slotRef} className="contents" />
       {createPortal(panel, host)}
-      {!open && pill}
+      <AnimatePresence propagate>{!open && pill}</AnimatePresence>
     </>
   );
 }

@@ -3,10 +3,15 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowDown,
   ArrowUp,
+  ArrowUpLeft,
+  CirclePause,
   ChevronDown,
   Coins,
   FileCode,
+  MessagesSquare,
   Paperclip,
+  Settings,
+  Sparkles,
   Square,
   SquarePen,
   X,
@@ -17,10 +22,14 @@ import remarkGfm from "remark-gfm";
 import { Art } from "@/components/ui/art";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { fetchModels, findProvider, modelLabel, parseModelRef } from "@/lib/aiProviders";
+import { CloseButton } from "@/components/ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { EASE_OUT } from "@/components/ui/motion";
+import { Notice, NoticeSlot } from "@/components/ui/notice";
+import { Tip } from "@/components/ui/tooltip";
+import { openSettings } from "@/components/settings/openSettings";
+import { fetchModels, findProvider, modelLabel } from "@/lib/aiProviders";
 import { confirmAction } from "@/lib/confirm";
-import { cn } from "@/lib/utils";
 import { agentModel, type AgentMessage } from "@/stores/ideAgentStore";
 import { baseName } from "@/stores/ideStore";
 import { useSettingsStore } from "@/stores/settingsStore";
@@ -77,9 +86,11 @@ export function IdeAiSidebar({ showDropZone, onOpenFile }: Props) {
     const confirmed = await confirmAction({
       title: "Start a new chat?",
       description: running
-        ? "The agent stops, and this conversation will be cleared."
-        : "This conversation will be cleared.",
+        ? "The agent stops, and this conversation is cleared."
+        : "This conversation is cleared.",
+      icon: MessagesSquare,
       confirmLabel: "New chat",
+      cancelLabel: "Keep this one",
     });
     if (confirmed) await actions.newChat();
   };
@@ -92,46 +103,53 @@ export function IdeAiSidebar({ showDropZone, onOpenFile }: Props) {
       data-ide-drop-zone
       className="relative flex h-full w-full flex-col border-l border-border"
     >
-      {showDropZone && (
-        <div className="pointer-events-none absolute inset-2 z-50 flex items-center justify-center rounded-xl border-2 border-dashed border-primary bg-blue-soft/95">
-          <div className="flex flex-col items-center gap-1.5 text-blue-ink">
+      <AnimatePresence>
+        {showDropZone && (
+          <motion.div
+            initial={{ opacity: 0, scale: 0.98 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, transition: { duration: 0.12 } }}
+            transition={{ duration: 0.14, ease: EASE_OUT }}
+            className="pointer-events-none absolute inset-2 z-50 flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-primary bg-blue-soft/95 text-blue-ink"
+          >
             <FileCode className="size-7" />
             <span className="text-[13px] font-semibold">Drop the file to attach it</span>
-          </div>
-        </div>
-      )}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <div className="flex shrink-0 items-center gap-1 pr-2 pb-2 pl-4">
         <h3 className="font-display mr-auto text-[17px] font-semibold">AI agent</h3>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          onClick={() => void startNewChat()}
-          disabled={messages.length === 0}
-          aria-label="New chat"
-          title="New chat"
-        >
-          <SquarePen />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          onClick={toggleAiSidebar}
-          aria-label="Hide AI agent"
-          title="Hide. The conversation stays."
-        >
-          <X />
-        </Button>
+        <Tip label="New chat">
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            onClick={() => void startNewChat()}
+            disabled={messages.length === 0}
+            aria-label="New chat"
+          >
+            <SquarePen />
+          </Button>
+        </Tip>
+        <Tip label="Hide. The conversation stays.">
+          <CloseButton label="Hide AI agent" onClick={toggleAiSidebar} />
+        </Tip>
       </div>
 
-      {allowCommands && (
-        <div className="mx-3 mb-2 flex shrink-0 items-center gap-2 rounded-xl bg-warning-soft py-1 pr-1 pl-3 text-xs text-warning-ink">
-          <span className="flex-1">Commands run without asking.</span>
-          <Button size="xs" variant="outline" onClick={() => actions.setAllowCommands(false)}>
-            Ask again
-          </Button>
-        </div>
-      )}
+      <NoticeSlot className="px-3 pb-2">
+        {allowCommands && (
+          <Notice
+            tone="warning"
+            icon={Zap}
+            title="Commands run without asking"
+            action={
+              <Button size="xs" variant="ghost" onClick={() => actions.setAllowCommands(false)}>
+                Ask again
+              </Button>
+            }
+          />
+        )}
+      </NoticeSlot>
 
       <div className="relative min-h-0 flex-1">
         <div
@@ -156,9 +174,10 @@ export function IdeAiSidebar({ showDropZone, onOpenFile }: Props) {
                     <button
                       key={text}
                       onClick={() => actions.setInput(text)}
-                      className="w-full rounded-xl bg-well px-3 py-2 text-left text-[13px] outline-none transition-colors hover:bg-blue-soft hover:text-blue-ink focus-visible:ring-2 focus-visible:ring-ring"
+                      className="group flex w-full items-center justify-between rounded-xl bg-well px-3 py-2 text-left text-[13px] font-medium outline-none hover:bg-blue-soft hover:text-blue-ink focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       {text}
+                      <ArrowUpLeft className="size-3.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
                     </button>
                   ))}
                 </div>
@@ -205,7 +224,7 @@ export function IdeAiSidebar({ showDropZone, onOpenFile }: Props) {
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 8 }}
-              transition={{ duration: 0.16, ease: "easeOut" }}
+              transition={{ duration: 0.16, ease: EASE_OUT }}
               className="pointer-events-none absolute inset-x-0 bottom-2 flex justify-center"
             >
               <Button
@@ -302,24 +321,20 @@ const Bubble = memo(function Bubble({
       )}
       {m.stopped && <p className="px-1 text-xs text-muted-foreground">Stopped</p>}
       {(m.error || m.paused) && (
-        <div
-          role={m.error ? "alert" : undefined}
-          className={cn(
-            "flex items-center gap-2 rounded-xl px-3 py-2 text-xs",
-            m.error ? "bg-danger-soft text-danger-ink" : "bg-almond-soft text-almond-ink",
-          )}
+        <Notice
+          tone={m.error ? "danger" : "warning"}
+          icon={m.error ? undefined : CirclePause}
+          title={m.error ? "The agent couldn't finish" : "The agent paused after many steps"}
+          action={
+            onResume && (
+              <Button size="xs" variant="ghost" onClick={onResume}>
+                {m.error ? "Try again" : "Continue"}
+              </Button>
+            )
+          }
         >
-          <p className="min-w-0 flex-1 break-words">
-            {m.error
-              ? `The agent couldn't finish. ${m.error}`
-              : "The agent paused after many steps. Continue if it is on the right track."}
-          </p>
-          {onResume && (
-            <Button size="xs" variant="outline" onClick={onResume}>
-              {m.error ? "Retry" : "Continue"}
-            </Button>
-          )}
-        </div>
+          {m.error ?? "Continue if it is on the right track."}
+        </Notice>
       )}
     </div>
   );
@@ -338,7 +353,6 @@ function Composer() {
   const activeFile = useIdeStore((s) => s.activeFile);
   useSettingsStore((s) => s.settings); // `agentModel` reads the settings
   const { config, model, problem } = agentModel(pickedModel);
-  const [pickerOpen, setPickerOpen] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   // Keep the model list around: it has the pricing and output limits
@@ -355,25 +369,46 @@ function Composer() {
 
   return (
     <div className="shrink-0 p-3 pt-2">
+      <NoticeSlot className="pb-2">
+        {problem && (
+          <Notice
+            title={problem}
+            action={
+              <Button size="xs" variant="ghost" className="text-blue-ink" onClick={() => openSettings("ai")}>
+                Settings
+              </Button>
+            }
+          >
+            Choose a model in Settings, AI assistant.
+          </Notice>
+        )}
+      </NoticeSlot>
       {/* Files that go with the message */}
       <div className="flex flex-wrap gap-1.5">
-        {attachments.map((f) => (
-          <span
-            key={f.path}
-            title={f.path}
-            className="mb-1.5 inline-flex h-6 max-w-full items-center gap-1.5 rounded-md bg-blue-soft pr-1 pl-2 text-xs text-blue-ink"
-          >
-            <FileCode className="size-3 shrink-0" />
-            <span className="truncate">{f.name}</span>
-            <button
-              onClick={() => actions.detach(f.path)}
-              aria-label={`Remove ${f.name}`}
-              className="grid size-4 shrink-0 place-items-center rounded-full hover:bg-track"
+        <AnimatePresence initial={false} mode="popLayout">
+          {attachments.map((f) => (
+            <motion.span
+              key={f.path}
+              layout="position"
+              initial={{ opacity: 0, scale: 0.9 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95, transition: { duration: 0.14 } }}
+              transition={{ duration: 0.2, ease: EASE_OUT }}
+              title={f.path}
+              className="mb-1.5 inline-flex h-6 max-w-full items-center gap-1.5 rounded-md bg-blue-soft pr-1 pl-2 text-xs text-blue-ink"
             >
-              <X className="size-3" />
-            </button>
-          </span>
-        ))}
+              <FileCode className="size-3 shrink-0" />
+              <span className="truncate">{f.name}</span>
+              <button
+                onClick={() => actions.detach(f.path)}
+                aria-label={`Remove ${f.name}`}
+                className="grid size-4 shrink-0 place-items-center rounded-full hover:bg-track"
+              >
+                <X className="size-3" />
+              </button>
+            </motion.span>
+          ))}
+        </AnimatePresence>
         {activeFile && !attachments.some((f) => f.path === activeFile) && (
           <button
             onClick={() => actions.attach({ path: activeFile, name: baseName(activeFile) })}
@@ -407,7 +442,6 @@ function Composer() {
             onClick={actions.stop}
             disabled={stopping}
             aria-label={stopping ? "Stopping" : "Stop"}
-            title={stopping ? "Stopping" : "Stop"}
           >
             {stopping ? <Spinner /> : <Square className="size-3 fill-current" />}
           </Button>
@@ -417,7 +451,6 @@ function Composer() {
             onClick={actions.send}
             disabled={!input.trim() || !!problem}
             aria-label="Send"
-            title="Send"
           >
             <ArrowUp />
           </Button>
@@ -426,45 +459,38 @@ function Composer() {
 
       {/* Room on the right for the floating AI button */}
       <div className="mt-1.5 flex min-h-6 flex-wrap items-center gap-x-2 pr-16 pl-1 text-[11px] text-muted-foreground">
-        <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
-          <PopoverTrigger className="flex min-w-0 items-center gap-0.5 rounded-md outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+        <DropdownMenu>
+          <DropdownMenuTrigger className="flex min-w-0 items-center gap-1 rounded-md outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
             <span className="truncate">{model ? modelLabel(model) : "No model"}</span>
             <ChevronDown className="size-3 shrink-0" />
-          </PopoverTrigger>
-          <PopoverContent
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
             side="top"
             align="start"
-            className="max-h-[280px] w-[260px] overflow-y-auto p-1.5"
-          >
-            {config.activeModels.length === 0 && (
-              <p className="px-2 py-1.5 text-xs text-muted-foreground">
-                No active models. Add them in Settings.
-              </p>
-            )}
-            {config.activeModels.map((ref) => (
-              <button
-                key={ref}
-                onClick={() => {
-                  actions.pickModel(ref);
-                  setPickerOpen(false);
-                }}
-                title={parseModelRef(ref).model}
-                className={cn(
-                  "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] transition-colors hover:bg-accent",
-                  ref === model && "bg-blue-soft font-semibold text-blue-ink",
-                )}
-              >
-                <span className="min-w-0 flex-1 truncate">{modelLabel(ref)}</span>
-                <span className="shrink-0 text-[11px] font-normal text-muted-foreground">
-                  {findProvider(config, ref)?.name}
-                </span>
-              </button>
-            ))}
-          </PopoverContent>
-        </Popover>
-        {problem && (
-          <span className="text-danger-ink">{problem}. Go to Settings, AI assistant.</span>
-        )}
+            className="w-64"
+            menu={() =>
+              config.activeModels.length > 0
+                ? {
+                    groups: [
+                      {
+                        label: "Model",
+                        items: config.activeModels.map((ref) => ({
+                          label: modelLabel(ref),
+                          icon: Sparkles,
+                          sub: findProvider(config, ref)?.name,
+                          checked: ref === model,
+                          onSelect: () => actions.pickModel(ref),
+                        })),
+                      },
+                    ],
+                  }
+                : {
+                    header: { title: "No active models", subtitle: "Turn one on in Settings, AI assistant." },
+                    groups: [{ items: [{ label: "Open Settings", icon: Settings, onSelect: () => openSettings("ai") }] }],
+                  }
+            }
+          />
+        </DropdownMenu>
         {stopping && <span role="status">Stopping</span>}
         {tokens > 0 && (
           <span className="ml-auto inline-flex shrink-0 items-center gap-1">

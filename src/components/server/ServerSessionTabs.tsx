@@ -1,20 +1,34 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, X, Plus, Terminal, FolderOpen, Code2, History } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { AnimatePresence, motion } from "framer-motion";
+import { ArrowLeft, CircleX, Code2, FolderOpen, History, Plus, RotateCw, SquareX, Terminal, X } from "lucide-react";
 import { AppTile } from "@/components/ui/app-tile";
+import { Art } from "@/components/ui/art";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
+import { SearchField } from "@/components/ui/field";
+import type { MenuDef } from "@/components/ui/menu";
+import { EASE_OUT, GLIDE } from "@/components/ui/motion";
 import { PageHeader } from "@/components/ui/page-header";
 import {
   Popover,
   PopoverContent,
+  PopoverLabel,
+  PopoverRow,
+  PopoverRows,
+  PopoverSeparator,
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Segmented } from "@/components/ui/segmented";
 import { Spinner } from "@/components/ui/spinner";
+import { Tip } from "@/components/ui/tooltip";
 import { useShowing } from "@/lib/currentView";
 import { cn } from "@/lib/utils";
 import { SshTerminal } from "./SshTerminal";
 import { FileManager } from "./FileManager";
 import { RemoteIDE } from "./ide";
+import { openServerForm } from "./openServerForm";
+import { serverAddress } from "./ServerCard";
 import { sessionLabel, sessionTone } from "./session/sessionStatus";
 import { useLastSessions } from "./session/useLastSessions";
 import type { ServerCredentialRow } from "@/types/db";
@@ -32,7 +46,7 @@ function StatusMark({ tab }: { tab: SessionTab }) {
   const tone = sessionTone(tab);
   const label = sessionLabel(tab);
   return (
-    <span role="img" aria-label={label} title={label} className="grid size-3 shrink-0 place-items-center">
+    <span role="img" aria-label={label} className="grid size-3 shrink-0 place-items-center">
       {tone === "ok" || tone === "failed" || tone === "idle" ? (
         <span className={cn("size-2 rounded-full", DOTS[tone])} />
       ) : (
@@ -78,7 +92,7 @@ function SessionPane({ tab }: { tab: SessionTab }) {
     <div
       className={cn(
         "absolute inset-0 px-6 pb-6",
-        selected ? "visible z-10" : "invisible pointer-events-none z-0",
+        selected ? "visible z-10 animate-[ov-fade-in_160ms_ease-out]" : "invisible pointer-events-none z-0",
       )}
     >
       <TabActiveProvider value={active}>
@@ -108,12 +122,204 @@ function SessionPane({ tab }: { tab: SessionTab }) {
   );
 }
 
+const TAB_NAMES: Record<SessionType, string> = { terminal: "Terminal", files: "Files", ide: "Code" };
+const OPEN_LABELS: Record<SessionType, string> = {
+  terminal: "Open terminal",
+  files: "Open files",
+  ide: "Open code editor",
+};
+
+const viewsOf = (server: Pick<ServerCredentialRow, "protocol">) =>
+  TYPE_OPTIONS.filter((o) => o.value === "files" || server.protocol === "ssh");
+
+function tabMenu(tab: SessionTab, server: ServerCredentialRow): MenuDef {
+  const { tabs, openSession, setActiveTab, closeTab, closeTabs, reconnect } = useServerSessionStore.getState();
+  const others = tabs.filter((t) => t.id !== tab.id).map((t) => t.id);
+  return {
+    header: {
+      lead: TYPE_ICONS[tab.type],
+      title: `${TAB_NAMES[tab.type]} on ${server.name}`,
+      subtitle: `${sessionLabel(tab)}${tab.folder ? `, in ${tab.folder}` : ""}`,
+    },
+    groups: [
+      {
+        items: [
+          (tab.status === "disconnected" || tab.status === "idle") && {
+            label: "Reconnect",
+            icon: RotateCw,
+            onSelect: () => {
+              setActiveTab(tab.id);
+              reconnect(tab.id);
+            },
+          },
+          ...viewsOf(server)
+            .filter((o) => o.value !== tab.type)
+            .map((o) => ({
+              label: OPEN_LABELS[o.value],
+              icon: TYPE_ICONS[o.value],
+              onSelect: () => openSession(server, o.value),
+            })),
+        ],
+      },
+      {
+        items: [
+          { label: "Close session", icon: X, onSelect: () => void closeTab(tab.id) },
+          others.length > 0 && {
+            label: "Close others",
+            icon: SquareX,
+            onSelect: () => {
+              setActiveTab(tab.id);
+              void closeTabs(others);
+            },
+          },
+          others.length > 0 && {
+            label: "Close all",
+            icon: CircleX,
+            onSelect: () => void closeTabs(tabs.map((t) => t.id)),
+          },
+        ],
+      },
+    ],
+  };
+}
+
+/** From this many servers on, the list has a search field */
+const SEARCH_FROM = 7;
+
+/** Choose a server and a view. Always starts a new session. */
+function OpenSessionList({ onDone }: { onDone: () => void }) {
+  const servers = useServerStore((s) => s.servers);
+  const { tabs, addTab } = useServerSessionStore();
+  const lastSessions = useLastSessions();
+  const [query, setQuery] = useState("");
+  const listRef = useRef<HTMLDivElement>(null);
+
+  if (servers.length === 0) {
+    return (
+      <div className="flex flex-col items-center gap-1 px-6 pt-4 pb-5 text-center">
+        <Art name="server" className="size-28" />
+        <p className="font-display text-[17px] font-semibold">No servers yet</p>
+        <p className="mb-2 text-[13px] text-ink-2">Add one, then open a session here.</p>
+        <Button
+          onClick={() => {
+            onDone();
+            openServerForm();
+          }}
+        >
+          <Plus />
+          Add server
+        </Button>
+      </div>
+    );
+  }
+
+  const open = (server: ServerCredentialRow, type: SessionType) => {
+    addTab(server, type);
+    onDone();
+  };
+  const words = query.trim().toLowerCase();
+  const found = servers.filter((s) => `${s.name} ${s.host} ${s.username}`.toLowerCase().includes(words));
+
+  const move = (e: KeyboardEvent<HTMLElement>) => {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    const rows = [...(listRef.current?.querySelectorAll<HTMLElement>("[data-main]") ?? [])];
+    if (!step || rows.length === 0) return;
+    e.preventDefault();
+    const at = rows.findIndex((row) => row.parentElement!.contains(e.target as Node));
+    rows[at < 0 ? (step > 0 ? 0 : rows.length - 1) : (at + step + rows.length) % rows.length].focus();
+  };
+
+  return (
+    <div ref={listRef} onKeyDown={move}>
+      {servers.length >= SEARCH_FROM && (
+        <SearchField
+          value={query}
+          onChange={setQuery}
+          label="Find a server"
+          autoFocus
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && found[0]) open(found[0], viewsOf(found[0])[0].value);
+          }}
+          className="mb-1.5"
+        />
+      )}
+      <PopoverRows onKeyDown={undefined}>
+        {lastSessions.names.length > 0 && !words && (
+          <>
+            <PopoverRow
+              data-main=""
+              icon={History}
+              sub={lastSessions.names.join(", ")}
+              onClick={() => {
+                lastSessions.reopen();
+                onDone();
+              }}
+            >
+              {lastSessions.names.length === 1
+                ? "Reopen last session"
+                : `Reopen last ${lastSessions.names.length} sessions`}
+            </PopoverRow>
+            <PopoverSeparator />
+          </>
+        )}
+        <PopoverLabel>Open a session</PopoverLabel>
+        {found.length === 0 && <p className="px-2.5 pt-1 pb-2 text-[13px] text-ink-2">No servers match. Try another word.</p>}
+        {found.map((s) => {
+          const openCount = tabs.filter((t) => t.server.id === s.id).length;
+          const views = viewsOf(s);
+          return (
+            <div
+              key={s.id}
+              data-row=""
+              className="group/server relative z-[1] flex min-h-12 items-center gap-2.5 rounded-[10px] px-2.5 py-1.5"
+            >
+              <button
+                type="button"
+                data-main=""
+                aria-label={`${OPEN_LABELS[views[0].value]} on ${s.name}`}
+                onClick={() => open(s, views[0].value)}
+                className="absolute inset-0 rounded-[10px] outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-100"
+              />
+              <AppTile name="servers" className="size-7" />
+              <span className="pointer-events-none min-w-0 flex-1">
+                <span className="flex items-center gap-2">
+                  <span className="truncate text-[13px] leading-[18px] font-semibold">{s.name}</span>
+                  {openCount > 0 && <Badge variant="success">{openCount} open</Badge>}
+                </span>
+                <span className="block truncate text-xs leading-4 text-muted-foreground">{serverAddress(s)}</span>
+              </span>
+              <span className="relative flex shrink-0 gap-1">
+                {views.map((o) => {
+                  const Icon = TYPE_ICONS[o.value];
+                  return (
+                    <Button
+                      key={o.value}
+                      variant="secondary"
+                      size="sm"
+                      className="h-7 px-2.5 text-xs group-focus-within/server:bg-card group-hover/server:bg-card [&_svg]:size-3.5"
+                      aria-label={`${o.label} on ${s.name}`}
+                      onClick={() => open(s, o.value)}
+                    >
+                      <Icon />
+                      {o.label}
+                    </Button>
+                  );
+                })}
+              </span>
+            </div>
+          );
+        })}
+      </PopoverRows>
+    </div>
+  );
+}
+
 export function ServerSessionTabs() {
   const servers = useServerStore((s) => s.servers);
-  const { tabs, activeTabId, openSession, addTab, closeTab, setActiveTab, setVisible } =
+  const { tabs, activeTabId, openSession, closeTab, setActiveTab, setVisible } =
     useServerSessionStore();
   const [addPopoverOpen, setAddPopoverOpen] = useState(false);
-  const lastSessions = useLastSessions();
+  const pillId = useId();
   const active = tabs.find((t) => t.id === activeTabId);
   const server = active && (servers.find((s) => s.id === active.server.id) ?? active.server);
 
@@ -124,23 +330,14 @@ export function ServerSessionTabs() {
       ?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [activeTabId]);
 
-  const addFromPopover = (target: ServerCredentialRow, type: SessionType) => {
-    addTab(target, type);
-    setAddPopoverOpen(false);
-  };
-
   return (
     <div className="flex h-full flex-col">
       <div className="flex shrink-0 items-center pl-6">
-        <Button
-          variant="outline"
-          size="icon-sm"
-          onClick={() => setVisible(false)}
-          aria-label="Back to the server list"
-          title="Back to the server list. Sessions stay connected."
-        >
-          <ArrowLeft />
-        </Button>
+        <Tip label="Back to the server list. Sessions stay connected.">
+          <Button variant="outline" size="icon-sm" onClick={() => setVisible(false)} aria-label="Back to the server list">
+            <ArrowLeft />
+          </Button>
+        </Tip>
         {active && server && (
           <PageHeader
             className="min-w-0 flex-1 pl-3"
@@ -168,93 +365,83 @@ export function ServerSessionTabs() {
 
       {/* Sessions */}
       <div className="flex shrink-0 items-center gap-1.5 px-6 pt-0.5 pb-3">
-        <div ref={stripRef} className="flex min-w-0 items-center gap-1.5 overflow-x-auto py-0.5">
-          {tabs.map((tab) => {
-            const Icon = TYPE_ICONS[tab.type];
-            const selected = activeTabId === tab.id;
-            return (
-              <div
-                key={tab.id}
-                data-session={tab.id}
-                className={cn(
-                  "flex h-8 shrink-0 items-center rounded-full pr-1.5 text-[13px] transition-colors duration-150",
-                  selected
-                    ? "bg-card font-semibold text-blue-ink shadow-sm dark:bg-blue-soft"
-                    : "text-ink-2 hover:bg-foreground/5 hover:text-foreground",
-                )}
-              >
-                <button
-                  onClick={() => setActiveTab(tab.id)}
-                  aria-pressed={selected}
-                  className="flex h-full items-center gap-1.5 rounded-full pr-1 pl-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        <div ref={stripRef} className="relative flex min-w-0 items-center gap-1.5 overflow-x-auto py-0.5">
+          <AnimatePresence initial={false} mode="popLayout">
+            {tabs.map((tab) => {
+              const Icon = TYPE_ICONS[tab.type];
+              const selected = activeTabId === tab.id;
+              const row = servers.find((s) => s.id === tab.server.id) ?? tab.server;
+              // Two tabs of one server differ by their folder
+              const place = tab.folder && (tab.folder.split("/").filter(Boolean).pop() ?? "/");
+              return (
+                <motion.div
+                  key={tab.id}
+                  data-session={tab.id}
+                  layout="position"
+                  initial={{ opacity: 0, scale: 0.9 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.95, transition: { duration: 0.2 } }}
+                  transition={{ duration: 0.26, ease: EASE_OUT }}
+                  className="shrink-0"
                 >
-                  <StatusMark tab={tab} />
-                  <Icon className="size-3.5 shrink-0" />
-                  <span className="max-w-[140px] truncate">{tab.server.name}</span>
-                </button>
-                <button
-                  onClick={() => void closeTab(tab.id)}
-                  aria-label={`Close the ${SESSION_NAMES[tab.type]} session on ${tab.server.name}`}
-                  className="grid size-5 place-items-center rounded-full opacity-70 outline-none transition-opacity hover:bg-foreground/10 hover:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <X className="size-3" />
-                </button>
-              </div>
-            );
-          })}
+                  <ContextMenu>
+                    <ContextMenuTrigger asChild>
+                      <div
+                        className={cn(
+                          "relative flex h-8 items-center rounded-full pr-1.5 text-[13px] transition-colors duration-150",
+                          selected
+                            ? "font-semibold text-blue-ink"
+                            : "text-ink-2 hover:bg-foreground/5 hover:text-foreground",
+                        )}
+                      >
+                        {selected && (
+                          <motion.span
+                            aria-hidden
+                            layoutId={pillId}
+                            layoutDependency={activeTabId}
+                            transition={GLIDE}
+                            className="absolute inset-0 rounded-full bg-card shadow-sm dark:bg-blue-soft"
+                          />
+                        )}
+                        <button
+                          onClick={() => setActiveTab(tab.id)}
+                          aria-pressed={selected}
+                          className="relative flex h-full items-center gap-1.5 rounded-full pr-1 pl-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          <StatusMark tab={tab} />
+                          <Icon className="size-3.5 shrink-0" />
+                          <span className="max-w-[140px] truncate">{row.name}</span>
+                          {place && (
+                            <span className="max-w-24 truncate text-xs font-normal text-muted-foreground">{place}</span>
+                          )}
+                        </button>
+                        <button
+                          onClick={() => void closeTab(tab.id)}
+                          aria-label={`Close the ${SESSION_NAMES[tab.type]} session on ${row.name}`}
+                          className="relative grid size-5 place-items-center rounded-full opacity-70 outline-none transition-opacity hover:bg-foreground/10 hover:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          <X className="size-3" />
+                        </button>
+                      </div>
+                    </ContextMenuTrigger>
+                    <ContextMenuContent menu={() => tabMenu(tab, row)} />
+                  </ContextMenu>
+                </motion.div>
+              );
+            })}
+          </AnimatePresence>
         </div>
 
         <Popover open={addPopoverOpen} onOpenChange={setAddPopoverOpen}>
-          <PopoverTrigger asChild>
-            <Button variant="ghost" size="icon-sm" aria-label="Open a session" title="Open a session">
-              <Plus />
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent align="start" className="max-h-(--radix-popover-content-available-height) w-80 overflow-y-auto bg-popover! p-2">
-            {lastSessions.names.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  lastSessions.reopen();
-                  setAddPopoverOpen(false);
-                }}
-                className="mb-1 flex w-full items-center gap-2 rounded-xl px-2 py-1.5 text-left outline-none hover:bg-track focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <History className="mx-1 size-4 shrink-0 text-blue-ink" />
-                <span className="min-w-0 flex-1">
-                  <span className="block text-[13px] font-medium">
-                    Reopen last session{lastSessions.names.length === 1 ? "" : "s"}
-                  </span>
-                  <span className="block truncate text-xs text-muted-foreground">{lastSessions.names.join(", ")}</span>
-                </span>
-              </button>
-            )}
-            <p className="px-2 pt-1 pb-2 text-[11px] font-semibold text-muted-foreground">Open a session</p>
-            {servers.length === 0 ? (
-              <p className="px-2 pb-2 text-[13px] text-muted-foreground">No servers saved</p>
-            ) : (
-              servers.map((s) => (
-                <div key={s.id} className="flex items-center gap-2 rounded-xl px-2 py-1.5 hover:bg-track">
-                  <AppTile name="servers" className="size-6" />
-                  <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{s.name}</span>
-                  {TYPE_OPTIONS.filter((o) => o.value === "files" || s.protocol === "ssh").map((o) => {
-                    const Icon = TYPE_ICONS[o.value];
-                    return (
-                      <Button
-                        key={o.value}
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={`${o.label} on ${s.name}`}
-                        title={o.label}
-                        onClick={() => addFromPopover(s, o.value)}
-                      >
-                        <Icon />
-                      </Button>
-                    );
-                  })}
-                </div>
-              ))
-            )}
+          <Tip label="Open a session">
+            <PopoverTrigger asChild>
+              <Button variant="ghost" size="icon-sm" aria-label="Open a session">
+                <Plus />
+              </Button>
+            </PopoverTrigger>
+          </Tip>
+          <PopoverContent align="start" className={cn("bg-popover! p-1.5", servers.length > 0 && "w-[500px]")}>
+            <OpenSessionList onDone={() => setAddPopoverOpen(false)} />
           </PopoverContent>
         </Popover>
       </div>

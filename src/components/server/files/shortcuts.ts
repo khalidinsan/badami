@@ -7,7 +7,7 @@ export const withMod = (key: string) => (MAC ? `⌘${key}` : `Ctrl+${key}`);
 
 /** What the keys are called in menus */
 export const KEYS = {
-  open: "Enter",
+  open: "↩",
   rename: "F2",
   delete: MAC ? "⌘⌫" : "Del",
   up: MAC ? "⌘↑" : "Alt+↑",

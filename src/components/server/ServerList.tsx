@@ -1,25 +1,23 @@
 import { useEffect, useMemo, useState } from "react";
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { SERVER_GRID, ServerCard, ServerCardsLoading } from "./ServerCard";
-import { ServerForm } from "./ServerForm";
-import { OpenSessionsButton, ServerSessionOutlet } from "./ServerSessionHost";
+import { SkeletonSwap } from "@/components/ui/motion";
+import { EmptyState } from "@/components/ui/view-state";
 import { useServerSessionStore } from "@/stores/serverSessionStore";
 import { useServerStore } from "@/stores/serverStore";
-import { EmptyState, ErrorState } from "@/components/ui/view-state";
-import type { ServerCredentialRow } from "@/types/db";
-import { toast } from "sonner";
+import { LoadFailed } from "./LoadFailed";
+import { openServerForm } from "./openServerForm";
+import { ServerCards, ServerCardsLoading } from "./ServerCard";
+import { OpenSessionsButton, ServerSessionOutlet } from "./ServerSessionHost";
 
 interface ServerListProps {
   projectId?: string;
 }
 
 export function ServerList({ projectId }: ServerListProps) {
-  const { servers: allServers, serversLoaded, serversError, loadServers, deleteServer } =
-    useServerStore();
-  const [formOpen, setFormOpen] = useState(false);
-  const [editingServer, setEditingServer] = useState<ServerCredentialRow | null>(null);
-  const { visible: sessionsVisible, openSession } = useServerSessionStore();
+  const { servers: allServers, serversLoaded, serversError, loadServers } = useServerStore();
+  const [savedId, setSavedId] = useState<string | null>(null);
+  const sessionsVisible = useServerSessionStore((s) => s.visible);
 
   const servers = useMemo(
     () =>
@@ -37,41 +35,21 @@ export function ServerList({ projectId }: ServerListProps) {
     void loadServers();
   }, [loadServers]);
 
-  const handleEdit = (server: ServerCredentialRow) => {
-    setEditingServer(server);
-    setFormOpen(true);
-  };
-
-  const handleOpenTerminal = (server: ServerCredentialRow) => {
-    if (server.protocol !== "ssh") {
-      toast.error("Terminal is only available for SSH servers");
-      return;
-    }
-    openSession(server, "terminal");
-  };
-
-  const handleOpenFileManager = (server: ServerCredentialRow) => {
-    openSession(server, "files");
-  };
-
-  const handleOpenIDE = (server: ServerCredentialRow) => {
-    openSession(server, "ide");
-  };
-
-  const handleFormClose = (open: boolean) => {
-    setFormOpen(open);
-    if (!open) {
-      setEditingServer(null);
-    }
-  };
+  useEffect(() => {
+    if (!savedId) return;
+    const timer = setTimeout(() => setSavedId(null), 3000);
+    return () => clearTimeout(timer);
+  }, [savedId]);
 
   // Full-content session view
   if (sessionsVisible) return <ServerSessionOutlet />;
 
-  const addServer = () => {
-    setEditingServer(null);
-    setFormOpen(true);
-  };
+  const addButton = (
+    <Button onClick={() => openServerForm({ projectId, onSaved: setSavedId })}>
+      <Plus />
+      Add server
+    </Button>
+  );
 
   return (
     <div className="flex h-full flex-col">
@@ -79,60 +57,24 @@ export function ServerList({ projectId }: ServerListProps) {
         <div className="mb-4 flex flex-wrap items-center gap-2">
           <h2 className="mr-auto font-display text-[17px] font-semibold">Servers</h2>
           <OpenSessionsButton />
-          {servers.length > 0 && (
-            <Button onClick={addServer}>
-              <Plus />
-              Add server
-            </Button>
-          )}
+          {servers.length > 0 && addButton}
         </div>
 
-        {!serversLoaded ? (
-          serversError ? (
-            <ErrorState
-              title="Couldn't load the servers"
-              error={serversError}
-              onRetry={() => void loadServers()}
+        <SkeletonSwap loading={!serversLoaded && !serversError} skeleton={<ServerCardsLoading />}>
+          {!serversLoaded ? (
+            <LoadFailed title="Couldn't load your servers" error={serversError} onRetry={() => void loadServers()} />
+          ) : servers.length === 0 ? (
+            <EmptyState
+              art="server"
+              title="No servers in this project"
+              description="Open terminals and files from here."
+              action={addButton}
             />
           ) : (
-            <ServerCardsLoading />
-          )
-        ) : servers.length === 0 ? (
-          <EmptyState
-            art="server"
-            title="No servers in this project"
-            description="Add one to open its terminal and files from here."
-            action={
-              <Button onClick={addServer}>
-                <Plus />
-                Add server
-              </Button>
-            }
-          />
-        ) : (
-          <div className={SERVER_GRID}>
-            {servers.map((server) => (
-              <ServerCard
-                key={server.id}
-                server={server}
-                onEdit={handleEdit}
-                onDelete={deleteServer}
-                onOpenTerminal={handleOpenTerminal}
-                onOpenFileManager={handleOpenFileManager}
-                onOpenIDE={handleOpenIDE}
-              />
-            ))}
-          </div>
-        )}
+            <ServerCards servers={servers} highlightedId={savedId} onSaved={setSavedId} />
+          )}
+        </SkeletonSwap>
       </div>
-
-      {/* Form */}
-      <ServerForm
-        open={formOpen}
-        onOpenChange={handleFormClose}
-        projectId={projectId}
-        server={editingServer}
-      />
     </div>
   );
 }

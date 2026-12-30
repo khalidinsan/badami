@@ -59,3 +59,15 @@ export function nameProblem(name: string): string | null {
   if (name === "." || name === "..") return "Choose another name.";
   return null;
 }
+
+const LANGUAGES: Record<string, string> = {
+  javascript: "JavaScript",
+  typescript: "TypeScript",
+  plaintext: "Plain text",
+  markdown: "Markdown",
+  shell: "Shell",
+};
+
+/** The name of a language, from Monaco's id of it */
+export const languageName = (id: string) =>
+  LANGUAGES[id] ?? (id.length <= 4 ? id.toUpperCase() : id[0].toUpperCase() + id.slice(1));

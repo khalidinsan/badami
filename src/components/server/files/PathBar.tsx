@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { Input } from "@/components/ui/input";
+import { Keys } from "@/components/ui/keys";
+import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
 const SHOWN_PARTS = 4;
@@ -29,54 +31,58 @@ export function PathBar({ path, disabled, dropTarget, onNavigate }: PathBarProps
       if (target && target !== path) onNavigate(target);
     };
     return (
-      <Input
-        ref={inputRef}
-        autoFocus
-        value={typed}
-        onChange={(e) => setTyped(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") submit();
-          if (e.key === "Escape") {
-            e.preventDefault();
-            setTyped(null);
-          }
-        }}
-        // Another window or a click elsewhere is no reason to go anywhere
-        onBlur={(e) => document.activeElement !== e.target && setTyped(null)}
-        aria-label="Folder path"
-        className="h-8 min-w-32 flex-1 rounded-full font-mono text-xs"
-      />
+      <div className="relative min-w-32 flex-1">
+        <Input
+          ref={inputRef}
+          autoFocus
+          value={typed}
+          onChange={(e) => setTyped(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") submit();
+            if (e.key === "Escape") {
+              e.preventDefault();
+              setTyped(null);
+            }
+          }}
+          // Another window or a click elsewhere is no reason to go anywhere
+          onBlur={(e) => document.activeElement !== e.target && setTyped(null)}
+          aria-label="Folder path"
+          className="h-8 rounded-full pr-10 font-mono text-xs"
+        />
+        <Keys keys="↩" className="pointer-events-none absolute inset-y-0 right-2" />
+      </div>
     );
   }
 
   const parts = path.split("/").filter(Boolean);
   const hidden = Math.max(0, parts.length - SHOWN_PARTS);
   const crumb = (target: string, label: string, isLast: boolean, className?: string) => (
-    <button
-      data-drop-folder={target}
-      disabled={disabled}
-      title={target}
-      className={cn(
-        "truncate rounded-md px-1 py-0.5 outline-none enabled:hover:text-blue-ink focus-visible:ring-2 focus-visible:ring-ring",
-        isLast && "font-semibold text-foreground",
-        dropTarget === target && "bg-blue-soft text-blue-ink ring-2 ring-primary",
-        className,
-      )}
-      aria-current={isLast ? "location" : undefined}
-      onClick={(e) => {
-        e.stopPropagation();
-        onNavigate(target);
-      }}
-    >
-      {label}
-    </button>
+    <Tip label={target} side="bottom">
+      <button
+        data-drop-folder={target}
+        disabled={disabled}
+        aria-label={label === "..." ? target : undefined}
+        className={cn(
+          "truncate rounded-md px-1 py-0.5 outline-none enabled:hover:text-blue-ink focus-visible:ring-2 focus-visible:ring-ring",
+          isLast && "font-semibold text-foreground",
+          dropTarget === target && "bg-blue-soft text-blue-ink ring-2 ring-primary",
+          className,
+        )}
+        aria-current={isLast ? "location" : undefined}
+        onClick={(e) => {
+          e.stopPropagation();
+          onNavigate(target);
+        }}
+      >
+        {label}
+      </button>
+    </Tip>
   );
 
   return (
     <div
       className="flex h-8 min-w-32 flex-1 cursor-text items-center overflow-hidden rounded-full px-2 font-mono text-xs text-ink-2 transition-colors hover:bg-well"
       onClick={() => !disabled && setTyped(path)}
-      title="Click to type a path"
     >
       {crumb("/", "/", parts.length === 0, "shrink-0")}
       {hidden > 0 && (

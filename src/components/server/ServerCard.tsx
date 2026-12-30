@@ -1,38 +1,46 @@
 import { useEffect, useMemo, useRef } from "react";
-import { Code2, FolderKanban, FolderOpen, MoreHorizontal, Pencil, Terminal, Trash2 } from "lucide-react";
+import dayjs from "dayjs";
+import relativeTime from "dayjs/plugin/relativeTime";
+import { AnimatePresence, motion } from "framer-motion";
+import {
+  CircleX,
+  Code2,
+  Copy,
+  FolderKanban,
+  FolderOpen,
+  MoreHorizontal,
+  Pencil,
+  PlugZap,
+  Terminal,
+  Trash2,
+} from "lucide-react";
+import { toast } from "sonner";
 import { AppTile } from "@/components/ui/app-tile";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuSeparator,
-  ContextMenuTrigger,
-} from "@/components/ui/context-menu";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import type { MenuDef } from "@/components/ui/menu";
+import { EASE_OUT } from "@/components/ui/motion";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusPill } from "@/components/ui/status-pill";
-import type { ServerCredentialRow } from "@/types/db";
-import { useServerSessionStore } from "@/stores/serverSessionStore";
-import { ENVIRONMENT_LABELS, type ServerEnvironment } from "@/types/server";
+import { Tip } from "@/components/ui/tooltip";
 import { confirmAction } from "@/lib/confirm";
+import { toastError } from "@/lib/errors";
 import { cn } from "@/lib/utils";
+import { useServerSessionStore } from "@/stores/serverSessionStore";
+import { useServerStore } from "@/stores/serverStore";
+import type { ServerCredentialRow } from "@/types/db";
+import { DEFAULT_PORTS, ENVIRONMENT_LABELS, type ServerEnvironment, type ServerProtocol } from "@/types/server";
+import { openServerForm } from "./openServerForm";
+import { testServer } from "./serverTest";
 import { mainSession, sessionLabel, sessionTone } from "./session/sessionStatus";
-import dayjs from "dayjs";
-import relativeTime from "dayjs/plugin/relativeTime";
 
 dayjs.extend(relativeTime);
 
 export const SERVER_GRID = "grid gap-4 grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))]";
 
-const ENVIRONMENT_BADGES = {
+export const ENVIRONMENT_BADGES = {
   production: "destructive",
   staging: "warning",
   development: "success",
@@ -47,33 +55,44 @@ const AUTH_NAMES: Record<string, string> = {
   credential: "credential",
 };
 
+/** "deploy@web1", with the port only when it is not the usual one */
+export const serverAddress = ({ username, host, port, protocol }: ServerCredentialRow) =>
+  `${username}@${host}${port === DEFAULT_PORTS[protocol as ServerProtocol] ? "" : `:${port}`}`;
+
+const deleteServer = (server: ServerCredentialRow) =>
+  void confirmAction({
+    title: `Delete ${server.name}?`,
+    description:
+      "Its saved password, favorites, and transfer history are deleted too. You can't undo this. Nothing on the server itself changes.",
+    confirmLabel: "Delete server",
+    destructive: true,
+    run: () => useServerStore.getState().removeServer(server.id),
+    runningLabel: "Deleting",
+    failedTitle: `Couldn't delete ${server.name}`,
+  });
+
+const copyAddress = (server: ServerCredentialRow) => {
+  const address = serverAddress(server);
+  navigator.clipboard.writeText(address).then(
+    () => toast.success("Copied the address", { description: address, icon: <Copy /> }),
+    (err) => toastError("Couldn't copy the address", err),
+  );
+};
+
 interface ServerCardProps {
   server: ServerCredentialRow;
   projectName?: string | null;
   /** Scroll to this card and mark it for a moment */
   highlighted?: boolean;
-  onEdit: (server: ServerCredentialRow) => void;
-  onDelete: (id: string) => void;
-  onOpenTerminal: (server: ServerCredentialRow) => void;
-  onOpenFileManager: (server: ServerCredentialRow) => void;
-  onOpenIDE: (server: ServerCredentialRow) => void;
+  onSaved: (id: string) => void;
 }
 
-export function ServerCard({
-  server,
-  projectName,
-  highlighted = false,
-  onEdit,
-  onDelete,
-  onOpenTerminal,
-  onOpenFileManager,
-  onOpenIDE,
-}: ServerCardProps) {
+function ServerCard({ server, projectName, highlighted = false, onSaved }: ServerCardProps) {
   const env = server.environment as ServerEnvironment;
-  const address = `${server.username}@${server.host}:${server.port}`;
-  const usualPort = server.port === (server.protocol === "ssh" ? 22 : 21);
+  const address = serverAddress(server);
   const ssh = server.protocol === "ssh";
   const tabs = useServerSessionStore((s) => s.tabs);
+  const { openSession, closeTabs } = useServerSessionStore.getState();
   const session = useMemo(() => mainSession(tabs, server.id), [tabs, server.id]);
   const status = session ?? { status: "idle" as const };
   const connectedCount = tabs.filter((t) => t.server.id === server.id && t.status === "connected").length;
@@ -83,17 +102,6 @@ export function ServerCard({
     if (highlighted) cardRef.current?.scrollIntoView({ block: "center" });
   }, [highlighted]);
 
-  const handleDelete = async () => {
-    const confirmed = await confirmAction({
-      title: `Delete ${server.name}?`,
-      description:
-        "Its saved password, bookmarks and transfer history are deleted too. You can't undo this. Nothing on the server itself changes.",
-      confirmLabel: "Delete server",
-      destructive: true,
-    });
-    if (confirmed) onDelete(server.id);
-  };
-
   const activity =
     connectedCount > 0
       ? `${connectedCount} session${connectedCount === 1 ? "" : "s"} open`
@@ -102,6 +110,46 @@ export function ServerCard({
         : server.last_connected_at
           ? `Used ${dayjs(server.last_connected_at).fromNow()}`
           : "Never used";
+
+  const menu = (): MenuDef => {
+    const own = tabs.filter((t) => t.server.id === server.id);
+    const state = session && session.status !== "idle" ? sessionLabel(session) : activity;
+    const isOpen = (type: (typeof own)[number]["type"]) => own.some((t) => t.type === type) || undefined;
+    return {
+      header: {
+        lead: <AppTile name="servers" className="size-8" />,
+        title: server.name,
+        subtitle: `${address}, ${state.toLowerCase()}`,
+      },
+      tiles: ssh
+        ? [
+            { label: "Terminal", icon: Terminal, checked: isOpen("terminal"), onSelect: () => openSession(server, "terminal") },
+            { label: "Files", icon: FolderOpen, checked: isOpen("files"), onSelect: () => openSession(server, "files") },
+            { label: "Code", icon: Code2, checked: isOpen("ide"), onSelect: () => openSession(server, "ide") },
+          ]
+        : [],
+      groups: [
+        {
+          items: [
+            !ssh && { label: "Open files", icon: FolderOpen, onSelect: () => openSession(server, "files") },
+            { label: "Edit", icon: Pencil, onSelect: () => openServerForm({ server, onSaved }) },
+            { label: "Copy address", icon: Copy, onSelect: () => copyAddress(server) },
+            { label: "Test connection", icon: PlugZap, onSelect: () => void testServer(server) },
+          ],
+        },
+        {
+          items: [
+            own.length > 0 && {
+              label: `Close ${own.length} session${own.length === 1 ? "" : "s"}`,
+              icon: CircleX,
+              onSelect: () => void closeTabs(own.map((t) => t.id)),
+            },
+          ],
+        },
+      ],
+      danger: [{ label: "Delete", icon: Trash2, danger: true, onSelect: () => deleteServer(server) }],
+    };
+  };
 
   return (
     <ContextMenu>
@@ -127,7 +175,7 @@ export function ServerCard({
                 )}
               </h3>
               <p className="truncate text-xs text-muted-foreground" title={address}>
-                {usualPort ? `${server.username}@${server.host}` : address}
+                {address}
               </p>
             </div>
             <StatusPill tone={sessionTone(status)}>{sessionLabel(status)}</StatusPill>
@@ -149,54 +197,74 @@ export function ServerCard({
 
           <div className="mt-auto flex items-center gap-1">
             {ssh && (
-              <Button variant="secondary" onClick={() => onOpenTerminal(server)}>
+              <Button variant="secondary" onClick={() => openSession(server, "terminal")}>
                 <Terminal />
                 Terminal
               </Button>
             )}
-            <Button variant={ssh ? "ghost" : "secondary"} onClick={() => onOpenFileManager(server)}>
+            <Button variant={ssh ? "ghost" : "secondary"} onClick={() => openSession(server, "files")}>
               <FolderOpen />
               Files
             </Button>
             {ssh && (
-              <Button variant="ghost" onClick={() => onOpenIDE(server)}>
+              <Button variant="ghost" onClick={() => openSession(server, "ide")}>
                 <Code2 />
                 Code
               </Button>
             )}
             <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon-sm" className="ml-auto" aria-label={`More for ${server.name}`}>
-                  <MoreHorizontal />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem onSelect={() => onEdit(server)}>
-                  <Pencil />
-                  Edit
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem variant="destructive" onSelect={() => void handleDelete()}>
-                  <Trash2 />
-                  Delete
-                </DropdownMenuItem>
-              </DropdownMenuContent>
+              <Tip label={`More for ${server.name}`}>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="ghost" size="icon-sm" className="ml-auto" aria-label={`More for ${server.name}`}>
+                    <MoreHorizontal />
+                  </Button>
+                </DropdownMenuTrigger>
+              </Tip>
+              <DropdownMenuContent align="end" menu={menu} />
             </DropdownMenu>
           </div>
         </div>
       </ContextMenuTrigger>
-      <ContextMenuContent>
-        <ContextMenuItem onSelect={() => onEdit(server)}>
-          <Pencil />
-          Edit
-        </ContextMenuItem>
-        <ContextMenuSeparator />
-        <ContextMenuItem variant="destructive" onSelect={() => void handleDelete()}>
-          <Trash2 />
-          Delete
-        </ContextMenuItem>
-      </ContextMenuContent>
+      <ContextMenuContent menu={menu} />
     </ContextMenu>
+  );
+}
+
+/** The cards of one group. They glide when the order changes. */
+export function ServerCards({
+  servers,
+  projectNameOf,
+  highlightedId,
+  onSaved,
+}: {
+  servers: ServerCredentialRow[];
+  projectNameOf?: (server: ServerCredentialRow) => string | null | undefined;
+  highlightedId: string | null;
+  onSaved: (id: string) => void;
+}) {
+  return (
+    <div className={cn("relative", SERVER_GRID)}>
+      <AnimatePresence initial={false} mode="popLayout">
+        {servers.map((server) => (
+          <motion.div
+            key={server.id}
+            layout="position"
+            initial={{ opacity: 0, scale: 0.97 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, transition: { duration: 0.2 } }}
+            transition={{ duration: 0.26, ease: EASE_OUT }}
+            className="grid min-w-0 grid-cols-1"
+          >
+            <ServerCard
+              server={server}
+              projectName={projectNameOf?.(server)}
+              highlighted={server.id === highlightedId}
+              onSaved={onSaved}
+            />
+          </motion.div>
+        ))}
+      </AnimatePresence>
+    </div>
   );
 }
 

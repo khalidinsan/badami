@@ -44,22 +44,22 @@ export function describeConnection(
       return { tone: "working", label: "Connecting", detail: since(stepStartedAt) };
     case "reconnecting": {
       if (!retry) return { tone: "slow", label: "Reconnecting" };
-      const attempt = `Attempt ${retry.attempt} of ${retry.max}`;
-      return {
-        tone: "slow",
-        label: "Reconnecting",
-        detail:
-          retry.at === null ? `${attempt}, ${since(stepStartedAt)}` : `${attempt} in ${secondsUntil(retry.at, now)} s`,
-      };
+      return retry.at === null
+        ? {
+            tone: "slow",
+            label: "Reconnecting",
+            detail: `Attempt ${retry.attempt} of ${retry.max}, ${since(stepStartedAt)}`,
+          }
+        : { tone: "slow", label: "Dropped", detail: `Trying again in ${secondsUntil(retry.at, now)} s` };
     }
     default:
       switch (ending?.kind) {
         case "dropped":
-          return { tone: "failed", label: "Connection lost" };
+          return { tone: "failed", label: "Not connected" };
         case "failed":
           return { tone: "failed", label: "Couldn't connect" };
         case "closed":
-          return { tone: "idle", label: "Session ended" };
+          return { tone: "idle", label: "Ended", detail: "The shell closed" };
         default:
           return { tone: "idle", label: "Not connected" };
       }

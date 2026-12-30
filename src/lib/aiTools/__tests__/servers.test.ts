@@ -367,7 +367,7 @@ it("says what is deleted with a server, and removes its secrets", async () => {
 
   queries.deleteServer.mockRejectedValueOnce("database is locked");
   addServer({});
-  await expect(use("delete_server", { server_id: "web" })).rejects.toThrow("database is locked");
+  await expect(use("delete_server", { server_id: "web" })).rejects.toThrow("Another program is using this data");
 });
 
 it("asks every time before reading a file that usually holds secrets", async () => {

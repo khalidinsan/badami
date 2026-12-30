@@ -6,6 +6,8 @@ import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { TabActiveProvider, useTabActive } from "@/components/layout/TabActive";
 import { useAppTabStore } from "@/stores/appTabStore";
 import { useServerSessionStore } from "@/stores/serverSessionStore";
+import { Tip } from "@/components/ui/tooltip";
+import { ServerFormHost } from "./ServerForm";
 import { ServerSessionTabs } from "./ServerSessionTabs";
 import { useLastSessions } from "./session/useLastSessions";
 
@@ -14,20 +16,25 @@ import { useLastSessions } from "./session/useLastSessions";
 const sessionRoot = document.createElement("div");
 sessionRoot.className = "h-full";
 
-/** Owns every open server session. Mount once, outside the pages. */
+/** Owns every open server session, and the server form. Mount once, outside the pages. */
 export function ServerSessionHost() {
   const hasSessions = useServerSessionStore((s) => s.tabs.length > 0);
   const shownInTab = useServerSessionStore((s) => s.shownInTab);
   const isActive = useAppTabStore((s) => shownInTab !== null && s.activeTabId === shownInTab);
   const active = useMemo(() => ({ tabId: shownInTab, isActive }), [shownInTab, isActive]);
-  if (!hasSessions) return null;
-  return createPortal(
-    <ErrorBoundary label="server sessions">
-      <TabActiveProvider value={active}>
-        <ServerSessionTabs />
-      </TabActiveProvider>
-    </ErrorBoundary>,
-    sessionRoot,
+  return (
+    <>
+      {hasSessions &&
+        createPortal(
+          <ErrorBoundary label="server sessions">
+            <TabActiveProvider value={active}>
+              <ServerSessionTabs />
+            </TabActiveProvider>
+          </ErrorBoundary>,
+          sessionRoot,
+        )}
+      <ServerFormHost />
+    </>
   );
 }
 
@@ -56,20 +63,23 @@ function ReopenSessionsButton() {
   if (names.length === 0) return null;
   return (
     <div className="elev-card flex items-center rounded-full bg-card">
-      <Button variant="ghost" className="pr-2" onClick={reopen} title={names.join(", ")}>
-        <History />
-        Reopen last session{names.length === 1 ? "" : `s (${names.length})`}
-      </Button>
-      <Button
-        variant="ghost"
-        size="icon-xs"
-        className="mr-1.5"
-        onClick={dismiss}
-        aria-label="Don't offer the last sessions"
-        title="Don't offer the last sessions"
-      >
-        <X />
-      </Button>
+      <Tip label={names.join(", ")}>
+        <Button variant="ghost" className="pr-2 text-blue-ink" onClick={reopen}>
+          <History />
+          {names.length === 1 ? "Reopen last session" : `Reopen last ${names.length} sessions`}
+        </Button>
+      </Tip>
+      <Tip label="Don't offer the last sessions">
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          className="mr-1.5"
+          onClick={dismiss}
+          aria-label="Don't offer the last sessions"
+        >
+          <X />
+        </Button>
+      </Tip>
     </div>
   );
 }
@@ -80,7 +90,7 @@ export function OpenSessionsButton() {
   const setVisible = useServerSessionStore((s) => s.setVisible);
   if (count === 0) return <ReopenSessionsButton />;
   return (
-    <Button variant="outline" onClick={() => setVisible(true)}>
+    <Button variant="outline" className="text-blue-ink" onClick={() => setVisible(true)}>
       <Terminal />
       {count} open session{count !== 1 ? "s" : ""}
     </Button>

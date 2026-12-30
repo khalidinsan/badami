@@ -1,6 +1,5 @@
 import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
-import { toast } from "sonner";
 import type { ServerCredentialRow, PemKeyRow } from "@/types/db";
 import * as serverQueries from "@/db/queries/servers";
 import { now as nowISO } from "@/lib/dateUtils";
@@ -26,13 +25,12 @@ interface ServerState {
   updateServer: (id: string, data: Parameters<typeof serverQueries.updateServer>[1]) => Promise<void>;
   /** Delete a server with its saved secrets. Rejects on failure. The caller reports it. */
   removeServer: (id: string) => Promise<void>;
-  /** Like `removeServer`, but reports the result itself. */
-  deleteServer: (id: string) => Promise<void>;
   /** Update last_connected_at optimistically (no full reload). */
   touchServerConnected: (id: string) => Promise<void>;
 
   /** Never rejects: see `pemKeysError`. */
   loadPemKeys: () => Promise<void>;
+  /** Rejects on failure. The caller reports it. */
   deletePemKey: (id: string) => Promise<void>;
 }
 
@@ -100,15 +98,6 @@ export const useServerStore = create<ServerState>((set, get) => ({
     ]);
   },
 
-  deleteServer: async (id) => {
-    try {
-      await get().removeServer(id);
-      toast.success("Server deleted");
-    } catch (err) {
-      toastError("Couldn't delete the server", err);
-    }
-  },
-
   touchServerConnected: async (id) => {
     // Optimistic update — no full reload to avoid duplicates
     const timestamp = nowISO();
@@ -131,7 +120,7 @@ export const useServerStore = create<ServerState>((set, get) => ({
       const pemKeys = await serverQueries.getPemKeys();
       if (load === latestPemKeyLoad) set({ pemKeys, pemKeysLoaded: true });
     } catch (err) {
-      console.error("Failed to load PEM keys", err);
+      console.error("Failed to load the keys", err);
       if (load === latestPemKeyLoad) set({ pemKeysError: err });
     }
   },
@@ -145,12 +134,11 @@ export const useServerStore = create<ServerState>((set, get) => ({
     }));
     try {
       await serverQueries.deletePemKey(id);
-      toast.success("PEM key deleted");
-      emitDataChanged("servers");
     } catch (err) {
       set({ pemKeys: prevKeys });
-      toastError("Couldn't delete the PEM key", err);
+      throw err;
     }
+    emitDataChanged("servers");
   },
 }));
 

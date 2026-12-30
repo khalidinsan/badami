@@ -1,13 +1,16 @@
 import { useState } from "react";
+import { ShieldCheck } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Notice } from "@/components/ui/notice";
 import type { FileEntry, FileTask } from "@/types/server";
 import { plural } from "../format";
 import { fromOctal, hasRight, RIGHTS, toggleRight, toOctal, WHO } from "../permissions";
 import { whyProtected } from "../protectedPaths";
-import { Field, FormDialog, Path } from "./FormDialog";
+import { FormDialog, Path } from "./FormDialog";
 
-const LABELS = { owner: "Owner", group: "Group", public: "Public", read: "Read", write: "Write", execute: "Execute" };
+const LABELS = { owner: "Owner", group: "Group", public: "Everyone", read: "Read", write: "Write", execute: "Execute" };
 /** A user or group name, or its number */
 const ACCOUNT = /^[A-Za-z0-9_][A-Za-z0-9_.@-]*\$?$/;
 
@@ -44,7 +47,8 @@ export function PermissionsDialog({
   const newGroup = group.trim() !== before.group ? group.trim() : undefined;
   // With subfolders, the same mode still changes what is in them.
   const newMode = mode !== null && (recursive || mode !== before.mode) ? mode : undefined;
-  const badAccount = [newOwner, newGroup].some((name) => name && !ACCOUNT.test(name));
+  const accountError = (name: string | undefined) => !!name && !ACCOUNT.test(name) && "Use a name or number";
+  const badMode = octal !== "" && mode === null;
   const refused = recursive
     ? folders.map((e) => whyProtected(e.path, home)).find((reason) => reason !== null)
     : null;
@@ -53,10 +57,17 @@ export function PermissionsDialog({
 
   return (
     <FormDialog
+      lead={ShieldCheck}
       title={one ? `Permissions of ${one.name}` : `Permissions of ${plural(entries.length, "item")}`}
-      description={one && <Path>{one.path}</Path>}
+      description={one ? <Path>{one.path}</Path> : entries.slice(0, 6).map((e) => e.name).join(", ")}
       submitLabel="Apply"
-      disabled={nothing || badAccount || !!refused || (octal !== "" && mode === null)}
+      invalid={nothing || !!accountError(newOwner) || !!accountError(newGroup) || !!refused || badMode}
+      note={nothing && !badMode && "Nothing changed yet"}
+      warning={
+        refused && (
+          <Notice title={refused}>Changing everything in it could lock you out.</Notice>
+        )
+      }
       onSubmit={() =>
         onApply({
           kind: "permissions",
@@ -68,9 +79,9 @@ export function PermissionsDialog({
         })
       }
       onClose={onClose}
-      className="sm:max-w-md"
     >
-      <table className="w-full text-[13px]">
+      <div className="rounded-2xl bg-well px-4 py-2">
+        <table className="w-full text-[13px]">
         <thead>
           <tr className="text-[11px] text-muted-foreground">
             <th />
@@ -83,14 +94,14 @@ export function PermissionsDialog({
         </thead>
         <tbody>
           {WHO.map((who) => (
-            <tr key={who} className="border-t border-border">
+            <tr key={who} className="not-first:border-t not-first:border-border">
               <th scope="row" className="py-2.5 text-left font-medium">
                 {LABELS[who]}
               </th>
               {RIGHTS.map((right) => (
                 <td key={right} className="text-center">
                   <Checkbox
-                    className="align-middle"
+                    className="mx-auto"
                     checked={mode !== null && hasRight(mode, who, right)}
                     onCheckedChange={() => setOctal(toOctal(toggleRight(mode ?? 0, who, right)))}
                     aria-label={`${LABELS[who]}: ${LABELS[right].toLowerCase()}`}
@@ -100,59 +111,55 @@ export function PermissionsDialog({
             </tr>
           ))}
         </tbody>
-      </table>
+        </table>
+      </div>
       <div className="grid grid-cols-3 gap-3">
-        <Field
-          label="Number"
-          htmlFor="mode"
-          problem={octal !== "" && mode === null ? "Such as 755" : null}
-          hint={before.mode === null ? "They differ" : undefined}
-        >
-          <Input
-            id="mode"
-            autoFocus
-            data-autofocus
-            inputMode="numeric"
-            maxLength={4}
-            className="font-mono"
-            value={octal}
-            placeholder="755"
-            onChange={(e) => setOctal(e.target.value.trim())}
-          />
+        <Field label="Number" error={badMode && "Such as 755"} hint={before.mode === null ? "They differ" : undefined}>
+          {(c) => (
+            <Input
+              {...c}
+              data-autofocus=""
+              inputMode="numeric"
+              maxLength={4}
+              className="font-mono"
+              value={octal}
+              placeholder="755"
+              onChange={(e) => setOctal(e.target.value.trim())}
+            />
+          )}
         </Field>
-        <Field label="Owner" htmlFor="owner">
-          <Input
-            id="owner"
-            autoComplete="off"
-            spellCheck={false}
-            value={owner}
-            placeholder={before.owner || "www-data"}
-            onChange={(e) => setOwner(e.target.value)}
-          />
+        <Field label="Owner" error={accountError(newOwner)}>
+          {(c) => (
+            <Input
+              {...c}
+              autoComplete="off"
+              spellCheck={false}
+              value={owner}
+              placeholder={before.owner || "www-data"}
+              onChange={(e) => setOwner(e.target.value)}
+            />
+          )}
         </Field>
-        <Field label="Group" htmlFor="group">
-          <Input
-            id="group"
-            autoComplete="off"
-            spellCheck={false}
-            value={group}
-            placeholder={before.group || "www-data"}
-            onChange={(e) => setGroup(e.target.value)}
-          />
+        <Field label="Group" error={accountError(newGroup)}>
+          {(c) => (
+            <Input
+              {...c}
+              autoComplete="off"
+              spellCheck={false}
+              value={group}
+              placeholder={before.group || "www-data"}
+              onChange={(e) => setGroup(e.target.value)}
+            />
+          )}
         </Field>
       </div>
-      {badAccount && (
-        <p role="alert" className="text-xs text-danger-ink">
-          Use the name of a user or group, or its number.
-        </p>
-      )}
       {folders.length > 0 && (
         <label className="flex items-start gap-2.5 text-[13px]">
           <Checkbox className="mt-0.5" checked={recursive} onCheckedChange={(on) => setRecursive(on === true)} />
           <span>
             Include everything in {folders.length === 1 ? "the folder" : "the folders"}
             {recursive && newMode !== undefined && (
-              <span className="block text-xs text-muted-foreground">
+              <span className="block text-xs text-warning-ink">
                 {(newMode & 0o111) !== 0
                   ? "All files in it become executable too."
                   : "Folders can also be opened by everyone who can read them."}
@@ -160,11 +167,6 @@ export function PermissionsDialog({
             )}
           </span>
         </label>
-      )}
-      {refused && (
-        <p role="alert" className="text-[13px] text-danger-ink">
-          {refused} Changing everything in it could lock you out.
-        </p>
       )}
     </FormDialog>
   );

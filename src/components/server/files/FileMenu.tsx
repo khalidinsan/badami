@@ -1,43 +1,20 @@
-import { Fragment, useRef, type ReactNode } from "react";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuShortcut,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import type { MenuAction } from "./fileMenus";
+import { useRef, type ReactNode } from "react";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import type { MenuDef } from "@/components/ui/menu";
+import { Tip } from "@/components/ui/tooltip";
 
-export function MenuItems({ groups }: { groups: MenuAction[][] }) {
-  return groups.map((group, i) => (
-    <Fragment key={i}>
-      {i > 0 && <DropdownMenuSeparator />}
-      {group.map(({ label, icon: Icon, run, shortcut, destructive, disabled }) => (
-        <DropdownMenuItem
-          key={label}
-          variant={destructive ? "destructive" : "default"}
-          disabled={disabled}
-          onSelect={run}
-        >
-          <Icon />
-          {label}
-          {shortcut && <DropdownMenuShortcut className="pl-6">{shortcut}</DropdownMenuShortcut>}
-        </DropdownMenuItem>
-      ))}
-    </Fragment>
-  ));
-}
-
-/** The one menu of the list, at the pointer or beside the row. */
+/** One menu for many things, at the pointer or beside what it is about. */
 export function FileMenu({
   at,
-  groups,
+  menu,
+  console,
   onClose,
   onClosed,
 }: {
   at: { x: number; y: number } | null;
-  groups: MenuAction[][];
+  menu: () => MenuDef;
+  /** Dark, for over the text of an editor */
+  console?: boolean;
   onClose: () => void;
   /** Take the focus back */
   onClosed: () => void;
@@ -53,14 +30,14 @@ export function FileMenu({
       <DropdownMenuContent
         align="start"
         sideOffset={2}
-        className="min-w-52"
+        console={console}
+        className="min-w-60"
+        menu={menu}
         onCloseAutoFocus={(e) => {
           e.preventDefault();
           onClosed();
         }}
-      >
-        <MenuItems groups={groups} />
-      </DropdownMenuContent>
+      />
     </DropdownMenu>
   );
 }
@@ -68,26 +45,32 @@ export function FileMenu({
 /** A button of the toolbar with a menu */
 export function MenuButton({
   children,
-  groups,
+  tip,
+  menu,
   onClosed,
 }: {
   children: ReactNode;
-  groups: MenuAction[][];
+  /** For a button without words */
+  tip?: string;
+  menu: () => MenuDef;
   onClosed: () => void;
 }) {
+  // The content keeps the function it opened with. Switches in an open menu have to follow.
+  const latest = useRef(menu);
+  latest.current = menu;
+  const trigger = <DropdownMenuTrigger asChild>{children}</DropdownMenuTrigger>;
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild>{children}</DropdownMenuTrigger>
+      {tip ? <Tip label={tip}>{trigger}</Tip> : trigger}
       <DropdownMenuContent
         align="end"
-        className="min-w-52"
+        className="min-w-56"
+        menu={() => latest.current()}
         onCloseAutoFocus={(e) => {
           e.preventDefault();
           onClosed();
         }}
-      >
-        <MenuItems groups={groups} />
-      </DropdownMenuContent>
+      />
     </DropdownMenu>
   );
 }

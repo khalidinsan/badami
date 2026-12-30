@@ -1,4 +1,5 @@
 import type { IdeTab } from "@/stores/ideStore";
+import { languageName } from "../files/format";
 import { SaveState } from "../files/SaveState";
 
 interface IdeStatusBarProps {
@@ -20,7 +21,7 @@ export function IdeStatusBar({ tab, line, col }: IdeStatusBarProps) {
           <span className="shrink-0 tabular-nums">
             Line {line}, column {col}
           </span>
-          <span className="shrink-0">{tab.language}</span>
+          <span className="shrink-0">{languageName(tab.language)}</span>
         </>
       ) : (
         <span>No file open</span>

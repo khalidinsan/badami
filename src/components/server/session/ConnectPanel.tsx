@@ -44,9 +44,15 @@ export function ConnectPanel({
   const slow = running && elapsed >= SLOW_AFTER_MS;
   const problem = ending?.kind === "failed" ? explainConnectionError(ending.error, server) : null;
 
-  const stepFor = (id: SshStep, label: string, detail: string, slowDetail: string): ConnectionStep => {
+  const stepFor = (
+    id: SshStep,
+    label: string,
+    detail: string,
+    slowDetail: string,
+    doneDetail = detail,
+  ): ConnectionStep => {
     const ms = took[id];
-    if (ms !== undefined) return { label, detail, state: "done", time: `${(ms / 1000).toFixed(1)} s` };
+    if (ms !== undefined) return { label, detail: doneDetail, state: "done", time: `${(ms / 1000).toFixed(1)} s` };
     if (id !== step) return { label, detail, state: "waiting" };
     if (problem) return { label, detail: problem.raw, state: "failed" };
     if (!running) return { label, detail, state: "waiting" };
@@ -65,6 +71,7 @@ export function ConnectPanel({
       "Reach the server and sign in",
       `${server.host}, port ${server.port}. Checks the server's key, then opens a shell as ${server.username}.`,
       `Nothing from port ${server.port} yet`,
+      `Signed in as ${server.username}`,
     ),
   ];
 
@@ -108,7 +115,7 @@ export function ConnectPanel({
               <RotateCw />
               Try again
             </Button>
-            <Button variant="outline" onClick={onEdit}>
+            <Button variant="secondary" onClick={onEdit}>
               <Pencil />
               Edit server
             </Button>
@@ -117,7 +124,7 @@ export function ConnectPanel({
             </Button>
           </>
         ) : (
-          <Button variant="outline" onClick={onStop}>
+          <Button variant="secondary" onClick={onStop}>
             <X />
             Stop
           </Button>

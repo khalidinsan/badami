@@ -11,7 +11,7 @@ import { runRemoteCommand, shellQuote } from "@/lib/remoteFiles";
 import { testServerLogin } from "@/lib/serverConnect";
 import { classifyConnectionError } from "@/lib/serverErrors";
 import {
-  findProblem,
+  findProblems,
   initialSettings,
   protocolChange,
   storeServerSecret,
@@ -272,9 +272,10 @@ async function applySettings(
     throw new Error("FTP and FTPS only support auth_type password.");
   }
   if (!/^#[0-9a-f]{6}$/i.test(settings.color)) throw new Error("color must look like #3b82f6.");
-  if (!settings.name.trim()) throw new Error("Enter a name.");
-  const problem = findProblem(settings);
-  if (problem) throw new Error(problem);
+  const problems = findProblems(settings);
+  // The assistant sees no field beside the text
+  const problem = problems.port ? "Enter a port from 1 to 65535" : Object.values(problems)[0];
+  if (problem) throw new Error(`${problem}.`);
   return settings;
 }
 

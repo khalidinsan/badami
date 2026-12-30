@@ -1,14 +1,23 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { CaseSensitive, File, Folder, FolderSearch, FolderTree, Regex, Search, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Folder, FolderOpen, Search, X } from "lucide-react";
 import { motion } from "framer-motion";
 import { v4 as uuidv4 } from "uuid";
 import { Button } from "@/components/ui/button";
+import { Art } from "@/components/ui/art";
+import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
+import { CloseButton } from "@/components/ui/dialog";
+import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Keys } from "@/components/ui/keys";
+import { Collapse, EASE_LEAVE, EASE_OUT } from "@/components/ui/motion";
+import { Notice } from "@/components/ui/notice";
 import { Segmented } from "@/components/ui/segmented";
 import { Spinner } from "@/components/ui/spinner";
-import { EmptyState, ErrorState } from "@/components/ui/view-state";
 import { baseName, cancelRemoteTask, parentPath, searchRemoteContent, searchRemoteNames } from "@/lib/remoteFiles";
-import { serverErrorText } from "@/lib/serverErrors";
+import { explainRefusal, serverErrorText } from "@/lib/serverErrors";
+import { fileIcon } from "./files/fileIcon";
+import { cn } from "@/lib/utils";
 import type { ContentMatch, FileEntry } from "@/types/server";
 import { formatSize, plural } from "./files/format";
 import { KEYS } from "./files/shortcuts";
@@ -65,6 +74,8 @@ export function FileSearchPanel({ sessionId, currentPath, onOpen, onOpenLine, on
   const [regex, setRegex] = useState(false);
   const [searching, setSearching] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
+  /** Searched without a word */
+  const [empty, setEmpty] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const running = useRef<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -78,7 +89,11 @@ export function FileSearchPanel({ sessionId, currentPath, onOpen, onOpenLine, on
 
   const search = async () => {
     const text = mode === "names" ? query.trim() : query;
-    if (!text.trim()) return;
+    if (!text.trim()) {
+      setEmpty(true);
+      inputRef.current?.focus();
+      return;
+    }
     stop();
     const taskId = uuidv4();
     running.current = taskId;
@@ -123,23 +138,23 @@ export function FileSearchPanel({ sessionId, currentPath, onOpen, onOpenLine, on
   const switchMode = (next: Mode) => {
     stop();
     setMode(next);
+    setEmpty(false);
     setResult(null);
     setError(null);
   };
 
-  const option = (label: string, icon: ReactNode, on: boolean, toggle: () => void, text?: string) => (
-    <Button
-      type="button"
-      variant={on ? "secondary" : "ghost"}
-      size={text ? "xs" : "icon-xs"}
-      aria-pressed={on}
-      aria-label={label}
-      title={label}
-      onClick={toggle}
-    >
-      {icon}
-      {text}
-    </Button>
+  const option = (label: string, on: boolean, toggle: (on: boolean) => void) => (
+    <label className="flex items-center gap-2.5 text-[13px]">
+      <Checkbox checked={on} onCheckedChange={(next) => toggle(next === true)} />
+      {label}
+    </label>
+  );
+  const nothing = (title: string, text: string) => (
+    <div className="flex animate-[ov-fade-in_160ms_ease-out] flex-col items-center px-6 py-8 text-center">
+      <Art name="searchempty" className="size-28 [@media(max-height:560px)]:hidden" />
+      <p className="font-display text-[17px] font-semibold">{title}</p>
+      <p className="mt-1 text-[13px] text-ink-2">{text}</p>
+    </div>
   );
 
   return (
@@ -158,18 +173,29 @@ export function FileSearchPanel({ sessionId, currentPath, onOpen, onOpenLine, on
         // Takes the focus from a click beside the fields, so that Escape works
         tabIndex={-1}
         // Above the floating AI button, or beside it in a low window
-        className="outline-none glass absolute top-2 right-2 bottom-16 z-30 flex w-[380px] max-w-[calc(100%-16px)] [@media(max-height:560px)]:right-20 [@media(max-height:560px)]:bottom-2 [@media(max-height:560px)]:max-w-[calc(100%-88px)] flex-col overflow-hidden rounded-xl"
-        initial={{ x: 40, opacity: 0 }}
-        animate={{ x: 0, opacity: 1 }}
-        exit={{ x: 40, opacity: 0 }}
-        transition={{ type: "spring", stiffness: 420, damping: 34 }}
+        className="elev-pop absolute top-2 right-2 bottom-16 z-30 flex w-[400px] max-w-[calc(100%-16px)] flex-col overflow-hidden rounded-[22px] bg-card outline-none [@media(max-height:560px)]:right-20 [@media(max-height:560px)]:bottom-2 [@media(max-height:560px)]:max-w-[calc(100%-88px)]"
+        initial={{ x: "105%" }}
+        animate={{ x: 0, transition: { duration: 0.44, ease: EASE_OUT } }}
+        exit={{ x: "120%", transition: { duration: 0.22, ease: EASE_LEAVE } }}
         onKeyDown={(e) => {
           if (e.key !== "Escape") return;
           e.preventDefault();
           onClose();
         }}
       >
-        <div className="flex items-center gap-2 pt-2.5 pr-2.5 pb-2 pl-3">
+        <div className="flex items-center gap-2.5 pt-4 pr-4 pb-3 pl-5">
+          <h2 className="font-display text-[17px] font-semibold">Search files</h2>
+          <Keys keys={KEYS.find} />
+          <CloseButton label="Close search" onClick={onClose} className="ml-auto" />
+        </div>
+
+        <form
+          className="px-5 pb-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void search();
+          }}
+        >
           <Segmented
             label="Search in"
             value={mode}
@@ -178,39 +204,31 @@ export function FileSearchPanel({ sessionId, currentPath, onOpen, onOpenLine, on
               { value: "names", label: "Names" },
               { value: "content", label: "Contents" },
             ]}
+            className="mb-3 flex w-full bg-well shadow-none [&>button]:flex-1 [&>button]:justify-center"
           />
-          <span className="flex-1" />
-          <kbd className="rounded-md bg-track px-1.5 py-0.5 text-[11px] text-ink-2">{KEYS.find}</kbd>
-          <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close search" title="Close">
-            <X />
-          </Button>
-        </div>
-
-        <form
-          className="space-y-2 px-3 pb-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void search();
-          }}
-        >
-          <div className="flex items-center gap-2">
+          <div className="relative flex items-center gap-2">
+            <Search aria-hidden className="pointer-events-none absolute left-3 size-4 text-muted-foreground" />
             <Input
               ref={inputRef}
               autoFocus
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setEmpty(false);
+              }}
+              aria-invalid={empty || undefined}
               placeholder={mode === "names" ? "File name" : "Text in files"}
               aria-label={mode === "names" ? "File name" : "Text in files"}
               autoComplete="off"
               spellCheck={false}
-              className="flex-1 rounded-full"
+              className="flex-1 pl-9"
             />
             {searching ? (
               // Its own element: turned into the submit button during the click, it would search again.
               <Button
                 key="stop"
                 type="button"
-                variant="outline"
+                variant="secondary"
                 onClick={() => {
                   stop();
                   inputRef.current?.focus();
@@ -220,69 +238,75 @@ export function FileSearchPanel({ sessionId, currentPath, onOpen, onOpenLine, on
                 Stop
               </Button>
             ) : (
-              <Button key="search" type="submit" disabled={!query.trim()}>
+              <Button key="search" type="submit">
                 Search
               </Button>
             )}
           </div>
 
-          {mode === "content" && (
-            <div className="flex items-center gap-1">
-              <Input
-                value={include}
-                onChange={(e) => setInclude(e.target.value)}
-                placeholder="All files, or *.php, *.js"
-                aria-label="Only in these files"
-                autoComplete="off"
-                spellCheck={false}
-                className="h-8 flex-1 rounded-full text-[13px]"
-              />
-              {option("Match capital letters", <CaseSensitive />, caseSensitive, () => setCaseSensitive(!caseSensitive))}
-              {option("Regular expression", <Regex />, regex, () => setRegex(!regex))}
+          <Collapse open={empty}>
+            <p role="alert" className="pt-1.5 text-xs text-danger-ink">
+              {mode === "names" ? "Type a part of the name" : "Type the text to look for"}
+            </p>
+          </Collapse>
+          <Collapse open={mode === "content"}>
+            <Field label="Only in these files" optional className="pt-3">
+              {(c) => (
+                <Input
+                  {...c}
+                  value={include}
+                  onChange={(e) => setInclude(e.target.value)}
+                  placeholder="*.php, *.js"
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+              )}
+            </Field>
+            <div className="flex flex-wrap gap-x-5 gap-y-2 pt-3">
+              {option("Match capital letters", caseSensitive, setCaseSensitive)}
+              {option("Regular expression", regex, setRegex)}
             </div>
-          )}
-
-          <div className="flex min-h-6 items-center gap-2">
+          </Collapse>
+          {mode === "names" && <div className="pt-3">{option("Look in subfolders too", recursive, setRecursive)}</div>}
+          <div className="flex items-center gap-2 pt-2.5">
             <Folder className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-ink-2" title={currentPath}>
+            <span className="min-w-0 flex-1 truncate font-mono text-xs text-ink-2" title={currentPath}>
               {currentPath}
             </span>
-            {mode === "names" &&
-              option(
-                recursive ? "Search only this folder" : "Search the folders in it too",
-                <FolderTree />,
-                recursive,
-                () => setRecursive(!recursive),
-                recursive ? "With subfolders" : "This folder only",
-              )}
           </div>
         </form>
 
         <div className="min-h-0 flex-1 overflow-y-auto border-t border-border">
           {searching ? (
-            <p role="status" className="flex items-center gap-2 p-4 text-[13px] text-muted-foreground">
-              <Spinner className="text-primary" />
-              Searching the server
-            </p>
+            <div className="p-3">
+              <Notice tone="blue" icon={<Spinner />} title="Searching the server" />
+            </div>
           ) : error ? (
-            <ErrorState compact title="The search failed" error={error} onRetry={() => void search()} />
+            <div className="p-3">
+              <Notice
+                title="The search failed"
+                action={
+                  <Button size="xs" variant="ghost" className="text-blue-ink" onClick={() => void search()}>
+                    Try again
+                  </Button>
+                }
+              >
+                {explainRefusal(error, { action: "read" }).text}
+              </Notice>
+            </div>
           ) : !result ? (
-            <EmptyState
-              compact
-              icon={Search}
-              title={mode === "names" ? "Type a file name and press Enter" : "Type a text and press Enter"}
-            />
+            mode === "names" ? (
+              nothing("Find a file", "Type a part of its name, then press Enter.")
+            ) : (
+              nothing("Find a text", "Type what is in the file, then press Enter.")
+            )
           ) : (result.mode === "names" ? result.entries : result.matches).length === 0 ? (
-            <EmptyState
-              compact
-              icon={Search}
-              title="Nothing found"
-              description={
-                result.mode === "names" && !recursive
-                  ? "Search the subfolders too."
-                  : "Check the spelling, or search a higher folder."
-              }
-            />
+            nothing(
+              "Nothing found",
+              result.mode === "names" && !recursive
+                ? "Look in the subfolders too."
+                : "Check the spelling, or search a higher folder.",
+            )
           ) : result.mode === "names" ? (
             <Names entries={result.entries} onOpen={onOpen} onShow={onShow} />
           ) : (
@@ -308,26 +332,31 @@ function Summary({ result }: { result: Result }) {
     if (result.skipped > 0) text += `${result.truncated ? "" : "."} ${plural(result.skipped, "file or line", "files or lines")} couldn't be read.`;
   }
   return (
-    <p role="status" className="border-t border-border px-4 py-2 text-xs text-muted-foreground">
+    <p role="status" className="bg-well px-5 py-3 text-xs text-ink-2">
       {text}
     </p>
   );
 }
 
 const ROW =
-  "flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring";
+
+function EntryIcon({ entry }: { entry: Pick<FileEntry, "kind" | "name"> }) {
+  const Icon = fileIcon(entry);
+  return <Icon className={cn("size-4 shrink-0", entry.kind === "directory" ? "fill-primary text-primary" : "text-ink-2")} />;
+}
 
 function ShowButton({ path, onShow }: { path: string; onShow: (path: string) => void }) {
   return (
     <Button
-      variant="ghost"
-      size="icon-xs"
-      className="mr-1 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+      variant="secondary"
+      size="xs"
+      className="mr-1.5 bg-card opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
       aria-label={`Show ${baseName(path)} in its folder`}
-      title="Show in its folder"
       onClick={() => onShow(path)}
     >
-      <FolderSearch />
+      <FolderOpen />
+      Show
     </Button>
   );
 }
@@ -342,15 +371,11 @@ function Names({
   onShow: (path: string) => void;
 }) {
   return (
-    <ul className="p-1.5">
+    <ul className="animate-[ov-fade-in_160ms_ease-out] p-2">
       {entries.map((entry) => (
-        <li key={entry.path} className="group flex items-center rounded-lg hover:bg-accent">
+        <li key={entry.path} className="group flex items-center rounded-xl focus-within:bg-blue-soft hover:bg-blue-soft">
           <button className={`${ROW} py-2`} onClick={() => onOpen(entry)}>
-            {entry.kind === "directory" ? (
-              <Folder className="size-4 shrink-0 fill-primary text-primary" />
-            ) : (
-              <File className="size-4 shrink-0 text-ink-2" />
-            )}
+            <EntryIcon entry={entry} />
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[13px] font-medium">{entry.name}</span>
               <span className="block truncate font-mono text-[11px] text-muted-foreground" title={entry.path}>
@@ -358,7 +383,7 @@ function Names({
               </span>
             </span>
             {entry.kind !== "directory" && (
-              <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">{formatSize(entry.size)}</span>
+              <span className="shrink-0 text-xs text-muted-foreground tabular-nums group-hover:hidden">{formatSize(entry.size)}</span>
             )}
           </button>
           <ShowButton path={entry.path} onShow={onShow} />
@@ -389,21 +414,21 @@ function Matches({
   const base = result.folder === "/" ? "/" : `${result.folder}/`;
 
   return (
-    <ul className="space-y-1.5 p-1.5">
+    <ul className="animate-[ov-fade-in_160ms_ease-out] space-y-1.5 p-2">
       {files.map(([path, matches]) => (
         <li key={path} className="[contain-intrinsic-size:auto_80px] [content-visibility:auto]">
           <div className="group flex items-center gap-2 rounded-lg pl-2.5">
-            <File className="size-3.5 shrink-0 text-ink-2" />
-            <span className="min-w-0 flex-1 truncate py-1.5 text-xs font-semibold" title={path}>
+            <EntryIcon entry={{ name: baseName(path), kind: "file" }} />
+            <span className="min-w-0 flex-1 truncate py-1.5 text-[13px] font-semibold" title={path}>
               {path.startsWith(base) ? path.slice(base.length) : path}
             </span>
-            <span className="rounded-md bg-track px-1.5 text-[11px] text-ink-2 tabular-nums">{matches.length}</span>
+            <Badge className="tabular-nums">{matches.length}</Badge>
             <ShowButton path={path} onShow={onShow} />
           </div>
           {matches.map(({ line, text }, i) => (
             <button
               key={i}
-              className={`${ROW} w-full py-1 hover:bg-accent`}
+              className={`${ROW} w-full py-1.5 hover:bg-blue-soft`}
               title={text.trim().slice(0, 500)}
               onClick={() => onOpenLine(path, line)}
             >

@@ -1,0 +1,29 @@
+/* What Monaco draws over the text, in the look of Badami's dark popups. Colours are in its theme. */
+.monaco-editor .find-widget {
+  right: 14px !important;
+  border-radius: 0 0 14px 14px;
+  font-family: var(--font-sans, inherit);
+  box-shadow: 0 12px 32px #00000066, inset 0 0 0 1px #ffffff1f;
+}
+.monaco-editor .find-widget .monaco-sash {
+  background: none;
+}
+.monaco-editor .find-widget .monaco-inputbox,
+.monaco-editor .find-widget .monaco-findInput {
+  border-radius: 9px;
+}
+.monaco-editor .find-widget .button,
+.monaco-editor .find-widget .monaco-custom-toggle {
+  border-radius: 7px;
+}
+.monaco-editor .suggest-widget,
+.monaco-editor .monaco-hover,
+.quick-input-widget {
+  border-radius: 14px !important;
+  overflow: hidden;
+  font-family: var(--font-sans, inherit);
+}
+.quick-input-widget .monaco-list-row,
+.monaco-editor .suggest-widget .monaco-list-row {
+  border-radius: 8px;
+}

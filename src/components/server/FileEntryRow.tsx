@@ -1,22 +1,11 @@
 import { memo } from "react";
-import {
-  Check,
-  File,
-  FileArchive,
-  FileCode2,
-  FileImage,
-  Folder,
-  Link2,
-  MoreHorizontal,
-  X,
-  type LucideIcon,
-} from "lucide-react";
+import { Check, Folder, MoreHorizontal, X } from "lucide-react";
 import { Spinner } from "@/components/ui/spinner";
-import { detectLanguage } from "@/lib/editorLanguage";
 import { clsx } from "clsx";
 import type { FileEntry } from "@/types/server";
-import { formatSize, fullTime, isArchive, isImage, shortTime } from "./files/format";
-import { isCounted, type FolderSize } from "./files/useFolderSizes";
+import { fileIcon } from "./files/fileIcon";
+import { formatSize, fullTime, shortTime } from "./files/format";
+import { isCounted, isCounting, type FolderSize } from "./files/useFolderSizes";
 import { toOctal } from "./files/permissions";
 
 export const ROW_HEIGHT = 36;
@@ -29,13 +18,6 @@ export const COLUMNS = {
   modified: "hidden w-36 shrink-0 justify-end @lg:flex",
   menu: "w-9 shrink-0",
 };
-
-function iconOf({ kind, name }: FileEntry): LucideIcon {
-  if (kind === "symlink") return Link2;
-  if (isImage(name)) return FileImage;
-  if (isArchive(name)) return FileArchive;
-  return detectLanguage(name) === "plaintext" ? File : FileCode2;
-}
 
 const KIND_NAMES = { directory: "folder", symlink: "link", file: "file" };
 
@@ -50,6 +32,8 @@ interface FileEntryRowProps {
   cut: boolean;
   /** Files are dragged over this folder */
   dropTarget: boolean;
+  /** Just made, renamed, or moved here: lights up once */
+  fresh: boolean;
   /** What is running on this entry, such as "Opening" */
   busyLabel?: string;
   /** Of a folder that was counted */
@@ -70,14 +54,14 @@ export const FileEntryRow = memo(function FileEntryRow({
   current,
   cut,
   dropTarget,
+  fresh,
   busyLabel,
   size,
   canMeasure,
 }: FileEntryRowProps) {
   const isDir = entry.kind === "directory";
-  const Icon = iconOf(entry);
+  const Icon = fileIcon(entry);
   const owner = [entry.owner, entry.group].filter(Boolean).join(":");
-  const counting = size !== undefined && !isCounted(size);
 
   return (
     <div
@@ -94,6 +78,7 @@ export const FileEntryRow = memo(function FileEntryRow({
         "group absolute inset-x-1.5 flex cursor-default items-center rounded-xl text-[13px] select-none",
         selected ? "bg-blue-soft" : "hover:bg-well",
         current && "group-focus-visible/list:ring-2 group-focus-visible/list:ring-ring group-focus-visible/list:ring-inset",
+        fresh && "motion-glow",
         dropTarget && "bg-blue-soft ring-2 ring-primary ring-inset",
       )}
     >
@@ -103,7 +88,7 @@ export const FileEntryRow = memo(function FileEntryRow({
           aria-checked={selected}
           aria-label={`Select ${entry.name}`}
           className={clsx(
-            "grid size-4 place-items-center rounded-[6px] border-[1.5px]",
+            "grid size-[18px] place-items-center rounded-[6px] border-[1.5px]",
             selected
               ? "border-primary bg-primary text-primary-foreground"
               : "border-muted-foreground/60 opacity-40 group-hover:opacity-100",
@@ -115,7 +100,7 @@ export const FileEntryRow = memo(function FileEntryRow({
 
       <div
         role="gridcell"
-        className={clsx("flex min-w-0 flex-1 items-center gap-2.5 pr-3", cut && "opacity-45")}
+        className={clsx("flex min-w-0 flex-1 items-center gap-2.5 pr-3", cut && "opacity-50")}
         title={entry.name}
       >
         {busyLabel ? (
@@ -150,18 +135,28 @@ export const FileEntryRow = memo(function FileEntryRow({
       >
         {!isDir ? (
           formatSize(entry.size)
-        ) : counting ? (
+        ) : isCounting(size) ? (
           <button
             tabIndex={-1}
             data-do="stopMeasure"
             className="flex items-center gap-1 rounded-md text-blue-ink"
-            title="Stop counting"
             aria-label={`Counting ${entry.name}. Stop`}
           >
             <Spinner className="size-3" />
+            Counting
             <X className="size-3" />
           </button>
-        ) : size ? (
+        ) : size && "failed" in size ? (
+          <button
+            tabIndex={-1}
+            data-do="measure"
+            className="truncate rounded-md font-medium text-danger-ink hover:underline"
+            title={size.failed}
+            aria-label={`Couldn't count ${entry.name}. Try again`}
+          >
+            Try again
+          </button>
+        ) : isCounted(size) ? (
           size.skipped > 0 ? (
             <span title={`${size.skipped} in it couldn't be read, so this is the least it can be.`}>
               {formatSize(size.size)}+
@@ -203,7 +198,6 @@ export const FileEntryRow = memo(function FileEntryRow({
             !selected && "opacity-0",
           )}
           aria-label={`Actions for ${entry.name}`}
-          title="Actions"
         >
           <MoreHorizontal className="size-3" />
         </button>

@@ -2,30 +2,33 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { invoke } from "@tauri-apps/api/core";
 import {
-  BookMarked,
+  Bookmark,
   ClipboardPaste,
   Columns2,
   Copy,
   Eraser,
-  FileDown,
   FolderOpen,
   Keyboard,
   Rows2,
+  Save,
   Search,
   TextSelect,
   X,
 } from "lucide-react";
 import { v4 as uuidv4 } from "uuid";
 import { useCloseInnerTab, useTabActive, useTabKeydown } from "@/components/layout/TabActive";
-import { ContextMenuItem, ContextMenuLabel, ContextMenuSeparator } from "@/components/ui/context-menu";
+import type { MenuAction, MenuDef } from "@/components/ui/menu";
+import { EASE_LEAVE, EASE_OUT } from "@/components/ui/motion";
 import type { SshConnectionStatus, SshSessionState } from "@/hooks/useSshSession";
 import { confirmAction } from "@/lib/confirm";
 import { toastError } from "@/lib/errors";
 import { isTerminalReply, pastedLines } from "@/lib/terminalText";
+import { useServerSessionStore } from "@/stores/serverSessionStore";
 import { useSettingsStore } from "@/stores/settingsStore";
+import { cn } from "@/lib/utils";
 import type { ServerCredentialRow } from "@/types/db";
+import { openServerForm } from "./openServerForm";
 import { SavedCommandsPanel } from "./SavedCommandsPanel";
-import { ServerForm } from "./ServerForm";
 import { ConnectionStatus } from "./session/ConnectionStatus";
 import { ConnectPanel } from "./session/ConnectPanel";
 import { ConsoleButton } from "./session/ConsoleButton";
@@ -42,13 +45,14 @@ import {
   type SplitDirection,
 } from "./session/panes";
 import { mainStatus } from "./session/sessionStatus";
-import { actionKeys, terminalAction, withKeys, type TerminalAction } from "./session/terminalActions";
+import { actionKeys, terminalAction, type TerminalAction } from "./session/terminalActions";
 import { DEFAULT_FONT_SIZE, TerminalPane, type PaneHandle } from "./session/TerminalPane";
 import { TerminalSearch, type FindOptions, type FindResult } from "./session/TerminalSearch";
 
 /** How long the joined plugs stay before the terminal shows */
 const CONNECTED_SHOWN_MS = 650;
-const PANEL_SPRING = { type: "spring", stiffness: 420, damping: 34 } as const;
+/** Lines of a paste that the question shows */
+const PASTE_LINES_SHOWN = 6;
 const MIN_FONT_SIZE = 8;
 const MAX_FONT_SIZE = 32;
 
@@ -95,7 +99,7 @@ export function SshTerminal({
   const [findFocus, setFindFocus] = useState(0);
   const [found, setFound] = useState<FindResult>(null);
   const [commandsPanelOpen, setCommandsPanelOpen] = useState(false);
-  const [editing, setEditing] = useState(false);
+  const [sizes, setSizes] = useState<Record<string, string>>({});
   /** The terminal has taken the place of the connection panel */
   const [revealed, setRevealed] = useState(false);
   /** For the menu, as it was when it opened */
@@ -122,6 +126,10 @@ export function SshTerminal({
     (id: string, folder: string) => setFolders((f) => (f[id] === folder ? f : { ...f, [id]: folder })),
     [],
   );
+  const handleSize = useCallback(
+    (id: string, size: string) => setSizes((s) => (s[id] === size ? s : { ...s, [id]: size })),
+    [],
+  );
   const activePaneRef = useRef(activePane);
   activePaneRef.current = activePane;
   const handleFound = useCallback((id: string, result: FindResult) => {
@@ -134,6 +142,15 @@ export function SshTerminal({
   useEffect(() => {
     if (folder) onFolderChange?.(folder);
   }, [folder]);
+
+  useEffect(() => {
+    const { setReconnect } = useServerSessionStore.getState();
+    setReconnect(sessionId, () => {
+      const { connection } = handles.current.get(activePaneRef.current) ?? {};
+      void connection?.connect();
+    });
+    return () => setReconnect(sessionId, null);
+  }, [sessionId]);
 
   const connectedOnce = panes.some(({ id }) => states[id]?.connectedOnce);
   useEffect(() => {
@@ -209,10 +226,20 @@ export function SshTerminal({
     const to = targets(id);
     const lines = pastedLines(text);
     if (lines > 1 && to.some((handle) => !handle.takesPastes())) {
+      const shown = text.split(/\r\n|\r|\n/).slice(0, PASTE_LINES_SHOWN);
       const confirmed = await confirmAction({
         title: `Paste ${lines} lines?`,
-        description:
-          "This program takes each line as soon as it arrives. In a shell, every line runs as a command.",
+        description: "Each line can run as its own command.",
+        icon: ClipboardPaste,
+        tone: "amber",
+        body: (
+          <pre className="bg-console overflow-x-auto rounded-2xl px-4 py-3 font-mono text-xs leading-5 text-[#dce6ff]">
+            {shown.join("\n")}
+            {lines > shown.length && (
+              <span className="text-[#8fa3d1]">{`\nand ${lines - shown.length} more`}</span>
+            )}
+          </pre>
+        ),
         confirmLabel: `Paste ${lines} lines`,
       });
       handles.current.get(id)?.focus();
@@ -312,51 +339,46 @@ export function SshTerminal({
     act(action);
   });
 
-  const menuItem = (
-    action: TerminalAction,
-    label: string,
-    Icon: typeof Copy,
-    disabled = false,
-  ) => (
-    <ContextMenuItem disabled={disabled} onSelect={() => act(action)}>
-      <Icon />
-      {label}
-      <span className="ml-auto pl-6 text-[11px] text-muted-foreground">{actionKeys(action)}</span>
-    </ContextMenuItem>
-  );
-  const menu = (
-    <>
-      {menuItem("copy", "Copy", Copy, !hasSelection)}
-      {menuItem("paste", "Paste", ClipboardPaste, !connected)}
-      {menuItem("selectAll", "Select all", TextSelect)}
-      <ContextMenuSeparator />
-      {menuItem("find", "Find", Search)}
-      <ContextMenuItem onSelect={() => pane()?.clear()}>
-        <Eraser />
-        Clear
-      </ContextMenuItem>
-      <ContextMenuItem onSelect={() => void pane()?.saveOutput()}>
-        <FileDown />
-        Save output to a file
-      </ContextMenuItem>
-      <ContextMenuSeparator />
-      {full && <ContextMenuLabel>{`A tab holds ${MAX_PANES} panes at most`}</ContextMenuLabel>}
-      {menuItem("splitRight", "Split right", Columns2, full)}
-      {menuItem("splitDown", "Split down", Rows2, full)}
-      {split && (
-        <>
-          <ContextMenuItem onSelect={() => setTypeInAll(!typeInAll)}>
-            <Keyboard />
-            {typeInAll ? "Type in this pane only" : "Type in all panes"}
-          </ContextMenuItem>
-          {menuItem("closePane", "Close pane", X)}
-        </>
-      )}
-    </>
-  );
+  const menuItem = (action: TerminalAction, label: string, icon: typeof Copy, disabled = false): MenuAction => ({
+    label,
+    icon,
+    keys: actionKeys(action) || undefined,
+    disabled,
+    onSelect: () => act(action),
+  });
+  const menu = (): MenuDef => ({
+    groups: [
+      {
+        items: [
+          menuItem("copy", "Copy", Copy, !hasSelection),
+          menuItem("paste", "Paste", ClipboardPaste, !connected),
+          menuItem("selectAll", "Select all", TextSelect),
+        ],
+      },
+      {
+        items: [
+          menuItem("find", "Find", Search),
+          { label: "Save output to a file", icon: Save, onSelect: () => void pane()?.saveOutput() },
+          { label: "Clear", icon: Eraser, onSelect: () => pane()?.clear() },
+        ],
+      },
+      {
+        label: full ? `${MAX_PANES} panes are the most a tab holds` : undefined,
+        items: [
+          menuItem("splitRight", "Split right", Columns2, full),
+          menuItem("splitDown", "Split down", Rows2, full),
+          split && {
+            label: typeInAll ? "Type in this pane only" : "Type in all panes",
+            icon: Keyboard,
+            onSelect: () => setTypeInAll(!typeInAll),
+          },
+          split && menuItem("closePane", "Close pane", X),
+        ],
+      },
+    ],
+  });
 
-  const splitTitle = (label: string, action: TerminalAction) =>
-    full ? `${label}: a tab holds ${MAX_PANES} panes at most` : withKeys(label, action);
+  const splitTip = (label: string) => (full ? `${MAX_PANES} panes are the most a tab holds` : label);
   const paneNames = new Map(
     opened.map(({ id, number }) => {
       const at = folders[id]?.split("/").filter(Boolean).pop() ?? (folders[id] ? "/" : null);
@@ -378,6 +400,7 @@ export function SshTerminal({
           {state && (
             <ConnectionStatus
               state={state}
+              about={split ? `${panes.length} panes` : [server.username, sizes[activePane]].filter(Boolean).join(", ")}
               onReconnectNow={() => void pane()?.connection.reconnectNow()}
               onReconnect={() => void pane()?.connection.connect()}
             />
@@ -396,7 +419,8 @@ export function SshTerminal({
           )}
           <ConsoleButton
             label="Split right"
-            title={splitTitle("Split right", "splitRight")}
+            tip={splitTip("Split right")}
+            keys={actionKeys("splitRight")}
             disabled={full}
             onClick={() => addPane("right")}
           >
@@ -404,7 +428,8 @@ export function SshTerminal({
           </ConsoleButton>
           <ConsoleButton
             label="Split down"
-            title={splitTitle("Split down", "splitDown")}
+            tip={splitTip("Split down")}
+            keys={actionKeys("splitDown")}
             disabled={full}
             onClick={() => addPane("down")}
           >
@@ -420,11 +445,11 @@ export function SshTerminal({
             pressed={commandsPanelOpen}
             onClick={() => setCommandsPanelOpen(!commandsPanelOpen)}
           >
-            <BookMarked />
+            <Bookmark />
           </ConsoleButton>
           <ConsoleButton
             label="Find"
-            title={withKeys("Find", "find")}
+            keys={actionKeys("find")}
             pressed={findOptions !== null}
             onClick={() => (findOptions ? closeFind() : openFind())}
           >
@@ -435,11 +460,11 @@ export function SshTerminal({
         {typeInAll && (
           <div
             role="status"
-            className="flex shrink-0 items-center gap-2 border-b border-white/8 bg-[#ffc98f]/15 py-1 pr-2 pl-3 text-xs text-[#ffc98f]"
+            className="flex shrink-0 animate-[ov-fade-in_200ms_ease-out] items-center gap-2 border-b border-white/8 bg-[#ffc98f]/15 py-1.5 pr-2 pl-3 text-xs text-[#ffc98f]"
           >
             <Keyboard className="size-3.5 shrink-0" />
             <span className="min-w-0 flex-1">
-              {`What you type, paste, or run goes to all ${panes.length} panes.`}
+              What you type, paste, or run goes to every pane.
             </span>
             <button
               type="button"
@@ -447,102 +472,108 @@ export function SshTerminal({
                 setTypeInAll(false);
                 pane()?.focus();
               }}
-              className="h-6 shrink-0 rounded-full bg-[#ffc98f]/20 px-2.5 font-semibold outline-none transition-colors duration-150 hover:bg-[#ffc98f]/30 focus-visible:ring-2 focus-visible:ring-ring"
+              className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-white/15 px-3 font-semibold text-white outline-none hover:bg-white/25 focus-visible:ring-2 focus-visible:ring-ring"
             >
+              <X className="size-3.5" />
               Turn off
             </button>
           </div>
         )}
 
-        {findOptions && (
-          <TerminalSearch
-            options={findOptions}
-            result={found}
-            focusKey={findFocus}
-            onChange={changeFind}
-            onStep={stepFind}
-            onClose={closeFind}
-          />
-        )}
-
         {/* Panes + Commands panel */}
         <div
-          className="relative min-h-0 flex-1 overflow-hidden"
+          className="@container relative min-h-0 flex-1 overflow-hidden"
           onContextMenuCapture={() => setHasSelection(pane()?.hasSelection() ?? false)}
         >
-          {/* In the order they were opened: moving a pane in the page would close its connection. */}
-          {opened.map(({ id, startFolder }) => {
-            const box = panes.find((p) => p.id === id)?.box;
-            if (!box) return null;
-            return (
-              <TerminalPane
-                key={id}
-                id={id}
-                name={paneNames.get(id) ?? ""}
-                server={server}
-                style={{
-                  left: `${box.x * 100}%`,
-                  top: `${box.y * 100}%`,
-                  width: `${box.width * 100}%`,
-                  height: `${box.height * 100}%`,
-                }}
-                split={split}
-                active={id === activePane}
-                onScreen={isActive && connectedOnce}
-                typedByAll={typeInAll}
-                covered={!revealed}
-                clearOfAiButton={box.x + box.width > 0.999 && box.y + box.height > 0.999}
-                startFolder={startFolder}
-                menu={menu}
-                onHandle={handleHandle}
-                onState={handleState}
-                onFolder={handleFolder}
-                onInput={handleInput}
-                onPaste={(target, text) => void paste(target, text)}
-                onFound={handleFound}
-                onMenuClosed={() => {
-                  if (!rootRef.current?.querySelector("[role=search] input:focus")) pane()?.focus();
-                }}
-                onActivate={setActivePane}
-                onEdit={() => setEditing(true)}
-                onShow={() => {
-                  onShow();
-                  setActivePane(id);
-                }}
-                onClose={closePane}
+          {/* The panel stands beside the panes when there is room, so that the prompt stays in sight */}
+          <div
+            className={cn(
+              "absolute inset-0 transition-transform duration-200 ease-out-quint",
+              commandsPanelOpen && "@min-[900px]:right-[316px]",
+              // The find bar must not hide a match in the first lines. One pane has room to move down
+              // without a new size; several share the space anew.
+              findOptions && (split ? "top-10" : "translate-y-10"),
+            )}
+          >
+            {/* In the order they were opened: moving a pane in the page would close its connection. */}
+            {opened.map(({ id, startFolder }) => {
+              const box = panes.find((p) => p.id === id)?.box;
+              if (!box) return null;
+              return (
+                <TerminalPane
+                  key={id}
+                  id={id}
+                  name={paneNames.get(id) ?? ""}
+                  server={server}
+                  style={{
+                    left: `${box.x * 100}%`,
+                    top: `${box.y * 100}%`,
+                    width: `${box.width * 100}%`,
+                    height: `${box.height * 100}%`,
+                  }}
+                  split={split}
+                  active={id === activePane}
+                  onScreen={isActive && connectedOnce}
+                  typedByAll={typeInAll}
+                  covered={!revealed}
+                  clearOfAiButton={box.x + box.width > 0.999 && box.y + box.height > 0.999}
+                  startFolder={startFolder}
+                  menu={menu}
+                  onHandle={handleHandle}
+                  onState={handleState}
+                  onFolder={handleFolder}
+                  onInput={handleInput}
+                  onPaste={(target, text) => void paste(target, text)}
+                  onFound={handleFound}
+                  onSize={handleSize}
+                  onMenuClosed={() => {
+                    if (!rootRef.current?.querySelector("[role=search] input:focus")) pane()?.focus();
+                  }}
+                  onActivate={setActivePane}
+                  onEdit={() => openServerForm({ server })}
+                  onShow={() => {
+                    onShow();
+                    setActivePane(id);
+                  }}
+                  onClose={closePane}
+                />
+              );
+            })}
+            {dividers.map((divider) => (
+              <PaneDivider
+                key={divider.id}
+                divider={divider}
+                onChange={(ratio) => setTree((t) => setRatio(t, divider.id, ratio))}
               />
-            );
-          })}
-          {dividers.map((divider) => (
-            <PaneDivider
-              key={divider.id}
-              divider={divider}
-              onChange={(ratio) => setTree((t) => setRatio(t, divider.id, ratio))}
-            />
-          ))}
+            ))}
+          </div>
           <AnimatePresence>
-            {commandsPanelOpen && (
-              <motion.div
-                key="commands-scrim"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.16 }}
-                className="absolute inset-0 z-20 bg-[#0b1430]/40"
-                onClick={() => setCommandsPanelOpen(false)}
+            {findOptions && (
+              <TerminalSearch
+                options={findOptions}
+                result={found}
+                focusKey={findFocus}
+                onChange={changeFind}
+                onStep={stepFind}
+                onClose={closeFind}
               />
             )}
+          </AnimatePresence>
+          <AnimatePresence>
             {commandsPanelOpen && (
               <motion.div
                 key="commands"
                 initial={{ x: "105%" }}
-                animate={{ x: 0 }}
-                exit={{ x: "105%" }}
-                transition={PANEL_SPRING}
-                className="absolute inset-y-2 right-2 z-30 w-[300px] max-w-[calc(100%-1rem)]"
+                animate={{ x: 0, transition: { duration: 0.44, ease: EASE_OUT } }}
+                exit={{ x: "105%", transition: { duration: 0.22, ease: EASE_LEAVE } }}
+                className={cn(
+                  "pointer-events-none absolute bottom-2 right-2 z-30 w-[300px] max-w-[calc(100%-1rem)] *:pointer-events-auto",
+                  findOptions ? "top-12" : "top-2",
+                )}
               >
                 <SavedCommandsPanel
                   serverId={server.id}
+                  serverName={server.name}
                   projectId={server.project_id}
                   connected={connected}
                   onRunCommand={(command, run) => void runSavedCommand(command, run)}
@@ -568,15 +599,13 @@ export function SshTerminal({
                 session={state}
                 onRetry={() => void pane()?.connection.connect()}
                 onStop={() => pane()?.connection.stop()}
-                onEdit={() => setEditing(true)}
+                onEdit={() => openServerForm({ server })}
                 onClose={onClose}
               />
             </div>
           </motion.div>
         )}
       </AnimatePresence>
-
-      <ServerForm open={editing} onOpenChange={setEditing} server={server} />
     </div>
   );
 }

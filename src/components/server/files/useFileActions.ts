@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { createElement, useEffect, useRef, useState } from "react";
+import { Copy, Link, Scissors } from "lucide-react";
 import { toast } from "sonner";
 import type { FileEditor } from "@/hooks/useFileEditor";
 import type { FileManagerSession } from "@/hooks/useFileManager";
 import { toastError } from "@/lib/errors";
 import { baseName, isSessionLost, isWithin, joinRemotePath, normalizePath, parentPath } from "@/lib/remoteFiles";
-import { serverErrorText } from "@/lib/serverErrors";
+import { explainRefusal, serverErrorText } from "@/lib/serverErrors";
 import type { ServerCredentialRow } from "@/types/db";
 import type { FileEntry, FileTask, FileTaskResult } from "@/types/server";
 import { setFileClipboard, useFileClipboard } from "./clipboard";
@@ -17,8 +18,7 @@ import type { ExternalEditor } from "./useExternalEditor";
 export type FileDialogState =
   | { type: "newFile" | "newFolder" | "link" | "downloadUrl"; folder: string }
   | { type: "rename" | "extract"; entry: FileEntry }
-  | { type: "image"; entry: FileEntry }
-  | { type: "text"; entry: FileEntry; content: string }
+  | { type: "image" | "text"; entry: FileEntry }
   | { type: "cannotOpen"; entry: FileEntry; reason: string }
   | { type: "delete" | "compress" | "permissions" | "properties"; entries: FileEntry[] };
 
@@ -33,10 +33,8 @@ export interface PendingConflict {
 
 const MAX_PREVIEW = 1024 * 1024;
 
-const showError = (title: string, err: unknown) => {
-  // The page says that the connection is lost
-  if (!isSessionLost(err)) toastError(title, serverErrorText(err));
-};
+/** The first copy says where it can go, the next ones don't have to */
+let toldAboutPaste = false;
 
 export function useFileActions(
   fm: FileManagerSession,
@@ -51,6 +49,13 @@ export function useFileActions(
   /** What is running on an entry, by path */
   const [busy, setBusy] = useState<Record<string, string>>({});
   const busyRef = useRef(new Set<string>());
+
+  const showError = (title: string, err: unknown) => {
+    // The page says that the connection is lost
+    if (isSessionLost(err)) return;
+    const { text, raw } = explainRefusal(err, { username: server.username, action: "read" });
+    toastError(title, raw && !text.includes(raw) ? `${text}\n${raw}` : text);
+  };
 
   /** Run something on one entry, once at a time. */
   const whileBusy = async (path: string, label: string, action: () => Promise<unknown>) => {
@@ -96,6 +101,9 @@ export function useFileActions(
       result = await fm.runTask(task);
     }
     if (!result) return null;
+    // What is new here is shown, once the folder has been read again
+    const made = result.created[0];
+    if (made && parentPath(made) === browser.now.current.path) browser.reveal(made);
     if (task.kind === "delete") {
       editor.drop(task.paths);
       external.drop(task.paths);
@@ -157,6 +165,13 @@ export function useFileActions(
   const toClipboard = (mode: "copy" | "cut", entries: FileEntry[]) => {
     if (mode === "cut" && refuse(entries.map((e) => e.path), "moved")) return;
     setFileClipboard({ serverId: server.id, mode, entries });
+    if (toldAboutPaste) return;
+    toldAboutPaste = true;
+    const what = entries.length === 1 ? entries[0].name : `${entries.length} items`;
+    toast.success(`${mode === "copy" ? "Copied" : "Cut"} ${what}`, {
+      description: "Paste it in any folder of this server",
+      icon: createElement(mode === "copy" ? Copy : Scissors),
+    });
   };
 
   // ── Opening ────────────────────────────────────────────────────────
@@ -164,7 +179,9 @@ export function useFileActions(
   const navigate = (target: string, select?: string) => {
     const path = normalizePath(target.replace(/^~(?=\/|$)/, fm.home ?? "~"), browser.path);
     browser.navigateTo(path, select).catch((err) => {
-      showError(`Couldn't open ${path}`, err);
+      if (/no such file/i.test(serverErrorText(err)) && !isSessionLost(err)) {
+        toast.warning(`Nothing is at ${path}`, { description: `You are still in ${browser.now.current.path}` });
+      } else showError(`Couldn't open ${path}`, err);
       // The folder may be gone, so the list is out of date.
       fm.changed([parentPath(path)]);
     });
@@ -194,14 +211,7 @@ export function useFileActions(
       setDialog({ type: "cannotOpen", entry, reason: `${entry.name} is too large to preview. The limit is 1 MB.` });
       return;
     }
-    void whileBusy(entry.path, "Opening", async () => {
-      const { content } = await fm.readFile(entry.path);
-      setDialog({ type: "text", entry, content });
-    }).catch((err) => {
-      const reason = serverErrorText(err);
-      if (/isn't a UTF-8 text file/.test(reason)) setDialog({ type: "cannotOpen", entry, reason });
-      else showError(`Couldn't preview ${entry.name}`, err);
-    });
+    setDialog({ type: "text", entry });
   };
 
   const openFile = (entry: FileEntry, line?: number) => {
@@ -209,7 +219,7 @@ export function useFileActions(
       setDialog({
         type: "cannotOpen",
         entry,
-        reason: "Files on an FTP server can't be edited in Badami. Download it, or open it in your code editor.",
+        reason: "Files on an FTP server can't be edited in Badami.",
       });
     } else if (line === undefined && isImage(entry.name)) preview(entry);
     else if (line === undefined && isArchive(entry.name)) setDialog({ type: "extract", entry });
@@ -301,7 +311,11 @@ export function useFileActions(
   const copyPaths = (entries: { path: string }[]) => {
     const text = entries.map((e) => e.path).join("\n");
     navigator.clipboard.writeText(text).then(
-      () => toast.success(entries.length === 1 ? "Copied the path" : `Copied ${entries.length} paths`),
+      () =>
+        toast.success(entries.length === 1 ? "Copied the path" : `Copied ${entries.length} paths`, {
+          description: entries.length === 1 ? text : undefined,
+          icon: createElement(Link),
+        }),
       (err) => toastError("Couldn't copy the path", err),
     );
   };

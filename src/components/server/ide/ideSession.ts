@@ -1,16 +1,18 @@
-import { createContext, useContext } from "react";
+import { createContext, createElement, useContext } from "react";
+import { Link } from "lucide-react";
 import { useStore } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { IDisposable } from "monaco-editor";
 import { toast } from "sonner";
-import { askFileConflict, askUnsaved, confirmAction } from "@/lib/confirm";
+import { askFileConflict, askUnsaved } from "@/lib/confirm";
 import { toastError } from "@/lib/errors";
 import {
   createRemoteFile,
   deleteRemoteFolder,
   isFileConflict,
   isSessionLost,
+  measureRemoteFiles,
   readRemoteFile,
   runRemoteCommand,
   sftpStatusEvent,
@@ -463,33 +465,17 @@ export function createIdeSession(id: string, initialServer: ServerCredentialRow)
     get().renamePath(path, newPath);
   }
 
-  /** Delete after asking. False when the user kept it. */
-  async function deleteEntry(entry: FileEntry): Promise<boolean> {
-    const isFolder = entry.kind === "directory";
-    const unsaved = openFilesIn(entry.path).filter((t) => t.isDirty).length;
-    const confirmed = await confirmAction({
-      title: `Delete ${entry.name}?`,
-      description: [
-        `${entry.path} on ${server.name} will be deleted${isFolder ? " with everything in it" : ""}. This can't be undone.`,
-        unsaved > 0 &&
-          (isFolder
-            ? `Unsaved changes in ${unsaved} open file${unsaved === 1 ? "" : "s"} will be lost too.`
-            : "Your unsaved changes to it will be lost too."),
-      ]
-        .filter(Boolean)
-        .join("\n"),
-      confirmLabel: isFolder ? "Delete folder" : "Delete file",
-      destructive: true,
-    });
-    if (!confirmed) return false;
+  const unsavedIn = (path: string) => openFilesIn(path).filter((t) => t.isDirty).map((t) => t.name);
+
+  /** Delete a file, or a folder with everything in it. Ask first. */
+  async function deleteEntry(entry: FileEntry): Promise<void> {
     await savesIn(entry.path);
     await withSftp(() =>
-      isFolder
+      entry.kind === "directory"
         ? deleteRemoteFolder(sftpId, entry.path)
         : invoke<void>("sftp_delete_file", { sessionId: sftpId, path: entry.path }),
     );
     get().closeTabs(openFilesIn(entry.path).map((t) => t.path));
-    return true;
   }
 
   // ── Agent ─────────────────────────────────────────────────────────
@@ -546,6 +532,7 @@ export function createIdeSession(id: string, initialServer: ServerCredentialRow)
       server = row;
     },
     serverName: () => server.name,
+    username: () => server.username,
     start,
     stop,
     connect,
@@ -563,10 +550,12 @@ export function createIdeSession(id: string, initialServer: ServerCredentialRow)
     createFile: (dir: string, name: string) => createFile(childPath(dir, name), ""),
     createFolder,
     renameEntry,
+    unsavedIn,
     deleteEntry,
+    measure: (taskId: string, paths: string[]) => withSftp(() => measureRemoteFiles(sftpId, taskId, paths)),
     copyPath: (text: string) =>
       navigator.clipboard.writeText(text).then(
-        () => toast.success("Path copied"),
+        () => toast.success("Copied the path", { description: text, icon: createElement(Link) }),
         (err) => toastError("Couldn't copy the path", err),
       ),
   };

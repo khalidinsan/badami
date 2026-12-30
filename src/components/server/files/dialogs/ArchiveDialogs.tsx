@@ -1,14 +1,20 @@
 import { useState } from "react";
+import { Package, PackageOpen } from "lucide-react";
+import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Collapse } from "@/components/ui/motion";
 import { Segmented } from "@/components/ui/segmented";
 import { baseName, joinRemotePath } from "@/lib/remoteFiles";
 import type { FileEntry } from "@/types/server";
 import { nameProblem, plural, withoutArchiveEnding } from "../format";
 import { numbered } from "../localNames";
-import { Field, FormDialog, Path } from "./FormDialog";
+import { FormDialog, Path } from "./FormDialog";
 
 const FORMATS = [".zip", ".tar.gz", ".tar", ".gz"] as const;
 type Format = (typeof FORMATS)[number];
+
+/** As wide as a field */
+const WIDE = "flex w-full bg-well shadow-none [&>button]:flex-1 [&>button]:justify-center";
 
 export function CompressDialog({
   entries,
@@ -31,36 +37,44 @@ export function CompressDialog({
   // gzip alone holds one file.
   const formats = one?.kind === "file" ? FORMATS : FORMATS.filter((f) => f !== ".gz");
   const file = `${clean}${format}`;
-  const problem = nameProblem(clean) ?? (taken.has(file) ? `${file} already exists.` : null);
+  const problem = nameProblem(clean) ?? (clean && taken.has(file) ? `${file} already exists` : null);
   return (
     <FormDialog
+      lead={Package}
       title={one ? `Compress ${one.name}` : `Compress ${plural(entries.length, "item")}`}
       description={<>The archive goes to <Path>{folder}</Path>.</>}
       submitLabel="Compress"
-      disabled={!clean || !!problem}
+      invalid={!clean || !!problem}
       onSubmit={() => onCompress(joinRemotePath(folder, file))}
       onClose={onClose}
     >
-      <Field label="Name" htmlFor="archive-name" problem={problem} hint={clean ? file : undefined}>
-        <Input
-          id="archive-name"
-          autoFocus
-          data-autofocus
-          autoComplete="off"
-          spellCheck={false}
-          value={name}
-          onFocus={(e) => e.target.select()}
-          onChange={(e) => setName(e.target.value)}
-        />
-      </Field>
-      <Field label="Format">
-        <Segmented
-          label="Format"
-          value={format}
-          onChange={setFormat}
-          options={formats.map((value) => ({ value, label: value.slice(1) }))}
-        />
-      </Field>
+      {(tried) => (
+        <>
+          <Field label="Name" error={problem ?? (tried && !clean && "Enter a name")} hint={clean ? file : undefined}>
+            {(c) => (
+              <Input
+                {...c}
+                data-autofocus="all"
+                autoComplete="off"
+                spellCheck={false}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            )}
+          </Field>
+          <Field label="Format">
+            {() => (
+              <Segmented
+                label="Format"
+                value={format}
+                onChange={setFormat}
+                options={formats.map((value) => ({ value, label: value.slice(1) }))}
+                className={WIDE}
+              />
+            )}
+          </Field>
+        </>
+      )}
     </FormDialog>
   );
 }
@@ -90,39 +104,53 @@ export function ExtractDialog({
     return numbered(wanted, n);
   });
   const clean = name.trim();
-  const problem = where === "new" ? nameProblem(clean) : null;
+  const problem = nameProblem(clean);
   return (
     <FormDialog
+      lead={PackageOpen}
       title={`Extract ${entry.name}`}
       description="Badami asks before it replaces a file."
       submitLabel="Extract"
-      disabled={where === "new" && (!clean || !!problem)}
+      invalid={where === "new" && (!clean || !!problem)}
       onSubmit={() => onExtract(where === "here" ? folder : joinRemotePath(folder, clean))}
       onClose={onClose}
     >
-      <Field label="Extract to" hint={where === "here" ? <Path>{folder}</Path> : undefined}>
-        <Segmented
-          label="Extract to"
-          value={where}
-          onChange={setWhere}
-          options={[
-            { value: "new", label: "A new folder" },
-            { value: "here", label: "This folder" },
-          ]}
-        />
-      </Field>
-      {where === "new" && (
-        <Field label="Name of the folder" htmlFor="extract-name" problem={problem} hint={<Path>{joinRemotePath(folder, clean)}</Path>}>
-          <Input
-            id="extract-name"
-            autoFocus
-            data-autofocus
-            autoComplete="off"
-            spellCheck={false}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
-        </Field>
+      {(tried) => (
+        <div>
+          <Field label="Extract to" hint={where === "here" ? <Path>{folder}</Path> : undefined}>
+            {() => (
+              <Segmented
+                label="Extract to"
+                value={where}
+                onChange={setWhere}
+                options={[
+                  { value: "new", label: "A new folder" },
+                  { value: "here", label: "This folder" },
+                ]}
+                className={WIDE}
+              />
+            )}
+          </Field>
+          <Collapse open={where === "new"}>
+            <Field
+              label="Name of the folder"
+              className="pt-3.5"
+              error={problem ?? (tried && !clean && "Enter a name")}
+              hint={<Path>{joinRemotePath(folder, clean)}</Path>}
+            >
+              {(c) => (
+                <Input
+                  {...c}
+                  data-autofocus="all"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                />
+              )}
+            </Field>
+          </Collapse>
+        </div>
       )}
     </FormDialog>
   );

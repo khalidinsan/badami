@@ -1,24 +1,43 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Database,
   File,
   FileCode,
   FileImage,
   FileJson,
+  FilePlus,
   FileText,
   Folder,
+  FolderPlus,
+  Link,
+  Link2,
+  Paperclip,
+  Pencil,
+  RefreshCw,
   Settings,
+  TextCursorInput,
+  Trash2,
 } from "lucide-react";
+import { motion } from "framer-motion";
+import { toast } from "sonner";
+import { useTabActive } from "@/components/layout/TabActive";
+import { Button } from "@/components/ui/button";
+import type { MenuAction, MenuDef } from "@/components/ui/menu";
+import { Collapse, EASE_OUT } from "@/components/ui/motion";
+import { Notice } from "@/components/ui/notice";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
-import { ErrorState } from "@/components/ui/view-state";
 import { toastError } from "@/lib/errors";
-import { serverErrorText } from "@/lib/serverErrors";
+import { explainRefusal, serverErrorText } from "@/lib/serverErrors";
 import { cn } from "@/lib/utils";
 import { baseName, isWithin } from "@/stores/ideStore";
 import type { FileEntry } from "@/types/server";
-import { IdeMenu, type IdeMenuItem } from "./IdeMenu";
+import { DeleteDialog } from "../files/dialogs/DeleteDialog";
+import { FileMenu } from "../files/FileMenu";
+import { useTreeShowsHidden } from "../files/hiddenFiles";
 import { useIdeSession, useIdeStore } from "./ideSession";
 
 const FILE_ICONS: [icon: typeof File, extensions: string[]][] = [
@@ -36,6 +55,9 @@ function getFileIcon(name: string) {
 }
 
 const parentOf = (path: string) => path.slice(0, path.lastIndexOf("/")) || "/";
+/** Larger folders open at once: moving that many rows is not smooth */
+const ANIMATED_ROWS = 100;
+const GLOW_MS = 1200;
 const indent = (level: number) => ({ paddingLeft: `${level * 14 + 8}px` });
 
 interface Listing {
@@ -59,13 +81,27 @@ interface Props {
 /** Files of the working folder. Mount it with the folder as key. */
 export function IdeFileTree({ workingDir, reveal, onAttachFile, onDragStateChange }: Props) {
   const session = useIdeSession();
+  const { isActive } = useTabActive();
   const activeFile = useIdeStore((s) => s.activeFile);
   const openingPath = useIdeStore((s) => s.openingPath);
   const treeVersion = useIdeStore((s) => s.treeVersion);
   const [listings, setListings] = useState<Record<string, Listing>>({});
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [dragging, setDragging] = useState<{ name: string; x: number; y: number } | null>(null);
-  const [menu, setMenu] = useState<{ x: number; y: number; items: IdeMenuItem[] } | null>(null);
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
+  /** What the menu is about. It stays while the menu fades out. */
+  const [menuDef, setMenuDef] = useState<() => MenuDef>(() => () => ({ groups: [] }));
+  const menuOpener = useRef<HTMLElement | null>(null);
+  /** Waits for the answer to "Delete it?" */
+  const [asking, setAsking] = useState<FileEntry | null>(null);
+  /** Just made or renamed: lights up once */
+  const [fresh, setFresh] = useState<string | null>(null);
+  const showHidden = useTreeShowsHidden();
+  useEffect(() => {
+    if (!fresh) return;
+    const timer = setTimeout(() => setFresh(null), GLOW_MS);
+    return () => clearTimeout(timer);
+  }, [fresh]);
   const [nameInput, setNameInput] = useState<NameInput | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   const requests = useRef(new Map<string, number>());
@@ -132,13 +168,16 @@ export function IdeFileTree({ workingDir, reveal, onAttachFile, onDragStateChang
     }
     setNameInput(null);
     await load(input.dir);
+    setFresh(`${input.dir.replace(/\/$/, "")}/${name}`);
   };
 
   const remove = async (entry: FileEntry) => {
     if (deleting) return;
     setDeleting(entry.path);
     try {
-      if (await session.deleteEntry(entry)) collapse(entry.path);
+      await session.deleteEntry(entry);
+      collapse(entry.path);
+      toast.success(`Deleted ${entry.name}`);
     } catch (err) {
       toastError(`Couldn't delete ${entry.name}`, serverErrorText(err));
     } finally {
@@ -148,48 +187,64 @@ export function IdeFileTree({ workingDir, reveal, onAttachFile, onDragStateChang
     await load(parentOf(entry.path));
   };
 
-  const createItems = (dir: string): IdeMenuItem[] => [
-    { label: "New file", onSelect: () => askName({ type: "file", dir }) },
-    { label: "New folder", onSelect: () => askName({ type: "folder", dir }) },
+  const relativePath = (path: string) => path.slice(workingDir.replace(/\/$/, "").length + 1);
+  /** Once the menu has let go of the focus, or the name field would lose it again */
+  const nameSoon = (input: NameInput) => () => requestAnimationFrame(() => askName(input));
+  const createItems = (dir: string): MenuAction[] => [
+    { label: "New file", icon: FilePlus, takesFocus: true, onSelect: nameSoon({ type: "file", dir }) },
+    { label: "New folder", icon: FolderPlus, takesFocus: true, onSelect: nameSoon({ type: "folder", dir }) },
   ];
 
-  const entryItems = (entry: FileEntry): IdeMenuItem[] => {
+  const entryMenu = (entry: FileEntry): MenuDef => {
     const { path, name } = entry;
+    const isFolder = entry.kind === "directory";
     const isOpen = expanded.has(path);
-    return [
-      ...(entry.kind === "directory"
+    return {
+      header: {
+        lead: isFolder ? Folder : getFileIcon(name),
+        title: name,
+        subtitle: isFolder ? `Folder, ${isOpen ? "open" : "closed"}` : parentOf(path) === workingDir ? workingDir : relativePath(path),
+      },
+      tiles: isFolder
         ? [
             ...createItems(path),
-            "separator" as const,
             isOpen
-              ? { label: "Collapse", onSelect: () => collapse(path) }
-              : { label: "Expand", onSelect: () => expand([path]) },
-            ...(isOpen ? [{ label: "Refresh", onSelect: () => void load(path) }] : []),
+              ? { label: "Collapse", icon: ChevronsDownUp, onSelect: () => collapse(path) }
+              : { label: "Expand", icon: ChevronsUpDown, onSelect: () => expand([path]) },
           ]
-        : [
-            { label: "Open", onSelect: () => void session.openFile(path) },
-            { label: "Attach to AI", onSelect: () => onAttachFile(path, name) },
-          ]),
-      "separator",
-      {
-        label: "Rename",
-        onSelect: () => askName({ type: "rename", dir: parentOf(path), entry }),
-      },
-      { label: "Delete", destructive: true, onSelect: () => void remove(entry) },
-      "separator",
-      { label: "Copy path", onSelect: () => void session.copyPath(path) },
-      {
-        label: "Copy relative path",
-        onSelect: () =>
-          void session.copyPath(path.slice(workingDir.replace(/\/$/, "").length + 1)),
-      },
-    ];
+        : [],
+      groups: [
+        {
+          items: isFolder
+            ? [isOpen && { label: "Refresh", icon: RefreshCw, onSelect: () => void load(path) }]
+            : [
+                { label: "Open", icon: Pencil, keys: "↩", onSelect: () => void session.openFile(path) },
+                { label: "Attach to AI", icon: Paperclip, onSelect: () => onAttachFile(path, name) },
+              ],
+        },
+        {
+          items: [
+            {
+              label: "Rename",
+              icon: TextCursorInput,
+              takesFocus: true,
+              onSelect: nameSoon({ type: "rename", dir: parentOf(path), entry }),
+            },
+            { label: "Copy path", icon: Link, onSelect: () => void session.copyPath(path) },
+            { label: "Copy relative path", icon: Link2, onSelect: () => void session.copyPath(relativePath(path)) },
+          ],
+        },
+      ],
+      danger: [{ label: "Delete", icon: Trash2, danger: true, onSelect: () => !deleting && setAsking(entry) }],
+    };
   };
 
-  const openMenu = (e: React.MouseEvent, items: IdeMenuItem[]) => {
+  const openMenu = (e: React.MouseEvent, menu: () => MenuDef) => {
     e.preventDefault();
     e.stopPropagation();
-    setMenu({ x: e.clientX, y: e.clientY, items });
+    menuOpener.current = (e.target as HTMLElement).closest("button");
+    setMenuDef(() => menu);
+    setMenuAt({ x: e.clientX, y: e.clientY });
   };
 
   // Pointer-based drag (bypasses Tauri DnD interception)
@@ -252,15 +307,23 @@ export function IdeFileTree({ workingDir, reveal, onAttachFile, onDragStateChang
 
     if (error) {
       return (
-        <ErrorState
-          compact
+        <Notice
           title={`Couldn't open ${baseName(dir)}`}
-          error={error}
-          onRetry={() => {
-            setListings((prev) => ({ ...prev, [dir]: {} }));
-            void load(dir);
-          }}
-        />
+          className="my-1 px-3 py-2.5"
+        >
+          {explainRefusal(error, { username: session.username(), action: "read" }).text}
+          <Button
+            size="xs"
+            variant="ghost"
+            className="mt-1 -ml-2 flex text-blue-ink"
+            onClick={() => {
+              setListings((prev) => ({ ...prev, [dir]: {} }));
+              void load(dir);
+            }}
+          >
+            Try again
+          </Button>
+        </Notice>
       );
     }
     if (!children) {
@@ -277,15 +340,16 @@ export function IdeFileTree({ workingDir, reveal, onAttachFile, onDragStateChang
         </div>
       );
     }
+    const shown = showHidden ? children : children.filter((e) => !e.is_hidden);
     return (
       <>
         {newEntry}
-        {children.length === 0 && !newEntry && (
+        {shown.length === 0 && !newEntry && (
           <div className="py-1 text-xs text-muted-foreground" style={indent(level)}>
-            Empty folder
+            {children.length === 0 ? "Empty folder" : "Only hidden files"}
           </div>
         )}
-        {children.map((entry) => renderEntry(entry, level))}
+        {shown.map((entry) => renderEntry(entry, level))}
       </>
     );
   };
@@ -312,6 +376,7 @@ export function IdeFileTree({ workingDir, reveal, onAttachFile, onDragStateChang
             !isFolder && entry.path === activeFile
               ? "bg-blue-soft font-medium text-blue-ink"
               : "hover:bg-well active:bg-track",
+            entry.path === fresh && "motion-glow",
             deleting === entry.path && "opacity-50",
           )}
           style={indent(level)}
@@ -326,12 +391,12 @@ export function IdeFileTree({ workingDir, reveal, onAttachFile, onDragStateChang
             if (!isFolder) void session.openFile(entry.path);
           }}
           onPointerDown={(e) => startDrag(e, entry)}
-          onContextMenu={(e) => openMenu(e, entryItems(entry))}
+          onContextMenu={(e) => openMenu(e, () => entryMenu(entry))}
         >
           {isFolder ? (
             <ChevronRight
               className={cn(
-                "size-3 shrink-0 text-muted-foreground transition-transform",
+                "size-3 shrink-0 text-muted-foreground transition-transform duration-200 ease-out-quint",
                 isOpen && "rotate-90",
               )}
             />
@@ -347,12 +412,16 @@ export function IdeFileTree({ workingDir, reveal, onAttachFile, onDragStateChang
           )}
           <span className="min-w-0 flex-1 truncate">{entry.name}</span>
           {isBusy && (
-            <span role="status" className="shrink-0 text-[11px] text-muted-foreground">
+            <span role="status" className="shrink-0 text-[11px] font-medium text-blue-ink">
               {deleting === entry.path ? "Deleting" : "Opening"}
             </span>
           )}
         </button>
-        {isOpen && renderDir(entry.path, level + 1)}
+        {isFolder && (listings[entry.path]?.children?.length ?? 0) < ANIMATED_ROWS ? (
+          <Collapse open={isOpen}>{renderDir(entry.path, level + 1)}</Collapse>
+        ) : (
+          isOpen && renderDir(entry.path, level + 1)
+        )}
       </div>
     );
   };
@@ -362,16 +431,22 @@ export function IdeFileTree({ workingDir, reveal, onAttachFile, onDragStateChang
       <div
         className="min-h-full px-2 pb-6"
         onContextMenu={(e) =>
-          openMenu(e, [
-            ...createItems(workingDir),
-            "separator",
-            {
-              label: "Refresh",
-              onSelect: () => {
-                for (const dir of [workingDir, ...expanded]) void load(dir);
+          openMenu(e, () => ({
+            groups: [
+              { items: createItems(workingDir) },
+              {
+                items: [
+                  {
+                    label: "Refresh",
+                    icon: RefreshCw,
+                    onSelect: () => {
+                      for (const dir of [workingDir, ...expanded]) void load(dir);
+                    },
+                  },
+                ],
               },
-            },
-          ])
+            ],
+          }))
         }
       >
         <div className="truncate px-2 pt-1 pb-1.5 text-[11px] font-semibold text-muted-foreground">
@@ -380,15 +455,37 @@ export function IdeFileTree({ workingDir, reveal, onAttachFile, onDragStateChang
         {renderDir(workingDir, 0)}
       </div>
       {dragging && (
-        <div
-          className="bg-lead elev-blue pointer-events-none fixed z-[200] flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-white"
+        <motion.div
+          initial={{ opacity: 0, scale: 0.9 }}
+          animate={{ opacity: 1, scale: 1 }}
+          transition={{ duration: 0.14, ease: EASE_OUT }}
+          className="bg-lead elev-blue pointer-events-none fixed z-[200] flex items-center gap-1.5 rounded-full px-3.5 py-2 text-[13px] font-semibold text-white"
           style={{ left: dragging.x + 12, top: dragging.y - 8 }}
         >
           <File className="size-3.5" />
           {dragging.name}
-        </div>
+        </motion.div>
       )}
-      {menu && <IdeMenu {...menu} onClose={() => setMenu(null)} />}
+      <FileMenu
+        at={isActive ? menuAt : null}
+        menu={menuDef}
+        onClose={() => setMenuAt(null)}
+        onClosed={() => {
+          if (document.activeElement === document.body) menuOpener.current?.focus();
+        }}
+      />
+      {asking && (
+        <DeleteDialog
+          entries={[asking]}
+          serverName={session.serverName()}
+          username={session.username()}
+          measure={session.measure}
+          unsaved={session.unsavedIn(asking.path)}
+          // The row tells how it goes
+          onDelete={() => void remove(asking)}
+          onClose={() => setAsking(null)}
+        />
+      )}
     </>
   );
 }
@@ -411,7 +508,7 @@ function NameField({ initial, label, onSubmit, onCancel }: NameFieldProps) {
     if (saving) return;
     if (!trimmed) return onCancel();
     if (trimmed.includes("/") || trimmed === "." || trimmed === "..") {
-      setError("Use a name without slashes.");
+      setError("Use a name without slashes");
       return;
     }
     setSaving(true);
@@ -419,7 +516,7 @@ function NameField({ initial, label, onSubmit, onCancel }: NameFieldProps) {
     try {
       await onSubmit(trimmed);
     } catch (err) {
-      setError(serverErrorText(err));
+      setError(explainRefusal(err).text);
       setSaving(false);
     }
   };
@@ -448,7 +545,7 @@ function NameField({ initial, label, onSubmit, onCancel }: NameFieldProps) {
           if (!saving && document.activeElement !== e.target) onCancel();
         }}
         className={cn(
-          "h-7 w-full rounded-lg border bg-card px-2 text-[13px] outline-none placeholder:text-muted-foreground",
+          "h-7 w-full rounded-lg border bg-card transition-colors px-2 text-[13px] outline-none placeholder:text-muted-foreground",
           error ? "border-danger" : "border-ring",
           saving && "opacity-60",
         )}

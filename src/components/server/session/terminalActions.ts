@@ -73,9 +73,3 @@ const KEYS: Partial<Record<TerminalAction, [mac: string, other: string]>> = {
 
 /** The keys to show for it, or nothing */
 export const actionKeys = (action: TerminalAction): string => KEYS[action]?.[isMacOS() ? 0 : 1] ?? "";
-
-/** "Split right (⌘D)" */
-export const withKeys = (label: string, action: TerminalAction): string => {
-  const keys = actionKeys(action);
-  return keys ? `${label} (${keys})` : label;
-};

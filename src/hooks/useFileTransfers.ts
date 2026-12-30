@@ -169,9 +169,10 @@ export function useFileTransfers({
           skip: () => leaveQueue(item.id),
           retry: retry(item),
           onOpen: showSession,
+          shownIn: sessionTabId,
         })),
       ),
-    [leaveQueue, showSession],
+    [leaveQueue, showSession, sessionTabId],
   );
 
   /** Run a queued transfer. Rejects when it fails or is cancelled. */
@@ -327,7 +328,7 @@ export function useFileTransfers({
       try {
         const result = await guard(
           runFileTask(
-            { id, sessionId, task, onOpen: showSession, retry: () => void retryTaskRef.current(item) },
+            { id, sessionId, task, onOpen: showSession, shownIn: sessionTabId, retry: () => void retryTaskRef.current(item) },
             (progress) => update(id, { progress }),
           ),
         );
@@ -348,7 +349,7 @@ export function useFileTransfers({
         onChanged(changedFolders(task));
       }
     },
-    [changeTransfers, guard, isOpen, onChanged, sessionId, showSession, update],
+    [changeTransfers, guard, isOpen, onChanged, sessionId, sessionTabId, showSession, update],
   );
 
   const retryTaskRef = useRef<(item: TaskItem) => void>(() => {});

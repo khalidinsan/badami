@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { AnimatePresence } from "framer-motion";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -11,6 +11,7 @@ import { writeTextFile } from "@tauri-apps/plugin-fs";
 import { X } from "lucide-react";
 import { toast } from "sonner";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
+import type { MenuDef } from "@/components/ui/menu";
 import { useSshSession, type SshConnection, type SshSessionState } from "@/hooks/useSshSession";
 import { toastError } from "@/lib/errors";
 import { openInOS } from "@/lib/osOpen";
@@ -86,7 +87,7 @@ function PaneBar({
         active ? "bg-[#8fb4ff]/18 text-white" : "text-[#a9b8dd]",
       )}
     >
-      <span role="img" aria-label={label} title={label} className={cn("size-2 shrink-0 rounded-full", TONE_DOTS[tone])} />
+      <span role="img" aria-label={label} className={cn("size-2 shrink-0 rounded-full", TONE_DOTS[tone])} />
       <span className={cn("min-w-0 truncate", active && "font-semibold")}>{name}</span>
       {!quiet && (
         <span className="min-w-0 flex-1 truncate tabular-nums">
@@ -123,6 +124,7 @@ export function TerminalPane({
   onInput,
   onPaste,
   onFound,
+  onSize,
   onMenuClosed,
   onActivate,
   onEdit,
@@ -146,13 +148,14 @@ export function TerminalPane({
   /** Its corner is under the floating AI button */
   clearOfAiButton: boolean;
   startFolder?: string;
-  menu: ReactNode;
+  menu: () => MenuDef;
   onHandle: (id: string, handle: PaneHandle | null) => void;
   onState: (id: string, state: SshSessionState) => void;
   onFolder: (id: string, folder: string) => void;
   onInput: (id: string, data: string) => void;
   onPaste: (id: string, text: string) => void;
   onFound: (id: string, result: FindResult) => void;
+  onSize: (id: string, size: string) => void;
   onMenuClosed: () => void;
   onActivate: (id: string) => void;
   onEdit: () => void;
@@ -206,8 +209,8 @@ export function TerminalPane({
   const connected = status === "connected";
 
   // The listeners of the terminal outlive a render.
-  const callbacks = useRef({ onInput, onFolder, onFound });
-  callbacks.current = { onInput, onFolder, onFound };
+  const callbacks = useRef({ onInput, onFolder, onFound, onSize });
+  callbacks.current = { onInput, onFolder, onFound, onSize };
 
   useEffect(() => onState(id, state), [id, state, onState]);
 
@@ -217,7 +220,8 @@ export function TerminalPane({
     if (!term || !boxRef.current?.clientWidth) return;
     fitAddonRef.current?.fit();
     connection.resize(term.cols, term.rows);
-  }, [connection]);
+    callbacks.current.onSize(id, `${term.cols} x ${term.rows}`);
+  }, [id, connection]);
 
   useEffect(() => {
     if (!boxRef.current) return;
@@ -278,6 +282,17 @@ export function TerminalPane({
     // `looks` is made of these
   }, [fontSize, fontFamily, themeName, fit]);
 
+  /** What was copied lights up once. */
+  const flashSelection = useCallback(() => {
+    const term = termRef.current;
+    if (!term) return;
+    const theme = consoleTheme(themeRef.current);
+    term.options.theme = { ...theme, selectionBackground: "#8fb4ffb3" };
+    setTimeout(() => {
+      if (termRef.current === term) term.options.theme = consoleTheme(themeRef.current);
+    }, 200);
+  }, []);
+
   // Connect once. In a timeout, so that StrictMode's extra mount in
   // development doesn't open a second connection.
   useEffect(() => {
@@ -307,7 +322,9 @@ export function TerminalPane({
     const copy = () => {
       const text = termRef.current?.getSelection();
       if (!text) return;
-      navigator.clipboard.writeText(text).catch((err) => toastError("Couldn't copy the text", err));
+      navigator.clipboard
+        .writeText(text)
+        .then(flashSelection, (err) => toastError("Couldn't copy the text", err));
     };
     onHandle(id, {
       connection,
@@ -336,7 +353,7 @@ export function TerminalPane({
           const path = await save({ defaultPath: fileName });
           if (!path) return;
           await writeTextFile(path, text);
-          toast.success("Output saved");
+          toast.success("Output saved", { description: path.split(/[\\/]/).pop() });
         } catch (err) {
           toastError("Couldn't save the output", err);
         }
@@ -373,7 +390,7 @@ export function TerminalPane({
       },
     });
     return () => onHandle(id, null);
-  }, [id, connection, onHandle, server.name]);
+  }, [id, connection, onHandle, server.name, flashSelection]);
 
   return (
     <section
@@ -381,13 +398,15 @@ export function TerminalPane({
       style={style}
       onPointerDownCapture={() => onActivate(id)}
       onFocusCapture={() => onActivate(id)}
-      className="absolute flex flex-col overflow-hidden"
+      className="absolute flex animate-[ov-fade-in_160ms_ease-out] flex-col overflow-hidden"
     >
       {split && <PaneBar name={name} active={active} state={state} onClose={() => onClose(id)} />}
       <div className="relative min-h-0 flex-1 [container-type:size]">
         <ContextMenu>
           <ContextMenuTrigger asChild>
             <div
+              // Cmd+C on macOS, which doesn't go through the menu
+              onCopy={flashSelection}
               onPasteCapture={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
@@ -405,14 +424,14 @@ export function TerminalPane({
             </div>
           </ContextMenuTrigger>
           <ContextMenuContent
-            className="max-h-(--radix-context-menu-content-available-height) min-w-56 overflow-y-auto"
+            console
+            menu={menu}
+            className="min-w-60"
             onCloseAutoFocus={(e) => {
               e.preventDefault();
               onMenuClosed();
             }}
-          >
-            {menu}
-          </ContextMenuContent>
+          />
         </ContextMenu>
         <AnimatePresence>
           {!covered && !connected && !cardHidden && (

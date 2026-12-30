@@ -1,29 +1,43 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState, useEffect, useMemo, useRef, type ReactNode } from "react";
-import { ArrowUpDown, Plus, Search, SlidersHorizontal, X } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
+import { useState, useEffect, useMemo, useRef } from "react";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+  CalendarPlus,
+  CaseSensitive,
+  ChevronDown,
+  CircleSlash,
+  Clock,
+  Folder,
+  LayoutGrid,
+  ListFilter,
+  Pencil,
+  PlugZap,
+  Plus,
+  RotateCcw,
+  Search,
+  X,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+import { SkeletonSwap } from "@/components/ui/motion";
 import {
   Popover,
   PopoverContent,
+  PopoverLabel,
+  PopoverRow,
+  PopoverRows,
+  PopoverSeparator,
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { PageHeader } from "@/components/ui/page-header";
 import { Segmented } from "@/components/ui/segmented";
-import { SERVER_GRID, ServerCard, ServerCardsLoading } from "@/components/server/ServerCard";
-import { ServerForm } from "@/components/server/ServerForm";
+import { LoadFailed } from "@/components/server/LoadFailed";
+import { openServerForm } from "@/components/server/openServerForm";
+import { ServerCards, ServerCardsLoading } from "@/components/server/ServerCard";
 import { OpenSessionsButton, ServerSessionOutlet } from "@/components/server/ServerSessionHost";
 import { useServerSessionStore } from "@/stores/serverSessionStore";
 import { useServerStore } from "@/stores/serverStore";
-import { EmptyState, ErrorState } from "@/components/ui/view-state";
+import { EmptyState } from "@/components/ui/view-state";
 import { useTabKeydown } from "@/components/layout/TabActive";
 import { useDataChanged } from "@/lib/dataEvents";
 import { toastError } from "@/lib/errors";
@@ -33,6 +47,7 @@ import * as projectQueries from "@/db/queries/projects";
 import type { ServerCredentialRow, ProjectRow } from "@/types/db";
 import type { ServerEnvironment } from "@/types/server";
 import { ENVIRONMENT_LABELS } from "@/types/server";
+import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
 export const Route = createFileRoute("/servers/")({
@@ -50,15 +65,71 @@ const ENVIRONMENT_OPTIONS = [
   })),
 ];
 
-const QUIET_SELECT =
-  "rounded-full border-transparent bg-transparent text-[13px] font-medium text-ink-2 hover:bg-track dark:bg-transparent dark:hover:bg-track";
+const PROTOCOL_OPTIONS = ["all", "ssh", "ftp", "ftps"].map((value) => ({
+  value,
+  label: value === "all" ? "All" : value.toUpperCase(),
+}));
+
+const SORTS: { value: SortKey; label: string; icon: typeof Clock }[] = [
+  { value: "last_connected", label: "Last used", icon: Clock },
+  { value: "name", label: "Name", icon: CaseSensitive },
+  { value: "created", label: "Created", icon: CalendarPlus },
+  { value: "updated", label: "Updated", icon: Pencil },
+];
+
+const GROUPS: { value: GroupKey; label: string; icon: typeof Clock }[] = [
+  { value: "none", label: "Not grouped", icon: LayoutGrid },
+  { value: "project", label: "By project", icon: Folder },
+  { value: "protocol", label: "By protocol", icon: PlugZap },
+];
+
+/** A quiet button that shows what is chosen, and its list below it */
+function ChoiceMenu<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: { value: T; label: string; icon: typeof Clock }[];
+  onChange: (value: T) => void;
+}) {
+  const chosen = options.find((o) => o.value === value)!;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="sm" className="group/choice" aria-label={`${label}: ${chosen.label}`}>
+          <chosen.icon />
+          {chosen.label}
+          <ChevronDown className="size-3.5 transition-transform duration-200 group-data-[state=open]/choice:rotate-180" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="end"
+        className="min-w-48"
+        menu={{
+          groups: [
+            {
+              label,
+              items: options.map((o) => ({
+                label: o.label,
+                icon: o.icon,
+                checked: o.value === value,
+                onSelect: () => onChange(o.value),
+              })),
+            },
+          ],
+        }}
+      />
+    </DropdownMenu>
+  );
+}
 
 export function ServersPage() {
-  const { servers, serversLoaded, serversError, loadServers, deleteServer } = useServerStore();
+  const { servers, serversLoaded, serversError, loadServers } = useServerStore();
   const [projects, setProjects] = useState<ProjectRow[]>([]);
-  const [formOpen, setFormOpen] = useState(false);
-  const [editingServer, setEditingServer] = useState<ServerCredentialRow | null>(null);
-  const { visible: sessionsVisible, openSession, setVisible } = useServerSessionStore();
+  const { visible: sessionsVisible, setVisible } = useServerSessionStore();
   const connectedCount = useServerSessionStore(
     (s) => new Set(s.tabs.filter((t) => t.status === "connected").map((t) => t.server.id)).size,
   );
@@ -90,7 +161,6 @@ export function ServersPage() {
   useTabKeydown((e) => {
     const target = e.target as HTMLElement | null;
     if (
-      formOpen ||
       target?.isContentEditable ||
       target?.closest?.("input, textarea, [role=dialog], [role=alertdialog], [role=menu], [role=listbox]")
     ) {
@@ -109,13 +179,12 @@ export function ServersPage() {
   useOpenIntent("servers", async (intent) => {
     setVisible(false);
     if (intent.type === "create") {
-      setEditingServer(null);
-      setFormOpen(true);
+      addServer();
       return;
     }
     try {
       if (!(await getServerById(intent.id))) {
-        toast.error("This server no longer exists.");
+        toast.info("This server no longer exists");
         return;
       }
       setSearch("");
@@ -227,56 +296,41 @@ export function ServersPage() {
     filterProject !== "all",
   ].filter(Boolean).length;
 
-  const handleEdit = (server: ServerCredentialRow) => {
-    setEditingServer(server);
-    setFormOpen(true);
-  };
-
-  const handleOpenTerminal = (server: ServerCredentialRow) => {
-    if (server.protocol !== "ssh") {
-      toast.error("Terminal is only available for SSH servers");
-      return;
-    }
-    openSession(server, "terminal");
-  };
-
-  const handleOpenFileManager = (server: ServerCredentialRow) => {
-    openSession(server, "files");
-  };
-
-  const handleOpenIDE = (server: ServerCredentialRow) => {
-    if (server.protocol !== "ssh") {
-      toast.error("Editor is only available for SSH servers");
-      return;
-    }
-    openSession(server, "ide");
-  };
-
-  const handleFormClose = (open: boolean) => {
-    setFormOpen(open);
-    if (!open) setEditingServer(null);
-  };
-
   const clearFilters = () => {
     setFilterEnvironment("all");
     setFilterProtocol("all");
     setFilterProject("all");
   };
 
-  // Session view (full page takeover)
-  if (sessionsVisible) return <ServerSessionOutlet />;
-
-  const addServer = () => {
-    setEditingServer(null);
-    setFormOpen(true);
+  const showAll = () => {
+    setSearch("");
+    clearFilters();
   };
 
-  const field = (label: string, control: ReactNode) => (
-    <div className="space-y-1.5">
-      <p className="text-[11px] font-semibold text-muted-foreground">{label}</p>
-      {control}
-    </div>
-  );
+  /** Its card says that it is saved. When a filter hides that card, a toast does. */
+  const shownIds = useRef<Set<string>>(new Set());
+  shownIds.current = new Set(filtered.map((s) => s.id));
+  const handleSaved = (id: string) => {
+    setHighlightedId(id);
+    requestAnimationFrame(() => {
+      if (shownIds.current.has(id)) return;
+      const name = useServerStore.getState().servers.find((s) => s.id === id)?.name ?? "The server";
+      toast.success(`${name} is saved`, {
+        description: "Your search or filters hide it.",
+        action: {
+          label: "Show it",
+          onClick: () => {
+            showAll();
+            setHighlightedId(id);
+          },
+        },
+      });
+    });
+  };
+  const addServer = () => openServerForm({ onSaved: handleSaved });
+
+  // Session view (full page takeover)
+  if (sessionsVisible) return <ServerSessionOutlet />;
 
   return (
     <div className="flex h-full flex-col">
@@ -318,9 +372,12 @@ export function ServersPage() {
             />
             {search && (
               <button
-                onClick={() => setSearch("")}
+                onClick={() => {
+                  setSearch("");
+                  searchRef.current?.focus();
+                }}
                 aria-label="Clear search"
-                className="absolute top-1/2 right-3 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                className="absolute top-1/2 right-2 grid size-6 -translate-y-1/2 place-items-center rounded-full text-muted-foreground hover:bg-track hover:text-foreground"
               >
                 <X className="size-3.5" />
               </button>
@@ -337,168 +394,115 @@ export function ServersPage() {
           <div className="ml-auto flex items-center gap-1">
             <Popover>
               <PopoverTrigger asChild>
-                <Button variant="ghost" size="sm">
-                  <SlidersHorizontal />
-                  Filter
-                  {activeFilterCount > 0 && <Badge>{activeFilterCount}</Badge>}
+                <Button variant="ghost" size="sm" className={cn("group/choice", activeFilterCount > 0 && "text-blue-ink")}>
+                  <ListFilter />
+                  {activeFilterCount > 0 ? `Filter, ${activeFilterCount} on` : "Filter"}
+                  <ChevronDown className="size-3.5 transition-transform duration-200 group-data-[state=open]/choice:rotate-180" />
                 </Button>
               </PopoverTrigger>
-              <PopoverContent align="end" className="w-64 space-y-3">
-                {field(
-                  "Protocol",
-                  <Select value={filterProtocol} onValueChange={setFilterProtocol}>
-                    <SelectTrigger aria-label="Protocol" className="w-full">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">All</SelectItem>
-                      <SelectItem value="ssh">SSH</SelectItem>
-                      <SelectItem value="ftp">FTP</SelectItem>
-                      <SelectItem value="ftps">FTPS</SelectItem>
-                    </SelectContent>
-                  </Select>,
-                )}
-                {field(
-                  "Project",
-                  <Select value={filterProject} onValueChange={setFilterProject}>
-                    <SelectTrigger aria-label="Project" className="w-full">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">All</SelectItem>
-                      <SelectItem value="none">No project</SelectItem>
-                      {projects.map((p) => (
-                        <SelectItem key={p.id} value={p.id}>
-                          {p.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>,
-                )}
-                {activeFilterCount > 0 && (
-                  <Button variant="secondary" size="sm" className="w-full" onClick={clearFilters}>
+              <PopoverContent align="end" className="w-[270px] p-1.5">
+                <PopoverLabel>Protocol</PopoverLabel>
+                <Segmented
+                  label="Protocol"
+                  value={filterProtocol}
+                  onChange={setFilterProtocol}
+                  options={PROTOCOL_OPTIONS}
+                  className="mx-1 flex bg-well shadow-none [&>button]:flex-1 [&>button]:justify-center [&>button]:px-1"
+                />
+                <PopoverSeparator />
+                <PopoverRows>
+                  <PopoverLabel>Project</PopoverLabel>
+                  <PopoverRow icon={LayoutGrid} checked={filterProject === "all"} onClick={() => setFilterProject("all")}>
+                    All projects
+                  </PopoverRow>
+                  {projects.map((p) => (
+                    <PopoverRow
+                      key={p.id}
+                      icon={Folder}
+                      checked={filterProject === p.id}
+                      onClick={() => setFilterProject(p.id)}
+                    >
+                      {p.name}
+                    </PopoverRow>
+                  ))}
+                  <PopoverRow icon={CircleSlash} checked={filterProject === "none"} onClick={() => setFilterProject("none")}>
+                    No project
+                  </PopoverRow>
+                  <PopoverSeparator />
+                  <PopoverRow
+                    icon={RotateCcw}
+                    disabled={activeFilterCount === 0}
+                    onClick={() => {
+                      setFilterProtocol("all");
+                      setFilterProject("all");
+                    }}
+                  >
                     Clear filters
-                  </Button>
-                )}
+                  </PopoverRow>
+                </PopoverRows>
               </PopoverContent>
             </Popover>
-
-            <Select value={sortKey} onValueChange={(v) => setSortKey(v as SortKey)}>
-              <SelectTrigger size="sm" aria-label="Sort by" className={QUIET_SELECT}>
-                <ArrowUpDown />
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="last_connected">Last used</SelectItem>
-                <SelectItem value="name">Name</SelectItem>
-                <SelectItem value="created">Created</SelectItem>
-                <SelectItem value="updated">Updated</SelectItem>
-              </SelectContent>
-            </Select>
-
-            <Select value={groupKey} onValueChange={(v) => setGroupKey(v as GroupKey)}>
-              <SelectTrigger size="sm" aria-label="Group by" className={QUIET_SELECT}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="none">Not grouped</SelectItem>
-                <SelectItem value="project">Grouped by project</SelectItem>
-                <SelectItem value="protocol">Grouped by protocol</SelectItem>
-              </SelectContent>
-            </Select>
+            <ChoiceMenu label="Sort by" value={sortKey} options={SORTS} onChange={setSortKey} />
+            <ChoiceMenu label="Group by" value={groupKey} options={GROUPS} onChange={setGroupKey} />
           </div>
         </div>
       )}
 
       {/* Content */}
       <div className="flex-1 overflow-auto px-6 pt-1 pb-24">
-        {!serversLoaded ? (
-          serversError ? (
-            <ErrorState
-              title="Couldn't load the servers"
-              error={serversError}
-              onRetry={() => void loadServers()}
+        <SkeletonSwap loading={!serversLoaded && !serversError} skeleton={<ServerCardsLoading />} className="min-h-full">
+          {!serversLoaded ? (
+            <LoadFailed title="Couldn't load your servers" error={serversError} onRetry={() => void loadServers()} />
+          ) : servers.length === 0 ? (
+            <EmptyState
+              art="server"
+              className="min-h-full"
+              title="Add your first server"
+              description="Connect once and Badami remembers the rest. Passwords go straight into your system's keychain."
+              action={
+                <Button onClick={addServer}>
+                  <Plus />
+                  Add server
+                </Button>
+              }
+            />
+          ) : sorted.length === 0 ? (
+            <EmptyState
+              art="searchempty"
+              title="No servers match"
+              description="Try another word, or clear what is on."
+              action={
+                <Button variant="secondary" onClick={showAll}>
+                  Clear search and filters
+                </Button>
+              }
             />
           ) : (
-            <ServerCardsLoading />
-          )
-        ) : servers.length === 0 ? (
-          <EmptyState
-            art="server"
-            className="min-h-full"
-            title="Add your first server"
-            description="Connect once and Badami remembers the rest. Passwords go straight into your system's keychain."
-            action={
-              <Button onClick={addServer}>
-                <Plus />
-                Add server
-              </Button>
-            }
-          />
-        ) : sorted.length === 0 ? (
-          <EmptyState
-            art="searchempty"
-            title="No servers match"
-            description={
-              search.trim()
-                ? `Nothing found for "${search.trim()}" with these filters.`
-                : "No server fits these filters."
-            }
-            action={
-              <Button
-                variant="outline"
-                onClick={() => {
-                  setSearch("");
-                  clearFilters();
-                }}
-              >
-                Clear search and filters
-              </Button>
-            }
-          />
-        ) : (
-          <div className="space-y-6">
-            {groups.map((group) => (
-              <section key={group.key}>
-                {group.label && (
-                  <div className="mb-3 flex items-baseline gap-2.5">
-                    <h2 className="truncate font-display text-[17px] font-semibold">{group.label}</h2>
-                    <span className="shrink-0 text-xs text-muted-foreground">
-                      {group.servers.length} server{group.servers.length === 1 ? "" : "s"}
-                    </span>
-                  </div>
-                )}
-                <div className={SERVER_GRID}>
-                  {group.servers.map((server) => (
-                    <ServerCard
-                      key={server.id}
-                      server={server}
-                      projectName={
-                        groupKey !== "project" && server.project_id
-                          ? projectMap.get(server.project_id)?.name
-                          : null
-                      }
-                      onEdit={handleEdit}
-                      highlighted={server.id === highlightedId}
-                      onDelete={deleteServer}
-                      onOpenTerminal={handleOpenTerminal}
-                      onOpenFileManager={handleOpenFileManager}
-                      onOpenIDE={handleOpenIDE}
-                    />
-                  ))}
-                </div>
-              </section>
-            ))}
-          </div>
-        )}
+            <div className="space-y-6">
+              {groups.map((group) => (
+                <section key={group.key}>
+                  {group.label && (
+                    <div className="mb-3 flex items-baseline gap-2.5">
+                      <h2 className="truncate font-display text-[17px] font-semibold">{group.label}</h2>
+                      <span className="shrink-0 text-xs text-muted-foreground">
+                        {group.servers.length} server{group.servers.length === 1 ? "" : "s"}
+                      </span>
+                    </div>
+                  )}
+                  <ServerCards
+                    servers={group.servers}
+                    projectNameOf={(server) =>
+                      groupKey !== "project" && server.project_id ? projectMap.get(server.project_id)?.name : null
+                    }
+                    highlightedId={highlightedId}
+                    onSaved={handleSaved}
+                  />
+                </section>
+              ))}
+            </div>
+          )}
+        </SkeletonSwap>
       </div>
-
-      {/* Form */}
-      <ServerForm
-        open={formOpen}
-        onOpenChange={handleFormClose}
-        server={editingServer}
-      />
     </div>
   );
 }
