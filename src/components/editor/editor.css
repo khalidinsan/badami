@@ -1,0 +1,118 @@
+/* Text and background colors of notes. The menus that show them are outside the editor. */
+:root {
+  --note-gray: #64708a;
+  --note-brown: #8a5a3c;
+  --note-red: #cf2f3b;
+  --note-orange: #bd560a;
+  --note-yellow: #97650a;
+  --note-green: #0f8058;
+  --note-blue: #1f5bff;
+  --note-purple: #8b3fe8;
+  --note-pink: #cc2f78;
+  --note-gray-soft: #e4e9f2;
+  --note-brown-soft: #efe3da;
+  --note-red-soft: #ffdfe0;
+  --note-orange-soft: #ffe6d0;
+  --note-yellow-soft: #ffefc2;
+  --note-green-soft: #d3f5e4;
+  --note-blue-soft: #dbe6ff;
+  --note-purple-soft: #ecdfff;
+  --note-pink-soft: #ffdfec;
+}
+.dark {
+  --note-gray: #a9b4c9;
+  --note-brown: #d1a389;
+  --note-red: #ff8a8f;
+  --note-orange: #ffa95c;
+  --note-yellow: #f3cf63;
+  --note-green: #5fe0ad;
+  --note-blue: #86abff;
+  --note-purple: #c89bff;
+  --note-pink: #ff8fc0;
+  --note-gray-soft: #2b3652;
+  --note-brown-soft: #45322a;
+  --note-red-soft: #522331;
+  --note-orange-soft: #523418;
+  --note-yellow-soft: #4b3d14;
+  --note-green-soft: #113f33;
+  --note-blue-soft: #1d3474;
+  --note-purple-soft: #3c2670;
+  --note-pink-soft: #502044;
+}
+.bn-container.bn-mantine[data-color-scheme] {
+  --bn-colors-highlights-gray-text: var(--note-gray);
+  --bn-colors-highlights-brown-text: var(--note-brown);
+  --bn-colors-highlights-red-text: var(--note-red);
+  --bn-colors-highlights-orange-text: var(--note-orange);
+  --bn-colors-highlights-yellow-text: var(--note-yellow);
+  --bn-colors-highlights-green-text: var(--note-green);
+  --bn-colors-highlights-blue-text: var(--note-blue);
+  --bn-colors-highlights-purple-text: var(--note-purple);
+  --bn-colors-highlights-pink-text: var(--note-pink);
+  --bn-colors-highlights-gray-background: var(--note-gray-soft);
+  --bn-colors-highlights-brown-background: var(--note-brown-soft);
+  --bn-colors-highlights-red-background: var(--note-red-soft);
+  --bn-colors-highlights-orange-background: var(--note-orange-soft);
+  --bn-colors-highlights-yellow-background: var(--note-yellow-soft);
+  --bn-colors-highlights-green-background: var(--note-green-soft);
+  --bn-colors-highlights-blue-background: var(--note-blue-soft);
+  --bn-colors-highlights-purple-background: var(--note-purple-soft);
+  --bn-colors-highlights-pink-background: var(--note-pink-soft);
+}
+
+/* A link has to look like one */
+.bn-editor a[href] {
+  color: var(--color-blue-ink);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--color-blue-ink) 45%, transparent);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.bn-editor a[href]:hover {
+  text-decoration-color: currentcolor;
+}
+
+/* The place of a file while it is read. BlockNote writes "Loading..." into it. */
+.bn-editor .bn-file-loading-preview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 14px 16px;
+  border-radius: 1rem;
+  background: var(--color-well);
+  color: var(--color-ink-2);
+  font-size: 0;
+}
+.bn-editor .bn-file-loading-preview::before {
+  width: 16px;
+  height: 16px;
+  border: 2px solid color-mix(in srgb, var(--color-primary) 22%, transparent);
+  border-top-color: var(--color-primary);
+  border-radius: 9999px;
+  animation: note-file-turn 1s linear infinite;
+  content: "";
+}
+.bn-editor .bn-file-loading-preview::after {
+  font-size: 13px;
+  font-weight: 500;
+  content: "Adding the file";
+}
+@keyframes note-file-turn {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+/* More to scroll at the left or right: that end fades */
+.note-fade-x {
+  --left: 0px;
+  --right: 0px;
+  mask-image: linear-gradient(to right, transparent, black var(--left), black calc(100% - var(--right)), transparent);
+}
+.note-fade-x[data-more-left] {
+  --left: 28px;
+}
+.note-fade-x[data-more-right] {
+  --right: 28px;
+}

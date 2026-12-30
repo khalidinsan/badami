@@ -1,8 +1,13 @@
 import { createReactBlockSpec } from "@blocknote/react";
-import { Video, ExternalLink } from "lucide-react";
-import { useState } from "react";
+import { ExternalLink, MonitorPlay, Pencil } from "lucide-react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Collapse } from "@/components/ui/motion";
+import { Plate } from "@/components/ui/plate";
+import { Spinner } from "@/components/ui/spinner";
+import { openWebsite } from "@/lib/openWebsite";
+import { cn } from "@/lib/utils";
 
 function getEmbedUrl(url: string): string | null {
   try {
@@ -57,6 +62,78 @@ function detectPlatform(url: string): string {
   }
 }
 
+/** Some networks and sites block the player without a word. After this it says so. */
+const NO_ANSWER_MS = 10_000;
+const overlayButton =
+  "press flex h-7 items-center gap-1.5 rounded-full bg-white/15 px-3 text-xs font-semibold text-on-night outline-none backdrop-blur hover:bg-white/25 focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-3.5";
+
+function Player({
+  url,
+  embedUrl,
+  onChange,
+}: {
+  url: string;
+  embedUrl: string;
+  onChange: () => void;
+}) {
+  const [state, setState] = useState<"loading" | "ready" | "silent">("loading");
+  useEffect(() => {
+    const timer = setTimeout(() => setState((s) => (s === "loading" ? "silent" : s)), NO_ANSWER_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  const openButton = (label?: string) => (
+    <button
+      type="button"
+      aria-label="Open the video in the browser"
+      className={overlayButton}
+      onClick={() => void openWebsite(url)}
+    >
+      <ExternalLink />
+      {label}
+    </button>
+  );
+  return (
+    <div className="group bg-night relative aspect-video overflow-hidden rounded-2xl">
+      <iframe
+        src={embedUrl}
+        onLoad={() => setState("ready")}
+        className={cn(
+          "absolute inset-0 h-full w-full border-0 transition-opacity duration-200",
+          state !== "ready" && "opacity-0",
+        )}
+        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+        allowFullScreen
+        title={detectPlatform(url)}
+      />
+      {state !== "ready" && (
+        <div
+          role="status"
+          className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-[13px] font-semibold text-on-night"
+        >
+          {state === "loading" ? (
+            <span className="flex items-center gap-2">
+              <Spinner />
+              Loading the video
+            </span>
+          ) : (
+            <>
+              The video doesn't answer
+              {openButton("Open in browser")}
+            </>
+          )}
+        </div>
+      )}
+      <div className="absolute top-2.5 right-2.5 flex gap-1.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100 *:bg-black/60">
+        <button type="button" onClick={onChange} className={overlayButton}>
+          <Pencil />
+          Change link
+        </button>
+        {openButton()}
+      </div>
+    </div>
+  );
+}
+
 export const VideoEmbed = createReactBlockSpec(
   {
     type: "videoEmbed" as const,
@@ -80,9 +157,7 @@ export const VideoEmbed = createReactBlockSpec(
         if (!trimmed) return;
         const resolved = getEmbedUrl(trimmed);
         if (!resolved) {
-          setError(
-            "This link isn't supported. Paste a YouTube, Vimeo, or Dailymotion link.",
-          );
+          setError("This link isn't supported. Paste a YouTube, Vimeo, or Dailymotion link.");
           return;
         }
         setError("");
@@ -101,42 +176,16 @@ export const VideoEmbed = createReactBlockSpec(
 
       if (embedUrl && !isEditing) {
         return (
-          <div className="group relative my-1 w-full">
-            {/* 16:9 responsive wrapper */}
-            <div className="relative overflow-hidden rounded-2xl" style={{ paddingTop: "56.25%" }}>
-              <iframe
-                src={embedUrl}
-                className="absolute inset-0 h-full w-full border-0"
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                allowFullScreen
-                title={detectPlatform(savedUrl)}
-              />
-            </div>
-
-            {/* hover controls */}
-            <div className="absolute right-2 top-2 flex gap-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
-              <button
-                type="button"
-                onClick={() => {
-                  setInputValue(savedUrl);
-                  setIsEditing(true);
-                }}
-                className="bg-night flex h-7 items-center rounded-full px-3 text-xs font-semibold text-on-night outline-none hover:brightness-125 focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                Change link
-              </button>
-              <a
-                href={savedUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label="Open video in browser"
-                className="bg-night flex h-7 items-center rounded-full px-3 text-xs font-semibold text-on-night outline-none hover:brightness-125 focus-visible:ring-2 focus-visible:ring-ring"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <ExternalLink className="h-3 w-3" />
-              </a>
-            </div>
-
+          <div className="my-1 w-full">
+            <Player
+              key={embedUrl}
+              url={savedUrl}
+              embedUrl={embedUrl}
+              onChange={() => {
+                setInputValue(savedUrl);
+                setIsEditing(true);
+              }}
+            />
             {block.props.caption && (
               <p className="mt-1 text-center text-xs text-muted-foreground">
                 {block.props.caption}
@@ -148,9 +197,14 @@ export const VideoEmbed = createReactBlockSpec(
 
       return (
         <div className="my-1 w-full rounded-2xl bg-well p-4">
-          <div className="mb-2.5 flex items-center gap-2 text-ink-2">
-            <Video className="h-4 w-4" />
-            <span className="text-sm font-semibold">Embed a video</span>
+          <div className="mb-3 flex items-center gap-3">
+            <Plate icon={MonitorPlay} />
+            <div>
+              <p className="text-[13px] leading-[18px] font-semibold">
+                {savedUrl ? "Change the video" : "Add a video"}
+              </p>
+              <p className="text-xs text-muted-foreground">YouTube, Vimeo, or Dailymotion</p>
+            </div>
           </div>
 
           <form onSubmit={handleSubmit} className="flex gap-2">
@@ -163,27 +217,25 @@ export const VideoEmbed = createReactBlockSpec(
                 setInputValue(e.target.value);
                 setError("");
               }}
-              placeholder="Paste a YouTube, Vimeo, or Dailymotion link"
+              placeholder="Paste a link"
               type="url"
               autoFocus
             />
-            <Button type="submit">Embed</Button>
+            <Button type="submit" disabled={!inputValue.trim()}>
+              {savedUrl ? "Change" : "Add"}
+            </Button>
             {savedUrl && (
-              <Button type="button" variant="outline" onClick={handleCancel}>
+              <Button type="button" variant="ghost" onClick={handleCancel}>
                 Cancel
               </Button>
             )}
           </form>
 
-          {error && (
-            <p role="alert" className="mt-2 text-xs text-danger-ink">
-              {error}
+          <Collapse open={!!error}>
+            <p role="alert" className="pt-2 text-xs text-danger-ink">
+              This link isn't supported. Paste a YouTube, Vimeo, or Dailymotion link.
             </p>
-          )}
-
-          <p className="mt-2 text-xs text-muted-foreground">
-            Works with YouTube, Vimeo, and Dailymotion.
-          </p>
+          </Collapse>
         </div>
       );
     },

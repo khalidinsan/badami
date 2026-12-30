@@ -1,87 +1,80 @@
-import {
-  SuggestionMenuController,
-  getDefaultReactSlashMenuItems,
-  type FloatingUIOptions,
-} from "@blocknote/react";
 import { BlockNoteView } from "@blocknote/mantine";
-import {
-  BlockNoteEditor as Editor,
-  filterSuggestionItems,
-} from "@blocknote/core";
+import { BlockNoteEditor as Editor } from "@blocknote/core";
+import { en } from "@blocknote/core/locales";
 import "@blocknote/mantine/style.css";
+import "./editor.css";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { AnimatePresence, motion } from "framer-motion";
 import { readFile } from "@tauri-apps/plugin-fs";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { Folder, MonitorPlay, Paperclip } from "lucide-react";
-import { toast } from "sonner";
-import { toastError } from "@/lib/errors";
-import { getFileName } from "@/lib/fileSystem";
+import { Ban, ImageDown, TriangleAlert, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { ListRow } from "@/components/ui/motion";
+import { Plate } from "@/components/ui/plate";
 import { detectClientPlatform } from "@/lib/platform";
 import { useResolvedTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
+import { EditorMenus, NO_DEFAULT_MENUS } from "./EditorMenus";
 import { EditorToolbar } from "./EditorToolbar";
+import { addImages, uploadFile, type FailedImage } from "./images";
 import { editorSchema, parseEditorContent } from "./schema";
 
 type NotesEditor = typeof editorSchema.BlockNoteEditor;
 
 const IMAGE_EXTS = new Set([
-  "jpg", "jpeg", "png", "gif", "webp", "svg", "bmp", "avif", "tiff", "ico",
+  "jpg",
+  "jpeg",
+  "png",
+  "gif",
+  "webp",
+  "svg",
+  "bmp",
+  "avif",
+  "tiff",
+  "ico",
 ]);
 
 const extensionOf = (path: string) => path.split(".").pop()?.toLowerCase() ?? "";
 const isImagePath = (path: string) => IMAGE_EXTS.has(extensionOf(path));
 
-function toDataUrl(blob: Blob): Promise<string> {
-  return new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as string);
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(blob);
-  });
-}
-
-async function filePathToDataUrl(path: string): Promise<string> {
+function droppedImage(path: string) {
   const ext = extensionOf(path);
   const type = ext === "svg" ? "image/svg+xml" : `image/${ext === "jpg" ? "jpeg" : ext}`;
-  return toDataUrl(new Blob([await readFile(path)], { type }));
+  return {
+    name: path.split(/[\\/]/).pop() ?? "image",
+    read: async () => new Blob([await readFile(path)], { type }),
+  };
 }
 
-function insertImage(editor: NotesEditor, url: string, name: string) {
-  editor.insertBlocks(
-    [{ type: "image", props: { url, name } }],
-    editor.getTextCursorPosition().block,
-    "after",
-  );
-}
+/** Words for the empty line. The menus have their own. */
+export const dictionary = {
+  ...en,
+  placeholders: { ...en.placeholders, default: "Write, or type / for more" },
+};
 
-function handleImagePaste(
-  event: ClipboardEvent,
-  editor: NotesEditor,
-  defaultPasteHandler: () => boolean,
-): boolean {
-  const files = Array.from(event.clipboardData?.items ?? [])
-    .filter((item) => item.type.startsWith("image/"))
-    .map((item) => item.getAsFile())
-    .filter((file) => file !== null);
-  if (files.length === 0) return defaultPasteHandler();
-
-  for (const file of files) {
-    toDataUrl(file)
-      .then((url) => insertImage(editor, url, file.name))
-      .catch((err) => toastError("Couldn't paste the image", err));
-  }
-  return true;
-}
-
-function createEditor(content: string | null | undefined): NotesEditor {
+function createEditor(
+  content: string | null | undefined,
+  onFailed: (image: FailedImage) => void,
+): NotesEditor {
   const create = (initialContent: unknown) =>
     Editor.create({
       schema: editorSchema,
+      dictionary,
       initialContent: initialContent as any,
-      uploadFile: toDataUrl,
-      pasteHandler: ({ event, editor, defaultPasteHandler }) =>
-        handleImagePaste(event, editor as NotesEditor, () => defaultPasteHandler() ?? false),
+      uploadFile,
+      pasteHandler: ({ event, editor, defaultPasteHandler }) => {
+        const files = Array.from(event.clipboardData?.items ?? [])
+          .filter((item) => item.type.startsWith("image/"))
+          .map((item) => item.getAsFile())
+          .filter((file) => file !== null);
+        if (files.length === 0) return defaultPasteHandler() ?? false;
+        void addImages(
+          editor as NotesEditor,
+          files.map((file) => ({ name: file.name, read: async () => file })),
+          onFailed,
+        );
+        return true;
+      },
     }) as NotesEditor;
   try {
     return create(parseEditorContent(content));
@@ -92,48 +85,19 @@ function createEditor(content: string | null | undefined): NotesEditor {
   }
 }
 
-/** What the "/" menu needs to show a few items */
-const MENU_ROOM = 320;
-const MENU_GAP = 10;
-
-/**
- * Below the line, or above it when there is more room. The default decides
- * while the menu is still empty, and then has a few pixels left for it.
- */
-const SLASH_MENU_POSITION: FloatingUIOptions = {
-  useFloatingOptions: {
-    placement: "bottom-start",
-    middleware: [
-      {
-        name: "slashMenu",
-        fn: async ({ x, rects, elements, platform, strategy }) => {
-          const { floating, reference } = elements;
-          // The part of the page that is not cut off by a card or the window
-          const clip = await platform.getClippingRect({
-            element: floating,
-            boundary: "clippingAncestors",
-            rootBoundary: "viewport",
-            strategy,
-          });
-          const line = reference.getBoundingClientRect();
-          const above = line.top - clip.y - 2 * MENU_GAP;
-          const below = clip.y + clip.height - line.bottom - 2 * MENU_GAP;
-          const isAbove = below < MENU_ROOM && above > below;
-          floating.style.maxHeight = `${Math.max(0, isAbove ? above : below)}px`;
-          floating.style.maxWidth = `${clip.width - 2 * MENU_GAP}px`;
-          const overRight = line.left + rects.floating.width - (clip.x + clip.width - MENU_GAP);
-          const roomLeft = Math.max(0, line.left - clip.x - MENU_GAP);
-          return {
-            x: x - Math.min(Math.max(0, overRight), roomLeft),
-            y: isAbove
-              ? rects.reference.y - rects.floating.height - MENU_GAP
-              : rects.reference.y + rects.reference.height + MENU_GAP,
-          };
-        },
-      },
-    ],
-  },
+/** What a file dragged over the editor would do */
+const DROP_HINTS = {
+  one: { text: "Drop the image here", ok: true },
+  many: { text: "Drop the images here", ok: true },
+  some: { text: "Drop the images here. The other files are left out.", ok: true },
+  none: { text: "Only images can be dropped here", ok: false },
 };
+type DropHint = keyof typeof DROP_HINTS;
+
+function hintFor(paths: string[]): DropHint {
+  const images = paths.filter(isImagePath).length;
+  return images === 0 ? "none" : images < paths.length ? "some" : images === 1 ? "one" : "many";
+}
 
 interface BlockNoteEditorProps {
   /** Read once. Give the editor a new `key` to show other content. */
@@ -151,39 +115,25 @@ export const BlockNoteEditor = memo(function BlockNoteEditor({
   editable = true,
   toolbar = false,
 }: BlockNoteEditorProps) {
-  const [editor] = useState(() => createEditor(initialContent));
+  const [failed, setFailed] = useState<FailedImage[]>([]);
+  const [onFailed] = useState(() => (image: FailedImage) => setFailed((all) => [...all, image]));
+  const [editor] = useState(() => createEditor(initialContent, onFailed));
   const theme = useResolvedTheme();
   const rootRef = useRef<HTMLDivElement>(null);
-  /** What a file dragged over this editor would do */
-  const [dropHint, setDropHint] = useState<string | null>(null);
+  const [dropHint, setDropHint] = useState<DropHint | null>(null);
 
   // Handle file drops from Finder/OS via Tauri's native drag-drop interceptor
   useEffect(() => {
     if (!editable) return;
     let cancelled = false;
     let unlisten: (() => void) | undefined;
-    let hint = "";
+    let hint: DropHint = "none";
 
     // The event is for the whole window, and other editors listen to it too.
     const isOverEditor = ({ x, y }: { x: number; y: number }) => {
       // Tauri calls it physical, but only Windows reports physical pixels.
       const scale = detectClientPlatform() === "windows" ? window.devicePixelRatio : 1;
       return !!rootRef.current?.contains(document.elementFromPoint(x / scale, y / scale));
-    };
-
-    const insertFiles = async (paths: string[]) => {
-      const images = paths.filter(isImagePath);
-      if (images.length < paths.length) toast.error("Only images can be dropped here");
-      for (const path of images) {
-        const name = path.split(/[\\/]/).pop() ?? "image";
-        try {
-          const url = await filePathToDataUrl(path);
-          if (cancelled) return;
-          insertImage(editor, url, name);
-        } catch (err) {
-          toastError(`Couldn't read ${name}`, err);
-        }
-      }
     };
 
     getCurrentWebview()
@@ -194,12 +144,12 @@ export const BlockNoteEditor = memo(function BlockNoteEditor({
         }
         if (payload.type === "drop") {
           setDropHint(null);
-          if (isOverEditor(payload.position)) void insertFiles(payload.paths);
+          if (isOverEditor(payload.position)) {
+            void addImages(editor, payload.paths.filter(isImagePath).map(droppedImage), onFailed);
+          }
           return;
         }
-        if (payload.type === "enter") {
-          hint = payload.paths.some(isImagePath) ? "Drop image here" : "Only images can be dropped here";
-        }
+        if (payload.type === "enter") hint = hintFor(payload.paths);
         setDropHint(isOverEditor(payload.position) ? hint : null);
       })
       .then((fn) => {
@@ -212,7 +162,7 @@ export const BlockNoteEditor = memo(function BlockNoteEditor({
       cancelled = true;
       unlisten?.();
     };
-  }, [editor, editable]);
+  }, [editor, editable, onFailed]);
 
   const handleChange = useCallback(() => {
     // Taken now, because the editor may be gone by the time this is saved.
@@ -220,104 +170,84 @@ export const BlockNoteEditor = memo(function BlockNoteEditor({
     onChange?.(() => JSON.stringify(blocks));
   }, [editor, onChange]);
 
-  const getSlashMenuItems = useCallback(
-    async (query: string) => {
-      const defaults = getDefaultReactSlashMenuItems(editor);
-      // Items of one group have to be together, or its name shows twice
-      const afterMedia = defaults.map((item) => item.group).lastIndexOf("Media") + 1;
-      return filterSuggestionItems(
-        [
-          ...defaults.slice(0, afterMedia),
-          {
-            title: "Video embed",
-            icon: <MonitorPlay size={18} />,
-            subtext: "Embed YouTube, Vimeo, or Dailymotion",
-            group: "Media",
-            aliases: ["video", "embed", "youtube", "vimeo", "dailymotion"],
-            onItemClick: () => {
-              editor.insertBlocks(
-                [{ type: "videoEmbed" } as any],
-                editor.getTextCursorPosition().block,
-                "after",
-              );
-            },
-          },
-          ...defaults.slice(afterMedia),
-          {
-            title: "File link",
-            icon: <Paperclip size={18} />,
-            subtext: "Mention a file from your system",
-            group: "Mentions",
-            aliases: ["file", "attachment"],
-            onItemClick: async () => {
-              const selected = await openDialog({
-                multiple: false,
-                directory: false,
-              });
-              if (selected) {
-                const path = selected as unknown as string;
-                const name = await getFileName(path);
-                editor.insertInlineContent([
-                  {
-                    type: "fileMention",
-                    props: { name, path, kind: "file" },
-                  } as any,
-                  " ",
-                ]);
-              }
-            },
-          },
-          {
-            title: "Folder link",
-            icon: <Folder size={18} />,
-            subtext: "Mention a folder from your system",
-            group: "Mentions",
-            aliases: ["folder", "directory"],
-            onItemClick: async () => {
-              const selected = await openDialog({
-                multiple: false,
-                directory: true,
-              });
-              if (selected) {
-                const path = selected as unknown as string;
-                const name = await getFileName(path);
-                editor.insertInlineContent([
-                  {
-                    type: "fileMention",
-                    props: { name, path, kind: "folder" },
-                  } as any,
-                  " ",
-                ]);
-              }
-            },
-          },
-        ],
-        query,
-      );
-    },
-    [editor],
-  );
+  const dismiss = (image: FailedImage) => setFailed((all) => all.filter((f) => f !== image));
 
   return (
-    <div ref={rootRef} className={cn("relative w-full", toolbar ? "flex flex-1 flex-col" : "h-full")}>
-      {dropHint && (
-        <div className="pointer-events-none absolute inset-0 z-50 flex items-center justify-center rounded-2xl border-2 border-dashed border-primary bg-blue-soft/80">
-          <p className="text-sm font-semibold text-blue-ink">{dropHint}</p>
-        </div>
-      )}
+    <div
+      ref={rootRef}
+      className={cn("relative w-full", toolbar ? "flex flex-1 flex-col" : "h-full")}
+    >
+      <AnimatePresence>
+        {dropHint && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.14 }}
+            className={cn(
+              "pointer-events-none absolute inset-0 z-50 flex items-center justify-center rounded-2xl border-2 border-dashed",
+              DROP_HINTS[dropHint].ok
+                ? "border-primary bg-blue-soft/85 text-blue-ink"
+                : "border-warning bg-warning-soft/90 text-warning-ink",
+            )}
+          >
+            <p className="flex items-center gap-2 px-4 text-sm font-semibold">
+              {DROP_HINTS[dropHint].ok ? (
+                <ImageDown className="size-5 shrink-0" />
+              ) : (
+                <Ban className="size-5 shrink-0" />
+              )}
+              {DROP_HINTS[dropHint].text}
+            </p>
+          </motion.div>
+        )}
+      </AnimatePresence>
       <BlockNoteView
         editor={editor}
         editable={editable}
         onChange={handleChange}
         theme={theme}
-        slashMenu={false}
+        {...NO_DEFAULT_MENUS}
       >
-        <SuggestionMenuController
-          triggerCharacter="/"
-          getItems={getSlashMenuItems}
-          floatingUIOptions={SLASH_MENU_POSITION}
-        />
+        <EditorMenus />
       </BlockNoteView>
+      <AnimatePresence initial={false}>
+        {failed.map((image, i) => (
+          <ListRow key={`${image.name} ${i}`} className={cn(toolbar && "px-14")}>
+            <div
+              role="alert"
+              className="mt-2 flex items-center gap-3 rounded-2xl bg-well py-2.5 pr-2 pl-3"
+            >
+              <Plate icon={TriangleAlert} tone="danger" />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[13px] leading-[18px] font-semibold">
+                  Couldn't read {image.name}
+                </p>
+                <p className="text-xs text-ink-2">Is the file still there?</p>
+              </div>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="text-blue-ink"
+                onClick={() => {
+                  dismiss(image);
+                  void addImages(editor, [image], onFailed);
+                }}
+              >
+                Try again
+              </Button>
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label="Dismiss"
+                onClick={() => dismiss(image)}
+              >
+                <X className="size-3.5" />
+              </Button>
+            </div>
+          </ListRow>
+        ))}
+      </AnimatePresence>
       {toolbar && editable && <EditorToolbar editor={editor} />}
     </div>
   );

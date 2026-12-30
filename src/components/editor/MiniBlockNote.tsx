@@ -1,10 +1,15 @@
-import { useCreateBlockNote, SuggestionMenuController, getDefaultReactSlashMenuItems } from "@blocknote/react";
+import { useCreateBlockNote } from "@blocknote/react";
 import { BlockNoteView } from "@blocknote/mantine";
-import { filterSuggestionItems } from "@blocknote/core";
+import { en } from "@blocknote/core/locales";
 import "@blocknote/mantine/style.css";
+import "./editor.css";
 import { useCallback, useRef, useEffect } from "react";
 import { useResolvedTheme } from "@/lib/theme";
+import { EditorMenus, NO_DEFAULT_MENUS } from "./EditorMenus";
+import { uploadFile } from "./images";
 import { editorSchema, parseEditorContent } from "./schema";
+
+const dictionary = { ...en, placeholders: { ...en.placeholders, default: "Notes, or / for more" } };
 
 interface MiniBlockNoteProps {
   /** A later change is shown too, once the user is not typing */
@@ -17,6 +22,8 @@ export function MiniBlockNote({ initialContent, onChange }: MiniBlockNoteProps) 
   const theme = useResolvedTheme();
   const editor = useCreateBlockNote({
     schema: editorSchema,
+    dictionary,
+    uploadFile,
     initialContent: parseEditorContent(initialContent) as any,
   });
 
@@ -60,20 +67,8 @@ export function MiniBlockNote({ initialContent, onChange }: MiniBlockNoteProps) 
 
   return (
     <div className="sticky-mini-editor" onBlur={applyWaiting}>
-      <BlockNoteView
-        editor={editor}
-        onChange={handleChange}
-        theme={theme}
-        sideMenu={false}
-        formattingToolbar={false}
-        slashMenu={false}
-      >
-        <SuggestionMenuController
-          triggerCharacter="/"
-          getItems={async (query) =>
-            filterSuggestionItems(getDefaultReactSlashMenuItems(editor), query)
-          }
-        />
+      <BlockNoteView editor={editor} onChange={handleChange} theme={theme} {...NO_DEFAULT_MENUS}>
+        <EditorMenus compact />
       </BlockNoteView>
     </div>
   );
