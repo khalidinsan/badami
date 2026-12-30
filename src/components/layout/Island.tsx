@@ -1,10 +1,14 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Check, Hourglass, Pause, Play, ShieldAlert, X } from "lucide-react";
+import { ArrowUpRight, Check, ChevronDown, Hourglass, Pause, Play, ShieldAlert, Square, X } from "lucide-react";
+import { Popover as PopoverPrimitive } from "radix-ui";
+import { fromToast } from "@/components/ui/dismiss";
+import { RollingNumber } from "@/components/ui/motion";
 import { Spinner } from "@/components/ui/spinner";
 import { ProgressRing } from "@/components/ui/progress";
 import { cn } from "@/lib/utils";
-import { mainActivity, useActivityStore, type Activity } from "@/stores/activityStore";
+import { sortActivities, useActivityStore, type Activity } from "@/stores/activityStore";
+import { useAppTabStore } from "@/stores/appTabStore";
 import { usePomodoroStore } from "@/stores/pomodoroStore";
 import { useServerSessionStore } from "@/stores/serverSessionStore";
 
@@ -31,7 +35,7 @@ function RoundButton({ label, onClick, children }: { label: string; onClick: () 
       aria-label={label}
       title={label}
       onClick={onClick}
-      className="grid size-6 shrink-0 place-items-center rounded-full bg-white/12 text-on-night-2 transition-colors hover:bg-white/22 hover:text-white [&_svg]:size-3"
+      className="press grid size-6 shrink-0 place-items-center rounded-full bg-white/12 text-on-night-2 outline-none hover:bg-white/22 hover:text-white focus-visible:ring-2 focus-visible:ring-white/70 [&_svg]:size-3"
     >
       {children}
     </button>
@@ -55,12 +59,12 @@ function Mark({ activity }: { activity: Activity }) {
       );
     case "failed":
       return (
-        <span className={cn(BADGE, "bg-[#ff8a8e] text-[#3b0c0f]")}>
+        <span className={cn(BADGE, "motion-mark bg-[#ff8a8e] text-[#3b0c0f]")}>
           <X className="size-3" strokeWidth={3} />
         </span>
       );
     case "question":
-      return <ShieldAlert className="size-[18px] shrink-0 text-[#ffc98f]" />;
+      return <ShieldAlert className="motion-mark size-[18px] shrink-0 text-[#ffc98f]" />;
     case "slow":
       return <Hourglass className="size-[18px] shrink-0 text-[#ffc04d]" />;
     default:
@@ -107,7 +111,7 @@ function Shell({
         type="button"
         disabled={!onOpen}
         onClick={onOpen}
-        className="min-w-0 pr-1 text-left enabled:cursor-pointer disabled:cursor-default"
+        className="min-w-[72px] pr-1 text-left enabled:cursor-pointer disabled:cursor-default"
       >
         <span className="block truncate text-xs leading-4 font-semibold">{title}</span>
         {detail && <span className="block truncate text-[11px] leading-[14px] text-on-night-2">{detail}</span>}
@@ -117,62 +121,185 @@ function Shell({
   );
 }
 
+const isRunning = (a: Activity) => a.state === "working" || a.state === "slow";
+
+function Answer({ label, onClick, main }: { label: string; onClick: () => void; main?: boolean }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn(
+        "press h-6 shrink-0 rounded-full px-2.5 text-[11px] font-semibold whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-white/70",
+        main ? "bg-white/17 hover:bg-white/28" : "text-on-night-2 hover:bg-white/12 hover:text-white",
+      )}
+    >
+      {label}
+    </button>
+  );
+}
+
+/** Time, answers, stop, and dismiss. With `short` only the main answer: the list has the rest. */
+function Controls({ activity, short }: { activity: Activity; short?: boolean }) {
+  const dismiss = useActivityStore((s) => s.dismissActivity);
+  const { id, action, secondary, state, onCancel } = activity;
+  return (
+    <>
+      {isRunning(activity) && activity.progress === undefined && (
+        <Elapsed key={activity.startedAt} since={activity.startedAt} />
+      )}
+      {secondary && !short && (
+        <Answer
+          label={secondary.label}
+          onClick={() => {
+            dismiss(id);
+            secondary.run?.();
+          }}
+        />
+      )}
+      {action && (
+        <Answer
+          main
+          label={action.label}
+          onClick={() => {
+            dismiss(id);
+            action.run();
+          }}
+        />
+      )}
+      {onCancel && !short && (
+        <RoundButton label={`Stop ${activity.title}`} onClick={onCancel}>
+          <Square className="fill-current" />
+        </RoundButton>
+      )}
+      {!short && (state === "failed" || (state === "question" && !secondary)) && (
+        <RoundButton label="Dismiss" onClick={() => dismiss(id)}>
+          <X />
+        </RoundButton>
+      )}
+    </>
+  );
+}
+
+/** The server session the user looks at now, or null */
+function useSessionOnScreen() {
+  const appTab = useAppTabStore((s) => s.activeTabId);
+  return useServerSessionStore((s) =>
+    s.visible && s.shownInTab !== null && s.shownInTab === appTab ? s.activeTabId : null,
+  );
+}
+
+function detailOf(activity: Activity, others: number, othersRunning: number) {
+  if (others === 0) return activity.detail;
+  if (!isRunning(activity)) return `${others} more ${others === 1 ? "thing" : "things"}`;
+  return [activity.detail, `${othersRunning} more running`].filter(Boolean).join(", ");
+}
+
 /**
  * One place, always at the top, that says what Badami is doing. Start one with
- * `startActivity`. It replaces toasts for the same event.
+ * `startActivity`. It replaces toasts for the same event. With more than one, a click
+ * opens the list of all.
  */
 export function Island() {
-  const activities = useActivityStore((s) => s.activities);
-  const dismiss = useActivityStore((s) => s.dismissActivity);
-  const activity = mainActivity(activities);
-  const running = activities.filter((a) => a.state === "working" || a.state === "slow").length;
+  const all = useActivityStore((s) => s.activities);
+  const [open, setOpen] = useState(false);
+  const session = useSessionOnScreen();
+  const activities = sortActivities(all.filter((a) => a.shownIn === undefined || a.shownIn !== session));
+  const activity = activities[0] as Activity | undefined;
+  const hasList = activities.length > 1;
+  if (open && !activity) setOpen(false);
 
   return (
-    <div role="status" aria-live="polite" className="flex min-w-0 shrink items-center justify-center">
-      <AnimatePresence mode="popLayout" initial={false}>
-        {activity ? (
-          <Shell
-            key={activity.id}
-            id={activity.id}
-            mark={<Mark activity={activity} />}
-            title={activity.title}
-            detail={
-              running > 1 && (activity.state === "working" || activity.state === "slow")
-                ? `${activity.detail ?? ""}${activity.detail ? ", " : ""}${running - 1} more running`
-                : activity.detail
-            }
-            onOpen={activity.onOpen}
-          >
-            {(activity.state === "working" || activity.state === "slow") &&
-              activity.progress === undefined && <Elapsed key={activity.startedAt} since={activity.startedAt} />}
-            {activity.action && (
-              <button
-                type="button"
-                onClick={() => {
-                  dismiss(activity.id);
-                  activity.action!.run();
-                }}
-                className="h-6 shrink-0 rounded-full bg-white/17 px-2.5 text-[11px] font-semibold whitespace-nowrap transition-colors hover:bg-white/28"
+    <PopoverPrimitive.Root open={open} onOpenChange={setOpen}>
+      <PopoverPrimitive.Anchor asChild>
+        <div role="status" aria-live="polite" className="flex min-w-0 shrink items-center justify-center">
+          <AnimatePresence mode="popLayout" initial={false}>
+            {activity ? (
+              <Shell
+                key={activity.id}
+                id={activity.id}
+                mark={<Mark activity={activity} />}
+                title={activity.title}
+                detail={detailOf(activity, activities.length - 1, activities.filter(isRunning).length - 1)}
+                onOpen={hasList ? () => setOpen(!open) : activity.onOpen}
               >
-                {activity.action.label}
-              </button>
+                <Controls activity={activity} short={hasList} />
+                {hasList && (
+                  <PopoverPrimitive.Trigger asChild>
+                    <button
+                      type="button"
+                      aria-label="Show everything that runs"
+                      className="press grid size-6 shrink-0 place-items-center rounded-full bg-white/12 text-on-night-2 outline-none hover:bg-white/22 hover:text-white focus-visible:ring-2 focus-visible:ring-white/70"
+                    >
+                      <ChevronDown className={cn("size-3.5 transition-transform duration-200 ease-out-quint", open && "rotate-180")} />
+                    </button>
+                  </PopoverPrimitive.Trigger>
+                )}
+              </Shell>
+            ) : (
+              <QuietIsland key="quiet" />
             )}
-            {activity.onCancel && (
-              <RoundButton label="Stop" onClick={activity.onCancel}>
-                <X />
-              </RoundButton>
-            )}
-            {(activity.state === "failed" || activity.state === "question") && (
-              <RoundButton label="Dismiss" onClick={() => dismiss(activity.id)}>
-                <X />
-              </RoundButton>
-            )}
-          </Shell>
-        ) : (
-          <QuietIsland key="quiet" />
+          </AnimatePresence>
+        </div>
+      </PopoverPrimitive.Anchor>
+      <PopoverPrimitive.Portal>
+        <PopoverPrimitive.Content
+          aria-label="What Badami is doing"
+          sideOffset={8}
+          collisionPadding={8}
+          onInteractOutside={(e) => {
+            if (fromToast(e)) e.preventDefault();
+          }}
+          className="motion-popup bg-night z-50 w-[420px] max-w-[calc(100vw-16px)] rounded-3xl p-2 text-on-night shadow-[inset_0_1px_0_#ffffff26,0_24px_64px_#0b143080] outline-none"
+        >
+          <ActivityList activities={activities} onClose={() => setOpen(false)} />
+        </PopoverPrimitive.Content>
+      </PopoverPrimitive.Portal>
+    </PopoverPrimitive.Root>
+  );
+}
+
+function ActivityList({ activities, onClose }: { activities: Activity[]; onClose: () => void }) {
+  const waiting = activities.filter((a) => a.state === "question").length;
+  const firstRunning = activities.findIndex(isRunning);
+  return (
+    <>
+      <div className="flex items-center gap-2 px-2.5 pt-1.5 pb-2 text-xs">
+        <span className="flex gap-1 font-semibold">
+          <RollingNumber value={activities.length} /> {activities.length === 1 ? "thing" : "things"}
+        </span>
+        {waiting > 0 && (
+          <span className="font-semibold text-[#ffc98f]">{waiting} {waiting === 1 ? "needs" : "need"} you</span>
         )}
-      </AnimatePresence>
-    </div>
+        <span className="ml-auto text-on-night-2">Esc closes</span>
+      </div>
+      {/* Five rows, the rest scrolls */}
+      <div className="max-h-[260px] overflow-y-auto">
+        {activities.map((activity, i) => (
+          <Fragment key={activity.id}>
+            {i > 0 && i === firstRunning && <div className="mx-2.5 my-1 h-px bg-white/10" />}
+            <div className="flex min-h-[50px] items-center gap-2.5 rounded-2xl px-2.5 py-1.5 transition-colors hover:bg-white/8">
+              <span className="grid size-7 shrink-0 place-items-center"><Mark activity={activity} /></span>
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-xs leading-4 font-semibold">{activity.title}</div>
+                {activity.detail && <div className="truncate text-[11px] leading-[14px] text-on-night-2">{activity.detail}</div>}
+              </div>
+              <Controls activity={activity} />
+              {activity.onOpen && (
+                <RoundButton
+                  label={`Show ${activity.title}`}
+                  onClick={() => {
+                    onClose();
+                    activity.onOpen!();
+                  }}
+                >
+                  <ArrowUpRight />
+                </RoundButton>
+              )}
+            </div>
+          </Fragment>
+        ))}
+      </div>
+    </>
   );
 }
 

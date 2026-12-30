@@ -1,0 +1,268 @@
+/* Motion of everything that opens, closes, or answers: fast at first, then slow.
+   `!important` inside a layer wins over the general Reduce Motion rule in index.css. */
+@theme {
+  --ease-out-quint: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-leave: cubic-bezier(0.4, 0, 1, 1);
+}
+
+@keyframes ov-fade-in {
+  from { opacity: 0; }
+}
+@keyframes ov-fade-out {
+  to { opacity: 0; }
+}
+@keyframes ov-dialog-in {
+  from { transform: translateY(18px) scale(0.94); }
+}
+@keyframes ov-dialog-out {
+  to { opacity: 0; transform: translateY(8px) scale(0.97); }
+}
+@keyframes ov-rise {
+  from { transform: translateY(8px); }
+}
+@keyframes ov-page-in {
+  from { transform: scale(0.985); }
+}
+@keyframes ov-pop-in {
+  from { transform: translate(var(--from-x, 0), var(--from-y, 0)) scale(0.9); }
+}
+@keyframes ov-pop-out {
+  to { opacity: 0; transform: scale(0.97); }
+}
+@keyframes ov-slide-in {
+  from { transform: translate(var(--from-x, 0), var(--from-y, 0)); }
+}
+@keyframes ov-drawer-out {
+  to { transform: translate(var(--from-x, 0), var(--from-y, 0)); }
+}
+@keyframes ov-mark-pop {
+  from { transform: scale(0.6); }
+}
+@keyframes ov-glow {
+  from, 60% { background-color: var(--color-blue-soft); }
+}
+
+/* Behind a dialog */
+@utility motion-overlay {
+  animation: ov-fade-in 300ms ease-out both;
+  &[data-state="closed"] {
+    animation: ov-fade-out 170ms var(--ease-leave) both;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    animation: ov-fade-in 120ms ease-out both !important;
+    &[data-state="closed"] {
+      animation: ov-fade-out 120ms ease-out both !important;
+    }
+  }
+}
+
+/* Its head, body, and foot rise one after another, until the dialog has settled */
+@utility motion-dialog {
+  animation: ov-dialog-in 420ms var(--ease-out-quint) both, ov-fade-in 140ms ease-out both;
+  &[data-state="open"]:not([data-settled]) > :not(form, .animate-spin, [data-slot="dialog-close"]),
+  &[data-state="open"]:not([data-settled]) > form > * {
+    animation: ov-rise 350ms var(--ease-out-quint) backwards;
+  }
+  &[data-state="open"]:not([data-settled]) > :nth-child(2),
+  &[data-state="open"]:not([data-settled]) > form > :nth-child(2) {
+    animation-delay: 35ms;
+  }
+  &[data-state="open"]:not([data-settled]) > :nth-child(n + 3),
+  &[data-state="open"]:not([data-settled]) > form > :nth-child(n + 3) {
+    animation-delay: 70ms;
+  }
+  &[data-state="closed"] {
+    animation: ov-dialog-out 170ms var(--ease-leave) both;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    animation: ov-fade-in 120ms ease-out both !important;
+    &[data-state="open"]:not([data-settled]) > *,
+    &[data-state="open"]:not([data-settled]) > form > * {
+      animation: none !important;
+    }
+    &[data-state="closed"] {
+      animation: ov-fade-out 120ms ease-out both !important;
+    }
+  }
+}
+
+/* Menu, popover, select: from the corner it hangs on */
+@utility motion-popup {
+  transform-origin: var(--radix-popper-transform-origin);
+  animation: ov-pop-in 260ms var(--ease-out-quint) both, ov-fade-in 120ms ease-out both;
+  &[data-side="bottom"] { --from-y: -6px; }
+  &[data-side="top"] { --from-y: 6px; }
+  &[data-side="left"] { --from-x: 6px; }
+  &[data-side="right"] { --from-x: -6px; }
+  &[data-state="closed"] {
+    animation: ov-pop-out 120ms var(--ease-leave) both;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    animation: ov-fade-in 120ms ease-out both !important;
+    &[data-state="closed"] {
+      animation: ov-fade-out 120ms ease-out both !important;
+    }
+  }
+}
+
+/* A submenu slides out of its row */
+@utility motion-submenu {
+  animation: ov-slide-in 200ms var(--ease-out-quint) both, ov-fade-in 120ms ease-out both;
+  &[data-side="left"] { --from-x: 6px; }
+  &[data-side="right"] { --from-x: -6px; }
+  &[data-state="closed"] {
+    animation: ov-fade-out 100ms var(--ease-leave) both;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    animation: ov-fade-in 120ms ease-out both !important;
+    &[data-state="closed"] {
+      animation: ov-fade-out 120ms ease-out both !important;
+    }
+  }
+}
+
+@utility motion-tooltip {
+  animation: ov-slide-in 140ms var(--ease-out-quint) both, ov-fade-in 140ms ease-out both;
+  &[data-side="bottom"] { --from-y: -4px; }
+  &[data-side="top"] { --from-y: 4px; }
+  &[data-side="left"] { --from-x: 4px; }
+  &[data-side="right"] { --from-x: -4px; }
+  /* The next one, right after another */
+  &[data-state="instant-open"] {
+    animation: none;
+  }
+  &[data-state="closed"] {
+    animation: ov-fade-out 80ms var(--ease-leave) both;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    animation: ov-fade-in 120ms ease-out both !important;
+    &[data-state="instant-open"] {
+      animation: none !important;
+    }
+    &[data-state="closed"] {
+      animation: ov-fade-out 80ms ease-out both !important;
+    }
+  }
+}
+
+/* For a Radix panel at an edge, `data-edge` says which. With framer-motion use `drawerMotion`. */
+@utility motion-drawer {
+  --from-x: 100%;
+  animation: ov-slide-in 440ms var(--ease-out-quint) both;
+  &[data-edge="left"] { --from-x: -100%; }
+  &[data-edge="bottom"] { --from-x: 0; --from-y: 100%; }
+  &[data-state="closed"] {
+    animation: ov-drawer-out 220ms var(--ease-leave) both;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    animation: ov-fade-in 120ms ease-out both !important;
+    &[data-state="closed"] {
+      animation: ov-fade-out 120ms ease-out both !important;
+    }
+  }
+}
+
+/* A page or view that takes the place of another. Also runs when `hidden` goes away.
+   It must never leave its box: moving it down made the scroller around it too long, and a
+   second scrollbar flashed. Shrunk towards a point below, its top still rises 8px. */
+@utility motion-page {
+  transform-origin: 50% min(100%, 533px);
+  animation: ov-page-in 260ms var(--ease-out-quint) backwards, ov-fade-in 200ms ease-out backwards;
+  @media (prefers-reduced-motion: reduce) {
+    animation: ov-fade-in 120ms ease-out backwards !important;
+  }
+}
+
+/* One step further (from the right) or back (from the left) inside the same frame */
+@utility motion-step {
+  --from-x: 16px;
+  animation: ov-slide-in 200ms var(--ease-out-quint) backwards, ov-fade-in 160ms ease-out backwards;
+  &[data-back] { --from-x: -16px; }
+  @media (prefers-reduced-motion: reduce) {
+    animation: ov-fade-in 120ms ease-out backwards !important;
+  }
+}
+
+/* A plate, check, or star that has something to say */
+@utility motion-mark {
+  animation: ov-mark-pop 480ms cubic-bezier(0.34, 1.7, 0.5, 1) backwards, ov-fade-in 120ms ease-out backwards;
+  @media (prefers-reduced-motion: reduce) {
+    animation: ov-fade-in 120ms ease-out backwards !important;
+  }
+}
+
+/* A row that was just added, changed, or found */
+@utility motion-glow {
+  animation: ov-glow 1200ms ease-out;
+  @media (prefers-reduced-motion: reduce) {
+    animation: ov-glow 1200ms step-end !important;
+  }
+}
+
+/* Press: in at once, back slowly. `press-row` is for wide rows and cards. */
+@utility press {
+  transition:
+    scale 240ms var(--ease-out-quint),
+    color 160ms ease-out,
+    background-color 160ms ease-out,
+    border-color 160ms ease-out,
+    box-shadow 160ms ease-out,
+    opacity 160ms ease-out,
+    filter 160ms ease-out;
+  &:active:not(:disabled) {
+    scale: 0.97;
+    transition-duration: 80ms;
+  }
+}
+@utility press-row {
+  transition:
+    scale 240ms var(--ease-out-quint),
+    color 160ms ease-out,
+    background-color 160ms ease-out,
+    box-shadow 160ms ease-out;
+  &:active:not(:disabled) {
+    scale: 0.99;
+    transition-duration: 80ms;
+  }
+}
+
+/* A picker without room above or below its field goes to the middle of the window */
+@utility popup-centered {
+  max-height: calc(100dvh - 16px) !important;
+  transform-origin: center;
+}
+[data-radix-popper-content-wrapper]:has(> .popup-centered) {
+  inset: 0 !important;
+  width: fit-content;
+  height: fit-content;
+  margin: auto;
+  transform: none !important;
+}
+
+/* More to scroll: the end fades out. `watchScrollEdges` sets the attributes. */
+@utility scroll-fade {
+  --above: 0px;
+  --below: 0px;
+  mask-image: linear-gradient(to bottom, transparent, black var(--above), black calc(100% - var(--below)), transparent);
+  &[data-more-above] { --above: 28px; }
+  &[data-more-below] { --below: 40px; }
+}
+
+/* Adds the press to Tailwind's own list, so plain buttons with this class ease too */
+@utility transition-colors {
+  transition-property: color, background-color, border-color, outline-color, text-decoration-color, fill, stroke, scale;
+}
+
+@layer base {
+  /* Buttons that don't use `press` */
+  button {
+    transition: scale 240ms var(--ease-out-quint);
+  }
+  button:active:not(:disabled, [role="switch"], [role="checkbox"], [role="tab"], [role="radio"]) {
+    scale: 0.97;
+    transition-duration: 80ms;
+  }
+  button.w-full:active:not(:disabled) {
+    scale: 0.99;
+  }
+}

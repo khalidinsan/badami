@@ -5,6 +5,7 @@ import { AlertDialog as AlertDialogPrimitive } from "radix-ui"
 
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
+import { useDialogMotion } from "@/components/ui/dialog"
 
 function AlertDialog({
   ...props
@@ -30,13 +31,16 @@ function AlertDialogPortal({
 
 function AlertDialogOverlay({
   className,
+  ref: outer,
   ...props
 }: React.ComponentProps<typeof AlertDialogPrimitive.Overlay>) {
+  const { ref } = useDialogMotion(outer)
   return (
     <AlertDialogPrimitive.Overlay
       data-slot="alert-dialog-overlay"
+      ref={ref}
       className={cn(
-        "fixed inset-0 z-50 bg-[#0b1430]/35 backdrop-blur-[2px] data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0",
+        "motion-overlay fixed inset-0 z-50 bg-[#0b1430]/35 backdrop-blur-[2px]",
         className
       )}
       {...props}
@@ -47,10 +51,12 @@ function AlertDialogOverlay({
 function AlertDialogContent({
   className,
   size = "default",
+  ref,
   ...props
 }: React.ComponentProps<typeof AlertDialogPrimitive.Content> & {
   size?: "default" | "sm"
 }) {
+  const motion = useDialogMotion(ref)
   return (
     <AlertDialogPortal>
       <AlertDialogOverlay />
@@ -58,10 +64,11 @@ function AlertDialogContent({
         data-slot="alert-dialog-content"
         data-size={size}
         className={cn(
-          "group/alert-dialog-content fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] elev-pop gap-4 rounded-3xl bg-card p-6 duration-200 data-[size=sm]:max-w-xs data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[size=default]:sm:max-w-lg",
+          "group/alert-dialog-content motion-dialog fixed top-[50%] left-[50%] z-50 flex max-h-[calc(100dvh-2rem)] w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] flex-col elev-pop gap-4 overflow-y-auto rounded-3xl bg-card p-6 outline-none data-[size=default]:sm:max-w-[400px] data-[size=sm]:max-w-xs",
           className
         )}
         {...props}
+        {...motion}
       />
     </AlertDialogPortal>
   )
@@ -75,7 +82,7 @@ function AlertDialogHeader({
     <div
       data-slot="alert-dialog-header"
       className={cn(
-        "grid grid-rows-[auto_1fr] place-items-center gap-1.5 text-center has-data-[slot=alert-dialog-media]:grid-rows-[auto_auto_1fr] has-data-[slot=alert-dialog-media]:gap-x-6 sm:group-data-[size=default]/alert-dialog-content:place-items-start sm:group-data-[size=default]/alert-dialog-content:text-left sm:group-data-[size=default]/alert-dialog-content:has-data-[slot=alert-dialog-media]:grid-rows-[auto_1fr]",
+        "flex flex-col items-center gap-1.5 text-center",
         className
       )}
       {...props}
@@ -91,7 +98,7 @@ function AlertDialogFooter({
     <div
       data-slot="alert-dialog-footer"
       className={cn(
-        "flex flex-col-reverse gap-2 group-data-[size=sm]/alert-dialog-content:grid group-data-[size=sm]/alert-dialog-content:grid-cols-2 sm:flex-row sm:justify-end",
+        "flex shrink-0 flex-row flex-wrap gap-2.5 pt-1 *:h-10 *:flex-1",
         className
       )}
       {...props}
@@ -107,7 +114,7 @@ function AlertDialogTitle({
     <AlertDialogPrimitive.Title
       data-slot="alert-dialog-title"
       className={cn(
-        "font-display text-xl font-bold sm:group-data-[size=default]/alert-dialog-content:group-has-data-[slot=alert-dialog-media]/alert-dialog-content:col-start-2",
+        "font-display text-xl leading-tight font-bold [overflow-wrap:anywhere]",
         className
       )}
       {...props}
@@ -122,7 +129,7 @@ function AlertDialogDescription({
   return (
     <AlertDialogPrimitive.Description
       data-slot="alert-dialog-description"
-      className={cn("text-sm text-muted-foreground", className)}
+      className={cn("text-sm leading-5 text-ink-2", className)}
       {...props}
     />
   )

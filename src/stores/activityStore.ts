@@ -10,15 +10,19 @@ export interface Activity {
   /** 0 to 1, when the total is known */
   progress?: number;
   startedAt: number;
+  /** The server session that tells it itself. The Island leaves it out while that is on screen. */
+  shownIn?: string;
   /** Stop it. Only when it can really be stopped. */
   onCancel?: () => void;
   /** Click on the Island: show where it happens */
   onOpen?: () => void;
   /** The one next step, for "failed" and "question" */
   action?: { label: string; run: () => void };
+  /** A second, quiet answer, such as "Later". Without `run` it only dismisses. */
+  secondary?: { label: string; run?: () => void };
 }
 
-type Ending = Pick<Activity, "title" | "detail" | "action" | "onOpen">;
+type Ending = Pick<Activity, "title" | "detail" | "action" | "secondary" | "onOpen">;
 
 interface ActivityState {
   /** Newest last */
@@ -52,9 +56,10 @@ export const useActivityStore = create<ActivityState>((set, get) => {
     set((s) => ({ activities: s.activities.map((a) => (a.id === id ? change(a) : a)) }));
   const end = (id: string, state: Activity["state"], ending: Ending) => {
     clearTimeout(timers.get(id));
-    const startedAt = get().activities.find((a) => a.id === id)?.startedAt ?? Date.now();
+    const before = get().activities.find((a) => a.id === id);
+    const startedAt = before?.startedAt ?? Date.now();
     set((s) => ({
-      activities: [...s.activities.filter((a) => a.id !== id), { ...ending, id, state, startedAt }],
+      activities: [...s.activities.filter((a) => a.id !== id), { ...ending, id, state, startedAt, shownIn: before?.shownIn }],
     }));
   };
 
@@ -94,11 +99,9 @@ export const useActivityStore = create<ActivityState>((set, get) => {
   };
 });
 
-/** The one to show: a question first, then what runs, then what ended last. */
-export function mainActivity(activities: Activity[]): Activity | undefined {
-  const last = (states: Activity["state"][]) => {
-    const matching = activities.filter((a) => states.includes(a.state));
-    return matching[matching.length - 1] as Activity | undefined;
-  };
-  return last(["question"]) ?? last(["failed"]) ?? last(["success"]) ?? last(["working", "slow"]);
+const ORDER: Record<Activity["state"], number> = { question: 0, failed: 1, success: 2, working: 3, slow: 3 };
+
+/** Questions first, then failures, what just ended, and what runs. The newest of each kind is first. */
+export function sortActivities(activities: Activity[]): Activity[] {
+  return [...activities].reverse().sort((a, b) => ORDER[a.state] - ORDER[b.state]);
 }

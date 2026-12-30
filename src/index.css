@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./components/ui/motion.css";
 @plugin "@tailwindcss/typography";
 
 @custom-variant dark (&:is(.dark *));
@@ -381,60 +382,10 @@
   border-left-color: var(--color-border);
 }
 
-/* Menus: the same glass as the other menus of the app */
-.bn-container.bn-mantine .bn-suggestion-menu,
-.bn-container.bn-mantine .bn-grid-suggestion-menu,
-.bn-container.bn-mantine .bn-form-popover,
-.bn-container.bn-mantine .bn-panel,
-.bn-container.bn-mantine .bn-menu-dropdown,
-.bn-container.bn-mantine .mantine-Menu-dropdown {
-  border-radius: 1.25rem;
-  background: var(--color-glass);
-  padding: 6px;
-  backdrop-filter: blur(40px);
-}
-/* Solid, because a blur here would cut off or not reach the menus that open from it. */
-.bn-container.bn-mantine .bn-toolbar,
-.bn-container.bn-mantine .mantine-Menu-dropdown .mantine-Menu-dropdown {
-  background: var(--color-popover);
-}
-.bn-container.bn-mantine .bn-toolbar {
-  border-radius: 9999px;
-  padding: 5px;
-}
-.bn-container.bn-mantine .bn-toolbar .mantine-Button-root,
-.bn-container.bn-mantine .bn-toolbar .mantine-ActionIcon-root {
-  border-radius: 9999px;
-}
+/* The handles beside a block and a table */
 .bn-container.bn-mantine .bn-table-handle,
-.bn-container.bn-mantine .bn-extend-button,
-.bn-container.bn-mantine .bn-table-cell-handle {
+.bn-container.bn-mantine .bn-extend-button {
   background: var(--color-popover);
-}
-.bn-container.bn-mantine .bn-suggestion-menu-item,
-.bn-container.bn-mantine .mantine-Menu-item {
-  border-radius: 0.875rem;
-}
-.bn-container.bn-mantine .bn-suggestion-menu-item {
-  height: 48px;
-  padding: 6px 8px;
-}
-.bn-container.bn-mantine .bn-suggestion-menu-label {
-  color: var(--color-muted-foreground);
-  font-size: 11px;
-  font-weight: 600;
-}
-.bn-container.bn-mantine .bn-mt-suggestion-menu-item-title {
-  font-size: 13px;
-}
-.bn-container.bn-mantine .bn-mt-suggestion-menu-item-subtitle {
-  color: var(--color-muted-foreground);
-  font-size: 11px;
-}
-.bn-container.bn-mantine .bn-mt-suggestion-menu-item-section[data-position="left"] {
-  border-radius: 0.625rem;
-  background: var(--color-track);
-  color: var(--color-ink-2);
 }
 
 /* Notes of an open task in the Today window: compact, and sized with the text of the window */
@@ -463,37 +414,10 @@
   margin: 2px 7px 2px 0;
   background-size: 9px;
 }
-/* The date picker of the Today window: in a small one there is no room above or below its
-   button, so it goes to the middle, and in a narrow one the shortcuts go above the calendar */
-@media (max-width: 400px), (max-height: 700px) {
-  body:has(.today-window) [data-radix-popper-content-wrapper]:has(.grid-cols-7) {
-    inset: 0 !important;
-    width: fit-content;
-    height: fit-content;
-    margin: auto;
-    transform: none !important;
-  }
-  body:has(.today-window) [data-slot="popover-content"]:has(.grid-cols-7) {
-    max-height: calc(100vh - 8px);
-    overflow-y: auto;
-  }
-}
 @media (max-height: 400px) {
-  /* "No date": the button that opens the picker can clear the date too */
-  body:has(.today-window) [data-slot="popover-content"] > .flex:has(.grid-cols-7) > :first-child > :last-child {
+  /* The button that opens the picker can clear the date too */
+  body:has(.today-window) [data-slot="date-panel"] [data-no-date] {
     display: none;
-  }
-}
-@media (max-width: 400px) {
-  body:has(.today-window) [data-slot="popover-content"] > .flex:has(.grid-cols-7) {
-    flex-direction: column;
-  }
-  body:has(.today-window) [data-slot="popover-content"] > .flex:has(.grid-cols-7) > :first-child {
-    max-width: 15rem;
-    flex-flow: row wrap;
-    border-right: 0;
-    border-bottom-width: 1px;
-    padding-block: 0.25rem;
   }
 }
 /* Slash menu & suggestion popups — must overlay the whole sticky window */
@@ -695,6 +619,7 @@
 
 /* Spinners keep turning: they are the only sign that something is running */
 @media (prefers-reduced-motion: reduce) {
+  /* Parts of ui/motion.css have their own short fade */
   *:not(.animate-spin),
   ::before,
   ::after {

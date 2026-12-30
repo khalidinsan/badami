@@ -15,7 +15,9 @@ function Switch({
       data-slot="switch"
       data-size={size}
       className={cn(
-        "peer group/switch inline-flex shrink-0 items-center rounded-full border border-transparent transition-all outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 data-[size=default]:h-[1.15rem] data-[size=default]:w-8 data-[size=sm]:h-3.5 data-[size=sm]:w-6 data-[state=checked]:bg-primary data-[state=unchecked]:bg-input",
+        "peer group/switch relative inline-flex shrink-0 items-center overflow-hidden rounded-full bg-track p-0.5 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card disabled:cursor-not-allowed disabled:opacity-50 aria-busy:cursor-progress data-[size=default]:h-[22px] data-[size=default]:w-[38px] data-[size=sm]:h-[18px] data-[size=sm]:w-[30px]",
+        // The gradient fades in over the track
+        "before:bg-lead before:absolute before:inset-0 before:opacity-0 before:transition-opacity before:duration-200 data-[state=checked]:before:opacity-100",
         className
       )}
       {...props}
@@ -23,7 +25,7 @@ function Switch({
       <SwitchPrimitive.Thumb
         data-slot="switch-thumb"
         className={cn(
-          "pointer-events-none block rounded-full bg-white shadow-[0_1px_3px_#0b143040] ring-0 transition-transform duration-200 ease-spring group-data-[size=default]/switch:size-4 group-data-[size=sm]/switch:size-3 data-[state=checked]:translate-x-[calc(100%-2px)] data-[state=unchecked]:translate-x-0"
+          "pointer-events-none relative block aspect-square h-full rounded-full bg-white shadow-[0_1px_3px_#0b143040] transition-transform duration-[240ms] ease-out-quint group-data-[size=default]/switch:data-[state=checked]:translate-x-4 group-data-[size=sm]/switch:data-[state=checked]:translate-x-3"
         )}
       />
     </SwitchPrimitive.Root>

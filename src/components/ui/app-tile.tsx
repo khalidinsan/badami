@@ -25,7 +25,7 @@ export function AppTile({ name, className }: { name: TileName; className?: strin
       src={TILES[name]}
       alt=""
       draggable={false}
-      className={cn("size-6 shrink-0 object-contain select-none", className)}
+      className={cn("size-6 max-w-none shrink-0 object-contain select-none", className)}
     />
   );
 }

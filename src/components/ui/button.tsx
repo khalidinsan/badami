@@ -6,13 +6,17 @@ import { Spinner } from "@/components/ui/spinner"
 import { cn } from "@/lib/utils"
 
 const buttonVariants = cva(
-  "inline-flex shrink-0 items-center justify-center gap-2 rounded-full text-[13px] font-semibold whitespace-nowrap transition-[color,background-color,box-shadow,transform,opacity,filter] duration-150 active:scale-[0.97] outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+  "inline-flex shrink-0 items-center justify-center gap-2 rounded-full text-[13px] font-semibold whitespace-nowrap press outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   {
     variants: {
       variant: {
         default: "bg-lead elev-blue text-primary-foreground hover:brightness-110",
         destructive:
           "bg-danger-soft text-danger-ink hover:bg-danger hover:text-white focus-visible:ring-destructive/30",
+        /** The verb of a question where something is lost */
+        danger: "bg-[#d03a40] text-white hover:brightness-110 focus-visible:ring-destructive/40",
+        /** The safe answer beside it */
+        neutral: "bg-track text-foreground hover:brightness-[0.97] dark:hover:brightness-125",
         outline:
           "elev-card bg-card text-foreground hover:bg-accent hover:text-accent-foreground",
         secondary:

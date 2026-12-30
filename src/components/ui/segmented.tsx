@@ -1,5 +1,6 @@
 import { useId, type ReactNode } from "react";
 import { motion } from "framer-motion";
+import { GLIDE } from "@/components/ui/motion";
 import { cn } from "@/lib/utils";
 
 interface SegmentedProps<T extends string> {
@@ -59,8 +60,9 @@ export function Segmented<T extends string>({
             {selected && (
               <motion.span
                 layoutId={id}
+                layoutDependency={value}
                 className="absolute inset-0 rounded-full bg-blue-soft"
-                transition={{ type: "spring", stiffness: 480, damping: 36 }}
+                transition={GLIDE}
               />
             )}
             <span className="relative inline-flex items-center gap-1.5">{option.label}</span>

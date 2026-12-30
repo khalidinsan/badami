@@ -1,9 +1,11 @@
 import type { ComponentType, ReactNode } from "react";
-import { AlertCircle, RotateCcw } from "lucide-react";
+import { CircleAlert, RotateCcw } from "lucide-react";
 import { Art, type ArtName } from "@/components/ui/art";
 import { Button } from "@/components/ui/button";
+import { CopyButton } from "@/components/ui/copy-button";
+import { Plate } from "@/components/ui/plate";
 import { Spinner } from "@/components/ui/spinner";
-import { errorText } from "@/lib/errors";
+import { errorText, rawErrorText } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 
 const layout = "flex flex-col items-center justify-center gap-3 text-center";
@@ -14,7 +16,7 @@ const spacing = (compact?: boolean) => (compact ? "px-3 py-6" : "min-h-[200px] p
  * Don't use it while refreshing: keep showing the data that is already there.
  */
 export function LoadingState({
-  label = "Loading...",
+  label = "Loading",
   compact,
   className,
 }: {
@@ -55,19 +57,19 @@ export function EmptyState({
 }) {
   return (
     <div className={cn(layout, spacing(compact), className)}>
-      {art && <Art name={art} className="size-44" />}
-      {!art && Icon && <Icon className={cn("text-muted-foreground/40", compact ? "h-6 w-6" : "h-9 w-9")} />}
+      {art && <Art name={art} className="size-32" />}
+      {!art && Icon && <Plate icon={Icon} tone="neutral" size={compact ? "sm" : "md"} />}
       <div className="space-y-1">
         <p
           className={cn(
-            art ? "font-display text-2xl font-bold" : "font-medium text-foreground",
+            art ? "font-display text-[17px] font-semibold" : "font-medium text-foreground",
             !art && (compact ? "text-xs" : "text-sm"),
           )}
         >
           {title}
         </p>
         {description && (
-          <div className={cn("mx-auto max-w-md text-muted-foreground", art ? "text-sm" : "text-xs")}>{description}</div>
+          <div className={cn("mx-auto max-w-md text-muted-foreground", art ? "text-[13px]" : "text-xs")}>{description}</div>
         )}
       </div>
       {action}
@@ -75,8 +77,9 @@ export function EmptyState({
   );
 }
 
-/** A load that failed, with its cause and a way to try again. */
+/** A load that failed, with its cause and a way to try again. The raw cause is behind "Copy details". */
 export function ErrorState({
+  art = "repair",
   title,
   error,
   onRetry,
@@ -84,35 +87,45 @@ export function ErrorState({
   compact,
   className,
 }: {
+  /** Not shown when compact */
+  art?: ArtName;
   /** What failed, such as "Couldn't load servers" */
   title: string;
   error?: unknown;
   onRetry?: () => void;
-  /** Extra action beside Retry */
+  /** Extra action beside Try again */
   action?: ReactNode;
   compact?: boolean;
   className?: string;
 }) {
+  const hasCause = error !== undefined && error !== null;
+  const raw = hasCause ? rawErrorText(error) : "";
+  const hasDetails = !compact && raw !== "" && raw !== errorText(error);
   return (
     <div role="alert" className={cn(layout, spacing(compact), className)}>
-      <AlertCircle className={cn("text-destructive", compact ? "h-5 w-5" : "h-7 w-7")} />
+      {compact ? <Plate icon={CircleAlert} tone="danger" /> : <Art name={art} className="size-28" />}
       <div className="space-y-1">
-        <p className={cn("font-medium text-foreground", compact ? "text-xs" : "text-sm")}>{title}</p>
-        {error !== undefined && error !== null && (
-          <p className="mx-auto max-w-md break-words text-xs text-muted-foreground">
+        <p className={compact ? "text-[13px] font-medium" : "font-display text-[17px] font-semibold"}>{title}</p>
+        {hasCause && (
+          <p className={cn("mx-auto max-w-md break-words text-muted-foreground", compact ? "text-xs" : "text-[13px]")}>
             {errorText(error)}
           </p>
         )}
       </div>
-      {(onRetry || action) && (
-        <div className="flex items-center gap-2">
+      {(onRetry || action || hasDetails) && (
+        <div className="flex flex-wrap items-center justify-center gap-2">
           {onRetry && (
-            <Button size="sm" variant="outline" className="h-8 gap-1.5 text-xs" onClick={onRetry}>
-              <RotateCcw className="h-3.5 w-3.5" />
-              Retry
+            <Button size="sm" variant="secondary" onClick={onRetry}>
+              <RotateCcw />
+              Try again
             </Button>
           )}
           {action}
+          {hasDetails && (
+            <CopyButton text={raw} label="Copy details">
+              Copy details
+            </CopyButton>
+          )}
         </div>
       )}
     </div>

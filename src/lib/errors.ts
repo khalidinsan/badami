@@ -1,10 +1,15 @@
 import { toast } from "sonner";
 
-/** Readable text of anything thrown. Rust commands reject with plain strings. */
-export function errorText(err: unknown): string {
+/** The untouched cause, for "Copy details". Empty when there is none. */
+export function rawErrorText(err: unknown): string {
   const text =
     err instanceof Error ? err.message : typeof err === "string" ? err : (JSON.stringify(err) ?? "");
-  const plain = text.replace(/^(Error: )+/, "").trim();
+  return text.replace(/^(Error: )+/, "").trim();
+}
+
+/** Readable text of anything thrown. Rust commands reject with plain strings. */
+export function errorText(err: unknown): string {
+  const plain = rawErrorText(err);
   if (plain === "VAULT_LOCKED") return "The vault is locked. Unlock it in Credentials, then try again.";
   if (plain === "VAULT_PENDING") {
     return "The last change of the vault isn't checked yet. Open Credentials and check it first.";
@@ -12,7 +17,11 @@ export function errorText(err: unknown): string {
   if (plain === "VAULT_DOWNGRADED" || plain === "VAULT_STALE_COPY") {
     return "The vault is closed, because its data looks older than what this computer knows. See Credentials.";
   }
-  return plain || "Unknown error";
+  // SQLite, for Badami's own data and for a database file of the user
+  if (/\bdatabase (table )?is locked\b|\bSQLITE_BUSY\b|\(code: 5\)/i.test(plain)) {
+    return "Another program is using this data. It is safe. Try again in a moment.";
+  }
+  return plain || "Something went wrong.";
 }
 
 /**
@@ -25,7 +34,6 @@ export function toastError(title: string, err: unknown, retry?: () => void) {
     // Several screens can hit the same failure at once; say it once.
     id: title,
     description: errorText(err),
-    duration: retry ? 10_000 : 6_000,
-    action: retry && { label: "Retry", onClick: retry },
+    action: retry && { label: "Try again", onClick: retry },
   });
 }
