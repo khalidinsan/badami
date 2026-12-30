@@ -42,9 +42,11 @@ import { BlockNoteEditor } from "@/components/editor/BlockNoteEditor";
 import { RecurrencePicker } from "@/components/tasks/RecurrencePicker";
 import { ReminderPicker } from "@/components/tasks/ReminderPicker";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state";
+import { useWidgetBesideDrawer } from "@/components/ai/AiWidget";
 import { useTabActive, useTabKeydown } from "@/components/layout/TabActive";
 import { useActiveProjects } from "@/hooks/useTasks";
 import { cancelAutosave, hasPendingAutosave, useAutosave } from "@/lib/autosave";
+import { useShowing } from "@/lib/currentView";
 import { emitDataChanged, useDataChanged } from "@/lib/dataEvents";
 import { formatDuration, parseDuration } from "@/lib/duration";
 import { toastError } from "@/lib/errors";
@@ -89,11 +91,12 @@ const STATUS_OPTIONS = [
 const FOCUSABLE =
   'button:not(:disabled), input:not(:disabled), [href], [tabindex="0"], [contenteditable="true"]';
 
-/** Slides over the page of its own app tab, and stays out of the way of other tabs. */
+/** Slides over the page of its own app tab. The tab bar above it (34px) stays usable. */
 export function TaskDetailDrawer({ taskId, onClose }: TaskDetailDrawerProps) {
   const { isActive } = useTabActive();
   const [visible, setVisible] = useState(false);
   const [fullPage, setFullPage] = useState(false);
+  useWidgetBesideDrawer(isActive && !fullPage);
   const panelRef = useRef<HTMLDivElement>(null);
   const closeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -149,7 +152,7 @@ export function TaskDetailDrawer({ taskId, onClose }: TaskDetailDrawerProps) {
       {!fullPage && (
         <div
           className={cn(
-            "fixed inset-0 z-50 bg-black/30 transition-opacity duration-200",
+            "fixed inset-0 right-[var(--ai-dock,0px)] z-40 bg-black/30 transition-opacity duration-200",
             visible ? "opacity-100" : "opacity-0",
           )}
           onClick={handleClose}
@@ -164,10 +167,10 @@ export function TaskDetailDrawer({ taskId, onClose }: TaskDetailDrawerProps) {
         tabIndex={-1}
         onKeyDown={handleTab}
         className={cn(
-          "z-50 flex flex-col bg-background shadow-2xl outline-none transition-all duration-200 ease-out",
+          "z-40 flex flex-col bg-background shadow-2xl outline-none transition-all duration-200 ease-out",
           fullPage
             ? "absolute inset-0"
-            : "fixed right-0 top-0 h-screen w-[480px] max-w-[90vw] border-l border-border/50",
+            : "fixed bottom-0 right-[var(--ai-dock,0px)] top-[34px] w-[480px] max-w-[90vw] border-l border-border/50",
           !fullPage && (visible ? "translate-x-0" : "translate-x-full"),
         )}
       >
@@ -214,6 +217,7 @@ function TaskDetailContent({
 
   const [load, setLoad] = useState<LoadState>({ status: "loading" });
   const [task, setTask] = useState<TaskRow | null>(null);
+  useShowing(task && { kind: "task", id: task.id, title: task.title });
   const [title, setTitle] = useState("");
   const [estimateInput, setEstimateInput] = useState("");
   // The notes the editor starts from. A new version starts a new editor.

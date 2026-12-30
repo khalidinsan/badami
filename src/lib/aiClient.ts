@@ -1,3 +1,4 @@
+import { v4 as uuidv4 } from "uuid";
 import {
   findProvider,
   getAiConfig,
@@ -5,6 +6,7 @@ import {
   getConnection,
   modelProblem,
   parseModelRef,
+  type AiModel,
 } from "@/lib/aiProviders";
 import { AiError, requestAi } from "@/lib/aiTransport";
 import { useSettingsStore } from "@/stores/settingsStore";
@@ -38,6 +40,8 @@ export interface AiReply {
   tool_calls?: AiToolCall[];
   usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number };
   raw?: unknown[];
+  /** The model hit its output limit. The last tool call can be incomplete, so don't run any. */
+  cut?: boolean;
 }
 
 interface ChatOptions {
@@ -50,6 +54,12 @@ interface ChatOptions {
   /** Only sent to OpenRouter: elsewhere newer models reject these. */
   temperature?: number;
   maxTokens?: number;
+}
+
+/** Tokens to allow for one reply. Large enough for long documents, with room left for the chat. */
+export function outputLimit(model: AiModel | undefined): number {
+  const { maxOutput = 8192, contextLength = Infinity } = model ?? {};
+  return Math.floor(Math.min(16_000, maxOutput, contextLength / 4));
 }
 
 /** Send a conversation to whichever provider hosts the model and stream the reply. */
@@ -104,6 +114,7 @@ function usageOf(prompt = 0, completion = 0) {
 function openAiChat(options: ChatOptions, isOpenRouter: boolean): Protocol {
   let content = "";
   let usage: AiReply["usage"];
+  let cut = false;
   const toolCalls: AiToolCall[] = [];
 
   return {
@@ -112,7 +123,10 @@ function openAiChat(options: ChatOptions, isOpenRouter: boolean): Protocol {
       messages: options.messages.map(({ role, content, tool_calls, tool_call_id }) => ({
         role,
         content,
-        tool_calls,
+        tool_calls: tool_calls?.map((call) => ({
+          ...call,
+          function: { ...call.function, arguments: validJson(call.function.arguments) },
+        })),
         tool_call_id,
       })),
       ...(options.tools ? { tools: options.tools, tool_choice: "auto" } : {}),
@@ -124,7 +138,9 @@ function openAiChat(options: ChatOptions, isOpenRouter: boolean): Protocol {
         if (event.usage) {
           usage = usageOf(event.usage.prompt_tokens, event.usage.completion_tokens);
         }
-        const delta = event.choices?.[0]?.delta;
+        const choice = event.choices?.[0];
+        if (choice?.finish_reason === "length") cut = true;
+        const delta = choice?.delta;
         if (delta?.content) {
           content += delta.content;
           options.onText?.(delta.content);
@@ -142,8 +158,13 @@ function openAiChat(options: ChatOptions, isOpenRouter: boolean): Protocol {
       },
       reply: () => ({
         content: content || null,
-        tool_calls: toolCalls.length > 0 ? toolCalls : undefined,
+        // Results are matched by id, and some servers leave it out.
+        tool_calls:
+          toolCalls.length > 0
+            ? toolCalls.filter(Boolean).map((call) => ({ ...call, id: call.id || uuidv4() }))
+            : undefined,
         usage,
+        cut,
       }),
     },
   };
@@ -157,6 +178,7 @@ function openAiResponses(options: ChatOptions): Protocol {
   const { system, turns } = splitSystem(options.messages);
   let content = "";
   let usage: AiReply["usage"];
+  let cut = false;
   const output: any[] = [];
 
   return {
@@ -174,7 +196,7 @@ function openAiResponses(options: ChatOptions): Protocol {
             type: "function_call",
             call_id: call.id,
             name: call.function.name,
-            arguments: call.function.arguments || "{}",
+            arguments: validJson(call.function.arguments),
           })),
         ];
       }),
@@ -195,6 +217,7 @@ function openAiResponses(options: ChatOptions): Protocol {
             throw AiError.from(event.response?.error, "The model failed to reply");
           case "response.completed":
           case "response.incomplete": {
+            cut = event.type === "response.incomplete";
             const tokens = event.response?.usage;
             if (tokens) usage = usageOf(tokens.input_tokens, tokens.output_tokens);
           }
@@ -213,6 +236,7 @@ function openAiResponses(options: ChatOptions): Protocol {
           tool_calls: calls.length > 0 ? calls : undefined,
           usage,
           raw: output,
+          cut,
         };
       },
     },
@@ -240,7 +264,7 @@ function anthropicMessages(options: ChatOptions): Protocol {
         input_schema: parameters,
       })),
       // Required here, and it has to leave room for thinking.
-      max_tokens: Math.min(16000, getCachedModel(options.model)?.maxOutput ?? 8192),
+      max_tokens: outputLimit(getCachedModel(options.model)),
     },
     read: {
       event: (event) => {
@@ -290,6 +314,7 @@ function anthropicMessages(options: ChatOptions): Protocol {
           tool_calls: calls.length > 0 ? calls : undefined,
           usage: usageOf(inputTokens, outputTokens),
           raw: blocks.filter((b) => b && !(b.type === "text" && !b.text)),
+          cut: stopReason === "max_tokens" || stopReason === "model_context_window_exceeded",
         };
       },
     },
@@ -345,6 +370,16 @@ function splitSystem(messages: AiMessage[]) {
       .join("\n\n"),
     turns: messages.filter((m) => m.role !== "system"),
   };
+}
+
+/** Providers reject a saved call whose arguments are not JSON, which a cut-off reply leaves. */
+function validJson(json: string): string {
+  try {
+    JSON.parse(json);
+    return json;
+  } catch {
+    return "{}";
+  }
 }
 
 function parseObject(json: string): object {

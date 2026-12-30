@@ -25,10 +25,10 @@ import { ExpiryBadge } from "./ExpiryBadge";
 import { TotpDisplay } from "./TotpDisplay";
 import { confirmDeleteCredential } from "./deleteCredential";
 import { ErrorState, LoadingState } from "@/components/ui/view-state";
-import { copyText, decryptStored } from "@/lib/credentialSecret";
+import { copyText, decryptStored, envFileText } from "@/lib/credentialSecret";
 import { CREDENTIAL_FIELD_SCHEMAS } from "@/lib/credentialTypes";
+import { useShowing } from "@/lib/currentView";
 import { useDataChanged } from "@/lib/dataEvents";
-import { formatEnvFile } from "@/lib/envFile";
 import { toastError } from "@/lib/errors";
 import type { CredentialRow, CredentialFieldRow, CredentialTotpRow, CredentialEnvVarRow } from "@/types/db";
 import type { CredentialType, CredentialEnvironment } from "@/types/credential";
@@ -92,14 +92,6 @@ async function loadDetails(credentialId: string): Promise<Details> {
   return { fields, totp, envVars, secrets: new Map(secrets) };
 }
 
-/** Throws when a value can't be decrypted, so no file ends up with blanks. */
-function envFileText({ envVars, secrets }: Details): string {
-  const variables = envVars.map((v) => ({ key: v.var_key, value: secrets.get(v.id) ?? null }));
-  const broken = variables.filter((v) => v.value === null).map((v) => v.key);
-  if (broken.length > 0) throw new Error(`These values can't be decrypted: ${broken.join(", ")}`);
-  return formatEnvFile(variables as { key: string; value: string }[]);
-}
-
 export function CredentialDetail({
   credential,
   onBack,
@@ -108,6 +100,7 @@ export function CredentialDetail({
   const [details, setDetails] = useState<Details | null>(null);
   const [error, setError] = useState<unknown>(null);
   const latestLoad = useRef(0);
+  useShowing({ kind: "credential", id: credential.id, title: credential.name });
 
   const load = async () => {
     const current = ++latestLoad.current;
@@ -132,7 +125,7 @@ export function CredentialDetail({
 
   const copyEnv = async () => {
     try {
-      await copyText(envFileText(details!));
+      await copyText(await envFileText(details!.envVars));
       toast.success("Copied as .env", { description: "The clipboard is cleared in 30 seconds." });
     } catch (err) {
       toastError("Couldn't copy the variables", err);
@@ -141,7 +134,7 @@ export function CredentialDetail({
 
   const exportEnv = async () => {
     try {
-      const content = envFileText(details!);
+      const content = await envFileText(details!.envVars);
       const filePath = await save({
         defaultPath: env === "none" ? ".env" : `.env.${env}`,
         filters: [{ name: "Env", extensions: ["env", "txt"] }],

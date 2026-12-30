@@ -17,6 +17,7 @@ import { SaveStatus } from "@/components/projects/SaveStatus";
 import * as pageQueries from "@/db/queries/pages";
 import { useSavedContent } from "@/hooks/useSavedContent";
 import { pageContentKey, pageTitleKey, useDraftAutosave } from "@/lib/contentDrafts";
+import { useShowing } from "@/lib/currentView";
 import { emitDataChanged } from "@/lib/dataEvents";
 import { toastError } from "@/lib/errors";
 import { useSavedScroll } from "@/stores/projectViewStore";
@@ -40,6 +41,9 @@ function PageDetail() {
 function PageEditor({ projectId, pageId }: { projectId: string; pageId: string }) {
   const { pages, patchPage, deletePage } = useProjectPages();
   const [deleting, setDeleting] = useState(false);
+
+  const title = pages.find((p) => p.id === pageId)?.title;
+  useShowing(title === undefined ? null : { kind: "page", id: pageId, title });
 
   const { state, autosave, reload } = useSavedContent({
     autosaveKey: pageContentKey(pageId),

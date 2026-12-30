@@ -19,6 +19,7 @@ describe("describeAiError", () => {
     [http(400, { type: "invalid_request_error", message: "prompt is too long: 210000 tokens > 200000 maximum" }), /too long/],
     [AiError.from({ type: "overloaded_error", message: "Overloaded" }, ""), /having problems/],
     [new AiError("Could not reach api.openai.com: dns error", { code: "network" }), /Couldn't reach/],
+    [new AiError("The reply reached the length limit.", { code: "length" }), /cut off/],
     [new Error("Something else"), /reply failed/],
   ])("explains %s", (err, title) => {
     expect(describeAiError(err).title).toMatch(title);

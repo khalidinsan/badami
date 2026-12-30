@@ -3,7 +3,6 @@ import {
   Outlet,
   useNavigate,
   useParams,
-  useRouter,
 } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FolderKanban, PanelLeft } from "lucide-react";
@@ -22,12 +21,14 @@ import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state";
 import * as pageQueries from "@/db/queries/pages";
 import type { PageListItem } from "@/db/queries/pages";
-import { cancelAutosave, flushAutosave, hasPendingAutosave } from "@/lib/autosave";
+import { hasPendingAutosave } from "@/lib/autosave";
 import { confirmAction } from "@/lib/confirm";
-import { pageContentKey, pageTitleKey, unsavedDraft } from "@/lib/contentDrafts";
+import { pageTitleKey, unsavedDraft } from "@/lib/contentDrafts";
+import { useShowing } from "@/lib/currentView";
 import { emitDataChanged, useDataChanged } from "@/lib/dataEvents";
 import { toastError } from "@/lib/errors";
 import { isMacOS } from "@/lib/platform";
+import { changePage, deletePage as removePage } from "@/lib/projectPages";
 import { cn } from "@/lib/utils";
 import { useAppTabStore } from "@/stores/appTabStore";
 import { renameProjectTab, useProjectStore } from "@/stores/projectStore";
@@ -137,9 +138,14 @@ function usePageList(projectId: string) {
 function ProjectView({ project }: { project: ProjectRow }) {
   const projectId = project.id;
   const navigate = useNavigate();
-  const router = useRouter();
   const { updateProject, setArchived } = useProjectStore();
   const [{ section, sidebarOpen }, updateView] = useProjectView(projectId);
+  useShowing({
+    kind: "project",
+    id: projectId,
+    title: project.name,
+    details: { section: SECTIONS.find((s) => s.value === section)?.label },
+  });
   const { pages, error: pagesError, reload: reloadPages, patchPage } = usePageList(projectId);
   const projectTasks = useProjectTasks(projectId);
   const [editOpen, setEditOpen] = useState(false);
@@ -176,12 +182,8 @@ function ProjectView({ project }: { project: ProjectRow }) {
   };
 
   const handleRenamePage = async (id: string, title: string) => {
-    // Otherwise an older title that is still being saved could win.
-    await flushAutosave(pageTitleKey(id));
-    await pageQueries.updatePage(id, { title });
-    cancelAutosave(pageTitleKey(id));
+    await changePage({ id, project_id: projectId }, { title });
     patchPage(id, { title });
-    emitDataChanged("pages", id);
   };
 
   const deletePage = useCallback(
@@ -194,22 +196,13 @@ function ProjectView({ project }: { project: ProjectRow }) {
         destructive: true,
       });
       if (!confirmed) return;
-      const autosaves = [pageContentKey(id), pageTitleKey(id)];
       try {
-        // Let a running save finish, so it doesn't fail on a page that is gone.
-        await Promise.all(autosaves.map(flushAutosave));
-        await pageQueries.deletePage(id);
+        await removePage({ id, project_id: projectId });
       } catch (err) {
         toastError("Couldn't delete the page", err);
-        return;
-      }
-      autosaves.forEach(cancelAutosave);
-      emitDataChanged("pages", id);
-      if (router.state.location.pathname === `/projects/${projectId}/pages/${id}`) {
-        void navigate({ to: "/projects/$projectId", params: { projectId } });
       }
     },
-    [pages, projectId, navigate, router],
+    [pages, projectId],
   );
 
   const pagesContext = useMemo(

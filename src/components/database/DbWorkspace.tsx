@@ -12,6 +12,7 @@ import { QueryTab } from "@/components/database/QueryTab";
 import { TableStructureEditor } from "@/components/database/schema/TableStructureEditor";
 import { ErDiagram } from "@/components/database/er/ErDiagram";
 import { ObjectBrowser } from "@/components/database/ObjectBrowser";
+import { useShowing, type ShownItem } from "@/lib/currentView";
 import { isModKey } from "@/lib/modKey";
 import type { DbConnectionRow } from "@/types/db";
 
@@ -39,6 +40,14 @@ export function DbWorkspace(props: DbWorkspaceProps) {
   );
 }
 
+function describeTab(tab: DbTab | undefined): ShownItem | null {
+  const details = { database: tab?.database };
+  if (tab?.type === "query") {
+    return { kind: "sql_query", title: tab.title, details: { ...details, sql: tab.sqlContent ?? "" } };
+  }
+  return tab?.tableName ? { kind: "table", title: tab.tableName, details } : null;
+}
+
 function Workspace({ connection, onBackToList, onReconnect, onDisconnect }: DbWorkspaceProps) {
   const poolId = connection.id;
   const { isActive } = useTabActive();
@@ -48,6 +57,14 @@ function Workspace({ connection, onBackToList, onReconnect, onDisconnect }: DbWo
   const lostReason = useDbStore((s) => s.lostPools[poolId]);
   const activity = useDbStore((s) => s.poolActivity[poolId]);
   const { items: databases } = useDatabaseList(poolId);
+  const shownTab = tabs.find((t) => t.id === activeTabId);
+  useShowing({
+    kind: "db_connection",
+    id: poolId,
+    title: connection.name,
+    details: { database: activeDatabase, view: shownTab?.type },
+  });
+  useShowing(describeTab(shownTab));
 
   // Start in the default database, also when the selected one was dropped
   useEffect(() => {

@@ -3,10 +3,11 @@ import { AlertCircle, Check, Copy, Settings2, ShieldOff, Timer, Variable } from 
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { getCollectionVariables, getEnvVariablesByEnvironment } from "@/db/queries/api";
-import { parseAuth, parseBodyType, parseRows } from "@/lib/apiRequest";
+import { MAX_TIMEOUT, parseAuth, parseBodyType, parseRows } from "@/lib/apiRequest";
 import { cancelRequest, sendRequest } from "@/lib/apiSend";
 import { useAutosave } from "@/lib/autosave";
 import { generateCurl } from "@/lib/curlExporter";
+import { useShowing } from "@/lib/currentView";
 import { errorText, toastError } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 import { requestSaveKey, sendOptionsOf, useApiStore, type RunProblem } from "@/stores/apiStore";
@@ -23,7 +24,6 @@ import { ResponsePanel } from "./tabs/ResponsePanel";
 import { UrlBar, type VariableInfo } from "./UrlBar";
 
 const NO_ENVIRONMENTS: ApiEnvironmentRow[] = [];
-const MAX_TIMEOUT = 300;
 
 /** Variables a request can use, for the highlights in the URL. */
 function useVariableInfo(collectionId: string, environmentId: string | null) {
@@ -73,6 +73,7 @@ export function RequestBuilder({ row }: { row: ApiRequestRow }) {
   const draft = useApiStore((s) => s.drafts[row.id]);
   const request = useMemo(() => ({ ...row, ...draft }), [row, draft]);
   const { id, collection_id: collectionId } = request;
+  useShowing({ kind: "api_request", id, title: request.name });
 
   const editRequest = useApiStore((s) => s.editRequest);
   const setBodyType = useApiStore((s) => s.setBodyType);

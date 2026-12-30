@@ -39,13 +39,14 @@ export async function createConversation(data: {
     .execute();
 }
 
+/** Keeps `updated_at`: chats are listed by their latest message. */
 export async function updateConversation(
   id: string,
   data: { title?: string; model?: string; system_prompt?: string | null },
 ): Promise<void> {
   await db
     .updateTable("ai_conversations")
-    .set({ ...data, updated_at: now() })
+    .set(data)
     .where("id", "=", id)
     .execute();
 }
@@ -99,6 +100,15 @@ export async function createMessage(data: {
     .execute();
 }
 
-export async function deleteMessage(id: string): Promise<void> {
-  await db.deleteFrom("ai_messages").where("id", "=", id).execute();
+export async function updateMessage(
+  id: string,
+  data: { content?: string; tool_calls?: string; created_at?: string },
+): Promise<void> {
+  await db.updateTable("ai_messages").set(data).where("id", "=", id).execute();
+}
+
+/** All of them or, when it fails, none. */
+export async function deleteMessages(ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  await db.deleteFrom("ai_messages").where("id", "in", ids).execute();
 }

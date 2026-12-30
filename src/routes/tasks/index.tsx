@@ -1,9 +1,5 @@
-import {
-  createFileRoute,
-  useNavigate,
-  useSearch,
-} from "@tanstack/react-router";
-import { useState, useCallback, useRef, useEffect, useMemo } from "react";
+import { createFileRoute } from "@tanstack/react-router";
+import { useState, useCallback, useRef, useMemo } from "react";
 import dayjs from "dayjs";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -42,7 +38,7 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EmptyState, ErrorState } from "@/components/ui/view-state";
-import { useTabActive, useTabKeydown } from "@/components/layout/TabActive";
+import { useTabKeydown } from "@/components/layout/TabActive";
 import { useActiveProjects, useTasks } from "@/hooks/useTasks";
 import { TaskTree } from "@/components/tasks/TaskTree";
 import { TaskBoard } from "@/components/tasks/TaskBoard";
@@ -54,6 +50,7 @@ import { nextStatus } from "@/components/tasks/TaskCheckbox";
 import * as labelQueries from "@/db/queries/labels";
 import * as taskQueries from "@/db/queries/tasks";
 import { confirmAction } from "@/lib/confirm";
+import { useShowing } from "@/lib/currentView";
 import { today } from "@/lib/dateUtils";
 import { errorText, toastError } from "@/lib/errors";
 import { useOpenIntent } from "@/lib/openIntent";
@@ -93,31 +90,12 @@ function defaultsFromFilters(f: TaskFilters) {
 
 export const Route = createFileRoute("/tasks/")({
   component: () => null,
-  validateSearch: (search: Record<string, unknown>) => ({
-    selected: typeof search.selected === "string" ? search.selected : undefined,
-    list: typeof search.list === "string" ? (search.list as SmartListType) : undefined,
-  }),
 });
 
-type TasksSearch = {
-  selected?: string;
-  list?: SmartListType;
-};
+/** More selected tasks than this are only counted for the assistant. */
+const MAX_SHARED_IDS = 50;
 
-/**
- * Tasks is rendered inside tab keep-alive (often while the URL is NOT /tasks).
- * `Route.useSearch()` throws "Invariant failed" when `/tasks/` is not an active
- * match — that blanked the whole app. Read search with shouldThrow:false.
- */
 export function TasksPage() {
-  const navigate = useNavigate();
-  const { isActive } = useTabActive();
-  // Soft read: undefined when /tasks is not the active match (keep-alive safe).
-  const routeSearch = useSearch({
-    from: "/tasks/",
-    shouldThrow: false,
-  }) as TasksSearch | undefined;
-
   const {
     tasks,
     labels,
@@ -148,20 +126,6 @@ export function TasksPage() {
     bulkMoveToProject,
   } = useTasks();
 
-  // The URL only brings requests in, such as a task from Quick Search. The store
-  // holds the state, so the request is cleared once it is applied.
-  const { selected: requestedTask, list: requestedList } = routeSearch ?? {};
-  useEffect(() => {
-    if (!isActive || (!requestedTask && !requestedList)) return;
-    if (requestedTask) setSelectedTaskId(requestedTask);
-    if (requestedList) void loadTasks({ smart_list: requestedList });
-    void navigate({
-      to: "/tasks",
-      search: { selected: undefined, list: undefined },
-      replace: true,
-    });
-  }, [isActive, requestedTask, requestedList, setSelectedTaskId, loadTasks, navigate]);
-
   const [newTitle, setNewTitle] = useState("");
   const [taskSidebarOpen, setTaskSidebarOpen] = useState(true);
   const [labelDialogOpen, setLabelDialogOpen] = useState(false);
@@ -180,6 +144,7 @@ export function TasksPage() {
 
   useOpenIntent("tasks", (intent) => {
     if (intent.type === "open") setSelectedTaskId(intent.id);
+    else if (intent.type === "list") void loadTasks({ smart_list: intent.list });
     else inputRef.current?.focus();
   });
 
@@ -332,6 +297,16 @@ export function TasksPage() {
     if (filters.label_id) return labels.find((l) => l.id === filters.label_id)?.name ?? "Tasks";
     return "All Tasks";
   })();
+  useShowing({ kind: "task_list", title: activeTitle });
+  useShowing(
+    selectedIds.size > 0
+      ? {
+          kind: "selected_tasks",
+          title: `${selectedIds.size}`,
+          details: { ids: [...selectedIds].slice(0, MAX_SHARED_IDS) },
+        }
+      : null,
+  );
 
   return (
     <div className="flex h-full overflow-hidden">

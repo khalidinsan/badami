@@ -5,6 +5,7 @@ import { TabContentArea } from "@/components/layout/TabContentArea";
 import { ServerSessionHost } from "@/components/server/ServerSessionHost";
 import { useAppTabStore } from "@/stores/appTabStore";
 import { CommandPalette } from "@/components/search/CommandPalette";
+import { useWidgetWidth } from "@/components/ai/AiWidget";
 import { Toaster } from "@/components/ui/sonner";
 import { OnboardingDialog } from "@/components/OnboardingDialog";
 import { ConfirmHost } from "@/components/ConfirmHost";
@@ -17,12 +18,12 @@ import { register, unregisterAll } from "@tauri-apps/plugin-global-shortcut";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { useAppUpdater } from "@/hooks/useAppUpdater";
 import { useExpiryCheck } from "@/hooks/useExpiryCheck";
-import { useOpenTarget } from "@/hooks/useOpenTarget";
 import { useReminderChecker } from "@/hooks/useReminderChecker";
 import { useVaultAutoLock } from "@/hooks/useVaultAutoLock";
 import { acquireServiceEvents, openDoctorEmitter } from "@/stores/localDevStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { toastError } from "@/lib/errors";
+import { openTarget } from "@/lib/openTarget";
 import { isMacOS } from "@/lib/platform";
 import { useFlushOnQuit, useQuitGuard } from "@/lib/quit";
 import { LOCAL_DEV_ENABLED_SETTING_KEY } from "@/types/localDev";
@@ -54,7 +55,6 @@ function SecondaryWindow() {
 function MainWindow() {
   const location = useLocation();
   const router = useRouter();
-  const openTarget = useOpenTarget();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const activeTab = useAppTabStore((s) => s.tabs.find((t) => t.id === s.activeTabId));
 
@@ -96,7 +96,7 @@ function MainWindow() {
     return () => {
       unlisten.then((stop) => stop()).catch(() => {});
     };
-  }, [openTarget]);
+  }, []);
 
   // Rust closes the window and sets the Dock icon, so it needs these settings.
   const closeToTray = useSettingsStore((s) => s.settings.close_to_tray !== "false");
@@ -247,7 +247,16 @@ function MainWindow() {
       />
       <OnboardingDialog />
       <ConfirmHost />
-      <Toaster richColors position="bottom-right" />
+      <AppToaster />
     </MainLayout>
   );
+}
+
+const TOAST_WIDTH = 356;
+
+/** Beside the AI widget, whose message field is in the same corner. */
+function AppToaster() {
+  const widget = useWidgetWidth();
+  const right = widget === 0 ? "24px" : `clamp(24px, ${widget + 24}px, 100vw - ${TOAST_WIDTH + 24}px)`;
+  return <Toaster richColors position="bottom-right" offset={{ bottom: 24, right }} />;
 }

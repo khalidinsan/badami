@@ -12,6 +12,7 @@ import { DailyTaskList } from "@/components/planning/DailyTaskList";
 import { ImportProjectMenu } from "@/components/planning/ImportProjectMenu";
 import { TaskPool } from "@/components/planning/TaskPool";
 import { TaskDetailDrawer } from "@/components/tasks/TaskDetailDrawer";
+import { useShowing } from "@/lib/currentView";
 import { today, formatDate } from "@/lib/dateUtils";
 
 export const Route = createFileRoute("/planning/")({ component: () => null });
@@ -35,6 +36,7 @@ export function PlanningPage() {
   } = usePlanning();
 
   const [panelOpen, setPanelOpen] = useState(false);
+  useShowing(panelOpen ? { kind: "day", title: selectedDate } : null);
   const [noteText, setNoteText] = useState("");
   const [planViewMode, setPlanViewMode] = useState<PlanningViewMode>("calendar");
   const [openTaskId, setOpenTaskId] = useState<string | null>(null);

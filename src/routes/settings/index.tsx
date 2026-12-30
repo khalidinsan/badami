@@ -17,9 +17,11 @@ import { NumberSetting, SwitchSetting, TextSetting } from "@/components/settings
 import { type SettingsSectionId, useSettingsSection } from "@/components/settings/openSettings";
 import { SettingsRow as Row, SettingsSection as Section } from "@/components/settings/SettingsSection";
 import { VaultSettings } from "@/components/credentials/VaultSettings";
+import { useTabActive } from "@/components/layout/TabActive";
+import { saveTheme } from "@/lib/appSettings";
+import { useShowing } from "@/lib/currentView";
 import { toastError } from "@/lib/errors";
 import { isMacOS } from "@/lib/platform";
-import { applyTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/settings/")({
@@ -41,23 +43,28 @@ const SECTIONS: { id: SettingsSectionId; label: string; icon: LucideIcon }[] = [
 ];
 
 export function SettingsPage() {
-  const { getSetting, saveSetting } = useSettingsStore();
   const activeSection = useSettingsSection((s) => s.section);
+  const { isActive } = useTabActive();
+  useShowing({
+    kind: "settings_section",
+    title: SECTIONS.find((s) => s.id === activeSection)?.label ?? activeSection,
+  });
   const [autostart, setAutostart] = useState<boolean | null>(null);
 
+  // Again on every visit: it can be changed outside this page.
   useEffect(() => {
+    if (!isActive) return;
     isEnabled()
       .then(setAutostart)
       .catch((err) => console.error("Couldn't read the login item", err));
-  }, []);
+  }, [isActive]);
 
-  const theme = getSetting("app_theme", "dark");
+  const theme = useSettingsStore((s) => s.settings.app_theme ?? "dark");
 
-  const handleThemeChange = async (newTheme: string) => {
-    applyTheme(newTheme);
-    if (!(await saveSetting("app_theme", newTheme))) {
-      applyTheme(useSettingsStore.getState().getSetting("app_theme", "dark"));
-    }
+  const handleThemeChange = (newTheme: string) => {
+    saveTheme(newTheme).catch((err) =>
+      toastError("Couldn't save the setting", err, () => handleThemeChange(newTheme)),
+    );
   };
 
   const handleAutostartToggle = async (enabled: boolean) => {

@@ -15,6 +15,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import { useShowing } from "@/lib/currentView";
 import { cn } from "@/lib/utils";
 import { SshTerminal } from "./SshTerminal";
 import { FileManager } from "./FileManager";
@@ -47,6 +48,14 @@ const SESSION_NAMES: Record<SessionType, string> = {
   ide: "editor",
 };
 
+const VIEWS: Record<SessionType, string> = { terminal: "terminal", files: "file manager", ide: "code editor" };
+
+/** Inside the session's own `TabActiveProvider`, so only the visible one counts. */
+function ShowServer({ server, view }: { server: ServerCredentialRow; view: SessionType }) {
+  useShowing({ kind: "server", id: server.id, title: server.name, details: { view: VIEWS[view] } });
+  return null;
+}
+
 /** One session. Hidden ones stay mounted, so they must know they are hidden. */
 function SessionPane({ tab }: { tab: SessionTab }) {
   const { addTab, setStatus } = useServerSessionStore.getState();
@@ -66,6 +75,7 @@ function SessionPane({ tab }: { tab: SessionTab }) {
       )}
     >
       <TabActiveProvider value={active}>
+        <ShowServer server={server} view={tab.type} />
         {tab.type === "terminal" ? (
           <SshTerminal
             server={server}

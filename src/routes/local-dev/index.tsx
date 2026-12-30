@@ -23,6 +23,7 @@ import {
   type LocalDevTab,
 } from "@/stores/localDevStore";
 import { useAppTabStore } from "@/stores/appTabStore";
+import { useShowing } from "@/lib/currentView";
 import { isMacOS } from "@/lib/platform";
 
 export const Route = createFileRoute("/local-dev/")({
@@ -38,6 +39,7 @@ export function LocalDevPage() {
   const probeDns = useLocalDevStore((s) => s.probeDns);
   const tab = useLocalDevStore((s) => s.tab);
   const setTab = useLocalDevStore((s) => s.setTab);
+  useShowing({ kind: "local_dev_tab", title: tab });
   /** In the store so a failed service action can reveal the pane on its own. */
   const logsOpen = useLocalDevStore((s) => s.logsOpen);
   /** Only poll while a local-dev tab is the active (visible) tab — not keep-alive hidden. */

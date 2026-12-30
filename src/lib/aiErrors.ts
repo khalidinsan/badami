@@ -18,6 +18,12 @@ export function describeAiError(err: unknown): AiFailure {
   if (code === "config") {
     return { title: "AI isn't set up yet", detail: text, settings: true };
   }
+  if (code === "length") {
+    return {
+      title: "The reply was cut off",
+      detail: "The model reached its output limit before it answered. Ask for less at a time, or choose another model.",
+    };
+  }
   if (code === "network") {
     return navigator.onLine
       ? { title: "Couldn't reach the AI provider", detail: text }

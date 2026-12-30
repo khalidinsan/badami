@@ -51,6 +51,7 @@ import { useConfirmStore } from "@/lib/confirm";
 import { cn } from "@/lib/utils";
 import { isMacOS } from "@/lib/platform";
 import { Input } from "@/components/ui/input";
+import { AiWidgetButton } from "@/components/ai/AiWidget";
 import { NotificationBell } from "@/components/layout/NotificationBell";
 
 const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
@@ -235,74 +236,77 @@ export function AppTabBar() {
   const tabIds = tabs.map((t) => t.id);
 
   return (
-    <div className="relative flex h-[34px] items-center border-b border-border/60 bg-card/40">
-      {/* Scroll left indicator */}
-      {showScrollLeft && (
-        <button
-          className="absolute left-0 z-10 flex h-full w-6 items-center justify-center bg-gradient-to-r from-card/90 to-transparent"
-          aria-label="Scroll tabs left"
-          onClick={() => scrollBy(-150)}
-        >
-          <ChevronLeft className="h-3 w-3 text-muted-foreground" />
-        </button>
-      )}
+    // Above the backdrop of a drawer, so the tabs stay usable
+    <div className="relative z-[41] flex h-[34px] items-center border-b border-border/60 bg-card/40">
+      <div className="relative flex h-full min-w-0 flex-1">
+        {/* Scroll left indicator */}
+        {showScrollLeft && (
+          <button
+            className="absolute left-0 z-10 flex h-full w-6 items-center justify-center bg-gradient-to-r from-card/90 to-transparent"
+            aria-label="Scroll tabs left"
+            onClick={() => scrollBy(-150)}
+          >
+            <ChevronLeft className="h-3 w-3 text-muted-foreground" />
+          </button>
+        )}
 
-      {/* Tabs scroll area */}
-      <div
-        ref={scrollRef}
-        role="tablist"
-        aria-label="Open tabs"
-        className="flex h-full flex-1 items-center gap-0 overflow-x-auto overflow-y-hidden pl-1"
-        style={{ scrollbarWidth: "none" }}
-      >
-        <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-          <SortableContext items={tabIds} strategy={horizontalListSortingStrategy}>
-            {tabs.map((tab) => (
-              <SortableTab
-                key={tab.id}
-                tab={tab}
-                isActive={tab.id === activeTabId}
-                isRenaming={renamingTabId === tab.id}
-                renameValue={renameValue}
-                renameInputRef={renamingTabId === tab.id ? renameInputRef : undefined}
-                onRenameChange={setRenameValue}
-                onRenameSubmit={handleRenameSubmit}
-                onRenameCancel={() => setRenamingTabId(null)}
-                onClick={() => handleTabClick(tab)}
-                onMouseDown={(e) => handleMouseDown(e, tab.id)}
-                onDoubleClick={() => handleDoubleClick(tab)}
-                onClose={() => void closeWhenSafe([tab], () => closeTab(tab.id))}
-                onPin={() => pinTab(tab.id)}
-                onUnpin={() => unpinTab(tab.id)}
-                onCloseOthers={() =>
-                  void closeWhenSafe(
-                    tabs.filter((t) => t.id !== tab.id),
-                    () => closeOtherTabs(tab.id),
-                  )
-                }
-                onCloseRight={() =>
-                  void closeWhenSafe(tabs.slice(tabs.indexOf(tab) + 1), () =>
-                    closeTabsToRight(tab.id),
-                  )
-                }
-                onCloseAll={() => void closeWhenSafe(tabs, closeAllTabs)}
-                onRenameStart={() => handleDoubleClick(tab)}
-              />
-            ))}
-          </SortableContext>
-        </DndContext>
+        {/* Tabs scroll area */}
+        <div
+          ref={scrollRef}
+          role="tablist"
+          aria-label="Open tabs"
+          className="flex h-full flex-1 items-center gap-0 overflow-x-auto overflow-y-hidden pl-1"
+          style={{ scrollbarWidth: "none" }}
+        >
+          <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+            <SortableContext items={tabIds} strategy={horizontalListSortingStrategy}>
+              {tabs.map((tab) => (
+                <SortableTab
+                  key={tab.id}
+                  tab={tab}
+                  isActive={tab.id === activeTabId}
+                  isRenaming={renamingTabId === tab.id}
+                  renameValue={renameValue}
+                  renameInputRef={renamingTabId === tab.id ? renameInputRef : undefined}
+                  onRenameChange={setRenameValue}
+                  onRenameSubmit={handleRenameSubmit}
+                  onRenameCancel={() => setRenamingTabId(null)}
+                  onClick={() => handleTabClick(tab)}
+                  onMouseDown={(e) => handleMouseDown(e, tab.id)}
+                  onDoubleClick={() => handleDoubleClick(tab)}
+                  onClose={() => void closeWhenSafe([tab], () => closeTab(tab.id))}
+                  onPin={() => pinTab(tab.id)}
+                  onUnpin={() => unpinTab(tab.id)}
+                  onCloseOthers={() =>
+                    void closeWhenSafe(
+                      tabs.filter((t) => t.id !== tab.id),
+                      () => closeOtherTabs(tab.id),
+                    )
+                  }
+                  onCloseRight={() =>
+                    void closeWhenSafe(tabs.slice(tabs.indexOf(tab) + 1), () =>
+                      closeTabsToRight(tab.id),
+                    )
+                  }
+                  onCloseAll={() => void closeWhenSafe(tabs, closeAllTabs)}
+                  onRenameStart={() => handleDoubleClick(tab)}
+                />
+              ))}
+            </SortableContext>
+          </DndContext>
+        </div>
+
+        {/* Scroll right indicator */}
+        {showScrollRight && (
+          <button
+            className="absolute right-0 z-10 flex h-full w-6 items-center justify-center bg-gradient-to-l from-card/90 to-transparent"
+            aria-label="Scroll tabs right"
+            onClick={() => scrollBy(150)}
+          >
+            <ChevronRight className="h-3 w-3 text-muted-foreground" />
+          </button>
+        )}
       </div>
-
-      {/* Scroll right indicator */}
-      {showScrollRight && (
-        <button
-          className="absolute right-8 z-10 flex h-full w-6 items-center justify-center bg-gradient-to-l from-card/90 to-transparent"
-          aria-label="Scroll tabs right"
-          onClick={() => scrollBy(150)}
-        >
-          <ChevronRight className="h-3 w-3 text-muted-foreground" />
-        </button>
-      )}
 
       {/* New tab button */}
       <DropdownMenu>
@@ -324,6 +328,7 @@ export function AppTabBar() {
         </DropdownMenuContent>
       </DropdownMenu>
 
+      <AiWidgetButton />
       <NotificationBell />
     </div>
   );

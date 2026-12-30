@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { Sidebar } from "./Sidebar";
+import { AiWidget } from "@/components/ai/AiWidget";
 import { AppTabBar } from "./AppTabBar";
 
 interface MainLayoutProps {
@@ -49,9 +50,12 @@ export function MainLayout({ children }: MainLayoutProps) {
       <Sidebar collapsed={collapsed} onCollapsedChange={handleCollapsedChange} />
       <div className="flex min-w-0 flex-1 flex-col">
         <AppTabBar />
-        <main id="main-content" className="relative min-w-0 flex-1 overflow-y-auto">
-          {children}
-        </main>
+        <div className="relative flex min-h-0 flex-1">
+          <main id="main-content" className="relative min-w-0 flex-1 overflow-y-auto">
+            {children}
+          </main>
+          <AiWidget />
+        </div>
       </div>
     </div>
   );

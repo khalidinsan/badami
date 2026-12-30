@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Bot, Loader2, PanelLeft, WifiOff } from "lucide-react";
 import { useCloseInnerTab, useTabKeydown } from "@/components/layout/TabActive";
 import { ErrorState, LoadingState } from "@/components/ui/view-state";
+import { useShowing } from "@/lib/currentView";
 import { isMacOS } from "@/lib/platform";
 import { useUnsavedWork } from "@/lib/quit";
 import { serverErrorText } from "@/lib/serverErrors";
@@ -118,6 +119,11 @@ function Ide({ host }: { host: string }) {
 function Workspace({ workingDir }: { workingDir: string }) {
   const session = useIdeSession();
   const activeTab = useIdeStore((s) => s.tabs.find((t) => t.path === s.activeFile));
+  useShowing(
+    activeTab
+      ? { kind: "remote_file", title: activeTab.path, details: { unsaved_changes: activeTab.isDirty } }
+      : null,
+  );
   const sidebarOpen = useIdeStore((s) => s.sidebarOpen);
   const aiSidebarOpen = useIdeStore((s) => s.aiSidebarOpen);
   const agentRunning = useIdeAgent((s) => s.running);
