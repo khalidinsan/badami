@@ -46,19 +46,21 @@ export function IdeMenu({ x, y, items, onClose }: Props) {
     <div
       ref={ref}
       role="menu"
-      className="fixed z-[300] rounded border border-[#454545] bg-[#252526] py-1 shadow-lg"
+      className="glass fixed z-[300] min-w-[9rem] animate-in rounded-2xl p-1.5 fade-in-0 zoom-in-95"
       style={position}
     >
       {items.map((item, i) =>
         item === "separator" ? (
-          <div key={i} className="my-0.5 h-px bg-[#454545]" />
+          <div key={i} className="-mx-1 my-1 h-px bg-border" />
         ) : (
           <button
             key={item.label}
             role="menuitem"
             className={cn(
-              "w-full px-3 py-1 text-left text-xs hover:bg-[#37373d]",
-              item.destructive ? "text-[#e55]" : "text-[#ccc]",
+              "w-full rounded-lg px-2 py-1.5 text-left text-[13px] outline-none transition-colors",
+              item.destructive
+                ? "text-danger-ink hover:bg-danger-soft focus-visible:bg-danger-soft"
+                : "hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent",
             )}
             onClick={() => {
               onClose();

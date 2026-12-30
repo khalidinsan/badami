@@ -1,368 +1,582 @@
-import { useEffect, useRef, useCallback, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Terminal } from "@xterm/xterm";
-import { FitAddon } from "@xterm/addon-fit";
-import { WebLinksAddon } from "@xterm/addon-web-links";
-import { SearchAddon } from "@xterm/addon-search";
-import "@xterm/xterm/css/xterm.css";
+import { invoke } from "@tauri-apps/api/core";
 import {
-  Wifi,
-  WifiOff,
-  Loader2,
-  Clock,
-  Search,
-  X,
-  FolderOpen,
   BookMarked,
+  ClipboardPaste,
+  Columns2,
+  Copy,
+  Eraser,
+  FileDown,
+  FolderOpen,
+  Keyboard,
+  Rows2,
+  Search,
+  TextSelect,
+  X,
 } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { cn } from "@/lib/utils";
-import { getTerminalTheme } from "@/lib/terminalThemes";
+import { v4 as uuidv4 } from "uuid";
+import { useCloseInnerTab, useTabActive, useTabKeydown } from "@/components/layout/TabActive";
+import { ContextMenuItem, ContextMenuLabel, ContextMenuSeparator } from "@/components/ui/context-menu";
+import type { SshConnectionStatus, SshSessionState } from "@/hooks/useSshSession";
+import { confirmAction } from "@/lib/confirm";
+import { toastError } from "@/lib/errors";
+import { isTerminalReply, pastedLines } from "@/lib/terminalText";
 import { useSettingsStore } from "@/stores/settingsStore";
-import {
-  useSshSession,
-  type SshConnectionStatus,
-} from "@/hooks/useSshSession";
 import type { ServerCredentialRow } from "@/types/db";
-import { shellQuote } from "@/lib/remoteFiles";
-import { resolveServerAuth } from "@/lib/serverAuth";
-import { classifyConnectionError } from "@/lib/serverErrors";
-import { useServerStore } from "@/stores/serverStore";
 import { SavedCommandsPanel } from "./SavedCommandsPanel";
+import { ServerForm } from "./ServerForm";
+import { ConnectionStatus } from "./session/ConnectionStatus";
+import { ConnectPanel } from "./session/ConnectPanel";
+import { ConsoleButton } from "./session/ConsoleButton";
+import { PaneDivider } from "./session/PaneDivider";
+import {
+  layoutPanes,
+  MAX_PANES,
+  paneBeside,
+  paneIds,
+  removePane,
+  setRatio,
+  splitPane,
+  type PaneTree,
+  type SplitDirection,
+} from "./session/panes";
+import { mainStatus } from "./session/sessionStatus";
+import { actionKeys, terminalAction, withKeys, type TerminalAction } from "./session/terminalActions";
+import { DEFAULT_FONT_SIZE, TerminalPane, type PaneHandle } from "./session/TerminalPane";
+import { TerminalSearch, type FindOptions, type FindResult } from "./session/TerminalSearch";
+
+/** How long the joined plugs stay before the terminal shows */
+const CONNECTED_SHOWN_MS = 650;
+const PANEL_SPRING = { type: "spring", stiffness: 420, damping: 34 } as const;
+const MIN_FONT_SIZE = 8;
+const MAX_FONT_SIZE = 32;
 
 interface SshTerminalProps {
+  /** Session tab */
+  sessionId: string;
   server: ServerCredentialRow;
   onStatusChange?: (status: SshConnectionStatus) => void;
+  /** The shell reported the folder it is in */
+  onFolderChange?: (folder: string) => void;
   onOpenFileManager?: () => void;
-  /** Auto-cd into this path after connecting */
+  /** Bring this session on screen */
+  onShow: () => void;
+  /** Close this session */
+  onClose: () => void;
+  /** Folder to start in */
   initialCdPath?: string;
 }
 
-export function SshTerminal({ server, onStatusChange, onOpenFileManager, initialCdPath }: SshTerminalProps) {
-  const termRef = useRef<HTMLDivElement>(null);
-  const xtermRef = useRef<Terminal | null>(null);
-  const fitAddonRef = useRef<FitAddon | null>(null);
-  const searchAddonRef = useRef<SearchAddon | null>(null);
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [elapsedStr, setElapsedStr] = useState("");
+/** A terminal tab: up to four shells on one server, side by side. */
+export function SshTerminal({
+  sessionId,
+  server,
+  onStatusChange,
+  onFolderChange,
+  onOpenFileManager,
+  onShow,
+  onClose,
+  initialCdPath,
+}: SshTerminalProps) {
+  const { isActive } = useTabActive();
+  const rootRef = useRef<HTMLDivElement>(null);
+  const handles = useRef(new Map<string, PaneHandle>());
+
+  const [tree, setTree] = useState<PaneTree>({ pane: sessionId });
+  const [activePane, setActivePane] = useState(sessionId);
+  /** In the order they were opened, for their names */
+  const [opened, setOpened] = useState([{ id: sessionId, number: 1, startFolder: initialCdPath }]);
+  const [states, setStates] = useState<Record<string, SshSessionState>>({});
+  const [folders, setFolders] = useState<Record<string, string>>({});
+  const [typeInAll, setTypeInAll] = useState(false);
+
+  const [findOptions, setFindOptions] = useState<FindOptions | null>(null);
+  const [findFocus, setFindFocus] = useState(0);
+  const [found, setFound] = useState<FindResult>(null);
   const [commandsPanelOpen, setCommandsPanelOpen] = useState(false);
-  const { touchServerConnected } = useServerStore();
+  const [editing, setEditing] = useState(false);
+  /** The terminal has taken the place of the connection panel */
+  const [revealed, setRevealed] = useState(false);
+  /** For the menu, as it was when it opened */
+  const [hasSelection, setHasSelection] = useState(false);
 
-  const { getSetting } = useSettingsStore();
-  const fontSize = Number(getSetting("ssh_terminal_font_size", "13"));
-  const fontFamily = getSetting("ssh_terminal_font_family", "JetBrains Mono");
-  const themeName = getSetting("ssh_terminal_theme", "dark");
-  const keepaliveSecs = Number(getSetting("ssh_keepalive_interval", "30")) || 30;
+  const { panes, dividers } = useMemo(() => layoutPanes(tree), [tree]);
+  const split = panes.length > 1;
+  const full = panes.length >= MAX_PANES;
+  const state: SshSessionState | undefined = states[activePane];
+  const connected = state?.status === "connected";
+  const pane = () => handles.current.get(activePane);
 
-  const handleOutput = useCallback((data: string) => {
-    xtermRef.current?.write(data);
+  // ── What the panes report ─────────────────────────────────────────
+
+  const handleHandle = useCallback((id: string, handle: PaneHandle | null) => {
+    if (handle) handles.current.set(id, handle);
+    else handles.current.delete(id);
+  }, []);
+  const handleState = useCallback(
+    (id: string, next: SshSessionState) => setStates((s) => ({ ...s, [id]: next })),
+    [],
+  );
+  const handleFolder = useCallback(
+    (id: string, folder: string) => setFolders((f) => (f[id] === folder ? f : { ...f, [id]: folder })),
+    [],
+  );
+  const activePaneRef = useRef(activePane);
+  activePaneRef.current = activePane;
+  const handleFound = useCallback((id: string, result: FindResult) => {
+    if (id === activePaneRef.current) setFound(result);
   }, []);
 
-  const {
-    status,
-    connectedAt,
-    connect,
-    write,
-    resize,
-  } = useSshSession({
-    onOutput: handleOutput,
-    onStatusChange,
-    autoReconnect: getSetting("ssh_auto_reconnect", "true") === "true",
-    maxReconnectAttempts: Number(getSetting("ssh_auto_reconnect_max_attempts", "5")) || 5,
-    keepaliveSecs,
-  });
-
-  /** Fit to the container. While hidden it measures nonsense, so keep the last size. */
-  const fitVisible = useCallback((): boolean => {
-    if (!termRef.current?.clientWidth) return false;
-    try {
-      fitAddonRef.current?.fit();
-      return true;
-    } catch {
-      return false;
-    }
-  }, []);
-
-  // Send correct terminal size to PTY once connected
-  const prevStatusRef = useRef<SshConnectionStatus>("idle");
+  const status = mainStatus(panes.flatMap(({ id }) => states[id] ?? []));
+  useEffect(() => onStatusChange?.(status), [status]);
+  const folder = folders[activePane];
   useEffect(() => {
-    if (status === "connected" && prevStatusRef.current !== "connected") {
-      // Just became connected — sync PTY size with actual terminal dimensions
-      if (xtermRef.current) {
-        fitVisible();
-        const { cols, rows } = xtermRef.current;
-        resize(cols, rows);
-      }
-    }
-    prevStatusRef.current = status;
-  }, [status, resize, fitVisible]);
+    if (folder) onFolderChange?.(folder);
+  }, [folder]);
 
-  // Initialize xterm
+  const connectedOnce = panes.some(({ id }) => states[id]?.connectedOnce);
   useEffect(() => {
-    if (!termRef.current) return;
-
-    const theme = getTerminalTheme(themeName);
-    const term = new Terminal({
-      cursorBlink: true,
-      cursorStyle: "block",
-      fontSize,
-      fontFamily: `"${fontFamily}", "Menlo", "Courier New", monospace`,
-      theme,
-      scrollback: 10000,
-      allowProposedApi: true,
-      convertEol: true,
-    });
-
-    const fitAddon = new FitAddon();
-    const webLinksAddon = new WebLinksAddon();
-    const searchAddon = new SearchAddon();
-
-    term.loadAddon(fitAddon);
-    term.loadAddon(webLinksAddon);
-    term.loadAddon(searchAddon);
-
-    term.open(termRef.current);
-
-    xtermRef.current = term;
-    fitAddonRef.current = fitAddon;
-    searchAddonRef.current = searchAddon;
-    fitVisible();
-
-    // Forward user input to SSH (normalize line endings for multiline paste)
-    const inputDisposable = term.onData((data) => {
-      const normalized = data.replace(/(?<!\r)\n/g, "\r");
-      write(normalized);
-    });
-
-    // Handle resize
-    const resizeObserver = new ResizeObserver(() => {
-      if (fitVisible()) resize(term.cols, term.rows);
-    });
-    resizeObserver.observe(termRef.current);
-
-    return () => {
-      inputDisposable.dispose();
-      resizeObserver.disconnect();
-      term.dispose();
-      xtermRef.current = null;
-      fitAddonRef.current = null;
-      searchAddonRef.current = null;
-    };
-  }, [fontSize, fontFamily, themeName]);
-
-  const doConnect = useCallback(async () => {
-    const print = (text: string) => xtermRef.current?.write(text);
-    try {
-      print(`\x1b[33mConnecting to ${server.host}:${server.port}...\x1b[0m\r\n`);
-      await connect(async () => ({
-        host: server.host,
-        port: server.port,
-        username: server.username,
-        ...(await resolveServerAuth(server)),
-      }));
-
-      // Auto-cd if initialCdPath was requested
-      if (initialCdPath) {
-        setTimeout(() => write(`cd ${shellQuote(initialCdPath)}\n`), 300);
-      }
-
-      // Update last_connected_at (optimistic, no full reload)
-      touchServerConnected(server.id);
-    } catch (err) {
-      const { title, detail } = classifyConnectionError(err);
-      print(`\r\n\x1b[31m${title}: ${detail}\x1b[0m\r\n`);
-    }
-  }, [server, connect, write, initialCdPath, touchServerConnected]);
-
-  // Connect once. In a timeout, so that StrictMode's extra mount in
-  // development doesn't open a second connection.
-  const connectRef = useRef(doConnect);
-  connectRef.current = doConnect;
-  useEffect(() => {
-    const timer = setTimeout(() => void connectRef.current(), 0);
+    if (!connectedOnce || revealed) return;
+    const timer = setTimeout(() => setRevealed(true), CONNECTED_SHOWN_MS);
     return () => clearTimeout(timer);
-  }, []);
+  }, [connectedOnce, revealed]);
 
-  // Elapsed time ticker
+  // ── Panes ─────────────────────────────────────────────────────────
+
+  // Moving to another pane also moves the keyboard and the search.
+  const shownFind = useRef(activePane);
   useEffect(() => {
-    if (!connectedAt) {
-      setElapsedStr("");
+    if (shownFind.current === activePane) return;
+    handles.current.get(shownFind.current)?.endFind();
+    shownFind.current = activePane;
+    setFound(null);
+    if (findOptions) pane()?.find(findOptions, "first");
+  }, [activePane, findOptions]);
+
+  const moveTo = (id: string | undefined) => {
+    if (!id) return;
+    setActivePane(id);
+    handles.current.get(id)?.focus();
+  };
+
+  const addPane = (direction: SplitDirection) => {
+    if (full || !revealed) return;
+    const id = uuidv4();
+    setTree(splitPane(tree, activePane, direction, id, uuidv4()));
+    const number = Math.max(...opened.map((p) => p.number)) + 1;
+    setOpened([...opened, { id, number, startFolder: folders[activePane] }]);
+    setActivePane(id);
+  };
+
+  const closePane = (id: string) => {
+    if (!split) {
+      onClose();
       return;
     }
-    const update = () => {
-      const secs = Math.floor((Date.now() - connectedAt) / 1000);
-      const h = Math.floor(secs / 3600);
-      const m = Math.floor((secs % 3600) / 60);
-      const s = secs % 60;
-      setElapsedStr(
-        h > 0
-          ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`
-          : `${m}:${String(s).padStart(2, "0")}`,
-      );
-    };
-    update();
-    const interval = setInterval(update, 1000);
-    return () => clearInterval(interval);
-  }, [connectedAt]);
+    const next = removePane(tree, id);
+    const rest = paneIds(next);
+    if (id === activePane) {
+      const sides = ["left", "up", "right", "down"] as const;
+      const beside = sides.map((side) => paneBeside(tree, id, side)).find((other) => other && rest.includes(other));
+      moveTo(beside ?? rest[0]);
+    }
+    if (rest.length === 1) setTypeInAll(false);
+    setTree(next);
+    const without = <T,>({ [id]: _closed, ...others }: Record<string, T>) => others;
+    setOpened((o) => o.filter((p) => p.id !== id));
+    setStates(without);
+    setFolders(without);
+  };
+  useCloseInnerTab(() => {
+    if (!split) return false;
+    closePane(activePane);
+    return true;
+  });
 
-  // Search
-  const handleSearch = (query: string) => {
-    setSearchQuery(query);
-    if (query) {
-      searchAddonRef.current?.findNext(query, { incremental: true });
+  // ── Input ─────────────────────────────────────────────────────────
+
+  const targets = (id: string): PaneHandle[] =>
+    (typeInAll ? panes.map((p) => p.id) : [id]).flatMap((target) => handles.current.get(target) ?? []);
+
+  const handleInput = (id: string, data: string) => {
+    const to = isTerminalReply(data) ? [handles.current.get(id)] : targets(id);
+    for (const handle of to) handle?.type(data);
+  };
+
+  const paste = async (id: string, text: string) => {
+    if (!text) return;
+    const to = targets(id);
+    const lines = pastedLines(text);
+    if (lines > 1 && to.some((handle) => !handle.takesPastes())) {
+      const confirmed = await confirmAction({
+        title: `Paste ${lines} lines?`,
+        description:
+          "This program takes each line as soon as it arrives. In a shell, every line runs as a command.",
+        confirmLabel: `Paste ${lines} lines`,
+      });
+      handles.current.get(id)?.focus();
+      if (!confirmed) return;
+    }
+    for (const handle of to) handle.paste(text);
+  };
+
+  const pasteClipboard = async () => {
+    const id = activePane;
+    try {
+      await paste(id, await invoke<string>("read_clipboard_text"));
+    } catch (err) {
+      toastError("Couldn't paste", err);
     }
   };
 
-  const handleSearchNext = () => searchAddonRef.current?.findNext(searchQuery);
-  const handleSearchPrev = () => searchAddonRef.current?.findPrevious(searchQuery);
+  const runSavedCommand = async (command: string, run: boolean) => {
+    if (run) {
+      for (const handle of targets(activePane)) {
+        handle.paste(command);
+        handle.type("\r");
+      }
+    } else await paste(activePane, command);
+    pane()?.focus();
+  };
+
+  // ── Search ────────────────────────────────────────────────────────
+
+  const openFind = () => {
+    setFindOptions((o) => o ?? { query: "", caseSensitive: false, regex: false });
+    setFindFocus((n) => n + 1);
+  };
+  const changeFind = (options: FindOptions) => {
+    setFindOptions(options);
+    if (options.query) pane()?.find(options, "first");
+    else {
+      setFound(null);
+      pane()?.endFind();
+    }
+  };
+  const stepFind = (back: boolean) => {
+    if (findOptions?.query) pane()?.find(findOptions, back ? "previous" : "next");
+  };
+  const closeFind = () => {
+    setFindOptions(null);
+    setFound(null);
+    pane()?.endFind();
+    pane()?.focus();
+  };
+
+  // ── Actions, from keys and the menu ───────────────────────────────
+
+  const setFontSize = (size: number) =>
+    void useSettingsStore
+      .getState()
+      .saveSetting("ssh_terminal_font_size", String(Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, size))));
+  const fontSize = () =>
+    Number(useSettingsStore.getState().getSetting("ssh_terminal_font_size")) || DEFAULT_FONT_SIZE;
+
+  const act = (action: TerminalAction) => {
+    switch (action) {
+      case "copy":
+        return pane()?.copy();
+      case "paste":
+        return void pasteClipboard();
+      case "selectAll":
+        return pane()?.selectAll();
+      case "find":
+        return openFind();
+      case "findNext":
+      case "findPrevious":
+        return stepFind(action === "findPrevious");
+      case "splitRight":
+        return addPane("right");
+      case "splitDown":
+        return addPane("down");
+      case "closePane":
+        return closePane(activePane);
+      case "bigger":
+        return setFontSize(fontSize() + 1);
+      case "smaller":
+        return setFontSize(fontSize() - 1);
+      case "normalSize":
+        return setFontSize(DEFAULT_FONT_SIZE);
+      default:
+        return moveTo(paneBeside(tree, activePane, action));
+    }
+  };
+
+  useTabKeydown((e) => {
+    const action = terminalAction(e);
+    const focused = document.activeElement;
+    if (!action || e.defaultPrevented || !revealed) return;
+    if (focused && focused !== document.body && !rootRef.current?.contains(focused)) return;
+    e.preventDefault();
+    act(action);
+  });
+
+  const menuItem = (
+    action: TerminalAction,
+    label: string,
+    Icon: typeof Copy,
+    disabled = false,
+  ) => (
+    <ContextMenuItem disabled={disabled} onSelect={() => act(action)}>
+      <Icon />
+      {label}
+      <span className="ml-auto pl-6 text-[11px] text-muted-foreground">{actionKeys(action)}</span>
+    </ContextMenuItem>
+  );
+  const menu = (
+    <>
+      {menuItem("copy", "Copy", Copy, !hasSelection)}
+      {menuItem("paste", "Paste", ClipboardPaste, !connected)}
+      {menuItem("selectAll", "Select all", TextSelect)}
+      <ContextMenuSeparator />
+      {menuItem("find", "Find", Search)}
+      <ContextMenuItem onSelect={() => pane()?.clear()}>
+        <Eraser />
+        Clear
+      </ContextMenuItem>
+      <ContextMenuItem onSelect={() => void pane()?.saveOutput()}>
+        <FileDown />
+        Save output to a file
+      </ContextMenuItem>
+      <ContextMenuSeparator />
+      {full && <ContextMenuLabel>{`A tab holds ${MAX_PANES} panes at most`}</ContextMenuLabel>}
+      {menuItem("splitRight", "Split right", Columns2, full)}
+      {menuItem("splitDown", "Split down", Rows2, full)}
+      {split && (
+        <>
+          <ContextMenuItem onSelect={() => setTypeInAll(!typeInAll)}>
+            <Keyboard />
+            {typeInAll ? "Type in this pane only" : "Type in all panes"}
+          </ContextMenuItem>
+          {menuItem("closePane", "Close pane", X)}
+        </>
+      )}
+    </>
+  );
+
+  const splitTitle = (label: string, action: TerminalAction) =>
+    full ? `${label}: a tab holds ${MAX_PANES} panes at most` : withKeys(label, action);
+  const paneNames = new Map(
+    opened.map(({ id, number }) => {
+      const at = folders[id]?.split("/").filter(Boolean).pop() ?? (folders[id] ? "/" : null);
+      return [id, split ? `Shell ${number}${at ? `, ${at}` : ""}` : `Terminal on ${server.name}`];
+    }),
+  );
 
   return (
-    <div className="flex h-full flex-col">
-      {/* Status bar */}
-      <div className="flex items-center justify-between border-b border-border/40 bg-card/50 px-3 py-1.5">
-        <div className="flex items-center gap-2">
-          <div
-            className={cn(
-              "flex items-center gap-1.5 text-[11px] font-medium",
-              status === "connected"
-                ? "text-green-500"
-                : status === "connecting" || status === "reconnecting"
-                  ? "text-yellow-500"
-                  : "text-muted-foreground/50",
-            )}
-          >
-            {status === "connected" && <Wifi className="h-3 w-3" />}
-            {(status === "connecting" || status === "reconnecting") && <Loader2 className="h-3 w-3 animate-spin" />}
-            {(status === "disconnected" || status === "idle") && (
-              <WifiOff className="h-3 w-3" />
-            )}
-            <span className="capitalize">{status}</span>
-          </div>
-          <span className="text-[11px] text-muted-foreground">
-            {server.username}@{server.host}:{server.port}
-          </span>
-          {elapsedStr && (
-            <span className="flex items-center gap-1 text-[11px] text-muted-foreground/60">
-              <Clock className="h-2.5 w-2.5" />
-              {elapsedStr}
-            </span>
+    <div ref={rootRef} data-terminal-tab className="relative h-full">
+      {/* Laid out from the start, so that the shell opens with the right size */}
+      <motion.div
+        inert={!connectedOnce}
+        initial={false}
+        animate={{ opacity: revealed ? 1 : 0 }}
+        transition={{ duration: 0.25 }}
+        className="bg-console elev-card flex h-full flex-col overflow-hidden rounded-2xl"
+      >
+        <div className="flex h-11 shrink-0 items-center gap-1 border-b border-white/8 px-3">
+          {state && (
+            <ConnectionStatus
+              state={state}
+              onReconnectNow={() => void pane()?.connection.reconnectNow()}
+              onReconnect={() => void pane()?.connection.connect()}
+            />
           )}
-        </div>
-        <div className="flex items-center gap-1">
+          {split && (
+            <ConsoleButton
+              label="Type in all panes"
+              pressed={typeInAll}
+              onClick={() => {
+                setTypeInAll(!typeInAll);
+                pane()?.focus();
+              }}
+            >
+              <Keyboard />
+            </ConsoleButton>
+          )}
+          <ConsoleButton
+            label="Split right"
+            title={splitTitle("Split right", "splitRight")}
+            disabled={full}
+            onClick={() => addPane("right")}
+          >
+            <Columns2 />
+          </ConsoleButton>
+          <ConsoleButton
+            label="Split down"
+            title={splitTitle("Split down", "splitDown")}
+            disabled={full}
+            onClick={() => addPane("down")}
+          >
+            <Rows2 />
+          </ConsoleButton>
           {onOpenFileManager && (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-6 w-6"
-              onClick={onOpenFileManager}
-              aria-label="Open file manager"
-              title="Open file manager"
-            >
-              <FolderOpen className="h-3 w-3" />
-            </Button>
+            <ConsoleButton label="Open file manager" onClick={onOpenFileManager}>
+              <FolderOpen />
+            </ConsoleButton>
           )}
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-6 w-6"
+          <ConsoleButton
+            label="Saved commands"
+            pressed={commandsPanelOpen}
             onClick={() => setCommandsPanelOpen(!commandsPanelOpen)}
-            aria-label="Saved commands"
-            title="Saved commands"
           >
-            <BookMarked className="h-3 w-3" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-6 w-6"
-            onClick={() => setSearchOpen(!searchOpen)}
-            aria-label="Search the terminal"
-            title="Search the terminal"
+            <BookMarked />
+          </ConsoleButton>
+          <ConsoleButton
+            label="Find"
+            title={withKeys("Find", "find")}
+            pressed={findOptions !== null}
+            onClick={() => (findOptions ? closeFind() : openFind())}
           >
-            <Search className="h-3 w-3" />
-          </Button>
-          {status === "disconnected" && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-6 gap-1 px-2 text-[11px]"
-              onClick={() => void doConnect()}
+            <Search />
+          </ConsoleButton>
+        </div>
+
+        {typeInAll && (
+          <div
+            role="status"
+            className="flex shrink-0 items-center gap-2 border-b border-white/8 bg-[#ffc98f]/15 py-1 pr-2 pl-3 text-xs text-[#ffc98f]"
+          >
+            <Keyboard className="size-3.5 shrink-0" />
+            <span className="min-w-0 flex-1">
+              {`What you type, paste, or run goes to all ${panes.length} panes.`}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setTypeInAll(false);
+                pane()?.focus();
+              }}
+              className="h-6 shrink-0 rounded-full bg-[#ffc98f]/20 px-2.5 font-semibold outline-none transition-colors duration-150 hover:bg-[#ffc98f]/30 focus-visible:ring-2 focus-visible:ring-ring"
             >
-              Reconnect
-            </Button>
-          )}
-        </div>
-      </div>
+              Turn off
+            </button>
+          </div>
+        )}
 
-      {/* Search bar */}
-      {searchOpen && (
-        <div className="flex items-center gap-2 border-b border-border/40 bg-card/30 px-3 py-1.5">
-          <Search className="h-3 w-3 text-muted-foreground" />
-          <Input
-            autoFocus
-            value={searchQuery}
-            onChange={(e) => handleSearch(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.shiftKey ? handleSearchPrev() : handleSearchNext();
-              }
-              if (e.key === "Escape") {
-                setSearchOpen(false);
-                setSearchQuery("");
-              }
-            }}
-            placeholder="Search terminal..."
-            className="h-6 border-0 bg-transparent px-0 text-xs shadow-none focus-visible:ring-0"
+        {findOptions && (
+          <TerminalSearch
+            options={findOptions}
+            result={found}
+            focusKey={findFocus}
+            onChange={changeFind}
+            onStep={stepFind}
+            onClose={closeFind}
           />
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-5 w-5"
-            onClick={() => {
-              setSearchOpen(false);
-              setSearchQuery("");
-            }}
-            aria-label="Close search"
-          >
-            <X className="h-3 w-3" />
-          </Button>
-        </div>
-      )}
+        )}
 
-      {/* Terminal + Commands panel */}
-      <div className="relative flex-1 overflow-hidden">
-        <div ref={termRef} className="h-full w-full overflow-hidden" />
-        <AnimatePresence>
-          {commandsPanelOpen && (
-            <>
+        {/* Panes + Commands panel */}
+        <div
+          className="relative min-h-0 flex-1 overflow-hidden"
+          onContextMenuCapture={() => setHasSelection(pane()?.hasSelection() ?? false)}
+        >
+          {/* In the order they were opened: moving a pane in the page would close its connection. */}
+          {opened.map(({ id, startFolder }) => {
+            const box = panes.find((p) => p.id === id)?.box;
+            if (!box) return null;
+            return (
+              <TerminalPane
+                key={id}
+                id={id}
+                name={paneNames.get(id) ?? ""}
+                server={server}
+                style={{
+                  left: `${box.x * 100}%`,
+                  top: `${box.y * 100}%`,
+                  width: `${box.width * 100}%`,
+                  height: `${box.height * 100}%`,
+                }}
+                split={split}
+                active={id === activePane}
+                onScreen={isActive && connectedOnce}
+                typedByAll={typeInAll}
+                covered={!revealed}
+                clearOfAiButton={box.x + box.width > 0.999 && box.y + box.height > 0.999}
+                startFolder={startFolder}
+                menu={menu}
+                onHandle={handleHandle}
+                onState={handleState}
+                onFolder={handleFolder}
+                onInput={handleInput}
+                onPaste={(target, text) => void paste(target, text)}
+                onFound={handleFound}
+                onMenuClosed={() => {
+                  if (!rootRef.current?.querySelector("[role=search] input:focus")) pane()?.focus();
+                }}
+                onActivate={setActivePane}
+                onEdit={() => setEditing(true)}
+                onShow={() => {
+                  onShow();
+                  setActivePane(id);
+                }}
+                onClose={closePane}
+              />
+            );
+          })}
+          {dividers.map((divider) => (
+            <PaneDivider
+              key={divider.id}
+              divider={divider}
+              onChange={(ratio) => setTree((t) => setRatio(t, divider.id, ratio))}
+            />
+          ))}
+          <AnimatePresence>
+            {commandsPanelOpen && (
               <motion.div
+                key="commands-scrim"
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
-                transition={{ duration: 0.15 }}
-                className="absolute inset-0 z-10 bg-black/30"
+                transition={{ duration: 0.16 }}
+                className="absolute inset-0 z-20 bg-[#0b1430]/40"
                 onClick={() => setCommandsPanelOpen(false)}
               />
+            )}
+            {commandsPanelOpen && (
               <motion.div
-                initial={{ x: "100%" }}
+                key="commands"
+                initial={{ x: "105%" }}
                 animate={{ x: 0 }}
-                exit={{ x: "100%" }}
-                transition={{ duration: 0.2, ease: "easeOut" }}
-                className="absolute right-0 top-0 z-20 h-full w-[280px] border-l border-border/60 bg-popover shadow-xl"
+                exit={{ x: "105%" }}
+                transition={PANEL_SPRING}
+                className="absolute inset-y-2 right-2 z-30 w-[300px] max-w-[calc(100%-1rem)]"
               >
                 <SavedCommandsPanel
                   serverId={server.id}
                   projectId={server.project_id}
-                  onRunCommand={(cmd) => write(cmd)}
+                  connected={connected}
+                  onRunCommand={(command, run) => void runSavedCommand(command, run)}
                   onClose={() => setCommandsPanelOpen(false)}
                 />
               </motion.div>
-            </>
-          )}
-        </AnimatePresence>
-      </div>
+            )}
+          </AnimatePresence>
+        </div>
+      </motion.div>
+
+      <AnimatePresence initial={false}>
+        {!revealed && state && (
+          <motion.div
+            key="connect"
+            exit={{ opacity: 0, scale: 0.98 }}
+            transition={{ duration: 0.2 }}
+            className="absolute inset-0 z-10 flex overflow-y-auto p-4 [@media(max-height:640px)]:p-1"
+          >
+            <div className="m-auto w-full">
+              <ConnectPanel
+                server={server}
+                session={state}
+                onRetry={() => void pane()?.connection.connect()}
+                onStop={() => pane()?.connection.stop()}
+                onEdit={() => setEditing(true)}
+                onClose={onClose}
+              />
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <ServerForm open={editing} onOpenChange={setEditing} server={server} />
     </div>
   );
 }

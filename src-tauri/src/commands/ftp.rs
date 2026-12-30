@@ -478,11 +478,11 @@ fn parse_ftp_list_line(line: &str, parent_path: &str) -> Option<FileEntry> {
     }
 
     // Handle symlinks: "name -> target"
-    let display_name = if let Some(idx) = name.find(" -> ") {
-        name[..idx].to_string()
+    let display_name = if perms.starts_with('l') {
+        name.split_once(" -> ").map_or(name, |(n, _)| n)
     } else {
-        name.to_string()
-    };
+        name
+    }.to_owned();
 
     let kind = match perms.chars().next()? {
         'd' => "directory",
@@ -498,6 +498,38 @@ fn parse_ftp_list_line(line: &str, parent_path: &str) -> Option<FileEntry> {
 
     // Date part: parts[5..8] e.g. "Jan  1 12:00" or "Jan  1  2024"
     let date_str = format!("{} {} {}", parts[5], parts[6], parts[7]);
+    use chrono::{Datelike, NaiveDate, NaiveDateTime, Utc};
+    let now = Utc::now();
+    let modified = if parts[7].contains(':') {
+        let parse = |year| {
+            NaiveDateTime::parse_from_str(&format!("{date_str} {year}"), "%b %e %H:%M %Y").ok()
+        };
+        parse(now.year()).and_then(|d| {
+            if d.and_utc() > now + chrono::Duration::days(1) {
+                parse(now.year() - 1)
+            } else {
+                Some(d)
+            }
+        })
+    } else {
+        NaiveDate::parse_from_str(&date_str, "%b %e %Y").ok().and_then(|d| d.and_hms_opt(0, 0, 0))
+    }.map(|d| d.and_utc().timestamp().max(0) as u64).unwrap_or(0);
+    let mode = perms.as_bytes().get(1..10).and_then(|bits| {
+        let mut mode = 0;
+        for (i, &c) in bits.iter().enumerate() {
+            match c {
+                b'-' => {}
+                b'r' if i % 3 == 0 => mode |= 1 << (8 - i),
+                b'w' if i % 3 == 1 => mode |= 1 << (8 - i),
+                b'x' | b's' | b'S' | b't' | b'T' if i % 3 == 2 => {
+                    if c.is_ascii_lowercase() { mode |= 1 << (8 - i); }
+                    if c != b'x' { mode |= 1 << (11 - i / 3); }
+                }
+                _ => return None,
+            }
+        }
+        Some(mode)
+    });
 
     Some(FileEntry {
         name: display_name.clone(),
@@ -507,6 +539,9 @@ fn parse_ftp_list_line(line: &str, parent_path: &str) -> Option<FileEntry> {
         kind: kind.to_string(),
         permissions: perms.to_string(),
         owner,
+        group: parts[3].to_owned(),
+        modified,
+        mode,
         modified_at: date_str,
         is_hidden: display_name.starts_with('.'),
     })
@@ -521,6 +556,8 @@ mod tests {
         let line = "-rw-r--r--   1 joe  staff     2 Dec 25 03:07 a  b.txt";
         let entry = parse_ftp_list_line(line, "/srv").unwrap();
         assert_eq!((entry.path.as_str(), entry.size), ("/srv/a  b.txt", 2));
+        assert_eq!((entry.group.as_str(), entry.mode), ("staff", Some(0o644)));
+        assert!(entry.modified > 0);
 
         let link = parse_ftp_list_line("lrwxrwxrwx 1 joe staff 4 Jan  1  2024 l -> /etc", "/");
         let link = link.unwrap();

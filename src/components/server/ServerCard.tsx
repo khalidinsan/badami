@@ -1,16 +1,8 @@
-import { useEffect, useRef, useState } from "react";
-import {
-  Terminal,
-  FolderOpen,
-  Code2,
-  Pencil,
-  Trash2,
-  Clock,
-  Server,
-  FolderKanban,
-} from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { useEffect, useMemo, useRef } from "react";
+import { Code2, FolderKanban, FolderOpen, MoreHorizontal, Pencil, Terminal, Trash2 } from "lucide-react";
+import { AppTile } from "@/components/ui/app-tile";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -19,26 +11,41 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Skeleton } from "@/components/ui/skeleton";
+import { StatusPill } from "@/components/ui/status-pill";
 import type { ServerCredentialRow } from "@/types/db";
 import { useServerSessionStore } from "@/stores/serverSessionStore";
-import {
-  ENVIRONMENT_LABELS,
-  type ServerEnvironment,
-} from "@/types/server";
+import { ENVIRONMENT_LABELS, type ServerEnvironment } from "@/types/server";
+import { confirmAction } from "@/lib/confirm";
 import { cn } from "@/lib/utils";
+import { mainSession, sessionLabel, sessionTone } from "./session/sessionStatus";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
 
 dayjs.extend(relativeTime);
+
+export const SERVER_GRID = "grid gap-4 grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))]";
+
+const ENVIRONMENT_BADGES = {
+  production: "destructive",
+  staging: "warning",
+  development: "success",
+  other: "secondary",
+} as const;
+
+const AUTH_NAMES: Record<string, string> = {
+  password: "password",
+  pem_file: "key file",
+  pem_saved: "saved key",
+  pem_passphrase: "key and passphrase",
+  credential: "credential",
+};
 
 interface ServerCardProps {
   server: ServerCredentialRow;
@@ -47,9 +54,9 @@ interface ServerCardProps {
   highlighted?: boolean;
   onEdit: (server: ServerCredentialRow) => void;
   onDelete: (id: string) => void;
-  onOpenTerminal?: (server: ServerCredentialRow) => void;
-  onOpenFileManager?: (server: ServerCredentialRow) => void;
-  onOpenIDE?: (server: ServerCredentialRow) => void;
+  onOpenTerminal: (server: ServerCredentialRow) => void;
+  onOpenFileManager: (server: ServerCredentialRow) => void;
+  onOpenIDE: (server: ServerCredentialRow) => void;
 }
 
 export function ServerCard({
@@ -62,163 +69,162 @@ export function ServerCard({
   onOpenFileManager,
   onOpenIDE,
 }: ServerCardProps) {
-  const [deleteOpen, setDeleteOpen] = useState(false);
   const env = server.environment as ServerEnvironment;
   const address = `${server.username}@${server.host}:${server.port}`;
-  const connected = useServerSessionStore((s) =>
-    s.tabs.some((t) => t.server.id === server.id && t.status === "connected"),
-  );
+  const usualPort = server.port === (server.protocol === "ssh" ? 22 : 21);
+  const ssh = server.protocol === "ssh";
+  const tabs = useServerSessionStore((s) => s.tabs);
+  const session = useMemo(() => mainSession(tabs, server.id), [tabs, server.id]);
+  const status = session ?? { status: "idle" as const };
+  const connectedCount = tabs.filter((t) => t.server.id === server.id && t.status === "connected").length;
 
   const cardRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (highlighted) cardRef.current?.scrollIntoView({ block: "center" });
   }, [highlighted]);
 
+  const handleDelete = async () => {
+    const confirmed = await confirmAction({
+      title: `Delete ${server.name}?`,
+      description:
+        "Its saved password, bookmarks and transfer history are deleted too. You can't undo this. Nothing on the server itself changes.",
+      confirmLabel: "Delete server",
+      destructive: true,
+    });
+    if (confirmed) onDelete(server.id);
+  };
+
+  const activity =
+    connectedCount > 0
+      ? `${connectedCount} session${connectedCount === 1 ? "" : "s"} open`
+      : session?.failedAt
+        ? `Tried ${dayjs(session.failedAt).fromNow()}`
+        : server.last_connected_at
+          ? `Used ${dayjs(server.last_connected_at).fromNow()}`
+          : "Never used";
+
   return (
-    <>
-      <ContextMenu>
-        <ContextMenuTrigger asChild>
-          <div
-            ref={cardRef}
-            className={cn(
-              "group relative flex flex-col rounded-xl border border-border/60 bg-card p-4 transition-all hover:border-border hover:shadow-sm cursor-default",
-              highlighted && "ring-2 ring-primary",
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <div
+          ref={cardRef}
+          className={cn(
+            "surface-card flex cursor-default flex-col gap-3 p-4 transition-shadow duration-150 hover:shadow-[var(--elev-raised)]",
+            highlighted && "ring-2 ring-primary",
+          )}
+        >
+          <div className="flex items-center gap-3">
+            <AppTile name="servers" className="size-10" />
+            <div className="min-w-0 flex-1">
+              <h3 className="flex items-center gap-1.5 text-sm font-semibold" title={server.name}>
+                <span className="truncate">{server.name}</span>
+                {server.color && (
+                  <span
+                    aria-hidden
+                    className="size-2 shrink-0 rounded-full"
+                    style={{ backgroundColor: server.color }}
+                  />
+                )}
+              </h3>
+              <p className="truncate text-xs text-muted-foreground" title={address}>
+                {usualPort ? `${server.username}@${server.host}` : address}
+              </p>
+            </div>
+            <StatusPill tone={sessionTone(status)}>{sessionLabel(status)}</StatusPill>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs text-muted-foreground">
+            <Badge variant={ENVIRONMENT_BADGES[env] ?? "secondary"}>{ENVIRONMENT_LABELS[env] ?? env}</Badge>
+            <Badge variant="secondary">
+              {server.protocol.toUpperCase()}, {AUTH_NAMES[server.auth_type] ?? server.auth_type}
+            </Badge>
+            {projectName && (
+              <Badge variant="secondary" className="max-w-40">
+                <FolderKanban />
+                <span className="truncate">{projectName}</span>
+              </Badge>
             )}
-          >
-            {/* Header */}
-            <div className="mb-3 flex items-center gap-2.5">
-              <div
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
-                style={{ backgroundColor: `${server.color ?? "#6b7280"}20` }}
-              >
-                <Server
-                  className="h-4 w-4"
-                  style={{ color: server.color ?? "#6b7280" }}
-                />
-              </div>
-              <div className="min-w-0 flex-1">
-                <h3 className="truncate text-sm font-semibold leading-tight" title={server.name}>
-                  {server.name}
-                </h3>
-                <p className="truncate text-xs text-muted-foreground" title={address}>
-                  {address}
-                </p>
-              </div>
-            </div>
+            <span>{activity}</span>
+          </div>
 
-            {/* Meta */}
-            <div className="mb-3 flex flex-wrap items-center gap-1.5">
-              <Badge variant="outline" className="text-[10px] px-1.5 py-0">
-                {server.protocol.toUpperCase()}
-              </Badge>
-              <Badge
-                variant="outline"
-                className="text-[10px] px-1.5 py-0"
-                style={{ borderColor: `${server.color ?? "#6b7280"}40`, color: server.color ?? "#6b7280" }}
-              >
-                {ENVIRONMENT_LABELS[env] ?? env}
-              </Badge>
-              <Badge variant="outline" className="text-[10px] px-1.5 py-0 capitalize">
-                {server.auth_type.replace("_", " ")}
-              </Badge>
-              {projectName && (
-                <Badge variant="outline" className="text-[10px] px-1.5 py-0 gap-1">
-                  <FolderKanban className="h-2.5 w-2.5" />
-                  {projectName}
-                </Badge>
-              )}
-            </div>
-
-            {/* Connection state */}
-            <div className="mb-3 flex items-center gap-1.5 text-[11px] text-muted-foreground">
-              {connected ? (
-                <>
-                  <span className="mx-[3px] h-1.5 w-1.5 rounded-full bg-green-500" />
-                  Connected
-                </>
-              ) : (
-                <>
-                  <Clock className="h-3 w-3" />
-                  {server.last_connected_at
-                    ? `Last connected ${dayjs(server.last_connected_at).fromNow()}`
-                    : "Never connected"}
-                </>
-              )}
-            </div>
-
-            {/* Actions */}
-            <div className="mt-auto flex gap-2">
-              <Button
-                size="sm"
-                className="h-7 min-w-0 flex-1 gap-1.5 text-xs"
-                onClick={() => onOpenTerminal?.(server)}
-                disabled={server.protocol !== "ssh"}
-              >
-                <Terminal className="h-3 w-3" />
+          <div className="mt-auto flex items-center gap-1">
+            {ssh && (
+              <Button variant="secondary" onClick={() => onOpenTerminal(server)}>
+                <Terminal />
                 Terminal
               </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                className="h-7 min-w-0 flex-1 gap-1.5 text-xs"
-                onClick={() => onOpenFileManager?.(server)}
-              >
-                <FolderOpen className="h-3 w-3" />
-                Files
+            )}
+            <Button variant={ssh ? "ghost" : "secondary"} onClick={() => onOpenFileManager(server)}>
+              <FolderOpen />
+              Files
+            </Button>
+            {ssh && (
+              <Button variant="ghost" onClick={() => onOpenIDE(server)}>
+                <Code2 />
+                Code
               </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                className="h-7 min-w-0 flex-1 gap-1.5 text-xs"
-                onClick={() => onOpenIDE?.(server)}
-                disabled={server.protocol !== "ssh"}
-              >
-                <Code2 className="h-3 w-3" />
-                Editor
-              </Button>
-            </div>
+            )}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon-sm" className="ml-auto" aria-label={`More for ${server.name}`}>
+                  <MoreHorizontal />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => onEdit(server)}>
+                  <Pencil />
+                  Edit
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem variant="destructive" onSelect={() => void handleDelete()}>
+                  <Trash2 />
+                  Delete
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
-        </ContextMenuTrigger>
-        <ContextMenuContent>
-          <ContextMenuItem onClick={() => onEdit(server)}>
-            <Pencil className="mr-2 h-3.5 w-3.5" />
-            Edit
-          </ContextMenuItem>
-          <ContextMenuSeparator />
-          <ContextMenuItem
-            className="text-destructive focus:text-destructive"
-            onClick={() => setDeleteOpen(true)}
-          >
-            <Trash2 className="mr-2 h-3.5 w-3.5" />
-            Delete
-          </ContextMenuItem>
-        </ContextMenuContent>
-      </ContextMenu>
+        </div>
+      </ContextMenuTrigger>
+      <ContextMenuContent>
+        <ContextMenuItem onSelect={() => onEdit(server)}>
+          <Pencil />
+          Edit
+        </ContextMenuItem>
+        <ContextMenuSeparator />
+        <ContextMenuItem variant="destructive" onSelect={() => void handleDelete()}>
+          <Trash2 />
+          Delete
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+}
 
-      {/* Delete confirmation */}
-      <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete Server</AlertDialogTitle>
-            <AlertDialogDescription>
-              Delete &quot;{server.name}&quot; with its saved password, bookmarks and transfer
-              history? This can&apos;t be undone. Nothing on the server itself is changed.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              onClick={() => {
-                onDelete(server.id);
-                setDeleteOpen(false);
-              }}
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </>
+/** First load, in the shape of the cards */
+export function ServerCardsLoading() {
+  return (
+    <div role="status" className={cn("view-state-delayed", SERVER_GRID)}>
+      <span className="sr-only">Loading your servers</span>
+      {[1, 1, 1, 0.7, 0.4].map((opacity, i) => (
+        <div key={i} aria-hidden className="surface-card space-y-4 p-4" style={{ opacity }}>
+          <div className="flex items-center gap-3">
+            <Skeleton className="size-10 rounded-xl" />
+            <div className="flex-1 space-y-2">
+              <Skeleton className="h-3 w-28" />
+              <Skeleton className="h-2.5 w-40 max-w-full" />
+            </div>
+            <Skeleton className="h-6 w-20 rounded-full" />
+          </div>
+          <div className="flex items-center gap-2">
+            <Skeleton className="h-5 w-20 rounded-md" />
+            <Skeleton className="h-2.5 w-24" />
+          </div>
+          <div className="flex items-center gap-4">
+            <Skeleton className="h-9 w-24 rounded-full" />
+            <Skeleton className="h-3 w-14" />
+          </div>
+        </div>
+      ))}
+    </div>
   );
 }

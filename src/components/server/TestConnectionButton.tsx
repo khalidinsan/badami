@@ -1,61 +1,103 @@
-import { useState } from "react";
-import { Loader2, CheckCircle2, XCircle, Wifi } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { CheckCircle2, CircleAlert, Wifi } from "lucide-react";
+import { motion } from "framer-motion";
 import { Button } from "@/components/ui/button";
-import { classifyConnectionError } from "@/lib/serverErrors";
-import { cn } from "@/lib/utils";
+import { explainConnectionError, type ConnectionProblem } from "@/lib/serverConnect";
+import { formatClock, useNow } from "./session/useNow";
 
 interface TestConnectionButtonProps {
+  server: { name: string; host: string; port: number };
   /** Try to log in. Rejects when that fails. */
   onTest: () => Promise<void>;
   disabled?: boolean;
+  /** Why it is disabled */
+  hint?: string | null;
 }
 
+type Test =
+  | { state: "idle" }
+  | { state: "testing"; startedAt: number }
+  | { state: "works" }
+  | { state: "failed"; problem: ConnectionProblem };
+
 /** Keeps the result until it is remounted. Change its `key` when the settings change. */
-export function TestConnectionButton({ onTest, disabled }: TestConnectionButtonProps) {
-  const [status, setStatus] = useState<"idle" | "testing" | "success" | "error">("idle");
-  const [error, setError] = useState<ReturnType<typeof classifyConnectionError> | null>(null);
+export function TestConnectionButton({ server, onTest, disabled, hint }: TestConnectionButtonProps) {
+  const [test, setTest] = useState<Test>({ state: "idle" });
+  /** Rises when a test starts or is given up, so that a late answer is ignored */
+  const run = useRef(0);
+  useEffect(
+    () => () => {
+      run.current++;
+    },
+    [],
+  );
+  const testing = test.state === "testing";
+  const now = useNow(testing);
+  const elapsed = testing ? Math.max(0, now - test.startedAt) : 0;
 
   const handleTest = async () => {
-    setStatus("testing");
-    setError(null);
+    const current = ++run.current;
+    setTest({ state: "testing", startedAt: Date.now() });
     try {
       await onTest();
-      setStatus("success");
+      if (run.current === current) setTest({ state: "works" });
     } catch (err) {
-      setError(classifyConnectionError(err));
-      setStatus("error");
+      if (run.current === current) {
+        setTest({ state: "failed", problem: explainConnectionError(err, server) });
+      }
     }
   };
 
+  const stop = () => {
+    run.current++;
+    setTest({ state: "idle" });
+  };
+
   return (
-    <div className="flex flex-col gap-1">
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        className={cn(
-          "h-8 gap-2 text-xs",
-          status === "success" && "border-green-500/50 text-green-600",
-          status === "error" && "border-red-500/50 text-red-600",
+    <div className="space-y-2.5 rounded-2xl bg-well p-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" variant="secondary" loading={testing} onClick={handleTest} disabled={disabled}>
+          <Wifi />
+          {testing ? "Testing" : test.state === "idle" ? "Test connection" : "Test again"}
+        </Button>
+        {testing && (
+          <>
+            <span className="font-mono text-xs text-muted-foreground tabular-nums">{formatClock(elapsed)}</span>
+            <Button type="button" variant="ghost" size="sm" onClick={stop}>
+              Stop
+            </Button>
+          </>
         )}
-        onClick={handleTest}
-        disabled={disabled || status === "testing"}
-      >
-        {status === "testing" && <Loader2 className="h-3 w-3 animate-spin" />}
-        {status === "success" && <CheckCircle2 className="h-3 w-3" />}
-        {status === "error" && <XCircle className="h-3 w-3" />}
-        {status === "idle" && <Wifi className="h-3 w-3" />}
-        {status === "testing" ? "Testing..." : status === "idle" ? "Test connection" : "Test again"}
-      </Button>
-      {status === "success" && (
-        <p role="status" className="text-[11px] text-green-600">
-          Connected and logged in.
+        {!testing && hint && <p className="min-w-0 flex-1 text-xs text-muted-foreground">{hint}</p>}
+        {test.state === "works" && !hint && (
+          <motion.p
+            role="status"
+            initial={{ opacity: 0, scale: 0.9 }}
+            animate={{ opacity: 1, scale: 1 }}
+            transition={{ type: "spring", stiffness: 480, damping: 18 }}
+            className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-success-ink"
+          >
+            <CheckCircle2 className="size-4" />
+            It works. Badami could sign in.
+          </motion.p>
+        )}
+      </div>
+      {testing && (
+        <p role="status" className="text-xs text-muted-foreground">
+          {elapsed >= 5000
+            ? "Slower than usual. The server hasn't finished answering yet."
+            : `Reaching ${server.host} and signing in.`}
         </p>
       )}
-      {error && (
-        <p role="alert" className="break-words text-[11px] text-red-500">
-          {error.title}. {error.detail}
-        </p>
+      {test.state === "failed" && (
+        <div role="alert" className="flex gap-2 text-danger-ink">
+          <CircleAlert className="mt-0.5 size-4 shrink-0" />
+          <div className="min-w-0 space-y-0.5">
+            <p className="text-[13px] font-semibold">{test.problem.title}</p>
+            <p className="text-xs">{test.problem.reason}</p>
+            <p className="font-mono text-[11px] break-words opacity-80">{test.problem.raw}</p>
+          </div>
+        </div>
       )}
     </div>
   );

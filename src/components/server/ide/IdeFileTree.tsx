@@ -8,10 +8,10 @@ import {
   FileJson,
   FileText,
   Folder,
-  FolderOpen,
-  Loader2,
   Settings,
 } from "lucide-react";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import { ErrorState } from "@/components/ui/view-state";
 import { toastError } from "@/lib/errors";
 import { serverErrorText } from "@/lib/serverErrors";
@@ -21,39 +21,22 @@ import type { FileEntry } from "@/types/server";
 import { IdeMenu, type IdeMenuItem } from "./IdeMenu";
 import { useIdeSession, useIdeStore } from "./ideSession";
 
-const FILE_ICON_MAP: Record<string, { icon: typeof File; color: string }> = {
-  ts: { icon: FileCode, color: "#3178c6" },
-  tsx: { icon: FileCode, color: "#3178c6" },
-  js: { icon: FileCode, color: "#f7df1e" },
-  jsx: { icon: FileCode, color: "#f7df1e" },
-  py: { icon: FileCode, color: "#3572a5" },
-  rs: { icon: FileCode, color: "#dea584" },
-  go: { icon: FileCode, color: "#00add8" },
-  json: { icon: FileJson, color: "#cbcb41" },
-  yaml: { icon: Settings, color: "#cb171e" },
-  yml: { icon: Settings, color: "#cb171e" },
-  toml: { icon: Settings, color: "#9c4121" },
-  md: { icon: FileText, color: "#519aba" },
-  txt: { icon: FileText, color: "#89a" },
-  html: { icon: FileCode, color: "#e34c26" },
-  css: { icon: FileCode, color: "#563d7c" },
-  scss: { icon: FileCode, color: "#c6538c" },
-  sql: { icon: Database, color: "#e38c00" },
-  sh: { icon: FileCode, color: "#89e051" },
-  bash: { icon: FileCode, color: "#89e051" },
-  png: { icon: FileImage, color: "#a074c4" },
-  jpg: { icon: FileImage, color: "#a074c4" },
-  svg: { icon: FileImage, color: "#ffb13b" },
-  lock: { icon: File, color: "#555" },
-};
+const FILE_ICONS: [icon: typeof File, extensions: string[]][] = [
+  [FileCode, ["ts", "tsx", "js", "jsx", "py", "rs", "go", "php", "html", "css", "scss", "sh", "bash"]],
+  [FileJson, ["json"]],
+  [Settings, ["yaml", "yml", "toml"]],
+  [FileText, ["md", "txt"]],
+  [Database, ["sql"]],
+  [FileImage, ["png", "jpg", "svg"]],
+];
 
 function getFileIcon(name: string) {
   const ext = name.split(".").pop()?.toLowerCase() ?? "";
-  return FILE_ICON_MAP[ext] || { icon: File, color: "#999" };
+  return FILE_ICONS.find(([, extensions]) => extensions.includes(ext))?.[0] ?? File;
 }
 
 const parentOf = (path: string) => path.slice(0, path.lastIndexOf("/")) || "/";
-const indent = (level: number) => ({ paddingLeft: `${level * 12 + 4}px` });
+const indent = (level: number) => ({ paddingLeft: `${level * 14 + 8}px` });
 
 interface Listing {
   children?: FileEntry[];
@@ -220,7 +203,7 @@ export function IdeFileTree({ workingDir, reveal, onAttachFile, onDragStateChang
         isDragging = true;
         onDragStateChange(true);
         document.body.style.cursor = "copy";
-        document.body.style.userSelect = "none";
+        document.body.style.webkitUserSelect = "none";
       }
       if (isDragging) setDragging({ name: entry.name, x: ev.clientX, y: ev.clientY });
     };
@@ -231,7 +214,7 @@ export function IdeFileTree({ workingDir, reveal, onAttachFile, onDragStateChang
       document.removeEventListener("pointercancel", finish);
       if (!isDragging) return;
       document.body.style.cursor = "";
-      document.body.style.userSelect = "";
+      document.body.style.webkitUserSelect = "";
       const target = document.elementFromPoint(ev.clientX, ev.clientY);
       if (ev.type === "pointerup" && target?.closest("[data-ide-drop-zone]")) {
         onAttachFile(entry.path, entry.name);
@@ -284,10 +267,13 @@ export function IdeFileTree({ workingDir, reveal, onAttachFile, onDragStateChang
       return (
         <div
           role="status"
-          className="flex items-center gap-1.5 py-1 text-xs text-[#888]"
+          className="view-state-delayed space-y-3 py-2 pr-2"
           style={indent(level)}
         >
-          <Loader2 className="h-3 w-3 animate-spin" /> Loading...
+          <span className="sr-only">Loading files</span>
+          {(level === 0 ? ["w-1/2", "w-2/3", "w-2/5", "w-3/5"] : ["w-1/2", "w-2/5"]).map((width) => (
+            <Skeleton key={width} className={cn("h-3.5", width)} />
+          ))}
         </div>
       );
     }
@@ -295,7 +281,7 @@ export function IdeFileTree({ workingDir, reveal, onAttachFile, onDragStateChang
       <>
         {newEntry}
         {children.length === 0 && !newEntry && (
-          <div className="py-0.5 text-xs text-[#888]" style={indent(level)}>
+          <div className="py-1 text-xs text-muted-foreground" style={indent(level)}>
             Empty folder
           </div>
         )}
@@ -307,7 +293,7 @@ export function IdeFileTree({ workingDir, reveal, onAttachFile, onDragStateChang
   const renderEntry = (entry: FileEntry, level: number) => {
     const isFolder = entry.kind === "directory";
     const isOpen = isFolder && expanded.has(entry.path);
-    const { icon: FileIcon, color } = getFileIcon(entry.name);
+    const FileIcon = getFileIcon(entry.name);
     const isBusy = openingPath === entry.path || deleting === entry.path;
 
     if (nameInput?.type === "rename" && nameInput.entry.path === entry.path) {
@@ -322,10 +308,10 @@ export function IdeFileTree({ workingDir, reveal, onAttachFile, onDragStateChang
       <div key={entry.path}>
         <button
           className={cn(
-            "flex w-full items-center gap-1 rounded px-1 py-0.5 text-left text-xs",
+            "flex h-7 w-full items-center gap-1.5 rounded-lg pr-2 text-left text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
             !isFolder && entry.path === activeFile
-              ? "bg-[#37373d] text-white"
-              : "text-[#cccccc] hover:bg-[#2a2d2e]",
+              ? "bg-blue-soft font-medium text-blue-ink"
+              : "hover:bg-well active:bg-track",
             deleting === entry.path && "opacity-50",
           )}
           style={indent(level)}
@@ -345,7 +331,7 @@ export function IdeFileTree({ workingDir, reveal, onAttachFile, onDragStateChang
           {isFolder ? (
             <ChevronRight
               className={cn(
-                "h-3 w-3 shrink-0 text-[#999] transition-transform",
+                "size-3 shrink-0 text-muted-foreground transition-transform",
                 isOpen && "rotate-90",
               )}
             />
@@ -353,15 +339,18 @@ export function IdeFileTree({ workingDir, reveal, onAttachFile, onDragStateChang
             <span className="w-3 shrink-0" />
           )}
           {isBusy ? (
-            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#999]" />
-          ) : isOpen ? (
-            <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[#dcb67a]" />
+            <Spinner className="size-3.5 text-primary" />
           ) : isFolder ? (
-            <Folder className="h-3.5 w-3.5 shrink-0 text-[#dcb67a]" />
+            <Folder className="size-3.5 shrink-0 fill-primary text-primary" />
           ) : (
-            <FileIcon className="h-3.5 w-3.5 shrink-0" style={{ color }} />
+            <FileIcon className="size-3.5 shrink-0 text-ink-2" />
           )}
-          <span className="truncate">{entry.name}</span>
+          <span className="min-w-0 flex-1 truncate">{entry.name}</span>
+          {isBusy && (
+            <span role="status" className="shrink-0 text-[11px] text-muted-foreground">
+              {deleting === entry.path ? "Deleting" : "Opening"}
+            </span>
+          )}
         </button>
         {isOpen && renderDir(entry.path, level + 1)}
       </div>
@@ -371,7 +360,7 @@ export function IdeFileTree({ workingDir, reveal, onAttachFile, onDragStateChang
   return (
     <>
       <div
-        className="min-h-full py-1"
+        className="min-h-full px-2 pb-6"
         onContextMenu={(e) =>
           openMenu(e, [
             ...createItems(workingDir),
@@ -385,17 +374,17 @@ export function IdeFileTree({ workingDir, reveal, onAttachFile, onDragStateChang
           ])
         }
       >
-        <div className="truncate px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[#888]">
+        <div className="truncate px-2 pt-1 pb-1.5 text-[11px] font-semibold text-muted-foreground">
           {baseName(workingDir)}
         </div>
         {renderDir(workingDir, 0)}
       </div>
       {dragging && (
         <div
-          className="pointer-events-none fixed z-[200] flex items-center gap-1 rounded bg-[#0a84ff] px-2 py-1 text-[11px] text-white shadow-lg"
+          className="bg-lead elev-blue pointer-events-none fixed z-[200] flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-white"
           style={{ left: dragging.x + 12, top: dragging.y - 8 }}
         >
-          <File className="h-3 w-3" />
+          <File className="size-3.5" />
           {dragging.name}
         </div>
       )}
@@ -459,13 +448,18 @@ function NameField({ initial, label, onSubmit, onCancel }: NameFieldProps) {
           if (!saving && document.activeElement !== e.target) onCancel();
         }}
         className={cn(
-          "w-full rounded border bg-[#3c3c3c] px-1 py-0.5 text-xs text-[#ccc] outline-none",
-          error ? "border-[#f48771]" : "border-[#0a84ff]",
+          "h-7 w-full rounded-lg border bg-card px-2 text-[13px] outline-none placeholder:text-muted-foreground",
+          error ? "border-danger" : "border-ring",
           saving && "opacity-60",
         )}
       />
+      {saving && (
+        <p role="status" className="pt-1 text-[11px] text-muted-foreground">
+          Saving the name
+        </p>
+      )}
       {error && (
-        <p role="alert" className="pt-0.5 text-[11px] text-[#f48771]">
+        <p role="alert" className="pt-1 text-[11px] text-danger-ink">
           {error}
         </p>
       )}

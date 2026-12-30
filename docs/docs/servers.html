@@ -304,18 +304,33 @@
             session ends when you close its tab or quit Badami. Closing it asks first if a
             file is not saved or a transfer is still running.
           </p>
+          <p>
+            After a restart, the server list and the + menu offer to reopen your last
+            sessions, each in the folder it was in. Nothing connects before you ask for it.
+          </p>
 
           <h3 id="ssh-terminal">SSH terminal</h3>
           <p>
-            The terminal connects on its own. It shows the connection state,
-            <code>user@host:port</code>, and a live elapsed timer. The toolbar has
-            <strong>Open File Manager</strong>, <strong>Saved Commands</strong>, a search
-            toggle, and <strong>Reconnect</strong> when the connection drops.
+            The terminal connects on its own and always shows the state of its connection.
+            When the server stops answering, it says so. When the connection is lost, it
+            tries again by itself, and at once when your network is back. You get a new
+            shell below the old output. It opens in the same folder if your shell reports
+            its folder (OSC 7), otherwise in your home folder.
           </p>
           <p>
-            Terminal search: <code>Enter</code> jumps to the next match,
-            <code>Shift+Enter</code> to the previous one, and <code>Escape</code> closes
-            the search bar.
+            Split a terminal to the right or down for up to four shells on one server, and
+            drag the line between them to resize. With several panes you can also type in
+            all of them at once. A yellow bar stays visible while that is on.
+          </p>
+          <p>
+            Right-click the terminal to copy, paste, search, clear it, split it, or save its
+            output to a file. Badami asks before it pastes several lines into a program that
+            would run each of them at once.
+          </p>
+          <p>
+            Search shows the number of matches, and can match case or use a regular
+            expression. All keys are under
+            <a href="shortcuts.html#servers">Keyboard shortcuts</a>.
           </p>
 
           <div class="note">
@@ -323,8 +338,8 @@
               <strong>Opening a terminal from a breadcrumb</strong>
               <p>
                 When you start a terminal from a file manager breadcrumb, it runs
-                <code>cd &lt;path&gt;</code> about 300 ms after connecting, so the shell
-                lands in the directory you were browsing.
+                <code>cd &lt;path&gt;</code> once the shell is ready, so you land in the
+                directory you were browsing.
               </p>
             </div>
           </div>
@@ -333,8 +348,8 @@
           <p>
             The Saved Commands panel has a search box, an add form, and edit and delete on
             each entry. A <strong>Run</strong> versus <strong>Insert</strong> toggle
-            decides what happens when you pick a command: Run is the default and appends a
-            newline, Insert only types the text. A <strong>Global</strong> checkbox makes a
+            decides what happens when you pick a command: Run is the default and presses
+            Enter for you, Insert only types the text. A <strong>Global</strong> checkbox makes a
             command server-independent so it shows up everywhere.
           </p>
 

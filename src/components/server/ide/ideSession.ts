@@ -21,6 +21,7 @@ import {
 } from "@/lib/remoteFiles";
 import { resolveServerAuth } from "@/lib/serverAuth";
 import { serverErrorText } from "@/lib/serverErrors";
+import { connectionReporter } from "@/lib/serverSessionActivity";
 import { createIdeAgentStore, type IdeAgentState } from "@/stores/ideAgentStore";
 import { baseName, createIdeStore, isWithin, type IdeState } from "@/stores/ideStore";
 import { useSettingsStore } from "@/stores/settingsStore";
@@ -57,6 +58,8 @@ export function createIdeSession(id: string, initialServer: ServerCredentialRow)
   const findTab = (path: string) => get().tabs.find((t) => t.path === path);
 
   // ── Connections ───────────────────────────────────────────────────
+
+  const reporter = connectionReporter(id, () => server);
 
   let alive = false;
   let stopListening = () => {};
@@ -104,15 +107,19 @@ export function createIdeSession(id: string, initialServer: ServerCredentialRow)
   /** Connect or reconnect. Calls made while one is running share it. */
   function connect(): Promise<void> {
     connecting ??= (async () => {
+      const again = get().connectedOnce;
+      if (alive) reporter.started(again);
       store.setState((s) => ({ status: s.connectedOnce ? "reconnecting" : "connecting" }));
       try {
         await open("sftp_connect", { sessionId: sftpId });
         connection++;
         store.setState({ status: "connected", connectionError: null, connectedOnce: true });
+        reporter.connected();
         // Files work without the shell. Whatever needs it tries again and reports why.
         openShell().catch(() => {});
       } catch (err) {
         store.setState({ status: "disconnected", connectionError: err });
+        if (alive) reporter.failed(err, again, () => void connect().catch(() => {}));
         throw err;
       } finally {
         connecting = null;
@@ -175,6 +182,7 @@ export function createIdeSession(id: string, initialServer: ServerCredentialRow)
 
   function stop() {
     alive = false;
+    reporter.closed();
     shell = null;
     stopListening();
     agent.getState().stop();

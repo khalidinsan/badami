@@ -1,92 +1,115 @@
+//! Terminals over SSH, and commands that run beside them.
+//!
+//! Each session belongs to one thread, and everything else sends it requests.
+//! libssh2 does one thing at a time: after "would block" it wants the same call
+//! again before it sends any other packet. With one owner that is easy to keep,
+//! and nobody waits for a lock while the network is slow.
+
 use super::ssh_auth::{self, SshLogin, SESSION_LOST};
+use polling::{Event, Events, Poller};
 use serde::Serialize;
-use ssh2::{Channel, ErrorCode, Session};
-use std::collections::HashMap;
+use ssh2::{BlockDirections, Channel, ErrorCode, Session};
+use std::collections::{HashMap, VecDeque};
 use std::io::{ErrorKind, Read, Write};
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc, Mutex, MutexGuard,
-};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
+use tauri::webview::{PageLoadEvent, PageLoadPayload};
 use tauri::{AppHandle, Emitter, Manager};
+use tokio::sync::oneshot;
 
 // Default SSH keepalive interval (seconds of inactivity).
 const SSH_KEEPALIVE_SECS: u32 = 15;
-// How often the read loop polls when idle. 1ms keeps typing echo snappy
-// without burning a full core (we only spin this hard while the session lives).
-const READ_POLL_MS: u64 = 1;
-// Max bytes drained/emitted per read-loop wake to bound event size.
-const READ_BUF_SIZE: usize = 32 * 1024;
-// How long a non-blocking write may retry on WouldBlock before giving up.
-const WRITE_RETRY_TIMEOUT: Duration = Duration::from_secs(5);
-// How long reads may keep failing before the connection counts as lost.
-const READ_ERROR_GRACE: Duration = Duration::from_secs(2);
-// How much of each output stream of a command is kept.
+/// Most bytes in one output event.
+const READ_SIZE: usize = 32 * 1024;
+/// Output that follows within this time goes into one event.
+const OUTPUT_FRAME: Duration = Duration::from_millis(4);
+/// How much a terminal may still have to show before reading stops. After it,
+/// the server can send one more `SHELL_WINDOW` and then has to wait. Together
+/// they are what still scrolls by after Ctrl+C.
+const UNSEEN_LIMIT: usize = 256 * 1024;
+const SHELL_WINDOW: u32 = 256 * 1024;
+/// Ask the server for a sign of life after this much silence, or this long
+/// after input that got no reaction.
+const QUIET_LIMIT: Duration = Duration::from_secs(15);
+const INPUT_LIMIT: Duration = Duration::from_secs(3);
+/// Without an answer: when to tell the user, and when to give up. A server
+/// that is very busy can take a while.
+const SILENT_AFTER: Duration = Duration::from_secs(5);
+const ANSWER_LIMIT: Duration = Duration::from_secs(25);
+/// How long closing may take.
+const CLOSE_LIMIT: Duration = Duration::from_secs(2);
+/// How much of each output stream of a command is kept.
 const EXEC_OUTPUT_LIMIT: usize = 1024 * 1024;
-// How long a command may stay silent, and run at all, before we stop waiting.
+/// How long a command may take to start, stay silent, and run at all, before we
+/// stop waiting.
+const EXEC_START_LIMIT: Duration = Duration::from_secs(30);
 const EXEC_SILENCE_LIMIT: Duration = Duration::from_secs(5 * 60);
 const EXEC_TOTAL_LIMIT: Duration = Duration::from_secs(30 * 60);
 pub(super) const EXEC_POLL: Duration = Duration::from_millis(5);
 
-/// A live SSH shell session with a PTY channel.
-struct LiveSshSession {
-    session: Session,
-    channel: Channel,
+type Reply<T> = oneshot::Sender<Result<T, String>>;
+
+enum Request {
+    Write(Vec<u8>, Reply<()>),
+    Resize(u32, u32),
+    /// The terminal has shown this much, in UTF-16 units as JavaScript counts.
+    Acknowledge(usize),
+    Exec(String, Reply<CommandResult>),
+    Close,
 }
 
+/// Reaches the thread that owns a session.
+#[derive(Clone)]
 struct SshSession {
-    /// Tells the read thread and running commands to stop.
-    cancel: AtomicBool,
-    live: Mutex<LiveSshSession>,
+    requests: Sender<Request>,
+    /// Wakes the thread. Also tells one session from another with the same ID.
+    poller: Arc<Poller>,
 }
 
 impl SshSession {
-    fn lock(&self) -> MutexGuard<'_, LiveSshSession> {
-        self.live.lock().unwrap_or_else(|e| e.into_inner())
+    fn send(&self, request: Request) -> Result<(), String> {
+        self.requests.send(request).map_err(|_| connection_lost())?;
+        self.poller
+            .notify()
+            .map_err(|e| format!("Couldn't reach the SSH session: {e}"))
+    }
+
+    async fn ask<T>(&self, request: impl FnOnce(Reply<T>) -> Request) -> Result<T, String> {
+        let (reply, answer) = oneshot::channel();
+        self.send(request(reply))?;
+        // No answer: the session ended first.
+        answer.await.unwrap_or_else(|_| Err(connection_lost()))
     }
 }
 
-type SessionMap = Arc<Mutex<HashMap<String, Arc<SshSession>>>>;
+fn connection_lost() -> String {
+    format!("{SESSION_LOST} The connection to the server was lost.")
+}
 
+type SessionMap = Arc<Mutex<HashMap<String, SshSession>>>;
+
+#[derive(Default)]
 pub struct SshState {
     sessions: SessionMap,
 }
 
 impl SshState {
     pub fn new() -> Self {
-        Self {
-            sessions: Arc::new(Mutex::new(HashMap::new())),
-        }
+        Self::default()
     }
 }
 
-impl Default for SshState {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+/// `LIBSSH2_ERROR_CHANNEL_REQUEST_DENIED`
+const REQUEST_DENIED: ErrorCode = ErrorCode::Session(-22);
 
-/// libssh2 `LIBSSH2_ERROR_EAGAIN` (-37) — operation would block in non-blocking mode.
+/// libssh2 `LIBSSH2_ERROR_EAGAIN`: the operation would block.
 fn is_again(err: &ssh2::Error) -> bool {
-    // Prefer the typed code; fall back to message for older bindings.
-    match err.code() {
-        ErrorCode::Session(-37) => true,
-        _ => {
-            let msg = err.message();
-            msg.contains("would block") || msg.contains("EAGAIN")
-        }
-    }
+    err.code() == ErrorCode::Session(-37)
 }
 
-/// True when an I/O error is the non-blocking "try again" signal.
-fn io_would_block(err: &std::io::Error) -> bool {
-    err.kind() == ErrorKind::WouldBlock
-        || err.kind() == ErrorKind::TimedOut
-        || err.to_string().contains("would block")
-}
-
-fn get_session(app: &AppHandle, session_id: &str) -> Result<Arc<SshSession>, String> {
+fn get_session(app: &AppHandle, session_id: &str) -> Result<SshSession, String> {
     app.state::<SshState>()
         .sessions
         .lock()
@@ -96,16 +119,11 @@ fn get_session(app: &AppHandle, session_id: &str) -> Result<Arc<SshSession>, Str
         .ok_or_else(|| format!("{SESSION_LOST} The SSH session is not connected."))
 }
 
-/// Forget a session, unless a newer one has taken over its ID.
-fn forget(sessions: &SessionMap, session_id: &str, session: &Arc<SshSession>) {
-    let mut sessions = sessions.lock().unwrap();
-    if sessions.get(session_id).is_some_and(|s| Arc::ptr_eq(s, session)) {
-        sessions.remove(session_id);
-    }
-}
-
 /// Connect to an SSH server, open a PTY, and start streaming output back
 /// to the frontend via Tauri events.
+///
+/// `interactive` is for a terminal that somebody looks at. It has to report what
+/// it has shown with `ssh_acknowledge`, and hears when the server goes silent.
 #[tauri::command]
 pub async fn ssh_connect(
     app: AppHandle,
@@ -120,18 +138,20 @@ pub async fn ssh_connect(
     cols: u32,
     rows: u32,
     keepalive_secs: Option<u32>,
+    interactive: Option<bool>,
 ) -> Result<String, String> {
     // Clamp to a sane range; treat None/0 as the default.
-    let keepalive_interval = match keepalive_secs {
+    let keepalive = match keepalive_secs {
         Some(s) if s > 0 => s.clamp(5, 300),
         _ => SSH_KEEPALIVE_SECS,
     };
+    let interactive = interactive.unwrap_or(false);
 
     // Stop any existing session with the same ID before starting a new one.
-    let state = app.state::<SshState>();
-    let previous = state.sessions.lock().unwrap().remove(&session_id);
+    let sessions = Arc::clone(&app.state::<SshState>().sessions);
+    let previous = sessions.lock().unwrap().remove(&session_id);
     if let Some(previous) = previous {
-        previous.cancel.store(true, Ordering::SeqCst);
+        let _ = previous.send(Request::Close);
     }
 
     let login = SshLogin {
@@ -144,238 +164,63 @@ pub async fn ssh_connect(
         passphrase,
     };
     let verify_app = app.clone();
-    let live = tokio::task::spawn_blocking(move || -> Result<LiveSshSession, String> {
+    let (session, shell) = tokio::task::spawn_blocking(move || {
         let session = ssh_auth::open_session(&login, |session| {
             crate::commands::ssh_host_key::verify(&verify_app, session, &login.host, login.port)
         })?;
-
-        // want_reply=false: we only need to keep NAT/firewall mappings warm.
-        // want_reply=true in non-blocking mode returns EAGAIN mid-flight and
-        // previously killed sessions when we treated any Err as fatal.
-        session.set_keepalive(false, keepalive_interval);
-
-        // Open a PTY channel
-        let mut channel = session
-            .channel_session()
-            .map_err(|e| format!("Channel error: {}", e))?;
-
-        channel
-            .request_pty("xterm-256color", None, Some((cols, rows, 0, 0)))
-            .map_err(|e| format!("PTY request failed: {}", e))?;
-
-        channel
-            .shell()
-            .map_err(|e| format!("Shell request failed: {}", e))?;
-
-        // The interactive path stays non-blocking for the lifetime of the
-        // session. Flipping modes races the reader and was a source of
-        // spurious "Connection lost".
-        session.set_blocking(false);
-
-        Ok(LiveSshSession { session, channel })
+        let shell = open_shell(&session, cols, rows)?;
+        Ok::<_, String>((session, shell))
     })
     .await
-    .map_err(|e| format!("Task error: {}", e))??;
+    .map_err(|e| format!("Task error: {e}"))??;
 
-    let sid = session_id;
-    let session = Arc::new(SshSession {
-        cancel: AtomicBool::new(false),
-        live: Mutex::new(live),
-    });
-    let previous = state
-        .sessions
-        .lock()
-        .unwrap()
-        .insert(sid.clone(), Arc::clone(&session));
+    let output_event = format!("ssh-output-{session_id}");
+    let status_event = format!("ssh-status-{session_id}");
+    let (handle, worker) = Worker::new(session, shell, keepalive, interactive)?;
+    let poller = Arc::clone(&handle.poller);
+    let previous = sessions.lock().unwrap().insert(session_id.clone(), handle);
     if let Some(previous) = previous {
-        previous.cancel.store(true, Ordering::SeqCst);
+        let _ = previous.send(Request::Close);
     }
+    let _ = app.emit(&status_event, "connected");
 
-    // Spawn a background thread to read output from the channel and emit events
-    let read_sid = sid.clone();
-    let read_sessions = Arc::clone(&state.sessions);
-    let app_handle = app.clone();
-    let keepalive_secs = keepalive_interval;
+    let id = session_id.clone();
     thread::spawn(move || {
-        let event_name = format!("ssh-output-{}", read_sid);
-        let mut buf = vec![0u8; READ_BUF_SIZE];
-        // First keepalive check soon after connect, then honor returned seconds.
-        let mut next_keepalive = Instant::now() + Duration::from_secs(keepalive_secs.max(5) as u64);
-
-        let mut failing_since: Option<Instant> = None;
-
-        enum Tick {
-            /// Coalesced payload ready to emit (may be empty if only keepalive ran).
-            Chunk(String),
-            Eof,
-            Idle,
-            Dead(&'static str),
-        }
-
-        loop {
-            if session.cancel.load(Ordering::SeqCst) {
-                break;
+        worker.run(|report| match report {
+            Report::Output(text) => {
+                let _ = app.emit(&output_event, text);
             }
-
-            let tick = {
-                let mut live = session.lock();
-
-                // Keepalive on a timer — NEVER every poll tick. In non-blocking
-                // mode keepalive_send returns EAGAIN when a packet is in flight;
-                // that is normal and must not kill the session.
-                if Instant::now() >= next_keepalive {
-                    match live.session.keepalive_send() {
-                        Ok(secs_until_next) => {
-                            let wait = (secs_until_next as u64).clamp(1, keepalive_secs.max(5) as u64);
-                            next_keepalive = Instant::now() + Duration::from_secs(wait);
-                        }
-                        Err(ref e) if is_again(e) => {
-                            // Packet in flight — retry shortly.
-                            next_keepalive = Instant::now() + Duration::from_secs(1);
-                        }
-                        Err(_) => {
-                            // Real failure (socket dead, etc.)
-                            // Fall through only if channel also looks dead; a
-                            // lone keepalive error while the channel still
-                            // reads is rare — treat as soft and back off.
-                            next_keepalive = Instant::now() + Duration::from_secs(5);
-                        }
+            Report::Silent(silent) => {
+                let _ = app.emit(&status_event, if silent { "silent" } else { "answering" });
+            }
+            Report::Ended(end) => {
+                {
+                    // Unless a newer session has taken over the ID.
+                    let mut sessions = sessions.lock().unwrap();
+                    if sessions.get(&id).is_some_and(|s| Arc::ptr_eq(&s.poller, &poller)) {
+                        sessions.remove(&id);
                     }
                 }
-
-                // Drain as much as is immediately available so a burst of
-                // shell output becomes one IPC event instead of dozens.
-                let mut acc = Vec::new();
-                let mut saw_eof = false;
-                let mut fatal: Option<&'static str> = None;
-
-                loop {
-                    match live.channel.read(&mut buf) {
-                        Ok(0) => {
-                            // libssh2 reports EOF as Ok(0) only when channel.eof().
-                            saw_eof = true;
-                            break;
-                        }
-                        Ok(n) => {
-                            failing_since = None;
-                            acc.extend_from_slice(&buf[..n]);
-                            // Cap one emit so we release the lock & emit promptly.
-                            if acc.len() >= READ_BUF_SIZE {
-                                break;
-                            }
-                        }
-                        Err(ref e) if io_would_block(e) => {
-                            failing_since = None;
-                            break;
-                        }
-                        Err(ref e)
-                            if e.kind() == ErrorKind::ConnectionReset
-                                || e.kind() == ErrorKind::BrokenPipe
-                                || e.kind() == ErrorKind::ConnectionAborted =>
-                        {
-                            fatal = Some("Connection reset by peer");
-                            break;
-                        }
-                        Err(_) => {
-                            // libssh2 reports a dropped socket as Other, the
-                            // same as a transient fault. A fault clears up;
-                            // a dropped socket fails every read from now on.
-                            if live.channel.eof() {
-                                saw_eof = true;
-                            } else if failing_since.get_or_insert_with(Instant::now).elapsed()
-                                >= READ_ERROR_GRACE
-                            {
-                                fatal = Some("Connection lost");
-                            }
-                            break;
-                        }
-                    }
-                }
-
-                if let Some(reason) = fatal {
-                    Tick::Dead(reason)
-                } else if saw_eof && acc.is_empty() {
-                    Tick::Eof
-                } else if acc.is_empty() {
-                    Tick::Idle
-                } else {
-                    Tick::Chunk(String::from_utf8_lossy(&acc).into_owned())
-                }
-            };
-
-            match tick {
-                Tick::Eof => {
-                    forget(&read_sessions, &read_sid, &session);
-                    let _ = app_handle.emit(&event_name, "\r\n[Session ended]\r\n");
+                let status = match end {
                     // Not "disconnected": the shell ended, so don't reconnect.
-                    let _ = app_handle.emit(&format!("ssh-status-{}", read_sid), "closed");
-                    break;
-                }
-                Tick::Chunk(data) => {
-                    let _ = app_handle.emit(&event_name, &data);
-                    // Hot path: don't sleep — immediately try to read more.
-                }
-                Tick::Idle => {
-                    thread::sleep(Duration::from_millis(READ_POLL_MS));
-                }
-                Tick::Dead(reason) => {
-                    forget(&read_sessions, &read_sid, &session);
-                    let _ = app_handle.emit(
-                        &event_name,
-                        &format!("\r\n[{}]\r\n", reason),
-                    );
-                    let _ = app_handle.emit(
-                        &format!("ssh-status-{}", read_sid),
-                        "disconnected",
-                    );
-                    break;
-                }
+                    End::Shell => "closed",
+                    End::Lost => "disconnected",
+                };
+                let _ = app.emit(&status_event, status);
             }
-        }
+        });
     });
 
-    // Emit initial connected status
-    let _ = app.emit(&format!("ssh-status-{}", sid), "connected");
-
-    Ok(sid)
+    Ok(session_id)
 }
 
-/// Write user input to the SSH channel.
-///
-/// Stays in non-blocking mode for the whole call. Flipping to blocking on
-/// every keystroke raced the reader and added multi-ms latency per char.
+/// Write user input to the SSH channel. Resolves when all of it has been sent.
+/// Rejects with `SESSION_LOST:` when it can't be.
 #[tauri::command]
 pub async fn ssh_write(app: AppHandle, session_id: String, data: String) -> Result<(), String> {
-    let session = get_session(&app, &session_id)?;
-    tokio::task::spawn_blocking(move || {
-        let bytes = data.as_bytes();
-        let deadline = Instant::now() + WRITE_RETRY_TIMEOUT;
-        let mut offset = 0usize;
-
-        while offset < bytes.len() {
-            // Lock per attempt, so the reader can run in between: it frees the
-            // SSH window space the write may be waiting on.
-            let written = session.lock().channel.write(&bytes[offset..]);
-            match written {
-                Ok(0) => return Err("Write returned 0 bytes".into()),
-                Ok(n) => offset += n,
-                Err(ref e) if io_would_block(e) => {
-                    if Instant::now() >= deadline {
-                        return Err("Write timed out".into());
-                    }
-                    thread::sleep(Duration::from_micros(200));
-                }
-                Err(e) => return Err(format!("Write failed: {}", e)),
-            }
-        }
-
-        // Do NOT flush on every keystroke — libssh2 already pushes data on write
-        // for interactive channels, and flush is a full round-trip that made
-        // typing feel lagged.
-        Ok(())
-    })
-    .await
-    .map_err(|e| format!("Task error: {e}"))?
+    get_session(&app, &session_id)?
+        .ask(|reply| Request::Write(data.into_bytes(), reply))
+        .await
 }
 
 /// Resize the PTY window.
@@ -386,26 +231,13 @@ pub async fn ssh_resize(
     cols: u32,
     rows: u32,
 ) -> Result<(), String> {
-    let session = get_session(&app, &session_id)?;
-    tokio::task::spawn_blocking(move || {
-        // Non-blocking resize with a short retry — avoids the blocking-mode flip.
-        let mut live = session.lock();
-        let deadline = Instant::now() + Duration::from_secs(2);
-        loop {
-            match live.channel.request_pty_size(cols, rows, None, None) {
-                Ok(()) => return Ok(()),
-                Err(ref e) if is_again(e) => {
-                    if Instant::now() >= deadline {
-                        return Err("Resize timed out".into());
-                    }
-                    thread::sleep(Duration::from_millis(5));
-                }
-                Err(e) => return Err(format!("Resize failed: {}", e)),
-            }
-        }
-    })
-    .await
-    .map_err(|e| format!("Task error: {e}"))?
+    get_session(&app, &session_id)?.send(Request::Resize(cols, rows))
+}
+
+/// An interactive terminal has shown this many characters of output.
+#[tauri::command]
+pub async fn ssh_acknowledge(app: AppHandle, session_id: String, chars: usize) -> Result<(), String> {
+    get_session(&app, &session_id)?.send(Request::Acknowledge(chars))
 }
 
 /// Disconnect an SSH session.
@@ -418,17 +250,508 @@ pub async fn ssh_disconnect(app: AppHandle, session_id: String) -> Result<(), St
         .unwrap()
         .remove(&session_id);
     if let Some(session) = removed {
-        session.cancel.store(true, Ordering::SeqCst);
-        // Say goodbye without making the caller wait for a slow connection.
-        tokio::task::spawn_blocking(move || {
-            let mut live = session.lock();
-            let _ = live.channel.send_eof();
-            let _ = live.channel.close();
-        });
+        let _ = session.send(Request::Close);
     }
-    let _ = app.emit(&format!("ssh-status-{}", session_id), "disconnected");
+    let _ = app.emit(&format!("ssh-status-{session_id}"), "disconnected");
     Ok(())
 }
+
+/// Run a command on an existing SSH session and wait for it to end.
+#[tauri::command]
+pub async fn ssh_exec_command(
+    app: AppHandle,
+    session_id: String,
+    command: String,
+) -> Result<CommandResult, String> {
+    get_session(&app, &session_id)?
+        .ask(|reply| Request::Exec(command, reply))
+        .await
+}
+
+/// Close everything when the main window loads its page again, as after a crash
+/// of the UI. The new page doesn't know the sessions of the old one.
+pub fn close_on_page_load(webview: &tauri::Webview, payload: &PageLoadPayload<'_>) {
+    if webview.label() != "main" || payload.event() != PageLoadEvent::Started {
+        return;
+    }
+    let sessions = std::mem::take(&mut *webview.state::<SshState>().sessions.lock().unwrap());
+    for session in sessions.into_values() {
+        let _ = session.send(Request::Close);
+    }
+}
+
+/// The text on the clipboard, for the Paste menu item of the terminal. Reading
+/// it from the webview makes macOS ask for permission each time.
+#[tauri::command]
+pub async fn read_clipboard_text() -> Result<String, String> {
+    match arboard::Clipboard::new().and_then(|mut clipboard| clipboard.get_text()) {
+        Ok(text) => Ok(text),
+        Err(arboard::Error::ContentNotAvailable) => Ok(String::new()),
+        Err(e) => Err(format!("Couldn't read the clipboard: {e}")),
+    }
+}
+
+/// The session must be in blocking mode.
+fn open_shell(session: &Session, cols: u32, rows: u32) -> Result<Channel, String> {
+    let mut channel = session
+        .channel_open("session", SHELL_WINDOW, READ_SIZE as u32, None)
+        .map_err(|e| format!("Channel error: {e}"))?;
+    channel
+        .request_pty("xterm-256color", None, Some((cols, rows, 0, 0)))
+        .map_err(|e| format!("PTY request failed: {e}"))?;
+    channel
+        .shell()
+        .map_err(|e| format!("Shell request failed: {e}"))?;
+    Ok(channel)
+}
+
+// ── The thread of a session ──────────────────────────────────────────
+
+/// What a session tells the rest of the app.
+#[derive(Debug, PartialEq)]
+enum Report {
+    Output(String),
+    /// The server stopped answering, or answers again
+    Silent(bool),
+    Ended(End),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum End {
+    /// The shell ended by itself, as after `exit`
+    Shell,
+    Lost,
+}
+
+struct Input {
+    data: Vec<u8>,
+    sent: usize,
+    reply: Reply<()>,
+}
+
+struct Worker {
+    session: Session,
+    shell: Channel,
+    requests: Receiver<Request>,
+    poller: Arc<Poller>,
+    interactive: bool,
+
+    buffer: Box<[u8]>,
+    /// Received and not reported yet. Can end in the middle of a character.
+    output: Vec<u8>,
+    reported_at: Instant,
+    /// Reported to an interactive terminal, which hasn't shown it yet
+    unseen: usize,
+    /// When the shell ended. Its exit status can still follow.
+    eof_at: Option<Instant>,
+
+    input: VecDeque<Input>,
+    resize: Option<(u32, u32)>,
+    /// libssh2 finishes the size it has started with, so a newer one waits.
+    resizing: Option<(u32, u32)>,
+    commands: Vec<Command>,
+
+    keepalive: Duration,
+    next_keepalive: Instant,
+    /// The socket takes data right now
+    writable: bool,
+
+    heard_at: Instant,
+    /// The first input since then
+    input_at: Option<Instant>,
+    /// Waiting for a sign of life since
+    asked_at: Option<Instant>,
+    /// This server is known to answer, so silence means something.
+    answers: bool,
+    silent: bool,
+}
+
+impl Worker {
+    fn new(
+        session: Session,
+        shell: Channel,
+        keepalive: u32,
+        interactive: bool,
+    ) -> Result<(SshSession, Self), String> {
+        // For good. Switching back would let one slow call stop everything else.
+        session.set_blocking(false);
+        // Without asking for an answer: this only keeps routers and firewalls
+        // from forgetting the connection.
+        session.set_keepalive(false, keepalive);
+
+        let poller = Poller::new()
+            .and_then(|poller| {
+                // SAFETY: `run` removes the socket before the session closes it.
+                unsafe { poller.add(&session, Event::none(0))? };
+                Ok(Arc::new(poller))
+            })
+            .map_err(|e| format!("SSH session error: {e}"))?;
+        let (requests, receiver) = mpsc::channel();
+        let handle = SshSession {
+            requests,
+            poller: Arc::clone(&poller),
+        };
+        let now = Instant::now();
+        let keepalive = Duration::from_secs(keepalive.into());
+        let worker = Self {
+            session,
+            shell,
+            requests: receiver,
+            poller,
+            interactive,
+            buffer: vec![0; READ_SIZE].into(),
+            output: Vec::new(),
+            reported_at: now - OUTPUT_FRAME,
+            unseen: 0,
+            eof_at: None,
+            input: VecDeque::new(),
+            resize: None,
+            resizing: None,
+            commands: Vec::new(),
+            keepalive,
+            next_keepalive: now + keepalive,
+            writable: false,
+            heard_at: now,
+            input_at: None,
+            // Find out whether this server answers.
+            asked_at: Some(now),
+            answers: false,
+            silent: false,
+        };
+        Ok((handle, worker))
+    }
+
+    fn run(mut self, mut report: impl FnMut(Report)) {
+        let end = self.serve(&mut report);
+        if let Some(end) = end {
+            report(Report::Ended(end));
+        }
+        if end == Some(End::Shell) {
+            self.finish_commands();
+        }
+        let _ = self.poller.delete(socket(&self.session));
+
+        // Say goodbye, with a limit. Nobody waits for this thread anymore.
+        let limit = if end == Some(End::Lost) { 1 } else { CLOSE_LIMIT.as_millis() as u32 };
+        self.session.set_timeout(limit);
+        self.session.set_blocking(true);
+        let _ = self.shell.close();
+        let _ = self.session.disconnect(None, "Closed", None);
+    }
+
+    /// Until the shell ends or the connection is lost. `None` when asked to close.
+    fn serve(&mut self, report: &mut impl FnMut(Report)) -> Option<End> {
+        let mut events = Events::new();
+        loop {
+            loop {
+                match self.requests.try_recv() {
+                    Ok(Request::Close) | Err(TryRecvError::Disconnected) => return None,
+                    Ok(request) => self.accept(request),
+                    Err(TryRecvError::Empty) => break,
+                }
+            }
+            // Input first, so that Ctrl+C gets through a flood of output.
+            let mut busy = self.send_input();
+            self.send_resize();
+            self.send_keepalive();
+            busy |= self.run_commands();
+            let result = self.check_answer(report).and_then(|()| self.read_output());
+            self.report_output(report, result.is_err());
+            match result {
+                Ok(more) => busy |= more,
+                Err(end) => return Some(end),
+            }
+            if !busy && self.wait(&mut events).is_err() {
+                return Some(End::Lost);
+            }
+        }
+    }
+
+    fn accept(&mut self, request: Request) {
+        match request {
+            Request::Write(data, reply) if data.is_empty() => drop(reply.send(Ok(()))),
+            Request::Write(data, reply) => self.input.push_back(Input { data, sent: 0, reply }),
+            // A hidden terminal has no size.
+            Request::Resize(0, _) | Request::Resize(_, 0) => {}
+            Request::Resize(cols, rows) => self.resize = Some((cols, rows)),
+            Request::Acknowledge(chars) => self.unseen = self.unseen.saturating_sub(chars),
+            Request::Exec(text, reply) => self.commands.push(Command::new(text, reply)),
+            Request::Close => unreachable!("handled by the caller"),
+        }
+    }
+
+    /// Sleep until the server sends something, a request comes in, or it is
+    /// time for something.
+    fn wait(&mut self, events: &mut Events) -> std::io::Result<()> {
+        let now = Instant::now();
+        // A packet is stuck until the socket takes more. libssh2 may not read
+        // before that is sent, and waiting for a socket that is already
+        // readable would keep the processor busy. So look again after a moment.
+        let stuck = matches!(
+            self.session.block_directions(),
+            BlockDirections::Outbound | BlockDirections::Both
+        );
+        let keepalive_due = now >= self.next_keepalive;
+        let interest = Event::new(0, !stuck, stuck || keepalive_due);
+
+        let watching = self.asked_at.is_some()
+            || self.input_at.is_some()
+            || self.eof_at.is_some()
+            || !self.commands.is_empty();
+        let mut until = if watching || keepalive_due {
+            now + Duration::from_secs(1)
+        } else {
+            self.next_keepalive.min(self.heard_at + QUIET_LIMIT)
+        };
+        if stuck {
+            until = until.min(now + Duration::from_millis(20));
+        }
+        if self.output.len() > unfinished_character(&self.output) {
+            until = until.min(self.reported_at + OUTPUT_FRAME);
+        }
+
+        self.poller.modify(socket(&self.session), interest)?;
+        events.clear();
+        self.poller.wait_deadline(events, until)?;
+        self.writable = events.iter().any(|e| e.writable);
+        if events.iter().any(|e| e.readable) {
+            self.heard();
+        }
+        Ok(())
+    }
+
+    fn heard(&mut self) {
+        self.heard_at = Instant::now();
+        self.input_at = None;
+    }
+
+    /// True when there may be more to do at once.
+    fn send_input(&mut self) -> bool {
+        let Some(input) = self.input.front_mut() else {
+            return false;
+        };
+        match self.shell.write(&input.data[input.sent..]) {
+            Err(e) if e.kind() == ErrorKind::WouldBlock => false,
+            // The server has no room for more yet.
+            Ok(0) => false,
+            Ok(n) => {
+                input.sent += n;
+                self.input_at.get_or_insert_with(Instant::now);
+                if input.sent == input.data.len() {
+                    if let Some(input) = self.input.pop_front() {
+                        let _ = input.reply.send(Ok(()));
+                    }
+                }
+                true
+            }
+            Err(e) => {
+                let error = if ssh_auth::connection_lost(&self.session) {
+                    connection_lost()
+                } else {
+                    format!("Write failed: {e}")
+                };
+                // What follows would arrive without its beginning.
+                for input in self.input.drain(..) {
+                    let _ = input.reply.send(Err(error.clone()));
+                }
+                false
+            }
+        }
+    }
+
+    fn send_resize(&mut self) {
+        if self.resizing.is_none() {
+            self.resizing = self.resize.take();
+        }
+        if let Some((cols, rows)) = self.resizing {
+            match self.shell.request_pty_size(cols, rows, None, None) {
+                Err(ref e) if is_again(e) => {}
+                // A lost connection shows up when reading.
+                _ => self.resizing = None,
+            }
+        }
+    }
+
+    fn send_keepalive(&mut self) {
+        // Only when the socket has room. libssh2 forgets about a keepalive that
+        // it could send only a part of, and then no other packet gets out.
+        if !self.writable || Instant::now() < self.next_keepalive {
+            return;
+        }
+        let wait = match self.session.keepalive_send() {
+            Ok(secs) => Duration::from_secs(secs.max(1).into()),
+            // A lost connection shows up when reading.
+            Err(_) => self.keepalive,
+        };
+        self.next_keepalive = Instant::now() + wait;
+    }
+
+    /// Find out whether the server is still there. The system does this for the
+    /// connection itself, but a VPN or proxy in between can keep that alive.
+    fn check_answer(&mut self, report: &mut impl FnMut(Report)) -> Result<(), End> {
+        let now = Instant::now();
+        let Some(asked_at) = self.asked_at else {
+            let quiet = now >= self.heard_at + QUIET_LIMIT;
+            if quiet || self.input_at.is_some_and(|at| now >= at + INPUT_LIMIT) {
+                self.asked_at = Some(now);
+                return self.check_answer(report);
+            }
+            return Ok(());
+        };
+
+        // The server refuses this for a shell that already runs, and has to say so.
+        let silent = match self.shell.setenv("BADAMI_PING", "1") {
+            Err(ref e) if is_again(e) => {
+                let waited = now.saturating_duration_since(asked_at.max(self.heard_at));
+                if self.answers && waited >= ANSWER_LIMIT {
+                    return Err(End::Lost);
+                }
+                self.answers && waited >= SILENT_AFTER
+            }
+            result => {
+                // Any other error is no answer, such as libssh2 giving up.
+                self.answers |= match result {
+                    Ok(()) => true,
+                    Err(e) => e.code() == REQUEST_DENIED,
+                };
+                self.asked_at = None;
+                self.heard();
+                false
+            }
+        };
+        if self.interactive && silent != self.silent {
+            self.silent = silent;
+            report(Report::Silent(silent));
+        }
+        Ok(())
+    }
+
+    /// True when there may be more to read at once.
+    fn read_output(&mut self) -> Result<bool, End> {
+        if self.unseen >= UNSEEN_LIMIT {
+            // Leave the output where it is: once the window is full, the server
+            // waits. Reading nothing still takes care of everything else that
+            // comes in, such as a server that asks whether we are alive.
+            return match self.shell.read(&mut []) {
+                Err(e) if e.kind() != ErrorKind::WouldBlock => Err(End::Lost),
+                _ => Ok(false),
+            };
+        }
+        match self.shell.read(&mut self.buffer) {
+            Err(e) if e.kind() == ErrorKind::WouldBlock => Ok(false),
+            Err(_) => Err(End::Lost),
+            Ok(0) if self.shell.eof() => self.shell_ended(),
+            Ok(0) => Ok(false),
+            Ok(n) => {
+                self.output.extend_from_slice(&self.buffer[..n]);
+                self.heard();
+                Ok(true)
+            }
+        }
+    }
+
+    fn shell_ended(&mut self) -> Result<bool, End> {
+        let eof_at = *self.eof_at.get_or_insert_with(Instant::now);
+        match self.shell.wait_close() {
+            Err(ref e) if is_again(e) && eof_at.elapsed() < CLOSE_LIMIT => Ok(false),
+            _ => {
+                // A shell that was killed, as when the server restarts, didn't
+                // end because the user left.
+                let killed = self.shell.exit_signal().is_ok_and(|s| s.exit_signal.is_some());
+                Err(if killed { End::Lost } else { End::Shell })
+            }
+        }
+    }
+
+    fn report_output(&mut self, report: &mut impl FnMut(Report), last: bool) {
+        // The first output after a pause goes out at once, so typing feels instant.
+        let due = self.output.len() >= READ_SIZE || self.reported_at.elapsed() >= OUTPUT_FRAME;
+        if !due && !last {
+            return;
+        }
+        let text = take_text(&mut self.output, last);
+        if text.is_empty() {
+            return;
+        }
+        if self.interactive {
+            self.unseen += text.encode_utf16().count();
+        }
+        self.reported_at = Instant::now();
+        report(Report::Output(text));
+    }
+
+    /// True when there may be more to do at once.
+    fn run_commands(&mut self) -> bool {
+        let session = &self.session;
+        let mut busy = false;
+        let mut starting = false;
+        self.commands.retain_mut(|command| {
+            // libssh2 opens one channel at a time.
+            if command.exec.is_none() && std::mem::replace(&mut starting, true) {
+                return true;
+            }
+            match command.step(session) {
+                Step::Moved => {
+                    busy = true;
+                    true
+                }
+                Step::Waiting => true,
+                Step::Done => false,
+            }
+        });
+        busy
+    }
+
+    /// The shell has ended, but the connection still serves these.
+    fn finish_commands(&mut self) {
+        let mut events = Events::new();
+        while !self.commands.is_empty() {
+            match self.requests.try_recv() {
+                Ok(Request::Close) | Err(TryRecvError::Disconnected) => return,
+                // Dropping a request answers it.
+                Ok(_) | Err(TryRecvError::Empty) => {}
+            }
+            if !self.run_commands() && self.wait(&mut events).is_err() {
+                return;
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+fn socket(session: &Session) -> std::os::fd::BorrowedFd<'_> {
+    use std::os::fd::{AsRawFd, BorrowedFd};
+    // SAFETY: the session keeps its socket open for as long as it lives.
+    unsafe { BorrowedFd::borrow_raw(session.as_raw_fd()) }
+}
+
+#[cfg(windows)]
+fn socket(session: &Session) -> std::os::windows::io::BorrowedSocket<'_> {
+    use std::os::windows::io::{AsRawSocket, BorrowedSocket};
+    // SAFETY: the session keeps its socket open for as long as it lives.
+    unsafe { BorrowedSocket::borrow_raw(session.as_raw_socket()) }
+}
+
+/// Take the text out of `bytes`, and leave a character at its end that has not
+/// fully arrived, unless nothing follows. Invalid bytes become U+FFFD.
+fn take_text(bytes: &mut Vec<u8>, last: bool) -> String {
+    let keep = if last { 0 } else { unfinished_character(bytes) };
+    let rest = bytes.split_off(bytes.len() - keep);
+    String::from_utf8(std::mem::replace(bytes, rest))
+        .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+}
+
+/// How many bytes at the end are the start of a character.
+fn unfinished_character(bytes: &[u8]) -> usize {
+    (1..=bytes.len().min(3))
+        .find(|n| {
+            std::str::from_utf8(&bytes[bytes.len() - n..])
+                .is_err_and(|e| e.valid_up_to() == 0 && e.error_len().is_none())
+        })
+        .unwrap_or(0)
+}
+
+// ── Commands ─────────────────────────────────────────────────────────
 
 #[derive(Debug, Default, Serialize)]
 pub struct CommandResult {
@@ -460,12 +783,16 @@ impl Exec {
         channel.exec(command)?;
         // No input follows. A command that reads it ends instead of hanging.
         channel.send_eof()?;
-        Ok(Self {
+        Ok(Self::new(channel))
+    }
+
+    fn new(channel: Channel) -> Self {
+        Self {
             channel,
             stdout: Vec::new(),
             stderr: Vec::new(),
             truncated: false,
-        })
+        }
     }
 
     /// Take what has arrived. The session must be in non-blocking mode.
@@ -500,7 +827,7 @@ impl Exec {
                 *truncated |= keep < n;
                 Ok(true)
             }
-            Err(ref e) if io_would_block(e) => Ok(false),
+            Err(e) if e.kind() == ErrorKind::WouldBlock => Ok(false),
             Err(e) => Err(e),
         }
     }
@@ -522,61 +849,123 @@ impl Exec {
     }
 }
 
-/// Run a command on an existing SSH session and wait for it to end.
-#[tauri::command]
-pub async fn ssh_exec_command(
-    app: AppHandle,
-    session_id: String,
-    command: String,
-) -> Result<CommandResult, String> {
-    let session = get_session(&app, &session_id)?;
-    tokio::task::spawn_blocking(move || {
-        let mut exec = {
-            let live = session.lock();
-            // Starting needs blocking semantics; isolate it and always restore.
-            live.session.set_blocking(true);
-            let started = Exec::start(&live.session, &command);
-            let lost = started.is_err() && ssh_auth::connection_lost(&live.session);
-            live.session.set_blocking(false);
-            started.map_err(|e| {
-                let prefix = if lost { SESSION_LOST } else { "" };
-                format!("{prefix} The server didn't run the command: {}", e.message())
-                    .trim_start()
-                    .to_string()
-            })?
-        };
-
-        let started = Instant::now();
-        let mut last_data = started;
-        let result = loop {
-            if session.cancel.load(Ordering::SeqCst) {
-                break Err(format!("{SESSION_LOST} The SSH session was closed."));
-            }
-            // Lock per poll, so the terminal keeps working meanwhile.
-            let polled = {
-                let _live = session.lock();
-                exec.poll()
-            };
-            match polled {
-                Ok(ExecPoll::Data) => last_data = Instant::now(),
-                Ok(ExecPoll::Idle) => thread::sleep(EXEC_POLL),
-                Ok(ExecPoll::Ended) => break Ok(()),
-                Err(e) => break Err(format!("{SESSION_LOST} The connection was lost: {e}")),
-            }
-            if last_data.elapsed() > EXEC_SILENCE_LIMIT {
-                break Err("Stopped waiting for the command after 5 minutes without output. It may still be running on the server.".into());
-            }
-            if started.elapsed() > EXEC_TOTAL_LIMIT {
-                break Err("Stopped waiting for the command after 30 minutes. It may still be running on the server.".into());
-            }
-        };
-
-        // Freeing a channel touches the session, so it needs the lock too.
-        let _live = session.lock();
-        let result = result.map(|()| exec.result());
-        drop(exec);
-        result
-    })
-    .await
-    .map_err(|e| format!("Task error: {e}"))?
+enum Step {
+    /// Try again at once
+    Moved,
+    Waiting,
+    Done,
 }
+
+/// A command beside the shell, from opening its channel to closing it. Each step
+/// goes on where libssh2 said "would block".
+struct Command {
+    text: String,
+    channel: Option<Channel>,
+    requested: bool,
+    exec: Option<Exec>,
+    /// `None` after the answer, while the channel closes
+    reply: Option<Reply<CommandResult>>,
+    /// Start of the current stage. `None` while other commands are before it.
+    since: Option<Instant>,
+    last_data: Instant,
+}
+
+impl Command {
+    fn new(text: String, reply: Reply<CommandResult>) -> Self {
+        Self {
+            text,
+            channel: None,
+            requested: false,
+            exec: None,
+            reply: Some(reply),
+            since: None,
+            last_data: Instant::now(),
+        }
+    }
+
+    fn step(&mut self, session: &Session) -> Step {
+        let elapsed = self.since.get_or_insert_with(Instant::now).elapsed();
+        if self.reply.is_none() {
+            let channel = self.channel.as_mut().or(self.exec.as_mut().map(|e| &mut e.channel));
+            return match channel.map(Channel::close) {
+                Some(Err(ref e)) if is_again(e) && elapsed < CLOSE_LIMIT => Step::Waiting,
+                _ => Step::Done,
+            };
+        }
+
+        let Some(exec) = &mut self.exec else {
+            return match self.start(session) {
+                Ok(exec) => {
+                    self.exec = Some(exec);
+                    self.since = None;
+                    self.last_data = Instant::now();
+                    Step::Moved
+                }
+                Err(e) if !is_again(&e) => {
+                    let lost = ssh_auth::connection_lost(session);
+                    self.answer(Err(if lost {
+                        connection_lost()
+                    } else {
+                        format!("The server didn't run the command: {}", e.message())
+                    }))
+                }
+                Err(_) if elapsed > EXEC_START_LIMIT => {
+                    self.answer(Err("The server didn't start the command within 30 seconds.".into()))
+                }
+                Err(_) => Step::Waiting,
+            };
+        };
+        match exec.poll() {
+            Ok(ExecPoll::Data) => {
+                self.last_data = Instant::now();
+                Step::Moved
+            }
+            Ok(ExecPoll::Ended) => {
+                let result = exec.result();
+                self.answer(Ok(result))
+            }
+            Err(_) => self.answer(Err(connection_lost())),
+            Ok(ExecPoll::Idle) if self.last_data.elapsed() > EXEC_SILENCE_LIMIT => self.answer(Err(
+                "Stopped waiting for the command after 5 minutes without output. It may still be running on the server.".into(),
+            )),
+            Ok(ExecPoll::Idle) if elapsed > EXEC_TOTAL_LIMIT => self.answer(Err(
+                "Stopped waiting for the command after 30 minutes. It may still be running on the server.".into(),
+            )),
+            Ok(ExecPoll::Idle) => Step::Waiting,
+        }
+    }
+
+    fn start(&mut self, session: &Session) -> Result<Exec, ssh2::Error> {
+        let mut channel = match self.channel.take() {
+            Some(channel) => channel,
+            None => session.channel_session()?,
+        };
+        let sent = (|| {
+            if !self.requested {
+                channel.exec(&self.text)?;
+                self.requested = true;
+            }
+            // No input follows. A command that reads it ends instead of hanging.
+            channel.send_eof()
+        })();
+        match sent {
+            Ok(()) => Ok(Exec::new(channel)),
+            Err(e) => {
+                self.channel = Some(channel);
+                Err(e)
+            }
+        }
+    }
+
+    fn answer(&mut self, result: Result<CommandResult, String>) -> Step {
+        if let Some(reply) = self.reply.take() {
+            let _ = reply.send(result);
+        }
+        self.since = None;
+        Step::Moved
+    }
+}
+
+#[cfg(test)]
+#[path = "ssh_tests.rs"]
+mod tests;

@@ -1,235 +1,213 @@
+import { memo } from "react";
 import {
+  Check,
   File,
-  FolderOpen,
+  FileArchive,
+  FileCode2,
+  FileImage,
+  Folder,
   Link2,
   MoreHorizontal,
-  Pencil,
-  Trash2,
-  Download,
-  Eye,
-  Code,
-  FileCode2,
+  X,
+  type LucideIcon,
 } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuSeparator,
-  ContextMenuTrigger,
-} from "@/components/ui/context-menu";
-import { cn } from "@/lib/utils";
-import { isTextFile } from "@/lib/editorLanguage";
+import { Spinner } from "@/components/ui/spinner";
+import { detectLanguage } from "@/lib/editorLanguage";
+import { clsx } from "clsx";
 import type { FileEntry } from "@/types/server";
+import { formatSize, fullTime, isArchive, isImage, shortTime } from "./files/format";
+import { isCounted, type FolderSize } from "./files/useFolderSizes";
+import { toOctal } from "./files/permissions";
+
+export const ROW_HEIGHT = 36;
+
+/** Widths of the columns after the name. Columns drop out when the list gets narrow. */
+export const COLUMNS = {
+  check: "w-9 shrink-0",
+  permissions: "hidden w-44 shrink-0 @3xl:flex",
+  size: "flex w-24 shrink-0 justify-end",
+  modified: "hidden w-36 shrink-0 justify-end @lg:flex",
+  menu: "w-9 shrink-0",
+};
+
+function iconOf({ kind, name }: FileEntry): LucideIcon {
+  if (kind === "symlink") return Link2;
+  if (isImage(name)) return FileImage;
+  if (isArchive(name)) return FileArchive;
+  return detectLanguage(name) === "plaintext" ? File : FileCode2;
+}
+
+const KIND_NAMES = { directory: "folder", symlink: "link", file: "file" };
 
 interface FileEntryRowProps {
   entry: FileEntry;
-  selected?: boolean;
-  onNavigate: (entry: FileEntry) => void;
-  onSelect: (entry: FileEntry) => void;
-  onRename: (entry: FileEntry) => void;
-  onDelete: (entry: FileEntry) => void;
-  onDownload: (entry: FileEntry) => void;
-  onPreview?: (entry: FileEntry) => void;
-  onOpenInEditor?: (entry: FileEntry) => void;
-  onEditFile?: (entry: FileEntry) => void;
+  index: number;
+  id: string;
+  selected: boolean;
+  /** The keyboard is here */
+  current: boolean;
+  /** Waits to be moved */
+  cut: boolean;
+  /** Files are dragged over this folder */
+  dropTarget: boolean;
+  /** What is running on this entry, such as "Opening" */
+  busyLabel?: string;
+  /** Of a folder that was counted */
+  size?: FolderSize;
+  canMeasure: boolean;
 }
 
-const FILE_ICON_COLORS: Record<string, string> = {
-  js: "#f7df1e",
-  ts: "#3178c6",
-  tsx: "#3178c6",
-  jsx: "#61dafb",
-  json: "#6b7280",
-  html: "#e34f26",
-  css: "#1572b6",
-  py: "#3776ab",
-  rb: "#cc342d",
-  go: "#00add8",
-  rs: "#dea584",
-  sh: "#4eaa25",
-  md: "#083fa1",
-  yml: "#cb171e",
-  yaml: "#cb171e",
-  toml: "#9c4221",
-  sql: "#e38c00",
-  php: "#777bb4",
-  java: "#007396",
-};
-
-function getFileColor(name: string): string | undefined {
-  const ext = name.split(".").pop()?.toLowerCase();
-  return ext ? FILE_ICON_COLORS[ext] : undefined;
-}
-
-export function FileEntryRow({
+/**
+ * One line of the list. It has no handlers: the list finds the row by
+ * `data-index`, and what a button in it does by `data-do`. Plain elements, because
+ * scrolling fast makes a screen full of them for each frame.
+ */
+export const FileEntryRow = memo(function FileEntryRow({
   entry,
+  index,
+  id,
   selected,
-  onNavigate,
-  onSelect,
-  onRename,
-  onDelete,
-  onDownload,
-  onPreview,
-  onOpenInEditor,
-  onEditFile,
+  current,
+  cut,
+  dropTarget,
+  busyLabel,
+  size,
+  canMeasure,
 }: FileEntryRowProps) {
   const isDir = entry.kind === "directory";
-  const isSymlink = entry.kind === "symlink";
-  const fileColor = !isDir ? getFileColor(entry.name) : undefined;
-
-  const menuItems = (
-    <>
-      {!isDir && onPreview && (
-        <ContextMenuItem onClick={() => onPreview(entry)}>
-          <Eye className="mr-2 h-3.5 w-3.5" />
-          Preview
-        </ContextMenuItem>
-      )}
-      {!isDir && (
-        <ContextMenuItem onClick={() => onDownload(entry)}>
-          <Download className="mr-2 h-3.5 w-3.5" />
-          Download
-        </ContextMenuItem>
-      )}
-      {!isDir && onEditFile && isTextFile(entry.name) && (
-        <ContextMenuItem onClick={() => onEditFile(entry)}>
-          <FileCode2 className="mr-2 h-3.5 w-3.5" />
-          Edit
-        </ContextMenuItem>
-      )}
-      {!isDir && onOpenInEditor && (
-        <ContextMenuItem onClick={() => onOpenInEditor(entry)}>
-          <Code className="mr-2 h-3.5 w-3.5" />
-          Open in Code Editor
-        </ContextMenuItem>
-      )}
-      {(!isDir && (onPreview || onOpenInEditor || onEditFile)) && <ContextMenuSeparator />}
-      <ContextMenuItem onClick={() => onRename(entry)}>
-        <Pencil className="mr-2 h-3.5 w-3.5" />
-        Rename
-      </ContextMenuItem>
-      <ContextMenuSeparator />
-      <ContextMenuItem
-        className="text-destructive focus:text-destructive"
-        onClick={() => onDelete(entry)}
-      >
-        <Trash2 className="mr-2 h-3.5 w-3.5" />
-        Delete
-      </ContextMenuItem>
-    </>
-  );
+  const Icon = iconOf(entry);
+  const owner = [entry.owner, entry.group].filter(Boolean).join(":");
+  const counting = size !== undefined && !isCounted(size);
 
   return (
-    <ContextMenu>
-      <ContextMenuTrigger asChild>
-        <div
-          className={cn(
-            "group flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm transition-colors cursor-pointer",
+    <div
+      id={id}
+      role="row"
+      aria-rowindex={index + 2}
+      aria-selected={selected}
+      aria-label={`${entry.name}, ${KIND_NAMES[entry.kind]}`}
+      aria-busy={busyLabel ? true : undefined}
+      data-index={index}
+      data-drop-folder={isDir ? entry.path : undefined}
+      style={{ top: index * ROW_HEIGHT, height: ROW_HEIGHT }}
+      className={clsx(
+        "group absolute inset-x-1.5 flex cursor-default items-center rounded-xl text-[13px] select-none",
+        selected ? "bg-blue-soft" : "hover:bg-well",
+        current && "group-focus-visible/list:ring-2 group-focus-visible/list:ring-ring group-focus-visible/list:ring-inset",
+        dropTarget && "bg-blue-soft ring-2 ring-primary ring-inset",
+      )}
+    >
+      <div role="gridcell" className={clsx(COLUMNS.check, "grid h-full place-items-center")} data-do="toggle">
+        <span
+          role="checkbox"
+          aria-checked={selected}
+          aria-label={`Select ${entry.name}`}
+          className={clsx(
+            "grid size-4 place-items-center rounded-[6px] border-[1.5px]",
             selected
-              ? "bg-primary/10 text-primary"
-              : "hover:bg-muted/50",
-            entry.is_hidden && "opacity-60",
+              ? "border-primary bg-primary text-primary-foreground"
+              : "border-muted-foreground/60 opacity-40 group-hover:opacity-100",
           )}
-          onClick={() => onSelect(entry)}
-          onDoubleClick={() => onNavigate(entry)}
         >
-          {/* Icon */}
-          <div className="flex h-5 w-5 shrink-0 items-center justify-center">
-            {isDir ? (
-              <FolderOpen className="h-4 w-4 text-blue-400" />
-            ) : isSymlink ? (
-              <Link2 className="h-4 w-4 text-purple-400" />
-            ) : (
-              <File className="h-4 w-4" style={fileColor ? { color: fileColor } : undefined} />
-            )}
-          </div>
+          {selected && <Check className="size-3.5" />}
+        </span>
+      </div>
 
-          {/* Name */}
-          <span className="min-w-0 flex-1 truncate text-[13px]">
-            {entry.name}
+      <div
+        role="gridcell"
+        className={clsx("flex min-w-0 flex-1 items-center gap-2.5 pr-3", cut && "opacity-45")}
+        title={entry.name}
+      >
+        {busyLabel ? (
+          <Spinner className="shrink-0 text-primary" />
+        ) : isDir ? (
+          <Folder className="size-4 shrink-0 fill-primary text-primary" />
+        ) : (
+          <Icon className={clsx("size-4 shrink-0", entry.kind === "symlink" ? "text-blue-ink" : "text-ink-2")} />
+        )}
+        <span className={clsx("truncate font-medium", entry.is_hidden && !selected && "text-ink-2")}>
+          {entry.name}
+        </span>
+        {busyLabel && (
+          <span role="status" className="shrink-0 text-xs text-blue-ink">
+            {busyLabel}
           </span>
+        )}
+      </div>
 
-          {/* Size */}
-          {!isDir && (
-            <span className="shrink-0 text-[11px] text-muted-foreground">
-              {entry.size_formatted}
+      <div
+        role="gridcell"
+        className={clsx(COLUMNS.permissions, "gap-2 pr-3 text-xs text-muted-foreground")}
+        title={[entry.permissions, owner].filter(Boolean).join("  ")}
+      >
+        {entry.mode !== null && <span className="font-mono tabular-nums">{toOctal(entry.mode)}</span>}
+        <span className="truncate">{owner}</span>
+      </div>
+
+      <div
+        role="gridcell"
+        className={clsx(COLUMNS.size, "items-center pr-3 text-xs whitespace-nowrap text-muted-foreground tabular-nums")}
+      >
+        {!isDir ? (
+          formatSize(entry.size)
+        ) : counting ? (
+          <button
+            tabIndex={-1}
+            data-do="stopMeasure"
+            className="flex items-center gap-1 rounded-md text-blue-ink"
+            title="Stop counting"
+            aria-label={`Counting ${entry.name}. Stop`}
+          >
+            <Spinner className="size-3" />
+            <X className="size-3" />
+          </button>
+        ) : size ? (
+          size.skipped > 0 ? (
+            <span title={`${size.skipped} in it couldn't be read, so this is the least it can be.`}>
+              {formatSize(size.size)}+
             </span>
+          ) : (
+            formatSize(size.size)
+          )
+        ) : (
+          canMeasure && (
+            <button
+              tabIndex={-1}
+              data-do="measure"
+              aria-label={`Calculate the size of ${entry.name}`}
+              className={clsx(
+                "rounded-md text-blue-ink group-hover:opacity-100 hover:underline",
+                !selected && "opacity-0",
+              )}
+            >
+              Calculate
+            </button>
+          )
+        )}
+      </div>
+
+      <div
+        role="gridcell"
+        className={clsx(COLUMNS.modified, "pr-3 text-xs whitespace-nowrap text-muted-foreground tabular-nums")}
+        title={entry.modified ? fullTime(entry.modified) : undefined}
+      >
+        {shortTime(entry)}
+      </div>
+
+      <div role="gridcell" className={COLUMNS.menu}>
+        <button
+          tabIndex={-1}
+          data-do="menu"
+          className={clsx(
+            "mt-1.5 grid size-6 place-items-center rounded-full text-ink-2 group-hover:opacity-100 hover:bg-track hover:text-foreground",
+            !selected && "opacity-0",
           )}
-
-          {/* Permissions */}
-          <span className="hidden shrink-0 text-[11px] text-muted-foreground/60 font-mono sm:block w-[80px] text-right">
-            {entry.permissions}
-          </span>
-
-          {/* Modified */}
-          <span className="hidden shrink-0 text-[11px] text-muted-foreground/60 md:block w-[90px] text-right">
-            {entry.modified_at}
-          </span>
-
-          {/* Dot-menu button */}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-6 w-6 shrink-0 opacity-0 group-hover:opacity-100"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <MoreHorizontal className="h-3 w-3" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
-              {!isDir && onPreview && (
-                <DropdownMenuItem onClick={() => onPreview(entry)}>
-                  <Eye className="mr-2 h-3.5 w-3.5" />
-                  Preview
-                </DropdownMenuItem>
-              )}
-              {!isDir && (
-                <DropdownMenuItem onClick={() => onDownload(entry)}>
-                  <Download className="mr-2 h-3.5 w-3.5" />
-                  Download
-                </DropdownMenuItem>
-              )}
-              {!isDir && onOpenInEditor && (
-                <DropdownMenuItem onClick={() => onOpenInEditor(entry)}>
-                  <Code className="mr-2 h-3.5 w-3.5" />
-                  Open in Code Editor
-                </DropdownMenuItem>
-              )}
-              {!isDir && onEditFile && isTextFile(entry.name) && (
-                <DropdownMenuItem onClick={() => onEditFile(entry)}>
-                  <FileCode2 className="mr-2 h-3.5 w-3.5" />
-                  Edit
-                </DropdownMenuItem>
-              )}
-              <DropdownMenuItem onClick={() => onRename(entry)}>
-                <Pencil className="mr-2 h-3.5 w-3.5" />
-                Rename
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                className="text-destructive focus:text-destructive"
-                onClick={() => onDelete(entry)}
-              >
-                <Trash2 className="mr-2 h-3.5 w-3.5" />
-                Delete
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      </ContextMenuTrigger>
-      <ContextMenuContent>
-        {menuItems}
-      </ContextMenuContent>
-    </ContextMenu>
+          aria-label={`Actions for ${entry.name}`}
+          title="Actions"
+        >
+          <MoreHorizontal className="size-3" />
+        </button>
+      </div>
+    </div>
   );
-}
+});

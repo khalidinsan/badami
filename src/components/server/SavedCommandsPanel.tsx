@@ -1,10 +1,8 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useId } from "react";
 import {
   Plus,
   Search,
   X,
-  Play,
-  Type,
   Pencil,
   Trash2,
   Terminal,
@@ -12,7 +10,6 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Dialog,
   DialogContent,
@@ -22,8 +19,11 @@ import {
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { ErrorState } from "@/components/ui/view-state";
-import { cn } from "@/lib/utils";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Segmented } from "@/components/ui/segmented";
+import { Skeleton } from "@/components/ui/skeleton";
+import { EmptyState, ErrorState } from "@/components/ui/view-state";
+import { toastError } from "@/lib/errors";
 import { useDataChanged } from "@/lib/dataEvents";
 import * as savedCommandQueries from "@/db/queries/savedCommands";
 import type { SavedCommandRow } from "@/types/db";
@@ -32,13 +32,16 @@ import { toast } from "sonner";
 interface SavedCommandsPanelProps {
   serverId: string;
   projectId?: string | null;
-  onRunCommand: (command: string) => void;
+  connected: boolean;
+  /** Run it, or only type it */
+  onRunCommand: (command: string, run: boolean) => void;
   onClose: () => void;
 }
 
 export function SavedCommandsPanel({
   serverId,
   projectId,
+  connected,
   onRunCommand,
   onClose,
 }: SavedCommandsPanelProps) {
@@ -51,6 +54,8 @@ export function SavedCommandsPanel({
   const [editingCommand, setEditingCommand] = useState<SavedCommandRow | null>(null);
 
   // Form state
+  const id = useId();
+  const [saving, setSaving] = useState(false);
   const [formName, setFormName] = useState("");
   const [formCommand, setFormCommand] = useState("");
   const [formDescription, setFormDescription] = useState("");
@@ -82,14 +87,6 @@ export function SavedCommandsPanel({
       )
     : commands;
 
-  const handleRun = (cmd: SavedCommandRow) => {
-    if (runImmediately) {
-      onRunCommand(cmd.command + "\n");
-    } else {
-      onRunCommand(cmd.command);
-    }
-  };
-
   const openForm = (cmd?: SavedCommandRow) => {
     if (cmd) {
       setEditingCommand(cmd);
@@ -109,10 +106,11 @@ export function SavedCommandsPanel({
 
   const handleSave = async () => {
     if (!formName.trim() || !formCommand.trim()) {
-      toast.error("Name and command are required");
+      toast.error("Enter a name and a command");
       return;
     }
 
+    setSaving(true);
     try {
       if (editingCommand) {
         await savedCommandQueries.updateSavedCommand(editingCommand.id, {
@@ -134,8 +132,9 @@ export function SavedCommandsPanel({
       setFormOpen(false);
       loadCommands();
     } catch (err) {
-      console.error(err);
-      toast.error("Failed to save command");
+      toastError("Couldn't save the command", err);
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -145,228 +144,173 @@ export function SavedCommandsPanel({
       setCommands((prev) => prev.filter((c) => c.id !== id));
       toast.success("Command deleted");
     } catch (err) {
-      console.error(err);
-      toast.error("Failed to delete command");
+      toastError("Couldn't delete the command", err);
     }
   };
 
   return (
-    <div className="flex h-full w-72 flex-col border-l border-border/40 bg-card/80 backdrop-blur-sm">
+    <div className="elev-raised flex h-full flex-col rounded-2xl bg-card text-foreground">
       {/* Header */}
-      <div className="flex items-center justify-between border-b border-border/40 px-3 py-2">
-        <span className="text-xs font-medium">Saved Commands</span>
-        <div className="flex items-center gap-1">
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-6 w-6"
-            onClick={() => openForm()}
-            title="Add command"
-          >
-            <Plus className="h-3 w-3" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-6 w-6"
-            onClick={onClose}
-          >
-            <X className="h-3 w-3" />
-          </Button>
-        </div>
+      <div className="flex items-center gap-1 pt-3 pr-3 pl-4">
+        <h2 className="flex-1 font-display text-[15px] font-semibold">Saved commands</h2>
+        <Button variant="ghost" size="icon-sm" onClick={() => openForm()} aria-label="Add command" title="Add command">
+          <Plus />
+        </Button>
+        <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close saved commands" title="Close">
+          <X />
+        </Button>
       </div>
 
-      {/* Search */}
-      <div className="border-b border-border/30 px-3 py-1.5">
+      <div className="space-y-2.5 px-3 pt-2 pb-2.5">
         <div className="relative">
-          <Search className="absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground/50" />
+          <Search className="absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search commands..."
-            className="h-7 pl-7 text-[11px]"
+            aria-label="Search commands"
+            placeholder="Search commands"
+            className="h-8 rounded-full border-transparent bg-well pl-8 text-[13px] md:text-[13px]"
           />
         </div>
-      </div>
-
-      {/* Mode toggle */}
-      <div className="flex items-center gap-1.5 border-b border-border/30 px-3 py-1.5">
-        <button
-          onClick={() => setRunImmediately(true)}
-          className={cn(
-            "flex items-center gap-1 rounded px-2 py-0.5 text-[10px] transition-colors",
-            runImmediately
-              ? "bg-primary/10 text-primary"
-              : "text-muted-foreground hover:text-foreground",
-          )}
-        >
-          <Play className="h-2.5 w-2.5" />
-          Run
-        </button>
-        <button
-          onClick={() => setRunImmediately(false)}
-          className={cn(
-            "flex items-center gap-1 rounded px-2 py-0.5 text-[10px] transition-colors",
-            !runImmediately
-              ? "bg-primary/10 text-primary"
-              : "text-muted-foreground hover:text-foreground",
-          )}
-        >
-          <Type className="h-2.5 w-2.5" />
-          Insert
-        </button>
+        <Segmented
+          label="What a click does"
+          value={runImmediately ? "run" : "insert"}
+          onChange={(mode) => setRunImmediately(mode === "run")}
+          options={[
+            { value: "run", label: "Run at once" },
+            { value: "insert", label: "Only type it" },
+          ]}
+        />
+        {!connected && (
+          <p role="status" className="text-xs text-warning-ink">
+            Not connected. Reconnect to use these commands.
+          </p>
+        )}
       </div>
 
       {/* Commands list */}
-      <ScrollArea className="flex-1">
-        <div className="space-y-0.5 p-1.5">
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="space-y-1.5 px-3 pb-20">
           {error ? (
-            <ErrorState compact title="Couldn't load saved commands" error={error} onRetry={loadCommands} />
+            <ErrorState compact title="Couldn't load the saved commands" error={error} onRetry={loadCommands} />
           ) : loading ? (
-            <p className="py-8 text-center text-[11px] text-muted-foreground">
-              Loading...
-            </p>
-          ) : filtered.length === 0 ? (
-            <div className="flex flex-col items-center gap-2 py-8 text-muted-foreground/60">
-              <Terminal className="h-6 w-6" />
-              <p className="text-[11px]">
-                {search ? "No matching commands" : "No saved commands yet"}
-              </p>
-              {!search && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-6 gap-1 text-[10px]"
-                  onClick={() => openForm()}
-                >
-                  <Plus className="h-2.5 w-2.5" />
-                  Add command
-                </Button>
-              )}
+            <div role="status" className="view-state-delayed space-y-1.5">
+              <span className="sr-only">Loading saved commands</span>
+              <Skeleton className="h-14 rounded-xl" />
+              <Skeleton className="h-14 rounded-xl" />
             </div>
+          ) : filtered.length === 0 ? (
+            <EmptyState
+              compact
+              icon={Terminal}
+              title={search ? "No commands match" : "No saved commands yet"}
+              description={search ? undefined : "Save the ones you type often."}
+              action={
+                !search && (
+                  <Button variant="secondary" size="sm" onClick={() => openForm()}>
+                    <Plus />
+                    Add command
+                  </Button>
+                )
+              }
+            />
           ) : (
             filtered.map((cmd) => (
               <div
                 key={cmd.id}
-                className="group relative rounded-lg border border-border/30 bg-card/50 p-2 transition-colors hover:bg-accent/50"
+                className="group flex items-start rounded-xl bg-well transition-colors duration-150 focus-within:bg-blue-soft hover:bg-blue-soft"
               >
                 <button
-                  className="w-full text-left"
-                  onClick={() => handleRun(cmd)}
+                  className="min-w-0 flex-1 rounded-xl py-2 pl-3 text-left outline-none transition-transform duration-150 focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.98] disabled:opacity-50"
+                  disabled={!connected}
+                  onClick={() => onRunCommand(cmd.command, runImmediately)}
                 >
-                  <div className="flex items-center gap-1.5">
+                  <span className="flex items-center gap-1.5">
+                    <span className="truncate text-[13px] font-medium">{cmd.name}</span>
                     {!cmd.server_id && (
-                      <Globe className="h-2.5 w-2.5 shrink-0 text-muted-foreground/50" />
+                      <Globe aria-label="On all servers" className="size-3 shrink-0 text-muted-foreground" />
                     )}
-                    <span className="truncate text-[11px] font-medium">
-                      {cmd.name}
-                    </span>
-                  </div>
-                  <p className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground">
-                    {cmd.command}
-                  </p>
+                  </span>
+                  <span className="mt-0.5 block truncate font-mono text-[11px] text-ink-2">{cmd.command}</span>
                   {cmd.description && (
-                    <p className="mt-0.5 truncate text-[10px] text-muted-foreground/60">
+                    <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
                       {cmd.description}
-                    </p>
+                    </span>
                   )}
                 </button>
-                {/* Action buttons */}
-                <div className="absolute right-1.5 top-1.5 flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+                <div className="flex shrink-0 p-1.5 opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100">
                   <Button
                     variant="ghost"
-                    size="icon"
-                    className="h-5 w-5"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      openForm(cmd);
-                    }}
+                    size="icon-xs"
+                    aria-label={`Edit ${cmd.name}`}
+                    onClick={() => openForm(cmd)}
                   >
-                    <Pencil className="h-2.5 w-2.5" />
+                    <Pencil />
                   </Button>
                   <Button
                     variant="ghost"
-                    size="icon"
-                    className="h-5 w-5 text-destructive hover:text-destructive"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleDelete(cmd.id);
-                    }}
+                    size="icon-xs"
+                    className="hover:bg-danger-soft hover:text-danger-ink"
+                    aria-label={`Delete ${cmd.name}`}
+                    onClick={() => void handleDelete(cmd.id)}
                   >
-                    <Trash2 className="h-2.5 w-2.5" />
+                    <Trash2 />
                   </Button>
                 </div>
               </div>
             ))
           )}
         </div>
-      </ScrollArea>
+      </div>
 
       {/* Add/Edit command dialog */}
-      <Dialog open={formOpen} onOpenChange={setFormOpen}>
-        <DialogContent className="max-w-sm">
+      <Dialog open={formOpen} onOpenChange={(open) => !saving && setFormOpen(open)}>
+        <DialogContent className="sm:max-w-md" aria-describedby={undefined}>
           <DialogHeader>
-            <DialogTitle className="text-sm">
-              {editingCommand ? "Edit Command" : "Add Command"}
-            </DialogTitle>
+            <DialogTitle>{editingCommand ? "Edit command" : "Add command"}</DialogTitle>
           </DialogHeader>
-          <div className="space-y-3 py-2">
-            <div className="space-y-1">
-              <Label className="text-[11px]">Name</Label>
+          <div className="space-y-4">
+            <div className="space-y-1.5">
+              <Label htmlFor={`${id}-name`} className="text-[13px]">Name</Label>
               <Input
+                id={`${id}-name`}
                 value={formName}
                 onChange={(e) => setFormName(e.target.value)}
                 placeholder="Restart Nginx"
-                className="h-8 text-xs"
               />
             </div>
-            <div className="space-y-1">
-              <Label className="text-[11px]">Command</Label>
+            <div className="space-y-1.5">
+              <Label htmlFor={`${id}-command`} className="text-[13px]">Command</Label>
               <Textarea
+                id={`${id}-command`}
                 value={formCommand}
                 onChange={(e) => setFormCommand(e.target.value)}
                 placeholder="sudo systemctl restart nginx"
-                className="min-h-[60px] font-mono text-xs"
+                className="min-h-20 font-mono text-[13px] md:text-[13px]"
               />
             </div>
-            <div className="space-y-1">
-              <Label className="text-[11px]">Description (optional)</Label>
+            <div className="space-y-1.5">
+              <Label htmlFor={`${id}-description`} className="text-[13px]">Description (optional)</Label>
               <Input
+                id={`${id}-description`}
                 value={formDescription}
                 onChange={(e) => setFormDescription(e.target.value)}
                 placeholder="Restart the web server"
-                className="h-8 text-xs"
               />
             </div>
             {!editingCommand && (
-              <label className="flex items-center gap-2 text-[11px]">
-                <input
-                  type="checkbox"
-                  checked={formIsGlobal}
-                  onChange={(e) => setFormIsGlobal(e.target.checked)}
-                  className="rounded"
-                />
-                <span className="text-muted-foreground">
-                  Global command (available on all servers)
-                </span>
-              </label>
+              <Label className="text-[13px] font-normal">
+                <Checkbox checked={formIsGlobal} onCheckedChange={(on) => setFormIsGlobal(on === true)} />
+                Use it on all servers
+              </Label>
             )}
           </div>
           <DialogFooter>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-7 text-xs"
-              onClick={() => setFormOpen(false)}
-            >
+            <Button variant="outline" disabled={saving} onClick={() => setFormOpen(false)}>
               Cancel
             </Button>
-            <Button
-              size="sm"
-              className="h-7 text-xs"
-              onClick={handleSave}
-            >
-              {editingCommand ? "Update" : "Save"}
+            <Button loading={saving} onClick={handleSave}>
+              {saving ? "Saving" : editingCommand ? "Save changes" : "Save command"}
             </Button>
           </DialogFooter>
         </DialogContent>

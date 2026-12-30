@@ -1,10 +1,5 @@
 import { useEffect, useId, useState } from "react";
-import {
-  KeyRound,
-  Trash2,
-  Upload,
-  Shield,
-} from "lucide-react";
+import { KeyRound, Trash2, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -15,7 +10,8 @@ import {
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog";
-import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state";
+import { EmptyState, ErrorState } from "@/components/ui/view-state";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useServerStore } from "@/stores/serverStore";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -67,6 +63,8 @@ export function PemKeyManager() {
   const handleImport = async () => {
     if (importing) return;
     const name = alias.trim();
+    if (!name) return setImportError("Enter a name.");
+    if (!filePath) return setImportError("Choose a key file.");
     if (pemKeys.some((k) => k.alias === name)) {
       return setImportError(`A key named "${name}" already exists. Choose another name.`);
     }
@@ -115,17 +113,12 @@ export function PemKeyManager() {
 
   return (
     <div>
-      <div className="mb-3 flex items-center justify-between">
-        <p className="text-xs text-muted-foreground">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-[13px] text-muted-foreground">
           PEM keys are encrypted with a key that only this computer has.
         </p>
-        <Button
-          size="sm"
-          variant="outline"
-          className="h-7 gap-1.5 text-xs"
-          onClick={openImport}
-        >
-          <Upload className="h-3 w-3" />
+        <Button size="sm" variant="secondary" onClick={openImport}>
+          <Upload />
           Import key
         </Button>
       </div>
@@ -134,40 +127,47 @@ export function PemKeyManager() {
         pemKeysError !== null ? (
           <ErrorState title="Couldn't load PEM keys" error={pemKeysError} onRetry={loadPemKeys} compact />
         ) : (
-          <LoadingState label="Loading PEM keys..." compact />
+          <div role="status" className="view-state-delayed space-y-2">
+            <span className="sr-only">Loading your keys</span>
+            <Skeleton className="h-14 rounded-2xl" />
+            <Skeleton className="h-14 rounded-2xl" />
+          </div>
         )
       ) : pemKeys.length === 0 ? (
         <EmptyState
-          icon={Shield}
-          title="No PEM keys imported yet"
+          icon={KeyRound}
+          title="No keys yet"
+          description="Import a private key once, then choose it for any server."
           compact
-          className="rounded-lg border border-dashed border-border/60"
+          className="rounded-2xl bg-well"
         />
       ) : (
         <div className="space-y-2">
           {pemKeys.map((key) => (
             <div
               key={key.id}
-              className="flex items-center justify-between rounded-lg border border-border/60 bg-card px-3 py-2.5"
+              className="flex items-center justify-between gap-2 rounded-2xl bg-well px-3 py-2.5"
             >
-              <div className="flex items-center gap-2.5">
-                <KeyRound className="h-4 w-4 text-muted-foreground" />
-                <div>
-                  <p className="text-sm font-medium">{key.alias}</p>
-                  <p className="text-[11px] text-muted-foreground">
-                    {key.comment && <span>{key.comment} · </span>}
-                    Added {dayjs(key.created_at).format("MMM D, YYYY")}
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-blue-soft text-blue-ink">
+                  <KeyRound className="size-4" />
+                </span>
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium">{key.alias}</p>
+                  <p className="truncate text-xs text-muted-foreground">
+                    {key.comment && <span>{key.comment}, </span>}
+                    {key.comment ? "added" : "Added"} {dayjs(key.created_at).format("MMM D, YYYY")}
                   </p>
                 </div>
               </div>
               <Button
                 variant="ghost"
-                size="icon"
-                className="h-7 w-7 text-muted-foreground hover:text-destructive"
+                size="icon-sm"
+                className="hover:bg-danger-soft hover:text-danger-ink"
                 aria-label={`Delete ${key.alias}`}
                 onClick={() => handleDelete(key)}
               >
-                <Trash2 className="h-3.5 w-3.5" />
+                <Trash2 />
               </Button>
             </div>
           ))}
@@ -182,16 +182,16 @@ export function PemKeyManager() {
           </DialogHeader>
           <div className="space-y-3 py-2">
             <div className="space-y-1.5">
-              <Label htmlFor={`${id}-alias`} className="text-xs">Name</Label>
+              <Label htmlFor={`${id}-alias`} className="text-[13px]">Name</Label>
               <Input
                 id={`${id}-alias`}
                 value={alias}
                 onChange={(e) => setAlias(e.target.value)}
-                placeholder="e.g. AWS production key"
+                placeholder="AWS production key"
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor={`${id}-file`} className="text-xs">Key file</Label>
+              <Label htmlFor={`${id}-file`} className="text-[13px]">Key file</Label>
               <div className="flex gap-2">
                 <Input
                   id={`${id}-file`}
@@ -200,13 +200,13 @@ export function PemKeyManager() {
                   placeholder="Select a private key file"
                   className="flex-1"
                 />
-                <Button type="button" variant="outline" size="sm" onClick={handleBrowse}>
+                <Button type="button" variant="outline" onClick={handleBrowse}>
                   Browse
                 </Button>
               </div>
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor={`${id}-comment`} className="text-xs">Comment (optional)</Label>
+              <Label htmlFor={`${id}-comment`} className="text-[13px]">Comment (optional)</Label>
               <Input
                 id={`${id}-comment`}
                 value={comment}
@@ -215,18 +215,15 @@ export function PemKeyManager() {
               />
             </div>
             {importError && (
-              <p role="alert" className="break-words text-xs text-destructive">{importError}</p>
+              <p role="alert" className="rounded-xl bg-danger-soft px-3 py-2 text-[13px] break-words text-danger-ink">{importError}</p>
             )}
           </div>
           <DialogFooter>
             <Button variant="outline" disabled={importing} onClick={() => setImportOpen(false)}>
               Cancel
             </Button>
-            <Button
-              onClick={handleImport}
-              disabled={importing || !alias.trim() || !filePath}
-            >
-              {importing ? "Importing..." : "Import"}
+            <Button onClick={handleImport} loading={importing}>
+              {importing ? "Importing" : "Import key"}
             </Button>
           </DialogFooter>
         </DialogContent>

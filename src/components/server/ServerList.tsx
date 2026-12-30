@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import { Plus, Server } from "lucide-react";
+import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { ServerCard } from "./ServerCard";
+import { SERVER_GRID, ServerCard, ServerCardsLoading } from "./ServerCard";
 import { ServerForm } from "./ServerForm";
 import { OpenSessionsButton, ServerSessionOutlet } from "./ServerSessionHost";
 import { useServerSessionStore } from "@/stores/serverSessionStore";
 import { useServerStore } from "@/stores/serverStore";
-import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state";
+import { EmptyState, ErrorState } from "@/components/ui/view-state";
 import type { ServerCredentialRow } from "@/types/db";
 import { toast } from "sonner";
 
@@ -68,81 +68,62 @@ export function ServerList({ projectId }: ServerListProps) {
   // Full-content session view
   if (sessionsVisible) return <ServerSessionOutlet />;
 
-  if (!serversLoaded) {
-    return serversError ? (
-      <ErrorState
-        title="Couldn't load the servers"
-        error={serversError}
-        onRetry={() => void loadServers()}
-      />
-    ) : (
-      <LoadingState label="Loading servers..." />
-    );
-  }
+  const addServer = () => {
+    setEditingServer(null);
+    setFormOpen(true);
+  };
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex-1 overflow-auto">
-        <div className="p-6">
-          {/* Header */}
-          <div className="mb-4 flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider">
-              Servers
-            </h2>
-            <div className="flex items-center gap-2">
-              <OpenSessionsButton />
-              <Button
-                size="sm"
-                className="h-8 gap-1.5 text-xs"
-                onClick={() => {
-                  setEditingServer(null);
-                  setFormOpen(true);
-                }}
-              >
-                <Plus className="h-3.5 w-3.5" />
-                Add Server
-              </Button>
-            </div>
-          </div>
-
-          {/* List */}
-          {servers.length === 0 ? (
-            <EmptyState
-              className="rounded-xl border border-dashed border-border/60"
-              icon={Server}
-              title="No servers yet"
-              description="Add a server to connect via SSH, SFTP, or FTP."
-              action={
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="gap-1.5"
-                  onClick={() => {
-                    setEditingServer(null);
-                    setFormOpen(true);
-                  }}
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Add Server
-                </Button>
-              }
-            />
-          ) : (
-            <div className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))]">
-              {servers.map((server) => (
-                <ServerCard
-                  key={server.id}
-                  server={server}
-                  onEdit={handleEdit}
-                  onDelete={deleteServer}
-                  onOpenTerminal={handleOpenTerminal}
-                  onOpenFileManager={handleOpenFileManager}
-                  onOpenIDE={handleOpenIDE}
-                />
-              ))}
-            </div>
+      <div className="flex-1 overflow-auto px-6 pt-4 pb-24">
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <h2 className="mr-auto font-display text-[17px] font-semibold">Servers</h2>
+          <OpenSessionsButton />
+          {servers.length > 0 && (
+            <Button onClick={addServer}>
+              <Plus />
+              Add server
+            </Button>
           )}
         </div>
+
+        {!serversLoaded ? (
+          serversError ? (
+            <ErrorState
+              title="Couldn't load the servers"
+              error={serversError}
+              onRetry={() => void loadServers()}
+            />
+          ) : (
+            <ServerCardsLoading />
+          )
+        ) : servers.length === 0 ? (
+          <EmptyState
+            art="server"
+            title="No servers in this project"
+            description="Add one to open its terminal and files from here."
+            action={
+              <Button onClick={addServer}>
+                <Plus />
+                Add server
+              </Button>
+            }
+          />
+        ) : (
+          <div className={SERVER_GRID}>
+            {servers.map((server) => (
+              <ServerCard
+                key={server.id}
+                server={server}
+                onEdit={handleEdit}
+                onDelete={deleteServer}
+                onOpenTerminal={handleOpenTerminal}
+                onOpenFileManager={handleOpenFileManager}
+                onOpenIDE={handleOpenIDE}
+              />
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Form */}

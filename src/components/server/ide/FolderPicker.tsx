@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowUp, Folder, FolderOpen, Home, Loader2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, Folder, FolderOpen, Home } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { ErrorState } from "@/components/ui/view-state";
+import { Skeleton } from "@/components/ui/skeleton";
+import { EmptyState, ErrorState } from "@/components/ui/view-state";
 import { serverErrorText } from "@/lib/serverErrors";
 import type { FileEntry } from "@/types/server";
 import { useIdeSession } from "./ideSession";
@@ -45,75 +47,81 @@ export function FolderPicker() {
   }, [show, session]);
 
   return (
-    <div className="flex h-full flex-col items-center justify-center bg-[#1e1e1e] px-8">
-      <FolderOpen className="mb-4 h-12 w-12 text-[#555]" />
-      <h2 className="mb-1 text-sm font-medium text-[#ccc]">Open folder</h2>
-      <p className="mb-4 text-xs text-[#888]">
-        Select a working folder on {session.serverName()}
-      </p>
-
-      <div className="w-full max-w-sm overflow-hidden rounded-lg border border-[#3c3c3c] bg-[#252526]">
-        <div className="flex items-center gap-1 border-b border-[#3c3c3c] px-2 py-1.5">
-          <button
-            aria-label="Parent folder"
-            title="Parent folder"
-            disabled={!path || path === "/"}
-            onClick={() => void show(() => path!.slice(0, path!.lastIndexOf("/")) || "/")}
-            className="rounded p-1 text-[#0a84ff] hover:bg-white/10 disabled:opacity-40"
-          >
-            <ArrowUp className="h-3.5 w-3.5" />
-          </button>
-          <button
-            aria-label="Home folder"
-            title="Home folder"
-            onClick={() => void show(session.homeDir)}
-            className="rounded p-1 text-[#0a84ff] hover:bg-white/10"
-          >
-            <Home className="h-3.5 w-3.5" />
-          </button>
-          <span className="flex-1 truncate text-right text-[11px] text-[#ccc]" title={path ?? ""}>
-            {path}
-          </span>
+    <div className="flex h-full flex-col items-center overflow-y-auto px-6 py-6">
+      <div className="my-auto flex w-full max-w-md flex-col items-center gap-4">
+        <div className="space-y-1 text-center">
+          <h2 className="font-display text-xl font-bold">Choose a folder</h2>
+          <p className="text-[13px] text-ink-2">
+            The code editor opens it on {session.serverName()}.
+          </p>
         </div>
 
-        <ScrollArea className="h-[200px]">
-          {view.state === "loading" ? (
-            <div role="status" className="flex items-center gap-2 p-3 text-xs text-[#888]">
-              <Loader2 className="h-3 w-3 animate-spin" /> Loading...
-            </div>
-          ) : view.state === "error" ? (
-            <ErrorState
-              compact
-              title="Couldn't open this folder"
-              error={view.error}
-              onRetry={view.retry}
-            />
-          ) : view.folders.length === 0 ? (
-            <div className="p-3 text-xs text-[#888]">No subfolders</div>
-          ) : (
-            <div className="py-1">
-              {view.folders.map((f) => (
-                <button
-                  key={f.path}
-                  className="flex w-full items-center gap-2 px-3 py-1 text-xs text-[#ccc] hover:bg-[#2a2d2e]"
-                  onClick={() => void show(() => f.path)}
-                >
-                  <Folder className="h-3.5 w-3.5 shrink-0 text-[#dcb67a]" />
-                  <span className="truncate">{f.name}</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </ScrollArea>
-      </div>
+        <div className="w-full overflow-hidden rounded-2xl bg-well">
+          <div className="flex items-center gap-1 border-b border-border p-2">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Parent folder"
+              title="Parent folder"
+              disabled={!path || path === "/"}
+              onClick={() => void show(() => path!.slice(0, path!.lastIndexOf("/")) || "/")}
+            >
+              <ChevronLeft />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Home folder"
+              title="Home folder"
+              onClick={() => void show(session.homeDir)}
+            >
+              <Home />
+            </Button>
+            <span className="min-w-0 flex-1 truncate px-1 font-mono text-xs" title={path ?? ""}>
+              {path}
+            </span>
+          </div>
 
-      <button
-        disabled={view.state !== "ready"}
-        onClick={() => session.openFolder(path!)}
-        className="mt-4 rounded-md bg-[#0a84ff] px-4 py-1.5 text-xs font-medium text-white hover:bg-[#0a84ff]/90 disabled:opacity-50"
-      >
-        Open folder
-      </button>
+          <ScrollArea className="h-[240px]">
+            {view.state === "loading" ? (
+              <div role="status" className="space-y-4 p-4">
+                <span className="sr-only">Loading folders</span>
+                {["w-1/3", "w-1/2", "w-2/5", "w-1/4"].map((width) => (
+                  <Skeleton key={width} className={`h-4 ${width}`} />
+                ))}
+              </div>
+            ) : view.state === "error" ? (
+              <ErrorState
+                compact
+                title="Couldn't open this folder"
+                error={view.error}
+                onRetry={view.retry}
+              />
+            ) : view.folders.length === 0 ? (
+              <EmptyState compact icon={FolderOpen} title="No folders inside" description="You can still open this one." />
+            ) : (
+              <div className="p-1.5">
+                {view.folders.map((f) => (
+                  <button
+                    key={f.path}
+                    className="group flex h-9 w-full items-center gap-2.5 rounded-xl px-3 text-left text-[13px] font-medium outline-none transition-colors hover:bg-track focus-visible:ring-2 focus-visible:ring-ring"
+                    onClick={() => void show(() => f.path)}
+                  >
+                    <Folder className="size-4 shrink-0 fill-primary text-primary" />
+                    <span className="min-w-0 flex-1 truncate">{f.name}</span>
+                    <ChevronRight className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
+                  </button>
+                ))}
+              </div>
+            )}
+          </ScrollArea>
+        </div>
+
+        <Button size="lg" disabled={view.state !== "ready"} onClick={() => session.openFolder(path!)}>
+          <FolderOpen />
+          {view.state === "loading" ? "Loading the folder" : "Open this folder"}
+        </Button>
+      </div>
     </div>
   );
 }

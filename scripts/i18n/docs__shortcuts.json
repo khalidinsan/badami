@@ -62,5 +62,14 @@
   "Cancel a dialog, a rename, or an inline add.": "Batalkan dialog, penggantian nama, atau penambahan sebaris.",
   "One system-wide shortcut": "Satu pintasan tingkat sistem",
   "is the only shortcut Badami registers with the operating system, so it is the only one that can conflict with another app. Everything else works while Badami is focused.": "adalah satu-satunya pintasan yang didaftarkan Badami ke sistem operasi, jadi hanya itu yang bisa berbenturan dengan aplikasi lain. Sisanya bekerja selama Badami sedang fokus.",
-  "Open or close the AI assistant on top of the page.": "Buka atau tutup asisten AI di atas halaman."
+  "Open or close the AI assistant on top of the page.": "Buka atau tutup asisten AI di atas halaman.",
+  "Split the terminal to the right.": "Bagi terminal ke kanan.",
+  "Split the terminal down.": "Bagi terminal ke bawah.",
+  "on Windows and Linux.": "di Windows dan Linux.",
+  "Move to the pane on that side.": "Pindah ke panel di sisi itu.",
+  "Close the active pane of a split terminal.": "Tutup panel aktif di terminal yang dibagi.",
+  "Make the terminal text larger, smaller, or normal.": "Perbesar, perkecil, atau kembalikan ukuran teks terminal.",
+  "Copy and paste in the terminal.": "Salin dan tempel di terminal.",
+  "Search the terminal.": "Cari di terminal.",
+  "and": "dan"
 }

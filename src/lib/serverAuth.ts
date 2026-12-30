@@ -1,10 +1,22 @@
 import { invoke } from "@tauri-apps/api/core";
 import { readTextFile } from "@tauri-apps/plugin-fs";
 import * as serverQueries from "@/db/queries/servers";
-import { toByteArray } from "@/hooks/useCredentials";
 import { resolveCredentialField } from "@/lib/credentialSecret";
 import { errorText } from "@/lib/errors";
 import type { ServerCredentialRow } from "@/types/db";
+
+/**
+ * Bytes of a stored BLOB column. The database driver writes byte arrays as JSON
+ * text ("[123,45,...]") and returns real blobs as base64.
+ */
+function toByteArray(val: unknown): number[] {
+  if (!val) return [];
+  if (Array.isArray(val)) return val as number[];
+  if (val instanceof Uint8Array) return Array.from(val);
+  if (typeof val !== "string") return [];
+  if (val.startsWith("[")) return JSON.parse(val) as number[];
+  return Array.from(atob(val), (c) => c.charCodeAt(0));
+}
 
 /** Authentication arguments shared by the SSH and SFTP connect commands. */
 export interface ServerAuth {

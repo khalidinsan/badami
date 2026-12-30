@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import type { OnMount } from "@monaco-editor/react";
-import { X } from "lucide-react";
+import { FileCode2, X } from "lucide-react";
+import { EmptyState, LoadingState } from "@/components/ui/view-state";
+import { isMacOS } from "@/lib/platform";
 import Editor from "@/lib/monaco";
 import { cn } from "@/lib/utils";
 import { IdeMenu } from "./IdeMenu";
@@ -32,15 +34,18 @@ export function IdeEditor({ onCursorChange }: IdeEditorProps) {
 
   if (!activeTab) {
     return (
-      <div className="flex flex-1 items-center justify-center bg-[#1e1e1e] text-sm text-zinc-500">
-        No files open
-      </div>
+      <EmptyState
+        className="min-h-0 flex-1"
+        icon={FileCode2}
+        title="No file open"
+        description={`Choose one in the file tree, or press ${isMacOS() ? "⌘P" : "Ctrl+P"} to go to a file.`}
+      />
     );
   }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 overflow-x-auto border-b border-[#1e1e1e] bg-[#252526]">
+      <div className="flex shrink-0 gap-1 overflow-x-auto px-2 pb-2">
         {tabs.map((tab) => (
           <div
             key={tab.path}
@@ -49,29 +54,31 @@ export function IdeEditor({ onCursorChange }: IdeEditorProps) {
               setMenu({ x: e.clientX, y: e.clientY, path: tab.path });
             }}
             className={cn(
-              "group flex shrink-0 items-center border-r border-[#1e1e1e] pr-1.5 text-xs",
+              "group flex h-8 shrink-0 items-center rounded-xl pr-1.5 text-[13px] transition-colors",
               tab.path === activeFile
-                ? "bg-[#1e1e1e] text-white"
-                : "text-zinc-400 hover:bg-[#2d2d2d]",
+                ? "bg-blue-soft font-semibold text-blue-ink"
+                : "text-ink-2 hover:bg-well hover:text-foreground",
             )}
           >
             <button
               onClick={() => setActiveFile(tab.path)}
               onDoubleClick={() => promoteTab(tab.path)}
               title={tab.path}
-              className={cn("flex items-center gap-1.5 py-1.5 pl-3 pr-1", tab.isPreview && "italic")}
+              className={cn("flex h-full items-center gap-1.5 rounded-xl pr-1 pl-3 outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                tab.isPreview && "italic",
+              )}
             >
               {tab.isDirty && (
-                <span className="h-2 w-2 rounded-full bg-white" aria-label="Unsaved changes" />
+                <span role="img" className="size-2 rounded-full bg-almond" aria-label="Unsaved changes" />
               )}
               {tab.name}
             </button>
             <button
               aria-label={`Close ${tab.name}`}
               onClick={() => void session.closeFiles([tab.path])}
-              className="rounded p-0.5 opacity-60 hover:bg-white/10 hover:opacity-100"
+              className="grid size-5 place-items-center rounded-full opacity-60 transition-opacity hover:bg-track hover:opacity-100 focus-visible:opacity-100"
             >
-              <X className="h-3.5 w-3.5" />
+              <X className="size-3" />
             </button>
           </div>
         ))}
@@ -99,34 +106,28 @@ export function IdeEditor({ onCursorChange }: IdeEditorProps) {
         />
       )}
 
-      <div className="flex h-6 shrink-0 items-center gap-1 overflow-hidden whitespace-nowrap bg-[#1e1e1e] px-3 text-[11px] text-[#888]">
-        {activeTab.path.split("/").map((segment, i, all) => (
-          <span key={i} className="flex items-center gap-1">
-            {i > 0 && <span>/</span>}
-            <span className={i === all.length - 1 ? "text-[#ccc]" : ""}>{segment}</span>
-          </span>
-        ))}
+      <div className="dark bg-console min-h-0 flex-1 overflow-hidden text-foreground">
+        <Editor
+          height="100%"
+          path={modelUri(session.id, activeTab.path)}
+          defaultValue={activeTab.content}
+          language={activeTab.language}
+          // The session disposes a model when its tab closes.
+          keepCurrentModel
+          beforeMount={session.attachMonaco}
+          onMount={setEditor}
+          loading={<LoadingState label="Loading the editor" className="h-full" />}
+          options={{
+            fontSize: 13,
+            minimap: { enabled: true },
+            automaticLayout: true,
+            wordWrap: "on",
+            tabSize: 2,
+            scrollBeyondLastLine: false,
+            padding: { top: 8, bottom: 40 },
+          }}
+        />
       </div>
-
-      <Editor
-        height="100%"
-        path={modelUri(session.id, activeTab.path)}
-        defaultValue={activeTab.content}
-        language={activeTab.language}
-        theme="vs-dark"
-        // The session disposes a model when its tab closes.
-        keepCurrentModel
-        beforeMount={session.attachMonaco}
-        onMount={setEditor}
-        options={{
-          fontSize: 13,
-          minimap: { enabled: true },
-          automaticLayout: true,
-          wordWrap: "on",
-          tabSize: 2,
-          scrollBeyondLastLine: false,
-        }}
-      />
     </div>
   );
 }

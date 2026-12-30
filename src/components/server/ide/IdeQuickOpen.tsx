@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { File, Loader2, Search } from "lucide-react";
+import { motion } from "framer-motion";
+import { File, Search } from "lucide-react";
+import { Spinner } from "@/components/ui/spinner";
 import { ErrorState } from "@/components/ui/view-state";
 import { shellQuote } from "@/lib/remoteFiles";
 import { serverErrorText } from "@/lib/serverErrors";
@@ -88,32 +90,40 @@ export function IdeQuickOpen({ workingDir, onClose }: Props) {
 
   return (
     <div
-      className="absolute inset-0 z-[100] flex items-start justify-center pt-[15%]"
+      className="absolute inset-0 z-[100] flex items-start justify-center bg-[#0b1430]/25 pt-[10%]"
       onMouseDown={onClose}
     >
-      <div
+      <motion.div
         role="dialog"
         aria-label="Go to file"
-        className="w-[480px] max-w-[90%] overflow-hidden rounded-lg border border-[#3c3c3c] bg-[#252526] shadow-2xl"
+        initial={{ opacity: 0, y: -10, scale: 0.98 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ type: "spring", stiffness: 420, damping: 34 }}
+        className="glass w-[520px] max-w-[90%] overflow-hidden rounded-3xl"
         onMouseDown={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center gap-2 border-b border-[#3c3c3c] px-3">
+        <div className="flex items-center gap-2.5 border-b border-border px-4">
           {searching ? (
-            <Loader2 size={14} className="shrink-0 animate-spin text-[#888]" />
+            <Spinner className="text-primary" />
           ) : (
-            <Search size={14} className="shrink-0 text-[#888]" />
+            <Search className="size-4 shrink-0 text-muted-foreground" />
           )}
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="Go to file..."
+            placeholder="Go to a file"
             aria-label="File name"
-            className="w-full bg-transparent py-2 text-sm text-[#ccc] outline-none placeholder:text-[#666]"
+            className="min-w-0 flex-1 bg-transparent py-3.5 text-sm outline-none placeholder:text-muted-foreground"
             autoFocus
           />
+          {searching && (
+            <span role="status" className="text-xs text-muted-foreground">
+              Searching
+            </span>
+          )}
         </div>
-        <div className="max-h-[280px] overflow-y-auto">
+        <div className="max-h-[320px] overflow-y-auto p-1.5">
           {error ? (
             <ErrorState
               compact
@@ -122,12 +132,12 @@ export function IdeQuickOpen({ workingDir, onClose }: Props) {
               onRetry={() => setAttempt((n) => n + 1)}
             />
           ) : !files ? (
-            <div className="px-3 py-3 text-xs text-[#888]">Searching...</div>
+            <p className="px-3 py-3 text-[13px] text-muted-foreground">Looking through the folder</p>
           ) : files.length === 0 ? (
             !searching && (
-              <div className="px-3 py-3 text-xs text-[#888]">
-                {query.trim() ? "No matching files" : "No files in this folder"}
-              </div>
+              <p className="px-3 py-3 text-[13px] text-muted-foreground">
+                {query.trim() ? "No file has this in its name or path" : "No files in this folder"}
+              </p>
             )
           ) : (
             <>
@@ -136,24 +146,27 @@ export function IdeQuickOpen({ workingDir, onClose }: Props) {
                   key={file}
                   ref={i === activeIndex ? activeRef : undefined}
                   className={cn(
-                    "flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs",
-                    i === activeIndex ? "bg-[#04395e] text-white" : "text-[#ccc] hover:bg-[#2a2d2e]",
+                    "flex h-9 w-full items-center gap-2.5 rounded-xl px-3 text-left text-[13px] transition-colors",
+                    i === activeIndex ? "bg-blue-soft text-blue-ink" : "hover:bg-track",
                   )}
                   onClick={() => open(file)}
                 >
-                  <File size={13} className="shrink-0 text-[#888]" />
-                  <span className="truncate">{file}</span>
+                  <File className="size-4 shrink-0 text-ink-2" />
+                  <span className="shrink-0 font-medium">{baseName(file)}</span>
+                  <span className="min-w-0 truncate text-xs text-muted-foreground" title={file}>
+                    {file.slice(0, -baseName(file).length - 1)}
+                  </span>
                 </button>
               ))}
               {files.length >= LIMIT && (
-                <div className="px-3 py-2 text-[11px] text-[#888]">
+                <div className="px-3 py-2 text-xs text-muted-foreground">
                   Showing {LIMIT} files. Type more to narrow the search.
                 </div>
               )}
             </>
           )}
         </div>
-      </div>
+      </motion.div>
     </div>
   );
 }

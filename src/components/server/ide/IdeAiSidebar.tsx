@@ -1,12 +1,12 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowDown,
-  Bot,
+  ArrowUp,
   ChevronDown,
   Coins,
   FileCode,
-  Loader2,
-  Send,
+  Paperclip,
   Square,
   SquarePen,
   X,
@@ -14,6 +14,9 @@ import {
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { Art } from "@/components/ui/art";
+import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { fetchModels, findProvider, modelLabel, parseModelRef } from "@/lib/aiProviders";
 import { confirmAction } from "@/lib/confirm";
@@ -87,57 +90,53 @@ export function IdeAiSidebar({ showDropZone, onOpenFile }: Props) {
   return (
     <div
       data-ide-drop-zone
-      className="relative flex h-full w-full flex-col border-l border-[#3c3c3c] bg-[#252526] text-[#cccccc]"
+      className="relative flex h-full w-full flex-col border-l border-border"
     >
       {showDropZone && (
-        <div className="pointer-events-none absolute inset-0 z-50 m-2 flex items-center justify-center rounded-lg border-2 border-dashed border-[#0a84ff] bg-[#0a84ff]/10">
-          <div className="flex flex-col items-center gap-1 text-[#0a84ff]">
-            <FileCode className="h-6 w-6" />
-            <span className="text-xs font-medium">Drop file to attach</span>
+        <div className="pointer-events-none absolute inset-2 z-50 flex items-center justify-center rounded-xl border-2 border-dashed border-primary bg-blue-soft/95">
+          <div className="flex flex-col items-center gap-1.5 text-blue-ink">
+            <FileCode className="size-7" />
+            <span className="text-[13px] font-semibold">Drop the file to attach it</span>
           </div>
         </div>
       )}
 
-      <div className="flex items-center gap-1 border-b border-[#3c3c3c] px-3 py-2">
-        <div className="mr-auto flex items-center gap-2 text-sm font-medium">
-          <Bot className="h-4 w-4" />
-          AI Agent
-        </div>
-        <button
+      <div className="flex shrink-0 items-center gap-1 pr-2 pb-2 pl-4">
+        <h3 className="font-display mr-auto text-[17px] font-semibold">AI agent</h3>
+        <Button
+          variant="ghost"
+          size="icon-sm"
           onClick={() => void startNewChat()}
           disabled={messages.length === 0}
           aria-label="New chat"
           title="New chat"
-          className="rounded p-1 hover:bg-[#3c3c3c] disabled:opacity-40"
         >
-          <SquarePen className="h-4 w-4" />
-        </button>
-        <button
+          <SquarePen />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon-sm"
           onClick={toggleAiSidebar}
           aria-label="Hide AI agent"
           title="Hide. The conversation stays."
-          className="rounded p-1 hover:bg-[#3c3c3c]"
         >
-          <X className="h-4 w-4" />
-        </button>
+          <X />
+        </Button>
       </div>
 
       {allowCommands && (
-        <div className="flex items-center gap-2 border-b border-[#3c3c3c] bg-yellow-900/30 px-3 py-1 text-[11px] text-yellow-300">
+        <div className="mx-3 mb-2 flex shrink-0 items-center gap-2 rounded-xl bg-warning-soft py-1 pr-1 pl-3 text-xs text-warning-ink">
           <span className="flex-1">Commands run without asking.</span>
-          <button
-            onClick={() => actions.setAllowCommands(false)}
-            className="shrink-0 rounded px-1.5 py-0.5 font-medium hover:bg-white/10"
-          >
+          <Button size="xs" variant="outline" onClick={() => actions.setAllowCommands(false)}>
             Ask again
-          </button>
+          </Button>
         </div>
       )}
 
       <div className="relative min-h-0 flex-1">
         <div
           ref={scrollRef}
-          className="h-full overflow-y-auto p-3"
+          className="h-full overflow-y-auto px-3 py-2"
           onScroll={(e) => {
             const el = e.currentTarget;
             setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 40);
@@ -145,19 +144,19 @@ export function IdeAiSidebar({ showDropZone, onOpenFile }: Props) {
         >
           <div className="flex flex-col gap-3">
             {messages.length === 0 && !running && (
-              <div className="flex flex-col items-center justify-center py-8 text-center">
-                <Bot className="mb-3 h-8 w-8 text-[#555]" />
-                <p className="mb-1 text-xs font-medium text-[#ccc]">AI Agent</p>
-                <p className="mb-4 px-4 text-[11px] text-[#888]">
+              <div className="flex flex-col items-center py-4 text-center">
+                <Art name="ai" className="mb-1 size-24" />
+                <p className="mb-1 text-sm font-semibold">Ask about this folder</p>
+                <p className="mb-4 px-3 text-xs text-ink-2">
                   I can read files, search your code, and propose edits. I ask before I run a
                   command or create a file.
                 </p>
-                <div className="flex w-full flex-col gap-1.5 px-2">
+                <div className="flex w-full flex-col gap-1.5">
                   {SUGGESTIONS.map((text) => (
                     <button
                       key={text}
                       onClick={() => actions.setInput(text)}
-                      className="w-full rounded-md border border-[#3c3c3c] px-3 py-1.5 text-left text-[11px] text-[#aaa] transition-colors hover:bg-[#2a2d2e] hover:text-[#ccc]"
+                      className="w-full rounded-xl bg-well px-3 py-2 text-left text-[13px] outline-none transition-colors hover:bg-blue-soft hover:text-blue-ink focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       {text}
                     </button>
@@ -193,20 +192,33 @@ export function IdeAiSidebar({ showDropZone, onOpenFile }: Props) {
               ),
             )}
             {thinking && (
-              <div className="w-fit rounded-lg bg-[#2d2d2d] px-3 py-2 text-xs italic text-[#888]">
-                Working...
+              <div role="status" className="flex items-center gap-2 px-1 py-1 text-xs text-ink-2">
+                <Spinner className="size-3.5 text-primary" />
+                Working on it
               </div>
             )}
           </div>
         </div>
-        {!atBottom && (
-          <button
-            onClick={() => setAtBottom(true)}
-            className="absolute bottom-2 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-full border border-[#454545] bg-[#333] px-2.5 py-1 text-[11px] shadow-lg hover:bg-[#3c3c3c]"
-          >
-            <ArrowDown className="h-3 w-3" /> Jump to latest
-          </button>
-        )}
+        <AnimatePresence>
+          {!atBottom && (
+            <motion.div
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 8 }}
+              transition={{ duration: 0.16, ease: "easeOut" }}
+              className="pointer-events-none absolute inset-x-0 bottom-2 flex justify-center"
+            >
+              <Button
+                size="sm"
+                variant="outline"
+                className="elev-raised pointer-events-auto"
+                onClick={() => setAtBottom(true)}
+              >
+                <ArrowDown /> Jump to latest
+              </Button>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
 
       <Composer />
@@ -228,7 +240,7 @@ const Bubble = memo(function Bubble({
 }) {
   if (m.role === "user") {
     return (
-      <div className="ml-auto max-w-[90%] whitespace-pre-wrap break-words rounded-lg bg-[#264f78] px-3 py-2 text-sm text-white">
+      <div className="ml-auto max-w-[90%] rounded-2xl rounded-br-md bg-blue-soft px-3 py-2 text-sm break-words whitespace-pre-wrap">
         {m.content}
       </div>
     );
@@ -237,24 +249,27 @@ const Bubble = memo(function Bubble({
   return (
     <div className="max-w-[95%] space-y-1.5">
       {(m.content || m.streaming) && (
-        <div className="w-fit max-w-full rounded-lg bg-[#2d2d2d] px-3 py-2 text-sm">
+        <div className="max-w-full px-1 text-sm">
           {m.content ? (
-            <div className="prose prose-sm prose-invert max-w-none break-words [&_code]:text-xs [&_p]:my-1 [&_pre]:rounded [&_pre]:bg-[#1e1e1e] [&_pre]:p-2 [&_table]:block [&_table]:overflow-x-auto [&_table]:text-xs">
+            <div className="prose prose-sm max-w-none break-words text-foreground dark:prose-invert [&_code]:text-xs [&_p]:my-1 [&_pre]:rounded-xl [&_pre]:bg-console [&_pre]:p-2.5 [&_pre]:text-[#dce6ff] [&_table]:block [&_table]:overflow-x-auto [&_table]:text-xs">
               <ReactMarkdown remarkPlugins={[remarkGfm]}>{m.content}</ReactMarkdown>
             </div>
           ) : (
-            <span className="text-xs italic text-[#888]">Thinking...</span>
+            <span role="status" className="flex items-center gap-2 py-1 text-xs text-ink-2">
+              <Spinner className="size-3.5 text-primary" />
+              Thinking
+            </span>
           )}
           {!!m.tokens && !m.tools && (
-            <div className="mt-1 flex items-center gap-2 text-[9px] text-[#777]">
+            <div className="mt-1 flex items-center gap-2 text-[11px] text-muted-foreground">
               {m.model && <span>{modelLabel(m.model)}</span>}
               <span className="flex items-center gap-0.5">
-                <Zap size={8} />
+                <Zap className="size-3" />
                 {formatNum(m.tokens)}
               </span>
               {!!m.cost && (
                 <span className="flex items-center gap-0.5">
-                  <Coins size={8} />
+                  <Coins className="size-3" />
                   {formatCost(m.cost)}
                 </span>
               )}
@@ -263,21 +278,21 @@ const Bubble = memo(function Bubble({
         </div>
       )}
       {m.tools && (
-        <div className="w-fit max-w-full space-y-0.5 rounded-lg border border-[#3c3c3c] bg-[#1e1e1e] px-3 py-1.5 font-mono text-[11px]">
+        <div className="w-fit max-w-full space-y-0.5 rounded-xl bg-well px-3 py-2 font-mono text-[11px]">
           {m.tools.map((t, i) => (
             <div key={i} className="flex items-center gap-1.5">
-              <span className="shrink-0 text-[#888]">{t.name}</span>
+              <span className="shrink-0 text-muted-foreground">{t.name}</span>
               {t.path &&
                 (FILE_TOOLS.includes(t.name) ? (
                   <button
                     onClick={() => onOpenFile(t.path!)}
                     title={t.path}
-                    className="truncate text-[#4fc1ff] hover:underline"
+                    className="truncate font-semibold text-blue-ink hover:underline"
                   >
                     {baseName(t.path)}
                   </button>
                 ) : (
-                  <span className="truncate text-[#aaa]" title={t.path}>
+                  <span className="truncate text-ink-2" title={t.path}>
                     {baseName(t.path)}
                   </span>
                 ))}
@@ -285,24 +300,24 @@ const Bubble = memo(function Bubble({
           ))}
         </div>
       )}
-      {m.stopped && <p className="text-[11px] text-[#888]">Stopped</p>}
+      {m.stopped && <p className="px-1 text-xs text-muted-foreground">Stopped</p>}
       {(m.error || m.paused) && (
         <div
           role={m.error ? "alert" : undefined}
-          className="flex items-center gap-2 rounded-lg border border-[#4c4c4c] bg-[#1e1e1e] px-3 py-2 text-xs"
+          className={cn(
+            "flex items-center gap-2 rounded-xl px-3 py-2 text-xs",
+            m.error ? "bg-danger-soft text-danger-ink" : "bg-almond-soft text-almond-ink",
+          )}
         >
-          <p className={cn("min-w-0 flex-1 break-words", m.error && "text-[#f48771]")}>
+          <p className="min-w-0 flex-1 break-words">
             {m.error
               ? `The agent couldn't finish. ${m.error}`
               : "The agent paused after many steps. Continue if it is on the right track."}
           </p>
           {onResume && (
-            <button
-              onClick={onResume}
-              className="shrink-0 rounded bg-[#3c3c3c] px-2 py-1 hover:bg-[#4c4c4c]"
-            >
+            <Button size="xs" variant="outline" onClick={onResume}>
               {m.error ? "Retry" : "Continue"}
-            </button>
+            </Button>
           )}
         </div>
       )}
@@ -339,8 +354,38 @@ function Composer() {
   }, [input]);
 
   return (
-    <div className="shrink-0 border-t border-[#3c3c3c] p-2">
-      <div className="flex items-end gap-1">
+    <div className="shrink-0 p-3 pt-2">
+      {/* Files that go with the message */}
+      <div className="flex flex-wrap gap-1.5">
+        {attachments.map((f) => (
+          <span
+            key={f.path}
+            title={f.path}
+            className="mb-1.5 inline-flex h-6 max-w-full items-center gap-1.5 rounded-md bg-blue-soft pr-1 pl-2 text-xs text-blue-ink"
+          >
+            <FileCode className="size-3 shrink-0" />
+            <span className="truncate">{f.name}</span>
+            <button
+              onClick={() => actions.detach(f.path)}
+              aria-label={`Remove ${f.name}`}
+              className="grid size-4 shrink-0 place-items-center rounded-full hover:bg-track"
+            >
+              <X className="size-3" />
+            </button>
+          </span>
+        ))}
+        {activeFile && !attachments.some((f) => f.path === activeFile) && (
+          <button
+            onClick={() => actions.attach({ path: activeFile, name: baseName(activeFile) })}
+            className="mb-1.5 inline-flex h-6 max-w-full items-center gap-1.5 rounded-md px-2 text-xs font-semibold text-blue-ink transition-colors hover:bg-blue-soft"
+          >
+            <Paperclip className="size-3 shrink-0" />
+            <span className="truncate">Attach {baseName(activeFile)}</span>
+          </button>
+        )}
+      </div>
+
+      <div className="flex items-end gap-1 rounded-2xl bg-well p-1.5 transition-shadow focus-within:ring-2 focus-within:ring-ring">
         <textarea
           ref={inputRef}
           value={input}
@@ -350,51 +395,49 @@ function Composer() {
             e.preventDefault();
             actions.send();
           }}
-          placeholder="Ask about code..."
+          placeholder="Ask about this code"
           aria-label="Message to the AI agent"
           rows={1}
-          className="flex-1 resize-none rounded-md border border-[#3c3c3c] bg-[#1e1e1e] px-3 py-2 text-sm text-[#cccccc] placeholder:text-[#777] focus:border-[#0e639c] focus:outline-none"
+          className="min-w-0 flex-1 resize-none bg-transparent px-2 py-1.5 text-sm outline-none placeholder:text-muted-foreground"
         />
         {running ? (
-          <button
+          <Button
+            variant="destructive"
+            size="icon-sm"
             onClick={actions.stop}
             disabled={stopping}
             aria-label={stopping ? "Stopping" : "Stop"}
-            title={stopping ? "Stopping..." : "Stop"}
-            className="rounded-md p-2 text-red-400 hover:bg-[#3c3c3c] disabled:opacity-60"
+            title={stopping ? "Stopping" : "Stop"}
           >
-            {stopping ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Square className="h-4 w-4 fill-current" />
-            )}
-          </button>
+            {stopping ? <Spinner /> : <Square className="size-3 fill-current" />}
+          </Button>
         ) : (
-          <button
+          <Button
+            size="icon-sm"
             onClick={actions.send}
             disabled={!input.trim() || !!problem}
             aria-label="Send"
             title="Send"
-            className="rounded-md p-2 hover:bg-[#3c3c3c] disabled:opacity-40"
           >
-            <Send className="h-4 w-4" />
-          </button>
+            <ArrowUp />
+          </Button>
         )}
       </div>
 
-      <div className="mt-1 flex items-center gap-2 text-[10px] text-[#888]">
+      {/* Room on the right for the floating AI button */}
+      <div className="mt-1.5 flex min-h-6 flex-wrap items-center gap-x-2 pr-16 pl-1 text-[11px] text-muted-foreground">
         <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
-          <PopoverTrigger className="flex min-w-0 items-center gap-0.5 transition-colors hover:text-[#ccc]">
+          <PopoverTrigger className="flex min-w-0 items-center gap-0.5 rounded-md outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
             <span className="truncate">{model ? modelLabel(model) : "No model"}</span>
-            <ChevronDown size={9} className="shrink-0" />
+            <ChevronDown className="size-3 shrink-0" />
           </PopoverTrigger>
           <PopoverContent
             side="top"
             align="start"
-            className="max-h-[280px] w-[220px] overflow-y-auto rounded border-[#454545] bg-[#252526] p-0 py-1"
+            className="max-h-[280px] w-[260px] overflow-y-auto p-1.5"
           >
             {config.activeModels.length === 0 && (
-              <p className="px-2 py-1 text-[10px] text-[#888]">
+              <p className="px-2 py-1.5 text-xs text-muted-foreground">
                 No active models. Add them in Settings.
               </p>
             )}
@@ -407,64 +450,35 @@ function Composer() {
                 }}
                 title={parseModelRef(ref).model}
                 className={cn(
-                  "flex w-full items-center gap-2 px-2 py-1 text-left text-[10px] hover:bg-[#37373d]",
-                  ref === model ? "text-[#4fc1ff]" : "text-[#ccc]",
+                  "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] transition-colors hover:bg-accent",
+                  ref === model && "bg-blue-soft font-semibold text-blue-ink",
                 )}
               >
                 <span className="min-w-0 flex-1 truncate">{modelLabel(ref)}</span>
-                <span className="shrink-0 text-[#888]">{findProvider(config, ref)?.name}</span>
+                <span className="shrink-0 text-[11px] font-normal text-muted-foreground">
+                  {findProvider(config, ref)?.name}
+                </span>
               </button>
             ))}
           </PopoverContent>
         </Popover>
         {problem && (
-          <span className="text-[#f48771]">{problem}. Go to Settings, AI Assistant.</span>
+          <span className="text-danger-ink">{problem}. Go to Settings, AI assistant.</span>
         )}
-        {stopping && <span role="status">Stopping...</span>}
+        {stopping && <span role="status">Stopping</span>}
         {tokens > 0 && (
           <span className="ml-auto inline-flex shrink-0 items-center gap-1">
-            <Zap size={9} />
+            <Zap className="size-3" />
             {formatNum(tokens)}
             {cost > 0 && (
               <>
-                <Coins size={9} />
+                <Coins className="size-3" />
                 {formatCost(cost)}
               </>
             )}
           </span>
         )}
       </div>
-
-      {attachments.length > 0 && (
-        <div className="mt-1.5 flex flex-wrap gap-1">
-          {attachments.map((f) => (
-            <span
-              key={f.path}
-              title={f.path}
-              className="inline-flex items-center gap-1 rounded bg-[#37373d] px-1.5 py-0.5 text-[10px]"
-            >
-              <FileCode className="h-2.5 w-2.5" />
-              {f.name}
-              <button
-                onClick={() => actions.detach(f.path)}
-                aria-label={`Remove ${f.name}`}
-                className="hover:text-white"
-              >
-                <X className="h-2.5 w-2.5" />
-              </button>
-            </span>
-          ))}
-        </div>
-      )}
-      {activeFile && !attachments.some((f) => f.path === activeFile) && (
-        <button
-          onClick={() => actions.attach({ path: activeFile, name: baseName(activeFile) })}
-          className="mt-1.5 flex w-full items-center gap-1 rounded px-2 py-0.5 text-left text-[11px] text-[#0a84ff] hover:bg-[#0a84ff]/10"
-        >
-          <FileCode className="h-3 w-3 shrink-0" />
-          <span className="truncate">Attach {baseName(activeFile)}</span>
-        </button>
-      )}
     </div>
   );
 }

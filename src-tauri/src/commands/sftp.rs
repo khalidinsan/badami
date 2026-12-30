@@ -1,9 +1,11 @@
+use base64::Engine;
 use bytesize::ByteSize;
 use serde::Serialize;
 use ssh2::{ErrorCode, FileStat, OpenFlags, OpenType, Session, Sftp};
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::fs;
-use std::io::{Read, Seek, Write};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -13,23 +15,39 @@ use std::thread;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
-use super::ssh::{CommandResult, Exec, ExecPoll, EXEC_POLL};
+#[cfg(any(test, windows))]
+#[path = "sftp_wire.rs"]
+mod wire;
+#[path = "sftp_script.rs"]
+mod sftp_script;
+#[path = "sftp_jobs.rs"]
+pub mod jobs;
+#[path = "sftp_folders.rs"]
+pub mod folders;
+use sftp_script::{shell_quote, Leftover};
 use super::ssh_auth::{self, SshLogin, SESSION_LOST};
 
 /// Prefixes the UI recognizes, see `src/lib/remoteFiles.ts`.
 const FILE_CHANGED: &str = "FILE_CHANGED:";
-const FILE_EXISTS: &str = "FILE_EXISTS:";
+pub(super) const FILE_EXISTS: &str = "FILE_EXISTS:";
 /// The user stopped the transfer, see `src/hooks/useFileManager.ts`.
 const CANCELED: &str = "CANCELED:";
 
 // Use an idle connection this often, so neither side drops it unnoticed.
 const DEFAULT_KEEPALIVE_SECS: u32 = 60;
 const HOUSEKEEPING_INTERVAL: Duration = Duration::from_secs(5);
-// Close the transfer connection after this long without a transfer.
-const TRANSFER_IDLE: Duration = Duration::from_secs(30);
-// Deleting a large folder or replacing a large file prints nothing meanwhile.
-const EXEC_SILENCE_LIMIT: Duration = Duration::from_secs(10 * 60);
+// Close an extra connection after this long without work.
+const SIDE_IDLE: Duration = Duration::from_secs(30);
+const MAX_SIDE_IDLE: usize = 2;
+// Check an extra connection before using it again after this long.
+const SIDE_FRESH: Duration = Duration::from_secs(5);
+// Limit for each call while browsing, where someone is waiting.
+const BROWSE_TIMEOUT_MS: u32 = 15_000;
+const PROBE_TIMEOUT_MS: u32 = 5_000;
+// When to try to remove what a lost connection left on the server.
+const CLEAN_UP_WAITS: [u64; 6] = [0, 5, 30, 60, 120, 300];
 const MAX_TEXT_FILE: u64 = 10 * 1024 * 1024;
+const MAX_IMAGE: u64 = 15 * 1024 * 1024;
 // libssh2 sends several packets at once only when it gets a large buffer.
 const CHUNK: usize = 256 * 1024;
 
@@ -42,8 +60,14 @@ pub struct FileEntry {
     pub size_formatted: String,
     pub kind: String, // "file" | "directory" | "symlink"
     pub permissions: String,
+    /// Permission bits, when known.
+    pub mode: Option<u32>,
+    /// A name when the server tells it, else the number.
     pub owner: String,
+    pub group: String,
     pub modified_at: String,
+    /// Seconds since 1970, 0 when unknown.
+    pub modified: u64,
     pub is_hidden: bool,
 }
 
@@ -72,77 +96,104 @@ impl From<FileStat> for FileVersion {
 // ── Connection ───────────────────────────────────────────────────────
 
 /// An authenticated connection, always left in blocking mode.
-struct SftpConn {
+pub(super) struct SftpConn {
     // Before `session`, so it is closed first.
-    sftp: Sftp,
-    session: Session,
+    pub(super) sftp: Sftp,
+    pub(super) session: Session,
+    user: String,
+    accounts: RefCell<Option<Accounts>>,
+    /// Whether there is a usable shell, once someone asked.
+    pub(super) shell: Cell<Option<bool>>,
+    /// What this connection couldn't remove because it was lost.
+    leftovers: RefCell<Vec<Leftover>>,
 }
 
 impl SftpConn {
-    fn open(
+    pub(super) fn open(
         login: &SshLogin,
         verify: impl FnOnce(&Session) -> Result<(), String>,
     ) -> Result<Self, String> {
         let session = ssh_auth::open_session(login, verify)?;
-        // Sent while waiting for a long command.
-        session.set_keepalive(false, 30);
         let sftp = session
             .sftp()
             .map_err(|e| format!("SFTP subsystem error: {e}"))?;
-        Ok(Self { sftp, session })
+        Ok(Self {
+            sftp,
+            session,
+            user: login.username.clone(),
+            accounts: RefCell::new(None),
+            shell: Cell::new(None),
+            leftovers: RefCell::new(Vec::new()),
+        })
     }
 
     /// Describe the remote call that just failed.
-    fn error(&self, what: &str, err: impl Into<std::io::Error>) -> String {
-        if ssh_auth::connection_lost(&self.session) {
-            // Closing handles would otherwise wait for the dead connection.
-            self.session.set_timeout(1);
-            return format!("{SESSION_LOST} The connection to the server was lost.");
+    pub(super) fn error(&self, what: &str, err: impl Into<std::io::Error>) -> String {
+        use std::io::ErrorKind::*;
+        let err = err.into();
+        if matches!(err.kind(), TimedOut | BrokenPipe | UnexpectedEof | ConnectionReset | NotConnected)
+            || ssh_auth::connection_lost(&self.session)
+        {
+            return self.lost_error();
         }
-        let reason = match err.into().to_string() {
-            text if text == "failure" => "the server refused without giving a reason".into(),
-            text => text,
-        };
-        format!("{what}: {reason}")
+        format!("{what}: {}", self.explain(&err.to_string()))
     }
 
-    /// Run a shell command and wait for it to end.
-    fn exec(&self, command: &str) -> Result<CommandResult, String> {
-        let mut exec =
-            Exec::start(&self.session, command).map_err(|e| self.error("No shell access", e))?;
-        self.session.set_blocking(false);
-        let mut last_data = Instant::now();
-        let result = loop {
-            match exec.poll() {
-                Ok(ExecPoll::Data) => last_data = Instant::now(),
-                Ok(ExecPoll::Ended) => break Ok(exec.result()),
-                Ok(ExecPoll::Idle) if last_data.elapsed() < EXEC_SILENCE_LIMIT => {
-                    let _ = self.session.keepalive_send();
-                    thread::sleep(EXEC_POLL);
-                }
-                Ok(ExecPoll::Idle) | Err(_) => {
-                    self.session.set_timeout(1);
-                    break Err(format!("{SESSION_LOST} The connection to the server was lost."));
-                }
+    pub(super) fn lost_error(&self) -> String {
+        // Closing handles would otherwise wait for the dead connection.
+        self.session.set_timeout(1);
+        format!("{SESSION_LOST} The connection to the server was lost.")
+    }
+
+    /// The server's reason, with what it means for the user.
+    pub(super) fn explain(&self, reason: &str) -> String {
+        let lower = reason.to_lowercase();
+        let has = |text: &str| lower.contains(text);
+        if has("permission denied") || has("operation not permitted") {
+            format!("{reason}. The user {} has no permission for this.", self.user)
+        } else if has("no space left") || has("quota exceeded") {
+            format!("{reason}. The disk of the server is full.")
+        } else if lower == "failure" || lower == "sftp protocol error" {
+            "the server refused without giving a reason".into()
+        } else {
+            reason.into()
+        }
+    }
+
+    /// Like `error`, for a call that changes the content of `folder`. ssh2 hides
+    /// the reason of some of them. Making a file there fails for the same one.
+    pub(super) fn folder_error(&self, what: &str, folder: &str, err: ssh2::Error) -> String {
+        const HIDDEN: ErrorCode = ErrorCode::Session(-31);
+        if err.code() == HIDDEN && !ssh_auth::connection_lost(&self.session) {
+            let probe = format!("{folder}/.badami-{:016x}", rand::random::<u64>());
+            match self.create_empty(&probe) {
+                Ok(()) => drop(self.sftp.unlink(Path::new(&probe))),
+                Err(e) => return self.error(what, e),
             }
-        };
-        self.session.set_blocking(true);
-        result
+        }
+        self.error(what, err)
     }
 
-    /// Like `exec`, but `None` when there is no POSIX shell to run it. With
-    /// `seen`, also `None` when the shell can't find that file: its paths can
-    /// have another root than SFTP's, and would then mean other files.
-    fn shell(&self, seen: Option<&str>, command: &str) -> Result<Option<CommandResult>, String> {
-        let check = seen.map_or(String::new(), |f| format!("test -f {} && ", shell_quote(f)));
-        match self.exec(&format!("{check}echo {SHELL_MARKER} && {command}")) {
-            Ok(mut out) => Ok(after_marker(&out.stdout).map(str::to_string).map(|stdout| {
-                out.stdout = stdout;
-                out
-            })),
-            Err(e) if is_lost(&e) => Err(e),
-            Err(_) => Ok(None),
+    pub(super) fn create_empty(&self, path: &str) -> Result<(), ssh2::Error> {
+        let flags = OpenFlags::WRITE | OpenFlags::EXCLUSIVE;
+        let path = Path::new(path);
+        self.sftp.open_mode(path, flags, 0o600, OpenType::File).map(drop)
+    }
+
+    /// Whether the server still answers.
+    pub(super) fn answers(&self) -> bool {
+        match self.sftp.stat(Path::new(".")) {
+            Err(_) => !ssh_auth::connection_lost(&self.session),
+            Ok(_) => true,
         }
+    }
+
+    fn answers_quickly(&self) -> bool {
+        let limit = self.session.timeout();
+        self.session.set_timeout(PROBE_TIMEOUT_MS);
+        let answers = self.answers();
+        self.session.set_timeout(limit);
+        answers
     }
 
     /// Whether the call that just failed left this connection unusable.
@@ -150,9 +201,42 @@ impl SftpConn {
         is_lost(err) || ssh_auth::connection_lost(&self.session)
     }
 
-    /// Entries with the names as the server sent them. `Sftp::readdir` joins
-    /// them to the folder, where Windows takes a backslash for a separator.
-    fn list(&self, dir: &Path) -> Result<Vec<(PathBuf, FileStat)>, ssh2::Error> {
+    /// Remove a temporary file, if need be over another connection.
+    fn discard(&self, temp: &str) {
+        if self.sftp.unlink(Path::new(temp)).is_err() && ssh_auth::connection_lost(&self.session) {
+            self.leftovers.borrow_mut().push(Leftover::File(temp.into()));
+        }
+    }
+    fn read_path(&self, path: &Path, link: bool) -> Result<PathBuf, ssh2::Error> {
+        #[cfg(windows)]
+        {
+            wire::read_path(self, path, link)
+        }
+        #[cfg(not(windows))]
+        {
+            if link { self.sftp.readlink(path) } else { self.sftp.realpath(path) }
+        }
+    }
+
+    /// Entries with the names as the server sent them.
+    pub(super) fn list(&self, dir: &Path) -> Result<Vec<(PathBuf, FileStat)>, ssh2::Error> {
+        self.list_up_to(dir, usize::MAX).map(Option::unwrap_or_default)
+    }
+
+    /// Like `list`, but `None` when there are more than `max`.
+    /// `Sftp::readdir` joins names to the folder, where Windows takes a
+    /// backslash for a separator.
+    #[cfg(windows)]
+    fn list_up_to(&self, dir: &Path, max: usize) -> Result<Option<Vec<(PathBuf, FileStat)>>, ssh2::Error> {
+        wire::list(self, dir, max)
+    }
+
+    #[cfg(not(windows))]
+    fn list_up_to(
+        &self,
+        dir: &Path,
+        max: usize,
+    ) -> Result<Option<Vec<(PathBuf, FileStat)>>, ssh2::Error> {
         // libssh2 ends a listing with "file error".
         const END: ErrorCode = ErrorCode::Session(-16);
         let mut handle = self.sftp.opendir(dir)?;
@@ -160,70 +244,254 @@ impl SftpConn {
         loop {
             match handle.readdir() {
                 Ok((name, _)) if name == Path::new(".") || name == Path::new("..") => {}
-                Ok(entry) => entries.push(entry),
-                Err(e) if e.code() == END => return Ok(entries),
+                Ok(_) if entries.len() == max => return Ok(None),
+                Ok((mut name, stat)) => {
+                    // Each comes in a buffer of 4 KB.
+                    name.shrink_to_fit();
+                    entries.push((name, stat));
+                }
+                Err(e) if e.code() == END => return Ok(Some(entries)),
                 Err(e) => return Err(e),
             }
         }
     }
 }
 
-/// Printed by a command once a shell runs it.
-const SHELL_MARKER: &str = "badami-shell";
+/// Names of the server's users and groups. SFTP only tells the numbers.
+#[derive(Default)]
+struct Accounts {
+    users: HashMap<u32, String>,
+    groups: HashMap<u32, String>,
+}
 
-/// The output after the marker. It must be a line of its own: `cmd.exe` echoes
-/// the rest of the command along with it instead of running it.
-fn after_marker(stdout: &str) -> Option<&str> {
-    let mut rest = stdout;
-    while let Some((line, after)) = rest.split_once('\n') {
-        if line.strip_suffix('\r').unwrap_or(line) == SHELL_MARKER {
-            return Some(after);
+/// From the format of `/etc/passwd` and `/etc/group`.
+fn parse_accounts(text: &str) -> HashMap<u32, String> {
+    let mut names = HashMap::new();
+    for line in text.lines() {
+        let mut fields = line.split(':');
+        if let (Some(name), Some(id)) = (fields.next(), fields.nth(1)) {
+            if let Ok(id) = id.parse() {
+                // Of several names for one id, tools show the first.
+                names.entry(id).or_insert_with(|| name.to_string());
+            }
         }
-        rest = after;
     }
-    None
+    names
+}
+
+impl SftpConn {
+    /// Names of the owner and group.
+    pub(super) fn owner(&self, stat: &FileStat) -> (String, String) {
+        let mut accounts = self.accounts.borrow_mut();
+        let accounts = accounts.get_or_insert_with(|| {
+            let read = |path: &str| {
+                let mut text = Vec::new();
+                // Both are missing where SFTP is locked into a folder.
+                if let Ok(file) = self.sftp.open(path) {
+                    let _ = file.take(MAX_TEXT_FILE).read_to_end(&mut text);
+                }
+                parse_accounts(&String::from_utf8_lossy(&text))
+            };
+            Accounts {
+                users: read("/etc/passwd"),
+                groups: read("/etc/group"),
+            }
+        });
+        let name = |names: &HashMap<u32, String>, id: Option<u32>| match id {
+            Some(id) => names.get(&id).cloned().unwrap_or_else(|| id.to_string()),
+            None => String::new(),
+        };
+        (name(&accounts.users, stat.uid), name(&accounts.groups, stat.gid))
+    }
+
+    pub(super) fn entry(&self, path: String, stat: &FileStat) -> FileEntry {
+        let (owner, group) = self.owner(stat);
+        file_entry(path, stat, owner, group)
+    }
 }
 
 /// A remote path to pass to `ssh2`, which on Windows turns each backslash into
 /// a slash and would so reach another file.
-fn remote(path: &str) -> Result<&Path, String> {
+pub(super) fn remote(path: &str) -> Result<&Path, String> {
     if cfg!(windows) && path.contains('\\') {
         return Err(format!(
             "{} has a backslash in its path, which isn't supported on Windows.",
             file_name(path)
         ));
     }
+    // A nul is never a real path byte. Listings tag unaddressable names
+    // with it so they cannot accidentally address a genuine U+FFFD name.
+    if path.contains('\0') {
+        return Err(format!(
+            "{} has characters in its path that aren't UTF-8. Rename it in the terminal first.",
+            file_name(path).trim_end_matches('\0')
+        ));
+    }
     Ok(Path::new(path))
 }
 
-fn is_lost(err: &str) -> bool {
+pub(super) fn is_lost(err: &str) -> bool {
     err.starts_with(SESSION_LOST)
 }
 
-fn is_missing(err: &ssh2::Error) -> bool {
+/// For work that must not run again after reconnecting.
+pub(super) fn without_lost(err: String) -> String {
+    err.trim_start_matches(SESSION_LOST).trim().to_string()
+}
+
+pub(super) fn is_missing(err: &ssh2::Error) -> bool {
     // No such file, no such path.
     matches!(err.code(), ErrorCode::SFTP(2 | 10))
 }
 
-struct SftpSession {
-    login: SshLogin,
-    /// For browsing and editing.
+type Open = dyn Fn() -> Result<SftpConn, String> + Send + Sync;
+
+pub(super) struct SftpSession {
+    /// Opens another connection with the same login.
+    open: Arc<Open>,
+    /// For browsing and small files: nothing that takes long.
     conn: Mutex<SftpConn>,
-    /// Transfers use their own connection, so browsing keeps working.
-    transfer: Mutex<Option<(SftpConn, Instant)>>,
+    /// `conn` is dead. Whoever waits for it can stop.
+    lost: AtomicBool,
+    /// Unused connections for long work, with when they became so.
+    idle: Mutex<Vec<(SftpConn, Instant)>>,
+    /// Held by the running transfer. The others wait their turn.
+    transfers: Mutex<()>,
 }
 
 impl SftpSession {
-    fn open_another(&self, app: &AppHandle) -> Result<SftpConn, String> {
-        let login = &self.login;
-        SftpConn::open(login, |session| {
-            super::ssh_host_key::verify(app, session, &login.host, login.port)
+    pub(super) fn connect(open: Arc<Open>) -> Result<Self, String> {
+        let conn = open()?;
+        conn.session.set_timeout(BROWSE_TIMEOUT_MS);
+        Ok(Self {
+            open,
+            conn: Mutex::new(conn),
+            lost: AtomicBool::new(false),
+            idle: Mutex::new(Vec::new()),
+            transfers: Mutex::new(()),
         })
+    }
+
+    fn open_another(&self) -> Result<SftpConn, String> {
+        (self.open)()
+    }
+
+    fn is_lost(&self) -> bool {
+        self.lost.load(Ordering::Relaxed)
+    }
+
+    /// Run `work` on the browsing connection.
+    pub(super) fn browse<T>(
+        &self,
+        work: impl FnOnce(&SftpConn) -> Result<T, String>,
+    ) -> Result<T, String> {
+        self.browse_locked(lock(&self.conn), work)
+    }
+
+    fn browse_locked<T>(
+        &self,
+        conn: MutexGuard<SftpConn>,
+        work: impl FnOnce(&SftpConn) -> Result<T, String>,
+    ) -> Result<T, String> {
+        if self.is_lost() {
+            return Err(conn.lost_error());
+        }
+        let result = work(&conn);
+        if result.as_ref().is_err_and(|e| conn.is_dead(e)) {
+            self.lost.store(true, Ordering::Relaxed);
+            self.clean_up(conn.leftovers.take());
+        }
+        if self.is_lost() {
+            Err(conn.lost_error())
+        } else {
+            result
+        }
+    }
+
+    /// Run long `work` on a connection of its own, so browsing keeps working.
+    /// Only fails with `SESSION_LOST` when the whole session is lost.
+    pub(super) fn side<T>(
+        &self,
+        transfer: &Transfer,
+        work: impl FnOnce(&SftpConn) -> Result<T, String>,
+    ) -> Result<T, String> {
+        transfer.check()?;
+        if self.is_lost() {
+            return Err(format!("{SESSION_LOST} The connection to the server was lost."));
+        }
+        let conn = self.take_idle().map_or_else(|| self.open_another(), Ok)?;
+        transfer.check()?;
+        let result = work(&conn);
+        if !result.as_ref().is_err_and(|e| conn.is_dead(e)) {
+            let mut idle = lock(&self.idle);
+            if idle.len() < MAX_SIDE_IDLE {
+                idle.push((conn, Instant::now()));
+            }
+            return result;
+        }
+        self.clean_up(conn.leftovers.take());
+        if self.still_answers() {
+            return result.map_err(without_lost);
+        }
+        // Preserve a recovery path if publication had already started.
+        result.map_err(|err| if is_lost(&err) { conn.lost_error() } else { err })
+    }
+
+    /// Like `side`, but one after another.
+    fn transfer<T>(
+        &self,
+        transfer: &Transfer,
+        work: impl FnOnce(&SftpConn) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let _turn = transfer.wait_for(&self.transfers)?;
+        self.side(transfer, work)
+    }
+
+    fn take_idle(&self) -> Option<SftpConn> {
+        loop {
+            let (conn, since) = lock(&self.idle).pop()?;
+            if since.elapsed() < SIDE_FRESH || conn.answers_quickly() {
+                return Some(conn);
+            }
+            conn.session.set_timeout(1);
+        }
+    }
+
+    /// Check the browsing connection after another one was lost.
+    fn still_answers(&self) -> bool {
+        // When it is in use, its user finds out.
+        if let Ok(conn) = self.conn.try_lock() {
+            if !self.is_lost() && !conn.answers_quickly() {
+                conn.session.set_timeout(1);
+                self.lost.store(true, Ordering::Relaxed);
+            }
+        }
+        !self.is_lost()
+    }
+
+    /// Remove private upload staging files once the server is reachable.
+    fn clean_up(&self, leftovers: Vec<Leftover>) {
+        if leftovers.is_empty() {
+            return;
+        }
+        let open = Arc::clone(&self.open);
+        thread::spawn(move || {
+            let mut remaining = leftovers;
+            for wait in CLEAN_UP_WAITS {
+                thread::sleep(Duration::from_secs(wait));
+                if let Ok(conn) = open() {
+                    remaining.retain(|leftover| !conn.remove(leftover));
+                    if remaining.is_empty() {
+                        return;
+                    }
+                }
+            }
+        });
     }
 }
 
-fn lock(conn: &Mutex<SftpConn>) -> MutexGuard<'_, SftpConn> {
-    conn.lock().unwrap_or_else(|e| e.into_inner())
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 type SftpSessionMap = HashMap<String, Arc<SftpSession>>;
@@ -273,24 +541,20 @@ fn mark_lost(app: &AppHandle, session_id: &str, session: &Arc<SftpSession>) {
     }
     sessions.remove(session_id);
     drop(sessions);
+    app.state::<TransferState>().cancel_session(session_id);
     emit_status(app, session_id, Some("The connection to the server was lost."));
 }
 
-/// Run `work` on the session's browsing connection, on a blocking thread.
-async fn with_conn<T: Send + 'static>(
+/// Run `work` with a session, on a blocking thread.
+async fn with_session<T: Send + 'static>(
     app: AppHandle,
     session_id: String,
-    work: impl FnOnce(&SftpConn) -> Result<T, String> + Send + 'static,
+    work: impl FnOnce(&SftpSession) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
     let session = get_session(&app, &session_id)?;
     tokio::task::spawn_blocking(move || {
-        let (result, dead) = {
-            let conn = lock(&session.conn);
-            let result = work(&conn);
-            let dead = result.as_ref().is_err_and(|e| conn.is_dead(e));
-            (result, dead)
-        };
-        if dead {
+        let result = work(&session);
+        if session.is_lost() {
             mark_lost(&app, &session_id, &session);
         }
         result
@@ -299,10 +563,31 @@ async fn with_conn<T: Send + 'static>(
     .map_err(|e| format!("Task error: {e}"))?
 }
 
-/// Connect to an SSH server for SFTP operations.
-///
-/// `keepalive_secs` optionally overrides how often an idle connection is used
-/// (clamped to 5..=300). Losing the connection emits `sftp-status-{id}`.
+/// Run `work` on the session's browsing connection.
+async fn with_conn<T: Send + 'static>(
+    app: AppHandle,
+    session_id: String,
+    work: impl FnOnce(&SftpConn) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    with_session(app, session_id, move |session| session.browse(work)).await
+}
+
+/// Run long `work` on another connection. `cancel_transfer` stops it.
+pub(super) async fn with_side<T: Send + 'static>(
+    app: AppHandle,
+    session_id: String,
+    task_id: Option<String>,
+    work: impl FnOnce(&SftpConn, &Transfer) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    // Registered right away, so that it can be canceled from the start.
+    let id = task_id.unwrap_or_else(|| format!("work-{:032x}", rand::random::<u128>()));
+    let transfer = Transfer::begin(&app, id, &session_id);
+    with_session(app, session_id, move |session| {
+        session.side(&transfer, |conn| work(conn, &transfer))
+    })
+    .await
+}
+/// Connect and periodically check the browsing connection.
 #[tauri::command]
 pub async fn sftp_connect(
     app: AppHandle,
@@ -331,15 +616,13 @@ pub async fn sftp_connect(
     };
 
     let task_app = app.clone();
-    let session = tokio::task::spawn_blocking(move || -> Result<_, String> {
-        let conn = SftpConn::open(&login, |session| {
-            super::ssh_host_key::verify(&task_app, session, &login.host, login.port)
-        })?;
-        Ok(Arc::new(SftpSession {
-            login,
-            conn: Mutex::new(conn),
-            transfer: Mutex::new(None),
-        }))
+    let session = tokio::task::spawn_blocking(move || {
+        let open = move || {
+            SftpConn::open(&login, |session| {
+                super::ssh_host_key::verify(&task_app, session, &login.host, login.port)
+            })
+        };
+        SftpSession::connect(Arc::new(open)).map(Arc::new)
     })
     .await
     .map_err(|e| format!("Task error: {e}"))??;
@@ -364,20 +647,14 @@ pub async fn sftp_connect(
             thread::sleep(HOUSEKEEPING_INTERVAL);
             let Some(session) = weak.upgrade() else { break };
 
-            if let Ok(mut transfer) = session.transfer.try_lock() {
-                if transfer.as_ref().is_some_and(|(_, used)| used.elapsed() > TRANSFER_IDLE) {
-                    *transfer = None;
-                }
+            if let Ok(mut idle) = session.idle.try_lock() {
+                idle.retain(|(_, used)| used.elapsed() <= SIDE_IDLE);
             }
 
             if last_check.elapsed() >= interval {
                 // A real request: SSH keepalives go unanswered on a dead
                 // connection without anyone noticing.
-                let lost = {
-                    let conn = lock(&session.conn);
-                    conn.sftp.stat(Path::new(".")).is_err_and(|e| is_lost(&conn.error("", e)))
-                };
-                if lost {
+                if !session.still_answers() {
                     mark_lost(&app, &sid, &session);
                     break;
                 }
@@ -418,7 +695,15 @@ fn unix_mode_to_string(mode: u32) -> String {
         let bits = (mode >> shift) & 7;
         s.push(if bits & 4 != 0 { 'r' } else { '-' });
         s.push(if bits & 2 != 0 { 'w' } else { '-' });
-        s.push(if bits & 1 != 0 { 'x' } else { '-' });
+        let special = mode & (1 << (9 + shift / 3)) != 0;
+        s.push(match (special, bits & 1 != 0, shift == 0) {
+            (true, true, true) => 't',
+            (true, false, true) => 'T',
+            (true, true, false) => 's',
+            (true, false, false) => 'S',
+            (false, true, _) => 'x',
+            (false, false, _) => '-',
+        });
     }
     s
 }
@@ -435,8 +720,12 @@ fn file_name(path: &str) -> &str {
     path.trim_end_matches('/').rsplit('/').next().unwrap_or(path)
 }
 
-fn file_entry(path: String, stat: &FileStat) -> FileEntry {
-    let name = file_name(&path).to_string();
+fn parent_dir(path: &str) -> &str {
+    path.rsplit_once('/').map_or(".", |(dir, _)| if dir.is_empty() { "/" } else { dir })
+}
+
+fn file_entry(path: String, stat: &FileStat, owner: String, group: String) -> FileEntry {
+    let name = file_name(&path).trim_end_matches('\0').to_owned();
     let kind = if stat.is_dir() {
         "directory"
     } else if stat.file_type().is_symlink() {
@@ -453,7 +742,10 @@ fn file_entry(path: String, stat: &FileStat) -> FileEntry {
         size_formatted: ByteSize(size).to_string(),
         kind: kind.to_string(),
         permissions: stat.perm.map(unix_mode_to_string).unwrap_or_default(),
-        owner: stat.uid.unwrap_or(0).to_string(),
+        owner,
+        group,
+        mode: stat.perm.map(|m| m & 0o7777),
+        modified: stat.mtime.unwrap_or(0),
         modified_at: format_time(stat.mtime.unwrap_or(0)),
     }
 }
@@ -465,21 +757,38 @@ pub async fn sftp_list_dir(
     session_id: String,
     path: String,
 ) -> Result<Vec<FileEntry>, String> {
-    with_conn(app, session_id, move |conn| {
-        let entries = conn
-            .list(remote(&path)?)
-            .map_err(|e| conn.error(&format!("Couldn't open {path}"), e))?;
-        let base = path.trim_end_matches('/');
-        let mut result: Vec<FileEntry> = entries
-            .into_iter()
-            .map(|(name, stat)| file_entry(format!("{base}/{}", name.display()), &stat))
-            .collect();
+    let id = format!("list-{:032x}", rand::random::<u128>());
+    let transfer = Transfer::begin(&app, id, &session_id);
+    with_session(app, session_id, move |session| list_entries(session, &path, &transfer)).await
+}
 
-        // Sort: directories first, then by name
-        result.sort_by_cached_key(|e| (e.kind != "directory", e.name.to_lowercase()));
-        Ok(result)
-    })
-    .await
+fn list_entries(session: &SftpSession, path: &str, transfer: &Transfer) -> Result<Vec<FileEntry>, String> {
+    let list = |conn: &SftpConn, max| -> Result<Option<Vec<FileEntry>>, String> {
+        let Some(entries) = conn.list_up_to(remote(path)?, max)
+            .map_err(|e| conn.error(&format!("Couldn't open {path}"), e))? else {
+            return Ok(None);
+        };
+        let base = path.trim_end_matches('/');
+        entries.into_iter().map(|(name, stat)| {
+            transfer.check()?;
+            let display = name.to_string_lossy();
+            if display.is_empty() || display.contains('/') {
+                return Err("The server returned an invalid file name.".into());
+            }
+            let mut entry = conn.entry(format!("{base}/{display}"), &stat);
+            if name.to_str().is_none() {
+                entry.path.push('\0');
+            }
+            Ok(entry)
+        }).collect::<Result<Vec<_>, String>>().map(Some)
+    };
+    // Bound time holding the browsing connection even over a slow WAN.
+    let mut result = match session.browse(|conn| list(conn, 512))? {
+        Some(entries) => entries,
+        None => session.side(transfer, |conn| list(conn, usize::MAX))?.unwrap_or_default(),
+    };
+    result.sort_by_cached_key(|e| (e.kind != "directory", e.name.to_lowercase()));
+    Ok(result)
 }
 
 /// Create a directory via SFTP.
@@ -523,7 +832,7 @@ pub async fn sftp_delete_file(
     with_conn(app, session_id, move |conn| {
         conn.sftp
             .unlink(remote(&path)?)
-            .map_err(|e| conn.error(&format!("Couldn't delete {}", file_name(&path)), e))
+            .map_err(|e| conn.folder_error("Couldn't delete the file", parent_dir(&path), e))
     })
     .await
 }
@@ -534,10 +843,13 @@ pub async fn sftp_rmdir(app: AppHandle, session_id: String, path: String) -> Res
     with_conn(app, session_id, move |conn| {
         let err = match conn.sftp.rmdir(remote(&path)?) {
             Ok(()) => return Ok(()),
-            Err(e) => conn.error(&format!("Couldn't delete {}", file_name(&path)), e),
+            Err(e) => conn.folder_error("Couldn't delete the folder", parent_dir(&path), e),
         };
-        match conn.sftp.readdir(Path::new(&path)) {
-            Ok(entries) if !is_lost(&err) && !entries.is_empty() => {
+        if is_lost(&err) {
+            return Err(err);
+        }
+        match conn.list_up_to(Path::new(&path), 0) {
+            Ok(None) => {
                 Err(format!("{} isn't empty.", file_name(&path)))
             }
             _ => Err(err),
@@ -553,10 +865,7 @@ pub async fn sftp_delete_recursive(
     session_id: String,
     path: String,
 ) -> Result<(), String> {
-    if path.split('/').all(|part| part.is_empty() || part == "." || part == "..") {
-        return Err(format!("Refusing to delete {path}."));
-    }
-    with_conn(app, session_id, move |conn| conn.delete_recursive(&path)).await
+    with_side(app, session_id, None, move |conn, transfer| conn.delete_recursive(&path, transfer)).await
 }
 
 /// Read a remote text file.
@@ -566,7 +875,7 @@ pub async fn sftp_read_file(
     session_id: String,
     path: String,
 ) -> Result<RemoteFile, String> {
-    with_conn(app, session_id, move |conn| conn.read_text(&path)).await
+    with_side(app, session_id, None, move |conn, _| conn.read_text(&path)).await
 }
 
 /// Replace a remote text file, see `replace_file`.
@@ -578,9 +887,9 @@ pub async fn sftp_write_file(
     content: String,
     expected_mtime: Option<u64>,
 ) -> Result<FileVersion, String> {
-    with_conn(app, session_id, move |conn| {
+    with_side(app, session_id, None, move |conn, transfer| {
         let mut source = std::io::Cursor::new(content.as_bytes());
-        conn.replace_file(&path, &mut source, expected_mtime, &mut |_| Ok(()))
+        conn.replace_file(&path, &mut source, expected_mtime, &mut |_| transfer.check())
     })
     .await
 }
@@ -593,7 +902,7 @@ pub async fn sftp_create_file(
     path: String,
     content: String,
 ) -> Result<FileVersion, String> {
-    with_conn(app, session_id, move |conn| {
+    with_side(app, session_id, None, move |conn, _| {
         conn.create_file(&path, content.as_bytes())
     })
     .await
@@ -611,7 +920,7 @@ pub async fn sftp_stat(
             .sftp
             .stat(remote(&path)?)
             .map_err(|e| conn.error(&format!("Couldn't open {path}"), e))?;
-        Ok(file_entry(path, &stat))
+        Ok(conn.entry(path, &stat))
     })
     .await
 }
@@ -625,52 +934,53 @@ pub async fn sftp_search_files(
     query: String,
     recursive: bool,
     max_results: Option<u32>,
+    task_id: Option<String>,
 ) -> Result<Vec<FileEntry>, String> {
-    let search = move |conn: &SftpConn| -> Result<Vec<FileEntry>, String> {
-        let depth = if recursive { "" } else { "-maxdepth 1 " };
-        let command = format!(
-            "find {} {depth}-iname {} 2>/dev/null | head -n {}",
-            shell_quote(&base_path),
+    with_side(app, session_id, task_id, move |conn, transfer| {
+        let depth = if recursive { "" } else { "-maxdepth 1" };
+        let max = max_results.unwrap_or(200).min(20_000) as usize;
+        remote(&base_path)?;
+        let body = format!(
+            "find -H {} -mindepth 1 {depth} -iname {} -print0",
+            sftp_script::path_arg(&base_path),
             shell_quote(&format!("*{}*", escape_glob(&query))),
-            max_results.unwrap_or(200),
         );
-        let output = conn
-            .shell(None, &command)?
+        let script = sftp_script::Script { body: &body, limit: Some((0, max)) };
+        let out = conn.script(&script, transfer)?
             .ok_or("Searching needs shell access, which this server doesn't allow.")?;
-
-        // Skip what can't be read, such as broken links.
-        Ok(output
-            .stdout
-            .lines()
-            .filter_map(|path| {
-                let stat = conn.sftp.stat(remote(path).ok()?).ok()?;
-                Some(file_entry(path.to_string(), &stat))
-            })
-            .collect())
-    };
-
-    let session = get_session(&app, &session_id)?;
-    // On a connection of its own: a long search must not block saving.
-    let extra = tokio::task::spawn_blocking({
-        let app = app.clone();
-        move || session.open_another(&app).ok()
+        if !out.limited && out.code != 0 && out.stdout.is_empty() {
+            return Err(conn.script_error("Couldn't search", &out));
+        }
+        let mut entries = Vec::new();
+        for bytes in out.stdout.split_inclusive(|b| *b == 0).take(max) {
+            transfer.check()?;
+            let Some(bytes) = bytes.strip_suffix(&[0]) else { break };
+            let path = String::from_utf8_lossy(bytes);
+            #[cfg(unix)]
+            let raw = Path::new(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(bytes));
+            #[cfg(not(unix))]
+            if matches!(path, std::borrow::Cow::Owned(_)) || path.contains('\\') {
+                // The Windows ssh2 path API cannot inspect these bytes.
+                continue;
+            }
+            #[cfg(not(unix))]
+            let raw = remote(&path)?;
+            match conn.sftp.lstat(raw) {
+                Ok(stat) => {
+                    let invalid = matches!(path, std::borrow::Cow::Owned(_));
+                    let mut entry = conn.entry(path.into_owned(), &stat);
+                    if invalid {
+                        entry.path.push('\0');
+                    }
+                    entries.push(entry);
+                }
+                Err(e) if is_missing(&e) => {}
+                Err(e) => return Err(conn.error("Couldn't inspect the search result", e)),
+            }
+        }
+        Ok(entries)
     })
     .await
-    .map_err(|e| format!("Task error: {e}"))?;
-    match extra {
-        Some(conn) => tokio::task::spawn_blocking(move || {
-            search(&conn).map_err(|e| e.trim_start_matches(SESSION_LOST).trim().to_string())
-        })
-        .await
-        .map_err(|e| format!("Task error: {e}"))?,
-        // Some servers allow one connection per user: share it.
-        None => with_conn(app, session_id, search).await,
-    }
-}
-
-/// Quote a string for a POSIX shell.
-fn shell_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', r"'\''"))
 }
 
 /// Make the special characters of a `find -name` pattern literal.
@@ -694,9 +1004,21 @@ impl SftpConn {
         exists.then(|| format!("{FILE_EXISTS} {} already exists.", file_name(path)))
     }
 
+    fn regular(&self, path: &str, what: &str) -> Result<(), String> {
+        let stat = self.sftp.stat(remote(path)?).map_err(|e| self.error(what, e))?;
+        if stat.is_dir() {
+            Err(format!("{} is a folder.", file_name(path)))
+        } else if !stat.is_file() {
+            Err(format!("{} isn't a regular file.", file_name(path)))
+        } else {
+            Ok(())
+        }
+    }
+
     fn read_text(&self, path: &str) -> Result<RemoteFile, String> {
         let name = file_name(path);
         let what = format!("Couldn't open {name}");
+        self.regular(path, &what)?;
         let mut file = self
             .sftp
             .open(remote(path)?)
@@ -765,40 +1087,35 @@ impl SftpConn {
             .map_err(|e| self.error(&format!("Couldn't check {}", file_name(path)), e))
     }
 
-    fn delete_recursive(&self, path: &str) -> Result<(), String> {
+    fn delete_recursive(&self, path: &str, transfer: &Transfer) -> Result<(), String> {
         let path = path.trim_end_matches('/');
+        if matches!(path.rsplit('/').next(), None | Some("" | "." | "..")) {
+            return Err(format!("Refusing to delete {path}."));
+        }
         let what = format!("Couldn't delete {}", file_name(path));
         let target = remote(path)?;
         let stat = self.sftp.lstat(target).map_err(|e| self.error(&what, e))?;
         if !stat.is_dir() {
             // A link: what it points to stays.
-            return self.sftp.unlink(target).map_err(|e| self.error(&what, e));
+            return self.sftp.unlink(target).map_err(|e| self.folder_error(&what, parent_dir(path), e));
         }
 
-        // Let the shell delete the folder only if it finds this file in it.
-        let proof = format!("{path}/.badami-{:016x}", rand::random::<u64>());
-        let flags = OpenFlags::WRITE | OpenFlags::EXCLUSIVE;
-        match self.sftp.open_mode(Path::new(&proof), flags, 0o600, OpenType::File) {
-            Ok(file) => drop(file),
-            // Not writable. Deleting one by one gives the reason, if it fails.
-            Err(_) => return self.delete_tree(target, &what),
-        }
-        match self.shell(Some(&proof), &format!("rm -rf -- {}", shell_quote(path)))? {
-            Some(out) if out.exit_code == 0 => Ok(()),
-            Some(out) => {
-                let _ = self.sftp.unlink(Path::new(&proof));
-                Err(format!("{what}: {}", first_line(&out.stderr)))
-            }
-            None => {
-                let _ = self.sftp.unlink(Path::new(&proof));
-                self.delete_tree(target, &what)
-            }
+        let body = format!("rm -rf -- {}", sftp_script::path_arg(path));
+        let script = sftp_script::Script { body: &body, limit: None };
+        match self.script(&script, transfer)? {
+            Some(out) if out.code == 0 => Ok(()),
+            Some(out) => Err(self.script_error(&what, &out)),
+            None => self.delete_tree(target, &what, transfer),
         }
     }
 
     /// Slow, one request per file: for when the shell can't be used.
-    fn delete_tree(&self, dir: &Path, what: &str) -> Result<(), String> {
+    fn delete_tree(&self, dir: &Path, what: &str, transfer: &Transfer) -> Result<(), String> {
         for (name, stat) in self.list(dir).map_err(|e| self.error(what, e))? {
+            transfer.check()?;
+            if name.components().count() != 1 || name.file_name() != Some(name.as_os_str()) {
+                return Err("The server returned an invalid file name.".into());
+            }
             if let Some(name) = name.to_str() {
                 remote(name)?;
             }
@@ -808,7 +1125,7 @@ impl SftpConn {
             path.push(&name);
             let path = Path::new(&path);
             if stat.is_dir() {
-                self.delete_tree(path, what)?;
+                self.delete_tree(path, what, transfer)?;
             } else {
                 self.sftp.unlink(path).map_err(|e| self.error(what, e))?;
             }
@@ -818,15 +1135,14 @@ impl SftpConn {
 
     /// Replace the content of a file, or create it.
     ///
-    /// The new content is first uploaded next to the target and then copied
-    /// over it on the server. Losing the connection leaves the old file as it
-    /// was, and copying into it keeps its owner, mode and links.
+    /// Stage the whole upload before writing the existing inode. Renaming over
+    /// it would detach hard links and bind mounts and lose its ACLs and owner.
     ///
     /// `on_progress` gets the bytes sent so far and stops the upload by failing.
     fn replace_file(
         &self,
         path: &str,
-        source: &mut (impl Read + Seek),
+        source: &mut impl Read,
         expected_mtime: Option<u64>,
         on_progress: &mut dyn FnMut(u64) -> Result<(), String>,
     ) -> Result<FileVersion, String> {
@@ -856,56 +1172,77 @@ impl SftpConn {
                 .open_mode(target, OpenFlags::WRITE, 0, OpenType::File)
                 .map_err(|e| self.error(&what, e))?;
         }
-        // Also true for a link to a missing file, which copying creates.
-        let in_place = existing.is_some() || self.sftp.lstat(target).is_ok();
-
+        let in_place = existing.is_some() || match self.sftp.lstat(target) {
+            Ok(s) => s.file_type().is_symlink(),
+            Err(e) if is_missing(&e) => false,
+            Err(e) => return Err(self.error(&what, e)),
+        };
         let temp = self.upload_temp(path, in_place, source, on_progress)?;
-        if !in_place {
-            if let Err(e) = self.sftp.rename(Path::new(&temp), target, None) {
-                let err = self.error(&what, e);
-                let _ = self.sftp.unlink(Path::new(&temp));
-                return Err(err);
+        let staged = Path::new(&temp);
+        let mut copying = false;
+        let result = (|| {
+            if !in_place {
+                return self.sftp
+                    .rename(staged, target, Some(ssh2::RenameFlags::empty()))
+                    .map_err(|e| self.error(&what, e));
             }
-            return self.version(path);
+            let size = self.sftp.stat(staged)
+                .map_err(|e| self.error(&what, e))?.size.unwrap_or(0);
+            let shell = self.has_shell()?;
+            on_progress(size)?;
+            if existing.is_some() {
+                let mut handle = self.sftp
+                    .open_mode(target, OpenFlags::WRITE, 0, OpenType::File)
+                    .map_err(|e| {
+                        if expected_mtime.is_some() && is_missing(&e) {
+                            format!("{FILE_CHANGED} {name} was deleted during the upload.")
+                        } else {
+                            self.error(&what, e)
+                        }
+                    })?;
+                if let Ok(space) = handle.statvfs() {
+                    if space.f_bavail.saturating_mul(space.f_frsize) < size {
+                        return Err(format!("{what}: the disk of the server is full."));
+                    }
+                }
+                let stat = handle.stat().map_err(|e| self.error(&what, e))?;
+                if !stat.is_file() || expected_mtime.is_some_and(|time| stat.mtime != Some(time)) {
+                    return Err(format!("{FILE_CHANGED} {name} changed during the upload."));
+                }
+            }
+            if shell {
+                let body = format!("exec cat < {} > {}", shell_quote(&temp), shell_quote(path));
+                let script = sftp_script::Script { body: &body, limit: None };
+                copying = true;
+                let out = self.script_while(&script, || on_progress(size))?;
+                if out.code != 0 {
+                    return Err(self.script_error(&what, &out));
+                }
+            } else {
+                // Forced internal-sftp: copy from the complete staging file.
+                let mut from = self.sftp.open(staged).map_err(|e| self.error(&what, e))?;
+                copying = true;
+                let mut to = self.sftp.create(target).map_err(|e| self.error(&what, e))?;
+                copy_chunks(
+                    &mut from, &mut to,
+                    |e| self.error(&what, e), |e| self.error(&what, e),
+                    &mut |_| on_progress(size),
+                )?;
+                to.close().map_err(|e| self.error(&what, e))?;
+            }
+            Ok(())
+        })();
+        if let Err(reason) = result {
+            if copying {
+                let prefix = if reason.starts_with(CANCELED) { "CANCELED: " } else { "" };
+                let reason = reason.trim_start_matches(SESSION_LOST).trim_start_matches(CANCELED).trim();
+                return Err(format!("{prefix}{name} may be incomplete ({reason}). The full new version is at {temp}."));
+            }
+            self.discard(&temp);
+            return Err(reason);
         }
-
-        const COPIED: &str = "badami-copied";
-        let (from, to) = (shell_quote(&temp), shell_quote(path));
-        let command = format!("cat < {from} > {to} && echo {COPIED} && rm -f -- {from}");
-        match self.shell(Some(&temp), &command) {
-            Ok(Some(out)) if out.stdout.contains(COPIED) => {}
-            Ok(Some(out)) => {
-                let reason = first_line(&out.stderr);
-                // Copying needs room for both versions, so it can stop halfway.
-                let now = self.sftp.stat(target).ok();
-                let untouched = now.as_ref().map(|s| (s.size, s.mtime))
-                    == existing.as_ref().map(|s| (s.size, s.mtime));
-                if untouched {
-                    let _ = self.sftp.unlink(Path::new(&temp));
-                    return Err(format!("{what}: {reason}"));
-                }
-                return Err(incomplete(name, &temp, &reason));
-            }
-            Ok(None) => {
-                // No usable shell to copy with. Keep the uploaded version until the
-                // target is complete.
-                let direct = source
-                    .rewind()
-                    .map_err(|e| e.to_string())
-                    .and_then(|()| self.sftp.create(target).map_err(|e| self.error(&what, e)))
-                    .and_then(|mut file| self.copy_to(source, &mut file, &what, &mut |_| Ok(())));
-                if let Err(reason) = direct {
-                    return Err(incomplete(name, &temp, &reason));
-                }
-                let _ = self.sftp.unlink(Path::new(&temp));
-            }
-            Err(_) => {
-                // Without the prefix, after which the UI would try again and
-                // take its own finished save for someone else's change.
-                return Err(format!(
-                    "The connection was lost while {name} was being saved. Reconnect and check the file."
-                ));
-            }
+        if in_place {
+            self.discard(&temp);
         }
         self.version(path)
     }
@@ -926,17 +1263,29 @@ impl SftpConn {
         let folder = path.rfind('/').map_or("", |at| &path[..=at]);
 
         let mut temp = format!("{folder}{temp_name}");
-        let mut opened = self.sftp.open_mode(Path::new(&temp), flags, mode, OpenType::File);
-        if opened.is_err() && private && !ssh_auth::connection_lost(&self.session) {
-            // The file can be writable in a folder that is not.
-            temp = format!("/tmp/{temp_name}");
-            opened = self.sftp.open_mode(Path::new(&temp), flags, mode, OpenType::File);
+        let open = |p: &str| self.sftp.open_mode(Path::new(p), flags, mode, OpenType::File);
+        let mut opened = open(&temp);
+        let denied = opened.as_ref().is_err_and(|e| {
+            matches!(e.code(), ErrorCode::SFTP(3 | 4) | ErrorCode::Session(-31))
+        });
+        if private && denied
+            && !ssh_auth::connection_lost(&self.session)
+        {
+            // A group-writable file can live in a directory we cannot modify.
+            for dir in ["/tmp", "."] {
+                temp = format!("{dir}/{temp_name}");
+                opened = open(&temp);
+                if opened.is_ok() || ssh_auth::connection_lost(&self.session) {
+                    break;
+                }
+            }
         }
         let mut file = opened.map_err(|e| self.error(&what, e))?;
         if let Err(e) = self.copy_to(source, &mut file, &what, on_progress) {
+            let full = !is_lost(&e) && file.statvfs().is_ok_and(|s| s.f_bavail == 0 || s.f_favail == 0);
             drop(file);
-            let _ = self.sftp.unlink(Path::new(&temp));
-            return Err(e);
+            self.discard(&temp);
+            return Err(if full { format!("{what}: the disk of the server is full.") } else { e });
         }
         Ok(temp)
     }
@@ -966,6 +1315,7 @@ impl SftpConn {
     ) -> Result<FileVersion, String> {
         let name = file_name(remote_path);
         let what = format!("Couldn't download {name}");
+        self.regular(remote_path, &what)?;
         let mut remote = self
             .sftp
             .open(remote(remote_path)?)
@@ -988,23 +1338,6 @@ impl SftpConn {
     }
 }
 
-fn first_line(stderr: &str) -> &str {
-    stderr
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .unwrap_or("the server gave no reason")
-}
-
-/// The target is partly overwritten, but the new version exists elsewhere.
-/// Never starts with `SESSION_LOST`, after which the UI would try again.
-fn incomplete(name: &str, temp: &str, reason: &str) -> String {
-    let reason = reason.trim_start_matches(SESSION_LOST).trim();
-    format!(
-        "{name} is incomplete on the server ({}). The full new version is there as {temp}.",
-        reason.trim_end_matches('.')
-    )
-}
 
 /// Copy in chunks, telling read errors and write errors apart.
 pub(super) fn copy_chunks(
@@ -1035,8 +1368,32 @@ pub(super) fn save_local(
 ) -> Result<(), String> {
     let part = format!("{path}.{:08x}.part", rand::random::<u32>());
     let failed = |e: std::io::Error| format!("Couldn't write the local file: {e}");
-    let mut file = fs::File::create(&part).map_err(failed)?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&part).map_err(failed)?;
     let result = write(&mut file).and_then(|()| {
+        let old = match fs::metadata(path) {
+            Ok(meta) => Some(meta),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(failed(e)),
+        };
+        if let Some(old) = old {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::{fchown, MetadataExt};
+                let new = file.metadata().map_err(failed)?;
+                if old.uid() != new.uid() || old.gid() != new.gid() {
+                    fchown(&file, Some(old.uid()), Some(old.gid())).map_err(failed)?;
+                }
+            }
+            file.set_permissions(old.permissions()).map_err(failed)?;
+        }
+        file.sync_all().map_err(failed)?;
         drop(file);
         fs::rename(&part, path).map_err(failed)
     });
@@ -1071,10 +1428,10 @@ impl TransferState {
 
 /// Registered while it exists.
 pub(super) struct Transfer {
-    app: AppHandle,
+    app: Option<AppHandle>,
     id: String,
     cancel: Arc<AtomicBool>,
-    percent: u64,
+    percent: Cell<u64>,
 }
 
 impl Transfer {
@@ -1088,10 +1445,26 @@ impl Transfer {
             },
         );
         Self {
-            app: app.clone(),
+            app: Some(app.clone()),
             id,
             cancel,
-            percent: 0,
+            percent: Cell::new(0),
+        }
+    }
+
+    #[cfg(test)]
+    fn testing(cancel: Arc<AtomicBool>) -> Self {
+        Self { app: None, id: String::new(), cancel, percent: Cell::new(0) }
+    }
+
+    fn wait_for<'a, T>(&self, slot: &'a Mutex<T>) -> Result<MutexGuard<'a, T>, String> {
+        loop {
+            self.check()?;
+            match slot.try_lock() {
+                Ok(guard) => return Ok(guard),
+                Err(TryLockError::Poisoned(e)) => return Ok(e.into_inner()),
+                Err(TryLockError::WouldBlock) => thread::sleep(Duration::from_millis(30)),
+            }
         }
     }
 
@@ -1103,12 +1476,12 @@ impl Transfer {
         Ok(())
     }
 
-    pub fn progress(&mut self, done: u64, total: u64) -> Result<(), String> {
+    pub fn progress(&self, done: u64, total: u64) -> Result<(), String> {
         self.check()?;
-        let percent = (done * 100).checked_div(total).unwrap_or(0).min(100);
-        if percent != self.percent {
-            self.percent = percent;
-            let _ = self.app.emit(
+        let percent = done.saturating_mul(100).checked_div(total).unwrap_or(0).min(100);
+        if percent != self.percent.replace(percent) {
+            let Some(app) = &self.app else { return Ok(()) };
+            let _ = app.emit(
                 &format!("transfer-progress-{}", self.id),
                 serde_json::json!({ "progress": percent }),
             );
@@ -1119,7 +1492,8 @@ impl Transfer {
 
 impl Drop for Transfer {
     fn drop(&mut self) {
-        let state = self.app.state::<TransferState>();
+        let Some(app) = &self.app else { return };
+        let state = app.state::<TransferState>();
         state.running.lock().unwrap().remove(&self.id);
     }
 }
@@ -1139,52 +1513,13 @@ async fn with_transfer<T: Send + 'static>(
     app: AppHandle,
     session_id: String,
     transfer_id: String,
-    work: impl FnOnce(&SftpConn, &mut Transfer) -> Result<T, String> + Send + 'static,
+    work: impl FnOnce(&SftpConn, &Transfer) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
-    let session = get_session(&app, &session_id)?;
-    tokio::task::spawn_blocking(move || {
-        let mut transfer = Transfer::begin(&app, transfer_id, &session_id);
-        // Not `lock()`: a waiting transfer can be canceled too.
-        let mut slot = loop {
-            transfer.check()?;
-            match session.transfer.try_lock() {
-                Ok(slot) => break slot,
-                Err(TryLockError::Poisoned(e)) => break e.into_inner(),
-                Err(TryLockError::WouldBlock) => thread::sleep(Duration::from_millis(50)),
-            }
-        };
-
-        if slot.is_none() {
-            match session.open_another(&app) {
-                Ok(conn) => *slot = Some((conn, Instant::now())),
-                Err(_) => {
-                    // Some servers allow one connection per user: share it.
-                    drop(slot);
-                    let (result, dead) = {
-                        let conn = lock(&session.conn);
-                        let result = work(&conn, &mut transfer);
-                        let dead = result.as_ref().is_err_and(|e| conn.is_dead(e));
-                        (result, dead)
-                    };
-                    if dead {
-                        mark_lost(&app, &session_id, &session);
-                    }
-                    return result;
-                }
-            }
-        }
-
-        let (conn, used) = slot.as_mut().expect("connected above");
-        let result = work(conn, &mut transfer);
-        *used = Instant::now();
-        if result.as_ref().is_err_and(|e| conn.is_dead(e)) {
-            *slot = None;
-        }
-        // Only this connection is known to be lost, not the session.
-        result.map_err(|e| e.trim_start_matches(SESSION_LOST).trim().to_string())
+    let transfer = Transfer::begin(&app, transfer_id, &session_id);
+    with_session(app, session_id, move |session| {
+        session.transfer(&transfer, |conn| work(conn, &transfer))
     })
     .await
-    .map_err(|e| format!("Task error: {e}"))?
 }
 
 /// Download a remote file to a local path, with progress events.
@@ -1226,11 +1561,11 @@ pub async fn sftp_upload(
 
 pub(super) fn open_upload(path: &str) -> Result<(fs::File, u64), String> {
     let failed = |e| format!("Couldn't read the local file: {e}");
+    if !fs::metadata(path).map_err(failed)?.is_file() {
+        return Err("Choose a regular file to upload.".into());
+    }
     let file = fs::File::open(path).map_err(failed)?;
     let meta = file.metadata().map_err(failed)?;
-    if meta.is_dir() {
-        return Err("Folders can't be uploaded.".into());
-    }
     Ok((file, meta.len()))
 }
 
@@ -1239,6 +1574,7 @@ pub struct LocalPath {
     path: String,
     name: String,
     is_dir: bool,
+    exists: bool,
 }
 
 /// Look at paths dropped on the window, before uploading them.
@@ -1254,6 +1590,7 @@ pub fn inspect_local_paths(paths: Vec<String>) -> Vec<LocalPath> {
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_else(|| path.clone()),
                 is_dir: local.is_dir(),
+                exists: local.symlink_metadata().is_ok(),
                 path,
             }
         })
@@ -1271,15 +1608,6 @@ mod tests {
         assert_eq!(escape_glob(r"a*[b]?\"), r"a\*\[b]\?\\");
     }
 
-    #[test]
-    fn takes_only_a_whole_line_for_the_shell_marker() {
-        assert_eq!(after_marker("Welcome\r\nbadami-shell\r\na\nb"), Some("a\nb"));
-        assert_eq!(after_marker("badami-shell\n"), Some(""));
-        // cmd.exe
-        assert_eq!(after_marker("badami-shell; rm -rf -- '/C:/x'\r\n"), None);
-        assert_eq!(after_marker("badami-shell \r\n"), None);
-        assert_eq!(after_marker("badami-shell"), None);
-    }
 
     #[test]
     fn failed_download_keeps_the_old_file() {

@@ -29,8 +29,13 @@ vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("@/db/client", () => ({ db: {} }));
 vi.mock("@/db/queries/servers", () => queries);
 vi.mock("@/db/queries/savedCommands", () => commandQueries);
-vi.mock("@/db/queries/credentials", () => ({
-  getCredentialById: async (id: string) => ({ id, name: "Root login", type: "server_access" }),
+vi.mock("@/lib/vaultItems", () => ({
+  isVaultLocked: () => false,
+  readCredential: async (id: string) => ({
+    credential: { id, name: "Root login", type: "server_access" },
+    fields: [{ field_key: "password", plain_value: "p" }],
+    envVars: [],
+  }),
 }));
 vi.mock("@/db/queries/projects", () => ({ getProjects: async () => [] }));
 

@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Bot, Loader2, PanelLeft, WifiOff } from "lucide-react";
+import { motion } from "framer-motion";
+import { FolderOpen, PanelLeft, Search, Sparkles } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import { useCloseInnerTab, useTabKeydown } from "@/components/layout/TabActive";
-import { ErrorState, LoadingState } from "@/components/ui/view-state";
 import { useShowing } from "@/lib/currentView";
 import { isMacOS } from "@/lib/platform";
 import { useUnsavedWork } from "@/lib/quit";
-import { serverErrorText } from "@/lib/serverErrors";
 import { cn } from "@/lib/utils";
 import { useServerSessionStore } from "@/stores/serverSessionStore";
 import type { ServerCredentialRow } from "@/types/db";
+import { ConnectionLost, SessionConnecting } from "../files/SessionConnecting";
 import { FolderPicker } from "./FolderPicker";
 import { IdeAiSidebar } from "./IdeAiSidebar";
 import { IdeEditor } from "./IdeEditor";
@@ -40,15 +42,14 @@ export function RemoteIDE({ server, sessionTabId }: Props) {
 
   return (
     <IdeSessionContext value={session}>
-      {/* The IDE is dark in every theme. */}
-      <div className="dark h-full bg-[#1e1e1e]">
-        <Ide host={server.host} />
+      <div className="surface-card h-full overflow-hidden">
+        <Ide server={server} />
       </div>
     </IdeSessionContext>
   );
 }
 
-function Ide({ host }: { host: string }) {
+function Ide({ server }: { server: ServerCredentialRow }) {
   const session = useIdeSession();
   const status = useIdeStore((s) => s.status);
   const connectedOnce = useIdeStore((s) => s.connectedOnce);
@@ -70,43 +71,28 @@ function Ide({ host }: { host: string }) {
   const retry = () => void session.connect().catch(() => {});
 
   if (!connectedOnce) {
-    return status === "disconnected" ? (
-      <ErrorState
-        className="h-full"
-        title={`Couldn't connect to ${host}`}
-        error={serverErrorText(connectionError)}
+    return (
+      <SessionConnecting
+        server={server}
+        sessionTabId={session.id}
+        connecting={status !== "disconnected"}
+        error={connectionError}
+        next={{ label: "Open the code editor", detail: workingDir ?? "You choose a folder" }}
         onRetry={retry}
       />
-    ) : (
-      <LoadingState className="h-full" label={`Connecting to ${host}...`} />
     );
   }
 
   return (
     <div className="flex h-full flex-col">
       {status !== "connected" && (
-        <div
-          role="status"
-          className="flex shrink-0 items-center gap-2 bg-yellow-900/50 px-3 py-1 text-[11px] text-yellow-300"
-        >
-          {status === "disconnected" ? (
-            <>
-              <WifiOff className="h-3 w-3 shrink-0" />
-              <span className="min-w-0 flex-1 truncate">
-                Not connected to {host}. {serverErrorText(connectionError)}
-              </span>
-              <button
-                onClick={retry}
-                className="shrink-0 rounded px-1.5 py-0.5 font-medium hover:bg-white/10"
-              >
-                Reconnect
-              </button>
-            </>
-          ) : (
-            <>
-              <Loader2 className="h-3 w-3 shrink-0 animate-spin" /> Reconnecting to {host}...
-            </>
-          )}
+        <div className="shrink-0 pt-3">
+          <ConnectionLost
+            server={server}
+            reconnecting={status !== "disconnected"}
+            error={connectionError}
+            onReconnect={retry}
+          />
         </div>
       )}
       <div className="min-h-0 flex-1">
@@ -115,6 +101,13 @@ function Ide({ host }: { host: string }) {
     </div>
   );
 }
+
+/** A side panel slides in from its own edge. */
+const panel = (from: number) => ({
+  initial: { opacity: 0, x: from },
+  animate: { opacity: 1, x: 0 },
+  transition: { type: "spring" as const, stiffness: 420, damping: 34 },
+});
 
 function Workspace({ workingDir }: { workingDir: string }) {
   const session = useIdeSession();
@@ -182,22 +175,39 @@ function Workspace({ workingDir }: { workingDir: string }) {
     void session.openFile(path);
   };
 
-  const toolbarButton = (active: boolean) =>
-    cn("relative rounded p-1 hover:bg-white/10", active && "bg-white/10");
-
   return (
-    <div className="relative flex h-full flex-col bg-[#1e1e1e]">
-      <div className="flex h-8 shrink-0 items-center gap-1 border-b border-[#252526] bg-[#333333] px-2">
-        <button
+    <div className="relative flex h-full flex-col">
+      <div className="flex shrink-0 items-center gap-1 px-3 py-2.5">
+        <Button
+          variant={sidebarOpen ? "secondary" : "ghost"}
+          size="icon-sm"
           onClick={toggleSidebar}
           aria-label="Toggle file tree"
           aria-pressed={sidebarOpen}
-          title="Toggle file tree"
-          className={toolbarButton(sidebarOpen)}
+          title={`Toggle file tree (${mac ? "⌘B" : "Ctrl+B"})`}
         >
-          <PanelLeft className="h-3.5 w-3.5 text-[#ccc]" />
-        </button>
-        <button
+          <PanelLeft />
+        </Button>
+        <span className="min-w-0 truncate px-2 font-mono text-xs text-ink-2" title={workingDir}>
+          {workingDir}
+        </span>
+        <Button variant="ghost" size="sm" onClick={() => void session.leaveFolder()}>
+          <FolderOpen />
+          Change folder
+        </Button>
+        <Button
+          className="ml-auto"
+          variant="ghost"
+          size="sm"
+          onClick={() => setQuickOpen(true)}
+          title={`Go to a file (${mac ? "⌘P" : "Ctrl+P"})`}
+        >
+          <Search />
+          Go to file
+        </Button>
+        <Button
+          variant={aiSidebarOpen ? "secondary" : "ghost"}
+          size="sm"
           onClick={toggleAiSidebar}
           aria-label={
             agentWaiting
@@ -207,40 +217,31 @@ function Workspace({ workingDir }: { workingDir: string }) {
                 : "Toggle AI agent"
           }
           aria-pressed={aiSidebarOpen}
-          title={
-            agentWaiting
-              ? "The AI agent is waiting for you"
-              : agentRunning
-                ? "The AI agent is working"
-                : "Toggle AI agent"
-          }
-          className={toolbarButton(aiSidebarOpen)}
+          title={`Toggle AI agent (${mac ? "⌘⇧B" : "Ctrl+Shift+B"})`}
         >
-          <Bot className="h-3.5 w-3.5 text-[#ccc]" />
+          {agentRunning && !agentWaiting ? <Spinner /> : <Sparkles />}
+          AI agent
           {(agentWaiting || agentRunning) && (
             <span
               className={cn(
-                "absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full",
-                agentWaiting ? "bg-yellow-400" : "animate-pulse bg-[#0a84ff]",
+                "text-[11px] font-medium",
+                agentWaiting ? "text-almond-ink" : "text-muted-foreground",
               )}
-            />
+            >
+              {agentWaiting ? "needs your answer" : "working"}
+            </span>
           )}
-        </button>
-        <span className="ml-2 truncate text-[11px] text-[#888]" title={workingDir}>
-          {workingDir}
-        </span>
-        <button
-          onClick={() => void session.leaveFolder()}
-          className="ml-auto shrink-0 rounded px-1.5 py-0.5 text-[10px] text-[#888] hover:bg-white/10 hover:text-white"
-        >
-          Change folder
-        </button>
+        </Button>
       </div>
 
       <div className="flex flex-1 overflow-hidden">
         {sidebarOpen && (
           <>
-            <div style={{ width: treeWidth }} className="shrink-0 overflow-auto bg-[#252526]">
+            <motion.div
+              {...panel(-16)}
+              style={{ width: treeWidth }}
+              className="min-w-[130px] overflow-auto border-r border-border"
+            >
               <IdeFileTree
                 workingDir={workingDir}
                 reveal={reveal}
@@ -250,27 +251,27 @@ function Workspace({ workingDir }: { workingDir: string }) {
                 }}
                 onDragStateChange={setFileDragging}
               />
-            </div>
+            </motion.div>
             <ResizeHandle
               onResize={(delta) => setTreeWidth((w) => Math.max(150, Math.min(400, w + delta)))}
             />
           </>
         )}
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <div className="flex min-h-0 min-w-[220px] flex-1 flex-col overflow-hidden">
           <IdeEditor onCursorChange={handleCursor} />
-          <IdeStatusBar tab={activeTab} line={cursor.line} col={cursor.col} />
         </div>
         {aiSidebarOpen && (
           <>
             <ResizeHandle
               onResize={(delta) => setAiWidth((w) => Math.max(250, Math.min(500, w - delta)))}
             />
-            <div style={{ width: aiWidth }} className="shrink-0">
+            <motion.div {...panel(16)} style={{ width: aiWidth }} className="min-w-[230px]">
               <IdeAiSidebar showDropZone={fileDragging} onOpenFile={openFromAgent} />
-            </div>
+            </motion.div>
           </>
         )}
       </div>
+      <IdeStatusBar tab={activeTab} line={cursor.line} col={cursor.col} />
       {quickOpen && <IdeQuickOpen workingDir={workingDir} onClose={() => setQuickOpen(false)} />}
     </div>
   );
@@ -289,17 +290,17 @@ function ResizeHandle({ onResize }: { onResize: (delta: number) => void }) {
       document.removeEventListener("pointermove", handleMove);
       document.removeEventListener("pointerup", handleUp);
       document.body.style.cursor = "";
-      document.body.style.userSelect = "";
+      document.body.style.webkitUserSelect = "";
     };
     document.body.style.cursor = "col-resize";
-    document.body.style.userSelect = "none";
+    document.body.style.webkitUserSelect = "none";
     document.addEventListener("pointermove", handleMove);
     document.addEventListener("pointerup", handleUp);
   };
 
   return (
     <div
-      className="w-[3px] shrink-0 cursor-col-resize transition-colors hover:bg-[#0a84ff]/50 active:bg-[#0a84ff]"
+      className="-mx-0.5 z-10 w-1 shrink-0 cursor-col-resize transition-colors hover:bg-primary/40 active:bg-primary"
       onPointerDown={handlePointerDown}
     />
   );

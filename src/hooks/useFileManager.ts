@@ -3,89 +3,75 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { toast } from "sonner";
 import { v4 as uuidv4 } from "uuid";
+import { announceFolderChanges, onFolderChanges } from "@/components/server/files/folderChanges";
+import { useFileBrowser } from "@/components/server/files/useFileBrowser";
+import { useFileTransfers } from "@/hooks/useFileTransfers";
 import type { FileEntry } from "@/types/server";
 import type { ServerCredentialRow } from "@/types/db";
 import { toastError } from "@/lib/errors";
-import { isSessionLost, readRemoteFile, sftpStatusEvent, writeRemoteFile } from "@/lib/remoteFiles";
+import {
+  createRemoteFile,
+  createRemoteLink,
+  isSessionLost,
+  joinRemotePath,
+  measureRemoteFiles,
+  normalizePath,
+  parentPath,
+  readRemoteFile,
+  readRemoteImage,
+  remoteFileDetails,
+  sftpStatusEvent,
+  writeRemoteFile,
+} from "@/lib/remoteFiles";
 import { connectFiles, filesProtocol } from "@/lib/serverConnect";
 import { serverErrorText } from "@/lib/serverErrors";
-import { isCanceled, transferFile, type FileVersion } from "@/lib/serverTransfers";
+import { connectionReporter } from "@/lib/serverSessionActivity";
 import { useServerStore } from "@/stores/serverStore";
-import {
-  isPermissionGranted,
-  requestPermission,
-  sendNotification,
-} from "@tauri-apps/plugin-notification";
 
 export type FileManagerStatus = "idle" | "connecting" | "connected" | "disconnected";
 
-export interface TransferItem {
-  id: string;
-  direction: "upload" | "download";
-  localPath: string;
-  remotePath: string;
-  fileName: string;
-  progress: number;
-  status: "pending" | "transferring" | "completed" | "failed" | "cancelled";
-  error?: string;
-  /** Fail when the remote file is no longer this version */
-  expectedMtime?: number;
-}
-
-export interface LocalFile {
-  path: string;
-  name: string;
-}
-
-export const isTransferActive = (t: TransferItem) =>
-  t.status === "pending" || t.status === "transferring";
-
-export function joinRemotePath(folder: string, name: string): string {
-  return folder.endsWith("/") ? `${folder}${name}` : `${folder}/${name}`;
-}
-
-function parentPath(path: string): string {
-  return path.replace(/\/[^/]+\/?$/, "") || "/";
-}
-
-/** Tell the user who is in another app that a transfer has finished. */
-async function notifyFinished(title: string, body: string) {
-  if (document.hasFocus()) return;
-  try {
-    const granted =
-      (await isPermissionGranted()) || (await requestPermission()) === "granted";
-    if (granted) sendNotification({ title, body });
-  } catch { /* notification not critical */ }
-}
-
-export function useFileManager({ server }: { server: ServerCredentialRow }) {
+export function useFileManager({
+  server,
+  sessionTabId,
+  startPath,
+}: {
+  server: ServerCredentialRow;
+  sessionTabId: string;
+  /** Folder to open first. The server's own start folder when there is none. */
+  startPath?: string;
+}) {
   const [sessionId] = useState(() => uuidv4());
   const [status, setStatus] = useState<FileManagerStatus>("idle");
   /** Why the last connection failed or ended */
   const [connectionError, setConnectionError] = useState<unknown>(null);
-  const [currentPath, setCurrentPath] = useState(server.initial_directory || "/");
-  /** Null until a folder has been listed */
-  const [entries, setEntries] = useState<FileEntry[] | null>(null);
   const [listError, setListError] = useState<unknown>(null);
-  const [loading, setLoading] = useState(false);
-  const [transfers, setTransfers] = useState<TransferItem[]>([]);
+  /** Home folder of the user on the server, when it is known */
+  const [home, setHome] = useState<string | null>(null);
 
   const protocol = filesProtocol(server);
 
   const statusRef = useRef<FileManagerStatus>("idle");
-  const currentPathRef = useRef(currentPath);
-  const entriesRef = useRef(entries);
   const mountedRef = useRef(true);
-  const latestListing = useRef(0);
-  const cancelledRef = useRef(new Set<string>());
   // The row can be edited while the session is open; use it when connecting.
   const serverRef = useRef(server);
   serverRef.current = server;
+  const [connection] = useState(() => connectionReporter(sessionTabId, () => serverRef.current));
+  /** For retries from the Island, which outlive a render */
+  const connectRef = useRef(async () => {});
 
   const updateStatus = useCallback((next: FileManagerStatus) => {
     statusRef.current = next;
     setStatus(next);
   }, []);
+
+  const loseConnection = useCallback(
+    (reason: unknown) => {
+      setConnectionError(reason);
+      updateStatus("disconnected");
+      connection.failed(reason, true, () => void connectRef.current());
+    },
+    [connection, updateStatus],
+  );
 
   /** Watch a remote call for a lost connection. */
   const guard = useCallback(
@@ -94,13 +80,12 @@ export function useFileManager({ server }: { server: ServerCredentialRow }) {
         return await call;
       } catch (err) {
         if (isSessionLost(err) && statusRef.current === "connected") {
-          setConnectionError(err);
-          updateStatus("disconnected");
+          loseConnection(err);
         }
         throw err;
       }
     },
-    [updateStatus],
+    [loseConnection],
   );
 
   /** Run the SFTP or FTP version of a command. */
@@ -115,340 +100,253 @@ export function useFileManager({ server }: { server: ServerCredentialRow }) {
     [protocol, sessionId],
   );
 
-  /** Show a folder. Rejects when it can't be opened, and stays where it was. */
-  const listDir = useCallback(
-    async (path: string) => {
-      const listing = ++latestListing.current;
-      setLoading(true);
-      try {
-        const result = await run<FileEntry[]>("list_dir", { path });
-        if (listing !== latestListing.current) return;
-        entriesRef.current = result;
-        currentPathRef.current = path;
-        setEntries(result);
-        setCurrentPath(path);
-        setListError(null);
-      } catch (err) {
-        // The user has moved on to another folder
-        if (listing !== latestListing.current) return;
-        throw err;
-      } finally {
-        if (listing === latestListing.current) setLoading(false);
-      }
-    },
+  const listFolder = useCallback(
+    (path: string) => run<FileEntry[]>("list_dir", { path }),
     [run],
   );
+  const browser = useFileBrowser(startPath || server.initial_directory || "/", listFolder);
+  const { now, openNearest, refresh: refreshList } = browser;
 
-  const refresh = useCallback(() => listDir(currentPathRef.current), [listDir]);
-
-  /** Refresh after a change, if the user is still in that folder. */
-  const refreshFolder = useCallback(
+  /**
+   * Open a folder, or the nearest one above it when it's not there, and say so.
+   * Rejects when nothing can be opened.
+   */
+  const settle = useCallback(
     async (folder: string) => {
-      if (currentPathRef.current !== folder || statusRef.current !== "connected") return;
-      await refresh().catch((err) => {
-        if (!isSessionLost(err)) toastError("Couldn't refresh the file list", serverErrorText(err));
+      const other = await openNearest(folder);
+      if (!other) return;
+      toast.info(`Couldn't open ${folder}, so this is ${other.path} instead.`, {
+        description: serverErrorText(other.reason),
       });
     },
-    [refresh],
+    [openNearest],
   );
 
-  /** Open the folder the session was in, or "/" when that one is not there. */
-  const openCurrentFolder = useCallback(async () => {
-    const path = currentPathRef.current;
+  /** Read the folder on screen again. Shows a failure itself. */
+  const refresh = useCallback(async () => {
     try {
-      try {
-        await listDir(path);
-      } catch (err) {
-        if (path === "/" || isSessionLost(err)) throw err;
-        await listDir("/");
-        toast.info(`Couldn't open ${path}, so this is the top folder instead.`, {
-          description: serverErrorText(err),
-        });
+      await refreshList().catch((err) => {
+        if (isSessionLost(err)) throw err;
+        // It may have been deleted or moved.
+        return settle(now.current.path);
+      });
+    } catch (err) {
+      if (!isSessionLost(err)) toastError("Couldn't refresh the file list", serverErrorText(err));
+    }
+  }, [now, refreshList, settle]);
+
+  useEffect(() => {
+    let running = false;
+    let again = false;
+    /** Many files can arrive during one listing, which then only needs one more. */
+    const refreshSoon = async () => {
+      again = true;
+      if (running) return;
+      running = true;
+      while (again) {
+        again = false;
+        await refresh();
       }
+      running = false;
+    };
+    return onFolderChanges((serverId, folders) => {
+      if (serverId !== serverRef.current.id || statusRef.current !== "connected") return;
+      const { path, opening } = now.current;
+      if (folders.includes(path) || (opening !== null && folders.includes(opening))) void refreshSoon();
+    });
+  }, [now, refresh]);
+  /** Every session on this server that shows one of these folders reads it again. */
+  const changed = useCallback(
+    (folders: string[]) => announceFolderChanges(serverRef.current.id, folders),
+    [],
+  );
+
+  const transfers = useFileTransfers({
+    sessionId,
+    sessionTabId,
+    protocol,
+    serverId: useCallback(() => serverRef.current.id, []),
+    guard,
+    isOpen: useCallback(() => mountedRef.current, []),
+    onChanged: changed,
+  });
+
+  /** Open the folder the session was in, or the nearest one that is there. */
+  const openCurrentFolder = useCallback(async () => {
+    setListError(null);
+    try {
+      let folder = now.current.path;
+      if (protocol === "sftp") {
+        // Without it, only the usual home folders are protected and "~" can't be opened.
+        const start = await guard(remoteFileDetails(sessionId, ".")).catch((err) => {
+          if (isSessionLost(err)) throw err;
+          return null;
+        });
+        const userHome = start?.realPath ?? null;
+        setHome(userHome);
+        folder = folder.replace(/^~(?=\/|$)/, userHome ?? "");
+      }
+      await settle(normalizePath(folder));
     } catch (err) {
       setListError(err);
     }
-  }, [listDir]);
+  }, [guard, now, protocol, sessionId, settle]);
 
   /** Never rejects: see `status` and `connectionError`. */
   const connect = useCallback(async () => {
     if (statusRef.current === "connecting" || statusRef.current === "connected") return;
     updateStatus("connecting");
     setConnectionError(null);
+    connection.started(now.current.entries !== null);
     const target = serverRef.current;
     try {
       await connectFiles(target, sessionId);
     } catch (err) {
+      if (!mountedRef.current) return;
       setConnectionError(err);
       updateStatus("disconnected");
+      connection.failed(err, false, () => void connectRef.current());
       return;
     }
     // Closed while connecting: nobody else would end this session.
     if (!mountedRef.current) return disconnectSession();
 
     updateStatus("connected");
+    connection.connected();
     void useServerStore.getState().touchServerConnected(target.id);
     await openCurrentFolder();
-  }, [sessionId, updateStatus, disconnectSession, openCurrentFolder]);
+  }, [sessionId, connection, now, updateStatus, disconnectSession, openCurrentFolder]);
+  connectRef.current = connect;
 
+  const { forgetAll } = transfers;
   useEffect(() => {
     mountedRef.current = true;
     const listening = listen<{ connected: boolean; error: string | null }>(
       sftpStatusEvent(sessionId),
       ({ payload }) => {
         if (payload.connected || statusRef.current !== "connected") return;
-        setConnectionError(payload.error);
-        updateStatus("disconnected");
+        loseConnection(payload.error);
       },
     );
     return () => {
       mountedRef.current = false;
       listening.then((unlisten) => unlisten()).catch(() => {});
       disconnectSession();
+      connection.closed();
+      forgetAll();
     };
-  }, [sessionId, updateStatus, disconnectSession]);
+  }, [sessionId, connection, loseConnection, disconnectSession, forgetAll]);
 
-  const navigateUp = useCallback(() => listDir(parentPath(currentPathRef.current)), [listDir]);
+  // ── Changes that are done at once ──────────────────────────────────
+
+  /** Run a change and read the folder again, also when it failed: the list may be out of date. */
+  const change = useCallback(
+    async <T,>(folder: string, work: Promise<T>): Promise<T> => {
+      try {
+        return await work;
+      } finally {
+        changed([folder]);
+      }
+    },
+    [changed],
+  );
 
   const mkdir = useCallback(
-    async (name: string) => {
-      const folder = currentPathRef.current;
-      await run("mkdir", { path: joinRemotePath(folder, name) });
-      await refreshFolder(folder);
-    },
-    [run, refreshFolder],
+    (folder: string, name: string) =>
+      change(folder, run("mkdir", { path: joinRemotePath(folder, name) })),
+    [change, run],
   );
 
+  const createFile = useCallback(
+    (folder: string, name: string) =>
+      change(folder, guard(createRemoteFile(sessionId, joinRemotePath(folder, name), ""))),
+    [change, guard, sessionId],
+  );
+
+  const createLink = useCallback(
+    (folder: string, name: string, target: string) =>
+      change(folder, guard(createRemoteLink(sessionId, target, joinRemotePath(folder, name)))),
+    [change, guard, sessionId],
+  );
+
+  /** Resolves to the new path. */
   const rename = useCallback(
-    async (oldPath: string, newName: string) => {
+    async (oldPath: string, newName: string): Promise<string> => {
       const folder = parentPath(oldPath);
       const newPath = joinRemotePath(folder, newName);
-      if (newPath === oldPath) return;
+      if (newPath === oldPath) return newPath;
       // Many FTP servers replace an existing file without a word
-      if (folder === currentPathRef.current && entriesRef.current?.some((e) => e.name === newName)) {
+      const { path, entries } = now.current;
+      if (folder === path && entries?.some((e) => e.name === newName)) {
         throw new Error(`${newName} already exists.`);
       }
-      await run("rename", { oldPath, newPath });
-      await refreshFolder(folder);
+      await change(folder, run("rename", { oldPath, newPath }));
+      return newPath;
     },
-    [run, refreshFolder],
+    [change, now, run],
   );
 
-  const deleteFile = useCallback(
-    async (path: string) => {
-      await run("delete_file", { path });
-      await refreshFolder(parentPath(path));
-    },
-    [run, refreshFolder],
+  /** FTP only: SFTP deletes with a task. A folder has to be empty. */
+  const deleteOne = useCallback(
+    (entry: FileEntry) =>
+      run(entry.kind === "directory" ? "rmdir" : "delete_file", { path: entry.path }),
+    [run],
   );
 
-  const deleteDir = useCallback(
-    async (path: string) => {
-      await run("rmdir", { path });
-      await refreshFolder(parentPath(path));
-    },
-    [run, refreshFolder],
-  );
+  // ── Reading, SFTP only ─────────────────────────────────────────────
 
-  /** SFTP only */
   const readFile = useCallback(
     (path: string) => guard(readRemoteFile(sessionId, path)),
     [guard, sessionId],
   );
-
-  /** SFTP only */
   const writeFile = useCallback(
     (path: string, content: string, expectedMtime?: number) =>
       guard(writeRemoteFile(sessionId, path, content, expectedMtime)),
     [guard, sessionId],
   );
+  const readImage = useCallback(
+    (path: string) => guard(readRemoteImage(sessionId, path)),
+    [guard, sessionId],
+  );
+  const details = useCallback(
+    (path: string) => guard(remoteFileDetails(sessionId, path)),
+    [guard, sessionId],
+  );
+  const measure = useCallback(
+    (taskId: string, paths: string[]) => guard(measureRemoteFiles(sessionId, taskId, paths)),
+    [guard, sessionId],
+  );
 
   /** Names in a remote folder, fresh from the server. */
   const listNames = useCallback(
-    async (folder: string) =>
-      new Set((await run<FileEntry[]>("list_dir", { path: folder })).map((e) => e.name)),
-    [run],
+    async (folder: string) => new Set((await listFolder(folder)).map((e) => e.name)),
+    [listFolder],
   );
-
-  // ── Transfers ──────────────────────────────────────────────────────
-
-  const updateTransfer = useCallback((id: string, change: Partial<TransferItem>) => {
-    setTransfers((prev) => prev.map((t) => (t.id === id ? { ...t, ...change } : t)));
-  }, []);
-
-  /** Run a queued transfer. Rejects when it fails or is cancelled. */
-  const runTransfer = useCallback(
-    async (item: TransferItem): Promise<FileVersion> => {
-      if (cancelledRef.current.delete(item.id)) throw "CANCELED: The transfer was canceled.";
-      updateTransfer(item.id, { status: "transferring", progress: 0, error: undefined });
-      try {
-        const version = await guard(
-          transferFile({ ...item, serverId: serverRef.current.id, sessionId, protocol }, (progress) =>
-            updateTransfer(item.id, { progress }),
-          ),
-        );
-        updateTransfer(item.id, { status: "completed" });
-        return version;
-      } catch (err) {
-        updateTransfer(
-          item.id,
-          isCanceled(err)
-            ? { status: "cancelled" }
-            : { status: "failed", error: serverErrorText(err) },
-        );
-        throw err;
-      }
-    },
-    [guard, protocol, sessionId, updateTransfer],
-  );
-
-  const enqueue = useCallback((items: Omit<TransferItem, "id" | "progress" | "status">[]) => {
-    const queued = items.map(
-      (item): TransferItem => ({ ...item, id: uuidv4(), progress: 0, status: "pending" }),
-    );
-    setTransfers((prev) => [...prev, ...queued]);
-    return queued;
-  }, []);
-
-  /** Rejects on failure. Resolves to false when the user cancelled it. */
-  const download = useCallback(
-    async (remotePath: string, localPath: string): Promise<{ version: FileVersion } | false> => {
-      const fileName = remotePath.split("/").pop() || "file";
-      const [item] = enqueue([{ direction: "download", localPath, remotePath, fileName }]);
-      try {
-        const version = await runTransfer(item);
-        void notifyFinished("Download complete", fileName);
-        return { version };
-      } catch (err) {
-        if (isCanceled(err)) return false;
-        throw err;
-      }
-    },
-    [enqueue, runTransfer],
-  );
-
-  /**
-   * Upload one file over a known version, such as one opened in an editor.
-   * Rejects on failure. Resolves to false when the user cancelled it.
-   */
-  const upload = useCallback(
-    async (
-      file: LocalFile,
-      remotePath: string,
-      expectedMtime?: number,
-    ): Promise<{ version: FileVersion } | false> => {
-      const [item] = enqueue([
-        { direction: "upload", localPath: file.path, remotePath, fileName: file.name, expectedMtime },
-      ]);
-      try {
-        const version = await runTransfer(item);
-        void refreshFolder(parentPath(remotePath));
-        return { version };
-      } catch (err) {
-        if (isCanceled(err)) return false;
-        throw err;
-      }
-    },
-    [enqueue, runTransfer, refreshFolder],
-  );
-
-  /** Upload files one after another and report the result. Never rejects. */
-  const uploadMany = useCallback(
-    async (files: LocalFile[], folder: string) => {
-      const items = enqueue(
-        files.map((file) => ({
-          direction: "upload",
-          localPath: file.path,
-          remotePath: joinRemotePath(folder, file.name),
-          fileName: file.name,
-        })),
-      );
-      let uploaded = 0;
-      const failed: string[] = [];
-      for (const item of items) {
-        try {
-          await runTransfer(item);
-          uploaded++;
-        } catch (err) {
-          if (!isCanceled(err)) failed.push(item.fileName);
-        }
-      }
-      if (!mountedRef.current) return;
-
-      const countFiles = (n: number) => (n === 1 ? "1 file" : `${n} files`);
-      if (failed.length > 0) {
-        toast.error(`${countFiles(failed.length)} couldn't be uploaded`, {
-          description:
-            (uploaded > 0 ? `${countFiles(uploaded)} uploaded. ` : "") +
-            "See the transfer list for the reason and to retry.",
-        });
-      } else if (uploaded > 0) {
-        const summary = items.length === 1 ? `Uploaded ${items[0].fileName}` : `Uploaded ${countFiles(uploaded)}`;
-        toast.success(summary);
-        void notifyFinished("Upload complete", summary);
-      }
-      if (uploaded > 0) await refreshFolder(folder);
-    },
-    [enqueue, runTransfer, refreshFolder],
-  );
-
-  const retryTransfer = useCallback(
-    async (item: TransferItem) => {
-      try {
-        await runTransfer(item);
-        if (item.direction === "upload") await refreshFolder(parentPath(item.remotePath));
-      } catch {
-        // The transfer list shows it
-      }
-    },
-    [runTransfer, refreshFolder],
-  );
-
-  const cancelTransfer = useCallback(
-    (item: TransferItem) => {
-      if (item.status === "pending") {
-        cancelledRef.current.add(item.id);
-        updateTransfer(item.id, { status: "cancelled" });
-      } else {
-        invoke("cancel_transfer", { transferId: item.id }).catch((err) =>
-          toastError("Couldn't cancel the transfer", err),
-        );
-      }
-    },
-    [updateTransfer],
-  );
-
-  const clearFinishedTransfers = useCallback(() => {
-    setTransfers((prev) => prev.filter(isTransferActive));
-  }, []);
 
   return {
+    ...transfers,
     status,
     connectionError,
     sessionId,
-    currentPath,
-    entries,
+    protocol,
+    home,
+    browser,
     listError,
-    loading,
-    transfers,
     connect,
     openCurrentFolder,
-    navigateTo: listDir,
-    navigateUp,
+    refresh,
+    changed,
     mkdir,
+    createFile,
+    createLink,
     rename,
-    deleteFile,
-    deleteDir,
+    deleteOne,
     readFile,
     writeFile,
+    readImage,
+    details,
+    measure,
     listNames,
-    download,
-    upload,
-    uploadMany,
-    retryTransfer,
-    cancelTransfer,
-    refresh,
-    clearFinishedTransfers,
   };
 }
 

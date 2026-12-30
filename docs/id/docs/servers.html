@@ -286,16 +286,23 @@
           <p>
             Sesi tetap terhubung saat Anda kembali ke daftar server atau membuka halaman lain. Angka di samping Servers pada sidebar menunjukkan jumlah sesi yang terbuka. Sesi berakhir saat Anda menutup tabnya atau keluar dari Badami. Saat menutupnya, Badami meminta konfirmasi dulu jika ada file yang belum disimpan atau transfer yang masih berjalan.
           </p>
+          <p>
+            Setelah Badami dibuka ulang, daftar server dan menu + menawarkan untuk membuka lagi sesi terakhir Anda, masing-masing di folder terakhirnya. Tidak ada yang tersambung sebelum Anda memintanya.
+          </p>
 
           <h3 id="ssh-terminal">Terminal SSH</h3>
           <p>
-            Terminal terhubung sendiri. Terminal menampilkan status koneksi,
-            <code>user@host:port</code>, dan penghitung waktu berjalan. Toolbar memiliki
-            <strong>Buka File Manager</strong>, <strong>Perintah Tersimpan</strong>, tombol pencarian, dan <strong>Sambung Ulang</strong> saat koneksi terputus.
+            Terminal terhubung sendiri dan selalu menampilkan status koneksinya. Jika server berhenti menjawab, terminal memberi tahu Anda. Jika koneksi terputus, terminal mencoba lagi dengan sendirinya, dan langsung mencoba begitu jaringan Anda kembali. Anda mendapat shell baru di bawah keluaran lama. Shell terbuka di folder yang sama jika shell Anda melaporkan foldernya (OSC 7), jika tidak di folder home.
           </p>
           <p>
-            Pencarian terminal: <code>Enter</code> melompat ke kecocokan berikutnya,
-            <code>Shift+Enter</code> ke kecocokan sebelumnya, dan <code>Escape</code> menutup bilah pencarian.
+            Bagi terminal ke kanan atau ke bawah untuk memakai hingga empat shell di satu server, dan seret garis di antaranya untuk mengubah ukuran. Dengan beberapa panel, Anda juga bisa mengetik di semuanya sekaligus. Bilah kuning tetap terlihat selama itu aktif.
+          </p>
+          <p>
+            Klik kanan terminal untuk menyalin, menempel, mencari, membersihkan, membagi, atau menyimpan keluarannya ke file. Badami bertanya dulu sebelum menempel beberapa baris ke program yang akan langsung menjalankan setiap barisnya.
+          </p>
+          <p>
+            Pencarian menampilkan jumlah kecocokan, dan bisa membedakan huruf besar kecil atau memakai ekspresi reguler. Semua tombol ada di
+            <a href="shortcuts.html#servers">Pintasan papan tik</a>.
           </p>
 
           <div class="note">
@@ -303,14 +310,14 @@
               <strong>Membuka terminal dari breadcrumb</strong>
               <p>
                 Saat Anda memulai terminal dari breadcrumb file manager, terminal menjalankan
-                <code>cd &lt;path&gt;</code> sekitar 300 ms setelah terhubung, sehingga shell berada di direktori yang sedang Anda jelajahi.
+                <code>cd &lt;path&gt;</code> setelah shell siap, sehingga Anda berada di direktori yang sedang Anda jelajahi.
               </p>
             </div>
           </div>
 
           <h3 id="saved-commands">Perintah tersimpan</h3>
           <p>
-            Panel Saved Commands memiliki kotak pencarian, formulir tambah, serta aksi edit dan hapus pada setiap entri. Toggle <strong>Jalankan</strong> vs <strong>Sisipkan</strong> menentukan apa yang terjadi saat Anda memilih perintah: Jalankan adalah default dan menambahkan baris baru, Sisipkan hanya mengetikkan teksnya. Checkbox <strong>Global</strong> membuat perintah tidak terikat server sehingga muncul di mana saja.
+            Panel Saved Commands memiliki kotak pencarian, formulir tambah, serta aksi edit dan hapus pada setiap entri. Toggle <strong>Jalankan</strong> vs <strong>Sisipkan</strong> menentukan apa yang terjadi saat Anda memilih perintah: Jalankan adalah default dan menekan Enter untuk Anda, Sisipkan hanya mengetikkan teksnya. Checkbox <strong>Global</strong> membuat perintah tidak terikat server sehingga muncul di mana saja.
           </p>
 
           <h2 id="file-manager">File manager</h2>

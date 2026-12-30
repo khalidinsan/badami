@@ -220,6 +220,7 @@ export async function getBookmarksByServer(
     .selectAll()
     .where("server_id", "=", serverId)
     .orderBy("sort_order", "asc")
+    .orderBy("created_at", "asc")
     .execute();
 }
 

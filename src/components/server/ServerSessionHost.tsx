@@ -1,12 +1,13 @@
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
-import { Terminal } from "lucide-react";
+import { History, Terminal, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { TabActiveProvider, useTabActive } from "@/components/layout/TabActive";
 import { useAppTabStore } from "@/stores/appTabStore";
 import { useServerSessionStore } from "@/stores/serverSessionStore";
 import { ServerSessionTabs } from "./ServerSessionTabs";
+import { useLastSessions } from "./session/useLastSessions";
 
 // The sessions render into this element, which moves between pages. Moving a
 // DOM node keeps the React tree, and so the connections, alive.
@@ -49,19 +50,38 @@ export function ServerSessionOutlet() {
   return <div ref={ref} className="h-full" />;
 }
 
-/** Returns from the server list to the sessions still running. */
+/** After a restart. Nothing connects before the user asks for it. */
+function ReopenSessionsButton() {
+  const { names, reopen, dismiss } = useLastSessions();
+  if (names.length === 0) return null;
+  return (
+    <div className="elev-card flex items-center rounded-full bg-card">
+      <Button variant="ghost" className="pr-2" onClick={reopen} title={names.join(", ")}>
+        <History />
+        Reopen last session{names.length === 1 ? "" : `s (${names.length})`}
+      </Button>
+      <Button
+        variant="ghost"
+        size="icon-xs"
+        className="mr-1.5"
+        onClick={dismiss}
+        aria-label="Don't offer the last sessions"
+        title="Don't offer the last sessions"
+      >
+        <X />
+      </Button>
+    </div>
+  );
+}
+
+/** Returns from the server list to the sessions still running, or to those of the last time. */
 export function OpenSessionsButton() {
   const count = useServerSessionStore((s) => s.tabs.length);
   const setVisible = useServerSessionStore((s) => s.setVisible);
-  if (count === 0) return null;
+  if (count === 0) return <ReopenSessionsButton />;
   return (
-    <Button
-      size="sm"
-      variant="outline"
-      className="h-8 gap-1.5 text-xs"
-      onClick={() => setVisible(true)}
-    >
-      <Terminal className="h-3.5 w-3.5" />
+    <Button variant="outline" onClick={() => setVisible(true)}>
+      <Terminal />
       {count} open session{count !== 1 ? "s" : ""}
     </Button>
   );

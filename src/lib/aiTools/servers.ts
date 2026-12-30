@@ -1,5 +1,4 @@
 import { invoke } from "@tauri-apps/api/core";
-import * as credentialQueries from "@/db/queries/credentials";
 import * as projectQueries from "@/db/queries/projects";
 import * as commandQueries from "@/db/queries/savedCommands";
 import * as serverQueries from "@/db/queries/servers";
@@ -19,6 +18,7 @@ import {
   toServerRow,
   type ServerSettings,
 } from "@/lib/serverSettings";
+import { isVaultLocked, readCredential } from "@/lib/vaultItems";
 import { useAppTabStore } from "@/stores/appTabStore";
 import { useServerSessionStore } from "@/stores/serverSessionStore";
 import { useServerStore } from "@/stores/serverStore";
@@ -84,6 +84,16 @@ const describeServer = (server: ServerCredentialRow) => ({
 const hasSecret = (command: string, serverId: string) =>
   invoke<string>(command, { serverId }).then(Boolean, () => false);
 
+/** The name of a linked credential, which is only known while the vault is open. */
+async function credentialName(id: string): Promise<string> {
+  try {
+    return (await readCredential(id))?.credential.name ?? "(deleted)";
+  } catch (err) {
+    if (isVaultLocked(err)) return "(in the locked vault)";
+    throw err;
+  }
+}
+
 /** How the server logs in, without any secret. */
 async function describeAuth(server: ServerCredentialRow) {
   const type = server.auth_type;
@@ -91,9 +101,8 @@ async function describeAuth(server: ServerCredentialRow) {
     case "password":
       return { type, password_saved: await hasSecret("get_server_password", server.id) };
     case "credential": {
-      const id = server.credential_id;
-      const credential = id ? await credentialQueries.getCredentialById(id) : undefined;
-      return { type, credential_id: id, credential: credential?.name ?? null };
+      // Without its name: results are saved in the chat, unencrypted
+      return { type, credential_id: server.credential_id };
     }
     case "pem_saved": {
       const key = server.pem_key_id
@@ -214,8 +223,8 @@ async function checkReferences(args: ToolArgs, authType: string) {
     throw unknownProject(args.project_id);
   }
   if (args.credential_id) {
-    const credential = await credentialQueries.getCredentialById(args.credential_id);
-    if (credential?.type !== "server_access") {
+    const item = await readCredential(args.credential_id);
+    if (item?.credential.type !== "server_access") {
       throw new Error(
         `${args.credential_id} is not the id of a credential of type server_access. Use list_credentials to get valid ids.`,
       );
@@ -339,7 +348,7 @@ const saveServer = preparedTool({
     const input = secretInput(server, settings, args.enter_secret === true);
     if (server && !change && !input) throw new Error("This changes nothing.");
     const linkedId = server ? change?.changed.credential_id : after.credential_id;
-    const linked = linkedId ? await credentialQueries.getCredentialById(linkedId) : undefined;
+    const linked = linkedId ? { name: await credentialName(linkedId) } : undefined;
     return { server, settings, after, change, input, linked };
   },
   approval: ({ server, after, change, input, linked }) => {

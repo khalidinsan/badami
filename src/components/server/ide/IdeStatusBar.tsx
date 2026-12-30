@@ -1,5 +1,5 @@
-import { Circle, Loader2 } from "lucide-react";
 import type { IdeTab } from "@/stores/ideStore";
+import { SaveState } from "../files/SaveState";
 
 interface IdeStatusBarProps {
   tab: IdeTab | undefined;
@@ -9,30 +9,21 @@ interface IdeStatusBarProps {
 
 export function IdeStatusBar({ tab, line, col }: IdeStatusBarProps) {
   return (
-    <div className="flex h-6 shrink-0 items-center justify-between gap-3 bg-[#007ACC] px-2 text-[11px] text-white">
-      {tab && (
+    // Room on the right for the floating AI button
+    <div className="flex h-8 shrink-0 items-center gap-4 border-t border-border pr-20 pl-4 text-xs text-muted-foreground">
+      {tab ? (
         <>
-          <span className="truncate">{tab.path}</span>
-          <div className="flex shrink-0 items-center gap-3">
-            <span className="flex items-center gap-1" role="status">
-              {tab.saving ? (
-                <>
-                  <Loader2 className="size-3 animate-spin" /> Saving...
-                </>
-              ) : tab.isDirty ? (
-                <>
-                  <Circle className="size-2 fill-white" /> Unsaved
-                </>
-              ) : (
-                "Saved"
-              )}
-            </span>
-            <span>
-              Ln {line}, Col {col}
-            </span>
-            <span>{tab.language}</span>
-          </div>
+          <SaveState key={tab.path} saving={tab.saving} dirty={tab.isDirty} />
+          <span className="min-w-0 flex-1 truncate font-mono text-[11px]" title={tab.path}>
+            {tab.path}
+          </span>
+          <span className="shrink-0 tabular-nums">
+            Line {line}, column {col}
+          </span>
+          <span className="shrink-0">{tab.language}</span>
         </>
+      ) : (
+        <span>No file open</span>
       )}
     </div>
   );

@@ -1,17 +1,9 @@
 import { useEffect, useState, useCallback } from "react";
-import {
-  Download,
-  Upload,
-  Check,
-  X,
-  Trash2,
-  History,
-  AlertCircle,
-  Ban,
-} from "lucide-react";
+import { motion } from "framer-motion";
+import { Ban, Check, CircleAlert, Download, History, Trash2, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import { ErrorState } from "@/components/ui/view-state";
+import { Skeleton } from "@/components/ui/skeleton";
+import { EmptyState, ErrorState } from "@/components/ui/view-state";
 import { toastError } from "@/lib/errors";
 import * as serverQueries from "@/db/queries/servers";
 import type { TransferHistoryRow } from "@/types/db";
@@ -22,30 +14,25 @@ dayjs.extend(relativeTime);
 
 interface TransferHistoryProps {
   serverId: string;
-  open: boolean;
   onClose: () => void;
 }
 
-export function TransferHistory({ serverId, open, onClose }: TransferHistoryProps) {
-  const [entries, setEntries] = useState<TransferHistoryRow[]>([]);
-  const [loading, setLoading] = useState(false);
-
+export function TransferHistory({ serverId, onClose }: TransferHistoryProps) {
+  const [entries, setEntries] = useState<TransferHistoryRow[] | null>(null);
   const [error, setError] = useState<unknown>(null);
 
   const load = useCallback(async () => {
-    setLoading(true);
     setError(null);
     try {
       setEntries(await serverQueries.getTransferHistory(serverId, 100));
     } catch (err) {
       setError(err);
     }
-    setLoading(false);
   }, [serverId]);
 
   useEffect(() => {
-    if (open) load();
-  }, [open, load]);
+    void load();
+  }, [load]);
 
   const handleClear = useCallback(async () => {
     try {
@@ -56,61 +43,54 @@ export function TransferHistory({ serverId, open, onClose }: TransferHistoryProp
     }
   }, [serverId]);
 
-  if (!open) return null;
-
   return (
-    <div className="border-t border-border/40 bg-card/30">
-      <div className="flex items-center justify-between px-3 py-1.5">
-        <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
-          <History className="h-3 w-3" />
-          Transfer History
-        </div>
-        <div className="flex items-center gap-1">
-          {entries.length > 0 && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-5 gap-1 px-1.5 text-[10px]"
-              onClick={handleClear}
-            >
-              <Trash2 className="h-2.5 w-2.5" />
-              Clear
-            </Button>
-          )}
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-5 w-5"
-            onClick={onClose}
-            aria-label="Close transfer history"
-          >
-            <X className="h-3 w-3" />
+    <motion.section
+      aria-label="Transfer history"
+      initial={{ opacity: 0, y: 16 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: 16 }}
+      transition={{ type: "spring", stiffness: 420, damping: 34 }}
+      // Room on the right for the floating AI button
+      className="mr-20 mt-2 mb-3 ml-3 shrink-0 rounded-xl bg-well p-3"
+    >
+      <div className="flex h-8 items-center gap-2 pl-1">
+        <History className="size-4 text-muted-foreground" />
+        <h3 className="flex-1 text-[13px] font-semibold">Transfer history</h3>
+        {!!entries?.length && (
+          <Button variant="ghost" size="sm" onClick={handleClear}>
+            <Trash2 />
+            Clear
           </Button>
-        </div>
+        )}
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          onClick={onClose}
+          aria-label="Close transfer history"
+          title="Close"
+        >
+          <X />
+        </Button>
       </div>
 
-      <ScrollArea className="max-h-[200px]">
+      <div className="max-h-[200px] overflow-y-auto">
         {error ? (
           <ErrorState compact title="Couldn't load the transfer history" error={error} onRetry={load} />
-        ) : loading ? (
-          <div className="px-3 py-4 text-center text-xs text-muted-foreground">
-            Loading...
+        ) : !entries ? (
+          <div role="status" aria-label="Loading the transfer history" className="space-y-2 p-1 pt-2">
+            <Skeleton className="h-5 w-3/4" />
+            <Skeleton className="h-5 w-1/2" />
           </div>
         ) : entries.length === 0 ? (
-          <div className="px-3 py-4 text-center text-xs text-muted-foreground">
-            No transfer history
-          </div>
+          <EmptyState compact title="No transfers yet" description="Files you upload or download are listed here." />
         ) : (
-          <div className="px-2 pb-2 space-y-0.5">
+          <ul>
             {entries.map((entry) => (
-              <div
-                key={entry.id}
-                className="flex items-center gap-2 rounded-md px-2 py-1 text-[11px]"
-              >
+              <li key={entry.id} className="flex min-h-8 items-center gap-2 px-1 text-xs">
                 {entry.direction === "download" ? (
-                  <Download className="h-3 w-3 shrink-0 text-blue-400" />
+                  <Download className="size-3.5 shrink-0 text-blue-ink" aria-label="Download" />
                 ) : (
-                  <Upload className="h-3 w-3 shrink-0 text-green-400" />
+                  <Upload className="size-3.5 shrink-0 text-blue-ink" aria-label="Upload" />
                 )}
                 <span
                   className="min-w-0 flex-1 truncate"
@@ -119,20 +99,26 @@ export function TransferHistory({ serverId, open, onClose }: TransferHistoryProp
                   {entry.remote_path.split("/").pop() || entry.remote_path}
                 </span>
                 {entry.status === "completed" ? (
-                  <Check className="h-3 w-3 shrink-0 text-green-500" />
+                  <span className="flex shrink-0 items-center gap-1 text-success-ink">
+                    <Check className="size-3.5" /> Done
+                  </span>
                 ) : entry.status === "cancelled" ? (
-                  <Ban className="h-3 w-3 shrink-0 text-muted-foreground" aria-label="Canceled" />
+                  <span className="flex shrink-0 items-center gap-1 text-muted-foreground">
+                    <Ban className="size-3.5" /> Canceled
+                  </span>
                 ) : (
-                  <AlertCircle className="h-3 w-3 shrink-0 text-destructive" />
+                  <span className="flex shrink-0 items-center gap-1 text-danger-ink">
+                    <CircleAlert className="size-3.5" /> Failed
+                  </span>
                 )}
-                <span className="shrink-0 text-[10px] text-muted-foreground/60">
+                <span className="w-24 shrink-0 truncate text-right text-muted-foreground">
                   {dayjs(entry.transferred_at).fromNow()}
                 </span>
-              </div>
+              </li>
             ))}
-          </div>
+          </ul>
         )}
-      </ScrollArea>
-    </div>
+      </div>
+    </motion.section>
   );
 }
