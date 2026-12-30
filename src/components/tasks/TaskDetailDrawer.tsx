@@ -1,62 +1,51 @@
-import { useEffect, useRef, useState, useCallback, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useCallback, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { motion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 import {
-  X,
-  Trash2,
   Calendar,
   Check,
+  Expand,
+  Eye,
+  EyeOff,
   Flag,
-  FolderKanban,
+  Folder,
   Hourglass,
-  Tag,
-  Timer,
   Play,
   Plus,
-  Expand,
   RotateCcw,
   Shrink,
-  MoreHorizontal,
-  ListTree,
+  Tag,
+  Timer,
   TriangleAlert,
 } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { CloseButton } from "@/components/ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { DatePicker } from "@/components/ui/date-picker";
-import { nextStatus, TaskCheckbox } from "@/components/tasks/TaskCheckbox";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { Collapse, EASE_LEAVE, EASE_OUT, ListRow, useFlash } from "@/components/ui/motion";
+import { NoticeSlot } from "@/components/ui/notice";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
+import { Tip } from "@/components/ui/tooltip";
+import { EmptyState, ErrorState } from "@/components/ui/view-state";
+import { useWidgetBesideDrawer } from "@/components/ai/AiWidget";
 import { BlockNoteEditor } from "@/components/editor/BlockNoteEditor";
 import { TitleField } from "@/components/editor/TitleField";
-import { PropertyRow, quietControl } from "@/components/tasks/PropertyRow";
+import { useTabActive, useTabKeydown } from "@/components/layout/TabActive";
+import { PropertyRow, ValueButton } from "@/components/tasks/PropertyRow";
 import { RecurrencePicker } from "@/components/tasks/RecurrencePicker";
 import { ReminderPicker } from "@/components/tasks/ReminderPicker";
-import { dueInfo, isClosed, PRIORITIES, shownPriority, STATUSES } from "@/components/tasks/taskDisplay";
-import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state";
-import { useWidgetBesideDrawer } from "@/components/ai/AiWidget";
-import { useTabActive, useTabKeydown } from "@/components/layout/TabActive";
-import { useActiveProjects } from "@/hooks/useTasks";
+import { nextStatus, TaskCheckbox } from "@/components/tasks/TaskCheckbox";
+import { TaskContextMenu, TaskMenuButton, useLabelsOf } from "@/components/tasks/TaskMenu";
+import { DueValue, LabelsValue, PriorityValue, ProjectValue } from "@/components/tasks/TaskValues";
+import { isClosed, STATUSES } from "@/components/tasks/taskDisplay";
+import { statusItems } from "@/components/tasks/taskOptions";
 import { cancelAutosave, hasPendingAutosave, useAutosave } from "@/lib/autosave";
 import { useShowing } from "@/lib/currentView";
 import { emitDataChanged, useDataChanged } from "@/lib/dataEvents";
 import { formatDuration, parseDuration } from "@/lib/duration";
 import { toastError } from "@/lib/errors";
 import {
-  confirmDeleteTask,
   discardTaskEdits,
   flushTaskEdits,
   hasTaskEdits,
@@ -66,6 +55,7 @@ import {
   saveNotes,
   taskAutosaveKey,
 } from "@/lib/taskActions";
+import { isInFocus, toggleFocus, useStepRequest } from "@/lib/taskChanges";
 import { openTodayWindow } from "@/lib/todayWindow";
 import { cn } from "@/lib/utils";
 import { usePomodoroStore } from "@/stores/pomodoroStore";
@@ -83,7 +73,25 @@ interface TaskDetailDrawerProps {
 const FOCUSABLE =
   'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), [href], [tabindex="0"], [contenteditable="true"]';
 
-const CLOSE_MS = 200;
+const CLOSE_MS = 220;
+
+/** Where a full page goes: beside the sidebar and below the toolbar, whatever their size is now */
+function useMainRect(enabled: boolean) {
+  const [rect, setRect] = useState<Pick<DOMRect, "left" | "top" | "width" | "height"> | null>(null);
+  useLayoutEffect(() => {
+    const main = document.getElementById("main-content");
+    if (!enabled || !main) return setRect(null);
+    const measure = () => {
+      const { left, top, width, height } = main.getBoundingClientRect();
+      setRect({ left, top, width, height });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(main);
+    return () => observer.disconnect();
+  }, [enabled]);
+  return rect;
+}
 
 /** Slides over the page of its own app tab. The toolbar above it (52px) stays usable. */
 export function TaskDetailDrawer({ taskId, onClose }: TaskDetailDrawerProps) {
@@ -93,6 +101,33 @@ export function TaskDetailDrawer({ taskId, onClose }: TaskDetailDrawerProps) {
   useWidgetBesideDrawer(isActive && !fullPage);
   const panelRef = useRef<HTMLDivElement>(null);
   const closeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const rect = useMainRect(fullPage && isActive);
+  // Between the drawer and the full page it grows from the one shape to the other
+  const shape = useRef<DOMRect>(undefined);
+  const toggleFullPage = () => {
+    shape.current = panelRef.current?.getBoundingClientRect();
+    setFullPage((v) => !v);
+  };
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    const before = shape.current;
+    if (!panel || !before || (fullPage && !rect)) return;
+    shape.current = undefined;
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const now = panel.getBoundingClientRect();
+    panel.animate(
+      [
+        {
+          transformOrigin: "0 0",
+          transform: `translate(${before.left - now.left}px, ${before.top - now.top}px) scale(${before.width / now.width}, ${before.height / now.height})`,
+        },
+        { transformOrigin: "0 0", transform: "none" },
+      ],
+      { duration: 420, easing: "cubic-bezier(0.16, 1, 0.3, 1)" },
+    );
+    // Not seen while it is stretched
+    for (const child of panel.children) child.animate([{ opacity: 0 }, { opacity: 0, offset: 0.3 }, { opacity: 1 }], 320);
+  }, [fullPage, rect]);
   // It slides in once, not when its tab is shown again or its size changes.
   const opened = useRef(false);
 
@@ -140,8 +175,8 @@ export function TaskDetailDrawer({ taskId, onClose }: TaskDetailDrawerProps) {
 
   if (!isActive) return null;
 
-  const hidden = fullPage ? { opacity: 0 } : { opacity: 0, x: "100%" };
-  const leave = { duration: CLOSE_MS / 1000, ease: "easeOut" } as const;
+  const hidden = fullPage ? { opacity: 0 } : { x: "calc(100% + 12px)" };
+  const leave = { duration: CLOSE_MS / 1000, ease: EASE_LEAVE } as const;
 
   return createPortal(
     <>
@@ -165,13 +200,12 @@ export function TaskDetailDrawer({ taskId, onClose }: TaskDetailDrawerProps) {
         onKeyDown={handleTab}
         initial={opened.current ? false : hidden}
         animate={closing ? hidden : { opacity: 1, x: 0 }}
-        transition={
-          closing ? leave : { type: "spring", stiffness: 420, damping: 34, opacity: { duration: 0.16 } }
-        }
+        style={fullPage && rect ? { ...rect } : undefined}
+        transition={closing ? leave : { duration: 0.44, ease: EASE_OUT }}
         className={cn(
           "z-40 flex flex-col overflow-hidden bg-card outline-none",
           fullPage
-            ? "absolute inset-0"
+            ? "fixed"
             : // With its margin it stays within the 480px that the chat keeps free
               "elev-pop fixed top-[60px] right-[calc(var(--ai-dock,0px)+12px)] bottom-3 w-[460px] max-w-[calc(100vw-24px)] rounded-3xl",
         )}
@@ -181,14 +215,13 @@ export function TaskDetailDrawer({ taskId, onClose }: TaskDetailDrawerProps) {
           key={taskId}
           taskId={taskId}
           fullPage={fullPage}
-          onToggleFullPage={() => setFullPage((v) => !v)}
+          onToggleFullPage={toggleFullPage}
           onClose={handleClose}
           onDeleted={onClose}
         />
       </motion.div>
     </>,
-    // Full page keeps the sidebar visible. The drawer overlays everything.
-    fullPage ? (document.getElementById("main-content") ?? document.body) : document.body,
+    document.body,
   );
 }
 
@@ -211,11 +244,8 @@ function TaskDetailContent({
   onClose,
   onDeleted,
 }: TaskDetailContentProps) {
-  const labels = useTaskStore((s) => s.labels);
-  const currentLabels = useTaskStore((s) => s.taskLabels.get(taskId)) ?? [];
-  const { updateTask, setStatus, deleteTask, createTask, toggleTaskLabel, loadTaskMeta, loadLabels } =
-    useTaskStore.getState();
-  const projects = useActiveProjects();
+  const hasLabels = useLabelsOf(taskId).length > 0;
+  const { updateTask, setStatus, createTask, loadTaskMeta, loadLabels } = useTaskStore.getState();
 
   const [load, setLoad] = useState<LoadState>({ status: "loading" });
   const [task, setTask] = useState<TaskRow | null>(null);
@@ -236,9 +266,10 @@ function TaskDetailContent({
   const [reminders, setReminders] = useState<ReminderRow[]>([]);
   const [propertiesOpen, setPropertiesOpen] = useState(true);
   const [startingFocus, setStartingFocus] = useState(false);
-  const isFocused = usePomodoroStore(
-    (s) => s.linkedTaskId === taskId && (s.pausedFrom ?? s.status) === "working",
-  );
+  const isFocused = usePomodoroStore(isInFocus(taskId));
+  const [propertySaved, flashSaved] = useFlash(2000);
+  /** The step that was added last, to light it up */
+  const [newStepId, setNewStepId] = useState<string | null>(null);
 
   /** What the database holds, as far as this drawer knows */
   const saved = useRef<{ title: string; estimate: number | null }>({ title: "", estimate: null });
@@ -391,7 +422,8 @@ function TaskDetailContent({
 
   const patchTask = async (data: TaskPatch) => {
     setTask((prev) => prev && { ...prev, ...data });
-    if (!(await updateTask(taskId, data))) void refresh();
+    if (await updateTask(taskId, data)) flashSaved();
+    else void refresh();
   };
 
   const changeStatus = async (status: TaskStatus) => {
@@ -401,25 +433,8 @@ function TaskDetailContent({
 
   const startFocus = async () => {
     setStartingFocus(true);
-    const timer = usePomodoroStore.getState();
-    timer.tick();
-    await timer.focusTask(taskId);
-    // The timer runs, and tells when it is done, in that window.
-    if (usePomodoroStore.getState().linkedTaskId === taskId) await openTodayWindow();
+    await toggleFocus(taskId, { showTimer: true });
     setStartingFocus(false);
-  };
-
-  const handleDelete = async () => {
-    try {
-      if (!(await confirmDeleteTask(taskId, title.trim() || saved.current.title))) return;
-    } catch (err) {
-      toastError("Couldn't delete the task", err);
-      return;
-    }
-    await flushTaskEdits(taskId);
-    if (!(await deleteTask(taskId))) return;
-    discardTaskEdits(taskId);
-    onDeleted();
   };
 
   const handleToggleSubtask = async (sub: TaskRow) => {
@@ -433,12 +448,13 @@ function TaskDetailContent({
     if (!subtaskTitle || !task || savingSubtask) return;
     setSavingSubtask(true);
     try {
-      await createTask({
+      const created = await createTask({
         title: subtaskTitle,
         parent_id: taskId,
         project_id: task.project_id,
         depth: task.depth + 1,
       });
+      setNewStepId(created.id);
       setNewSubtaskTitle("");
     } catch {
       // The store told the user. The title stays, so they can try again.
@@ -447,6 +463,15 @@ function TaskDetailContent({
     }
   };
 
+  // A menu asked for a new step before the task was open
+  const stepRequested = useStepRequest((s) => s.taskId === taskId);
+  const isReady = load.status === "ready";
+  useEffect(() => {
+    if (!stepRequested || !isReady) return;
+    useStepRequest.setState({ taskId: null });
+    setAddingSubtask(true);
+  }, [stepRequested, isReady]);
+
   const retrySaves = () => {
     void titleSave.retry();
     void estimateSave.retry();
@@ -454,46 +479,33 @@ function TaskDetailContent({
   };
   const statuses = [titleSave.status, estimateSave.status, notesSave.status];
 
+  const saveState = statuses.includes("error")
+    ? "failed"
+    : statuses.includes("saving") || statuses.includes("pending")
+      ? "saving"
+      : statuses.includes("saved")
+        ? "saved"
+        : "idle";
+
   const header = (start?: ReactNode, menu?: ReactNode) => (
-    <div className="flex shrink-0 items-center gap-2 px-5 pt-4 pb-2">
+    <div className="flex h-15 shrink-0 items-center gap-2 px-5 pt-2">
       {start}
-      {load.status === "ready" && !notesConflict && (
-        <span role="status" className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          {statuses.includes("error") ? (
-            <>
-              <TriangleAlert className="size-3.5 text-danger" />
-              <span className="text-danger-ink">Not saved</span>
-              <button type="button" className="font-semibold text-blue-ink hover:underline" onClick={retrySaves}>
-                Try again
-              </button>
-            </>
-          ) : statuses.includes("saving") || statuses.includes("pending") ? (
-            <>
-              <Spinner className="size-3" />
-              Saving
-            </>
-          ) : statuses.includes("saved") ? (
-            <>
-              <Check className="size-3.5 text-success" />
-              Saved
-            </>
-          ) : null}
-        </span>
-      )}
-      <div className="ml-auto flex items-center gap-0.5">
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          title={fullPage ? "Collapse" : "Expand"}
-          aria-label={fullPage ? "Collapse" : "Expand"}
-          onClick={onToggleFullPage}
-        >
-          {fullPage ? <Shrink /> : <Expand />}
-        </Button>
+      {isReady && !notesConflict && <SaveMark state={saveState} flash={propertySaved} onRetry={retrySaves} />}
+      <div className="ml-auto flex items-center gap-1">
+        {isReady && (
+          <Tip label={fullPage ? "Back to the side" : "Full page"}>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={fullPage ? "Collapse" : "Expand"}
+              onClick={onToggleFullPage}
+            >
+              {fullPage ? <Shrink /> : <Expand />}
+            </Button>
+          </Tip>
+        )}
         {menu}
-        <Button variant="ghost" size="icon-sm" title="Close" aria-label="Close" onClick={onClose}>
-          <X />
-        </Button>
+        <CloseButton className="ml-1" onClick={onClose} />
       </div>
     </div>
   );
@@ -518,44 +530,44 @@ function TaskDetailContent({
       <>
         {header()}
         {load.status === "error" ? (
-          <ErrorState title="Couldn't load this task" error={load.error} onRetry={refresh} />
+          <ErrorState title="Couldn't load this task" error={load.error} onRetry={() => void refresh()} />
         ) : load.status === "deleted" ? (
           <EmptyState
+            art="searchempty"
             title="This task no longer exists"
             description="It was deleted, here or on another device."
             action={
-              <Button size="sm" variant="outline" onClick={onClose}>
+              <Button variant="secondary" onClick={onClose}>
                 Close
               </Button>
             }
           />
         ) : load.status === "unsaved" ? (
           <EmptyState
+            art="sync"
             title="Your last changes aren't saved"
-            description="Saving them failed. If the notes were also changed somewhere else, saving yours replaces that version."
+            description="Saving yours replaces what was written somewhere else."
             action={
-              <div className="flex gap-2">
-                <Button size="sm" variant="outline" disabled={resolving} onClick={discardAndLoad}>
-                  Discard my changes
+              <div className="flex w-full max-w-72 flex-col gap-2">
+                <Button className="h-10" loading={resolving} onClick={saveMine}>
+                  {resolving ? "Saving" : "Save my changes"}
                 </Button>
-                <Button size="sm" disabled={resolving} onClick={saveMine}>
-                  Save my changes
+                <Button className="h-10" variant="neutral" disabled={resolving} onClick={discardAndLoad}>
+                  Discard my changes
                 </Button>
               </div>
             }
           />
         ) : (
-          <LoadingState label="Loading the task" />
+          <TaskSkeleton />
         )}
       </>
     );
   }
 
-  const priority = shownPriority(task);
-  const due = dueInfo(task);
   const status = STATUSES.find((s) => s.value === task.status);
-  const projectName = projects.find((p) => p.id === task.project_id)?.name;
   const closed = isClosed(task);
+  const values = { task, onChange: (patch: TaskPatch) => void patchTask(patch) };
   const doneSteps = subtasks.filter((s) => s.status === "done").length;
   // A full page has room to keep the lines readable
   const column = cn("px-6", fullPage && "mx-auto w-full max-w-3xl");
@@ -563,44 +575,35 @@ function TaskDetailContent({
   return (
     <>
       {header(
-        <Select value={task.status} onValueChange={(v) => changeStatus(v as TaskStatus)}>
-          <SelectTrigger
-            size="sm"
-            aria-label="Status"
-            className={cn(
-              "gap-1.5 rounded-full border-transparent px-3 text-xs font-semibold data-[size=sm]:h-7",
-              status?.pill,
-            )}
-          >
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {STATUSES.map((s) => (
-              <SelectItem key={s.value} value={s.value}>
-                <span className={cn("size-2 rounded-full", s.dot)} />
-                {s.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>,
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon-sm" title="More actions" aria-label="More actions">
-              <MoreHorizontal />
-            </Button>
+            <ValueButton
+              look="chip"
+              arrow
+              aria-label={`Status: ${status?.label}`}
+              className={cn("px-3 font-semibold [&>svg]:opacity-100", status?.pill)}
+            >
+              <span className={cn("size-2 rounded-full", status?.dot)} />
+              {status?.label}
+            </ValueButton>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-52">
-            <DropdownMenuItem onClick={() => setPropertiesOpen((v) => !v)}>
-              <ListTree />
-              {propertiesOpen ? "Hide properties" : "Show properties"}
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem variant="destructive" onClick={handleDelete}>
-              <Trash2 />
-              Delete task
-            </DropdownMenuItem>
-          </DropdownMenuContent>
+          <DropdownMenuContent
+            align="start"
+            menu={() => ({ groups: [{ items: statusItems(task.status, (value) => void changeStatus(value)) }] })}
+          />
         </DropdownMenu>,
+        <TaskMenuButton
+          task={task}
+          keys="none"
+          size="icon-sm"
+          hideHeader
+          onDeleted={onDeleted}
+          extra={{
+            label: propertiesOpen ? "Hide properties" : "Show properties",
+            icon: propertiesOpen ? EyeOff : Eye,
+            onSelect: () => setPropertiesOpen((v) => !v),
+          }}
+        />,
       )}
 
       <div className="min-h-0 flex-1 overflow-y-auto pb-6">
@@ -614,123 +617,32 @@ function TaskDetailContent({
           />
 
           {/* What is set, while the properties are hidden */}
-          {!propertiesOpen && (
-            <div className="mt-3 flex flex-wrap gap-1.5 empty:hidden">
-              {projectName && <Badge>{projectName}</Badge>}
-              {due && (
-                <Badge
-                  variant={due.state === "overdue" ? "destructive" : due.state === "today" ? "warning" : "secondary"}
-                >
-                  {due.state === "overdue" ? `Overdue, ${due.label}` : due.label}
-                </Badge>
-              )}
-              {priority && (
-                <Badge variant="secondary">
-                  <priority.icon className={priority.color} />
-                  {priority.label}
-                </Badge>
-              )}
-              {currentLabels.map((l) => (
-                <Badge key={l.id} variant="secondary">
-                  <span className="size-2 rounded-full" style={{ backgroundColor: l.color }} />
-                  {l.name}
-                </Badge>
-              ))}
+          <Collapse open={!propertiesOpen}>
+            <div className="flex flex-wrap gap-1.5 pt-3">
+              {task.project_id && <ProjectValue {...values} look="chip" />}
+              {task.due_date && <DueValue {...values} look="chip" />}
+              {task.priority !== "none" && <PriorityValue {...values} look="chip" />}
+              {hasLabels && <LabelsValue taskId={taskId} look="chip" />}
             </div>
-          )}
+          </Collapse>
 
-          {propertiesOpen && (
-            <div className="mt-4 space-y-0.5">
-              <PropertyRow icon={FolderKanban} label="Project">
-                <Select
-                  value={task.project_id ?? "__none__"}
-                  onValueChange={(v) => patchTask({ project_id: v === "__none__" ? null : v })}
-                >
-                  <SelectTrigger size="sm" aria-label="Project" className={quietControl}>
-                    <SelectValue placeholder="No project" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__none__">No project</SelectItem>
-                    {task.project_id && !projectName && (
-                      <SelectItem value={task.project_id}>Archived project</SelectItem>
-                    )}
-                    {projects.map((p) => (
-                      <SelectItem key={p.id} value={p.id}>
-                        {p.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+          <Collapse open={propertiesOpen}>
+            <div className="space-y-0.5 pt-4">
+              <PropertyRow icon={Folder} label="Project">
+                <ProjectValue {...values} />
               </PropertyRow>
-
               <PropertyRow icon={Calendar} label="Due">
-                <div className="flex gap-1.5">
-                  <DatePicker
-                    value={task.due_date ?? null}
-                    onChange={(date) => patchTask({ due_date: date })}
-                    placeholder="No date"
-                    className={cn(quietControl, "min-w-0 flex-1")}
-                  />
-                  <Input
-                    type="time"
-                    aria-label="Due time"
-                    value={task.due_time ?? ""}
-                    onChange={(e) => patchTask({ due_time: e.target.value || null })}
-                    className={cn(quietControl, "w-28 shrink-0 dark:[color-scheme:dark]")}
-                  />
-                </div>
+                <DueValue {...values} />
               </PropertyRow>
-
-              <ReminderPicker
-                reminders={reminders}
-                onAdd={async (remindAt) => {
-                  try {
-                    const added = await reminderQueries.createReminder({
-                      task_id: taskId,
-                      remind_at: remindAt,
-                    });
-                    setReminders((prev) =>
-                      [...prev, added].sort((a, b) => a.remind_at.localeCompare(b.remind_at)),
-                    );
-                    return true;
-                  } catch (err) {
-                    toastError("Couldn't add the reminder", err);
-                    return false;
-                  }
-                }}
-                onDelete={async (id) => {
-                  try {
-                    await reminderQueries.deleteReminder(id);
-                    setReminders((prev) => prev.filter((r) => r.id !== id));
-                    return true;
-                  } catch (err) {
-                    toastError("Couldn't delete the reminder", err);
-                    return false;
-                  }
-                }}
-              />
-
+              <ReminderPicker task={task} reminders={reminders} />
               <RecurrencePicker
                 value={task.recurrence_rule ?? null}
-                onChange={(rule) => patchTask({ recurrence_rule: rule })}
+                dueDate={task.due_date}
+                onChange={(rule) => void patchTask({ recurrence_rule: rule })}
               />
-
               <PropertyRow icon={Flag} label="Priority">
-                <Select value={task.priority} onValueChange={(v) => patchTask({ priority: v })}>
-                  <SelectTrigger size="sm" aria-label="Priority" className={quietControl}>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {PRIORITIES.map(({ value, label, icon: Icon, color }) => (
-                      <SelectItem key={value} value={value}>
-                        <Icon className={cn("size-3.5", color)} />
-                        {label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <PriorityValue {...values} />
               </PropertyRow>
-
               <PropertyRow icon={Hourglass} label="Estimate">
                 <Input
                   value={estimateInput}
@@ -740,48 +652,23 @@ function TaskDetailContent({
                     void estimateSave.flush();
                   }}
                   aria-label="Estimate"
-                  aria-invalid={estimate === undefined}
+                  aria-invalid={estimate === undefined || undefined}
+                  aria-describedby={estimate === undefined ? "estimate-error" : undefined}
                   onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
                   placeholder="Such as 45m or 1h 30m"
-                  className={quietControl}
+                  className="h-8 rounded-[10px] border-transparent bg-transparent px-2 text-[13px] font-medium placeholder:font-normal hover:bg-well focus-visible:bg-card"
                 />
-                {estimate === undefined && (
-                  <p className="px-2 py-1 text-xs text-danger-ink">
+                <Collapse open={estimate === undefined}>
+                  <p id="estimate-error" role="alert" className="px-2 py-1 text-xs text-danger-ink">
                     Not saved. Write it like 45m or 1h 30m.
                   </p>
-                )}
+                </Collapse>
               </PropertyRow>
-
               <PropertyRow icon={Tag} label="Labels">
-                <div className="flex min-h-8 flex-wrap items-center gap-1.5 py-1 pl-2">
-                  {labels.map((label) => {
-                    const isAssigned = currentLabels.some((l) => l.id === label.id);
-                    return (
-                      <button
-                        key={label.id}
-                        type="button"
-                        aria-pressed={isAssigned}
-                        onClick={() => toggleTaskLabel(taskId, label)}
-                        className={cn(
-                          "flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
-                          isAssigned
-                            ? "bg-blue-soft text-blue-ink"
-                            : "bg-track text-muted-foreground hover:text-foreground",
-                        )}
-                      >
-                        <span className="size-2 rounded-full" style={{ backgroundColor: label.color }} />
-                        {label.name}
-                        {isAssigned && <Check className="size-3" />}
-                      </button>
-                    );
-                  })}
-                  {labels.length === 0 && (
-                    <span className="text-[13px] text-muted-foreground">No labels yet</span>
-                  )}
-                </div>
+                <LabelsValue taskId={taskId} />
               </PropertyRow>
             </div>
-          )}
+          </Collapse>
 
           <hr className="my-4 border-border" />
 
@@ -796,38 +683,50 @@ function TaskDetailContent({
               )}
             </div>
             <div className="mt-1 space-y-0.5">
-              {subtasks.map((sub) => (
-                <div
-                  key={sub.id}
-                  className="-mx-2 flex items-start gap-2.5 rounded-xl px-2 py-1.5 transition-colors hover:bg-well"
-                >
-                  <TaskCheckbox
-                    status={sub.status as TaskStatus}
-                    label={sub.title}
-                    onChange={() => handleToggleSubtask(sub)}
-                    className="mt-px"
-                  />
-                  <span
-                    className={cn(
-                      "min-w-0 text-sm break-words transition-colors duration-300",
-                      isClosed(sub) && "text-muted-foreground line-through",
-                    )}
-                  >
-                    {sub.title}
-                  </span>
-                </div>
-              ))}
+              <AnimatePresence initial={false}>
+                {subtasks.map((sub, index) => (
+                  <ListRow key={sub.id}>
+                    <TaskContextMenu
+                      task={sub}
+                      keys="none"
+                      position={`Step ${index + 1} of ${subtasks.length}`}
+                    >
+                      <div
+                        className={cn(
+                          "-mx-2 flex items-start gap-2.5 rounded-xl px-2 py-1.5 transition-colors hover:bg-well",
+                          sub.id === newStepId && "motion-glow",
+                        )}
+                      >
+                        <TaskCheckbox
+                          status={sub.status as TaskStatus}
+                          label={sub.title}
+                          onChange={() => handleToggleSubtask(sub)}
+                          className="mt-px"
+                        />
+                        <span
+                          className={cn(
+                            "min-w-0 text-sm break-words transition-colors duration-300",
+                            isClosed(sub) && "text-muted-foreground line-through",
+                          )}
+                        >
+                          {sub.title}
+                        </span>
+                      </div>
+                    </TaskContextMenu>
+                  </ListRow>
+                ))}
+              </AnimatePresence>
               {subtasks.length === 0 && task.depth >= 2 && (
                 <p className="text-[13px] text-muted-foreground">A step at this level can't have its own steps.</p>
               )}
-              {addingSubtask ? (
+              <Collapse open={addingSubtask}>
                 <div className="flex items-center gap-2 pt-1">
                   <Input
                     autoFocus
                     value={newSubtaskTitle}
                     onChange={(e) => setNewSubtaskTitle(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter") handleAddSubtask();
+                      if (e.key === "Enter" && !e.nativeEvent.isComposing) void handleAddSubtask();
                       if (e.key === "Escape") {
                         e.preventDefault();
                         setAddingSubtask(false);
@@ -836,30 +735,25 @@ function TaskDetailContent({
                     }}
                     placeholder="What is the next step?"
                     aria-label="Step title"
-                    className="h-8 flex-1 text-[13px] md:text-[13px]"
+                    className="flex-1 text-[13px]"
                   />
                   <Button
-                    size="sm"
                     variant="secondary"
-                    disabled={!newSubtaskTitle.trim()}
                     loading={savingSubtask}
-                    onClick={handleAddSubtask}
+                    onClick={() => {
+                      if (newSubtaskTitle.trim()) void handleAddSubtask();
+                      else setAddingSubtask(false);
+                    }}
                   >
-                    {savingSubtask ? "Adding" : "Add"}
+                    {savingSubtask ? "Adding" : newSubtaskTitle.trim() ? "Add" : "Cancel"}
                   </Button>
                 </div>
-              ) : (
-                task.depth < 2 && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="-ml-2.5 text-muted-foreground"
-                    onClick={() => setAddingSubtask(true)}
-                  >
-                    <Plus />
-                    Add step
-                  </Button>
-                )
+              </Collapse>
+              {!addingSubtask && task.depth < 2 && (
+                <Button size="sm" variant="ghost" className="-ml-2 text-blue-ink" onClick={() => setAddingSubtask(true)}>
+                  <Plus />
+                  Add a step
+                </Button>
               )}
             </div>
           </section>
@@ -868,23 +762,24 @@ function TaskDetailContent({
         {/* Notes */}
         <section aria-label="Notes" className={cn(column, "mt-5")}>
           <h3 className="mb-2 font-display text-[17px] font-semibold">Notes</h3>
-          {notesConflict && (
-            <div
-              role="alert"
-              className="mb-2 flex flex-wrap items-center gap-2 rounded-2xl bg-warning-soft px-3.5 py-2.5 text-[13px] text-warning-ink"
-            >
-              <TriangleAlert className="size-4 shrink-0" />
-              <span className="flex-1">
-                These notes were changed in another window. Yours aren't saved.
-              </span>
-              <Button size="sm" variant="outline" disabled={resolving} onClick={() => resolveConflict(false)}>
-                Reload
-              </Button>
-              <Button size="sm" disabled={resolving} onClick={() => resolveConflict(true)}>
-                Keep mine
-              </Button>
-            </div>
-          )}
+          <NoticeSlot className="pb-2">
+            {notesConflict && (
+              <div role="alert" className="rounded-2xl bg-warning-soft px-3.5 pt-3 pb-2.5 text-[13px] text-warning-ink">
+                <p className="flex gap-2.5">
+                  <TriangleAlert className="mt-px size-4 shrink-0" />
+                  These notes were changed in another window. Yours aren't saved yet.
+                </p>
+                <div className="mt-2 flex justify-end gap-1.5">
+                  <Button size="sm" variant="ghost" disabled={resolving} onClick={() => resolveConflict(false)}>
+                    Use the other
+                  </Button>
+                  <Button size="sm" variant="secondary" loading={resolving} onClick={() => resolveConflict(true)}>
+                    {resolving ? "Saving" : "Keep mine"}
+                  </Button>
+                </div>
+              </div>
+            )}
+          </NoticeSlot>
           {/* The room on the left is for the editor's block menu */}
           <div className="min-h-40 rounded-2xl bg-well py-3 [&_.bn-editor]:!pr-4 [&_.bn-editor]:!pl-13">
             <BlockNoteEditor
@@ -896,7 +791,7 @@ function TaskDetailContent({
         </section>
       </div>
 
-      <div className="shrink-0 border-t border-border py-3.5">
+      <div className="shrink-0 bg-well py-3.5">
         <div className={cn(column, "flex flex-wrap items-center gap-2.5")}>
           {closed ? (
             <Button variant="secondary" onClick={() => changeStatus("todo")}>
@@ -925,5 +820,82 @@ function TaskDetailContent({
         </div>
       </div>
     </>
+  );
+}
+
+/** Says for a moment that everything is saved. What isn't stays until it is. */
+function SaveMark({
+  state,
+  flash,
+  onRetry,
+}: {
+  state: "failed" | "saving" | "saved" | "idle";
+  /** A value from a list was saved */
+  flash: boolean;
+  onRetry: () => void;
+}) {
+  const [isFresh, refresh] = useFlash(2000);
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
+  useEffect(() => {
+    if (state === "saved") refreshRef.current();
+  }, [state]);
+  const shown = state === "failed" || state === "saving" ? state : (state === "saved" && isFresh) || flash ? "saved" : null;
+  return (
+    <span role="status" className="text-xs text-muted-foreground">
+      <AnimatePresence mode="wait" initial={false}>
+        {shown && (
+          <motion.span
+            key={shown}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.12 }}
+            className="flex items-center gap-1.5"
+          >
+            {shown === "failed" ? (
+              <>
+                <TriangleAlert className="size-3.5 text-danger" />
+                <span className="text-danger-ink">Not saved</span>
+                <button type="button" className="font-semibold text-blue-ink hover:underline" onClick={onRetry}>
+                  Try again
+                </button>
+              </>
+            ) : shown === "saving" ? (
+              <>
+                <Spinner className="size-3 text-primary" />
+                Saving
+              </>
+            ) : (
+              <>
+                <Check className="motion-mark size-3.5 text-success" />
+                Saved
+              </>
+            )}
+          </motion.span>
+        )}
+      </AnimatePresence>
+    </span>
+  );
+}
+
+/** The drawer in its own shape until the task is there */
+function TaskSkeleton() {
+  return (
+    <div role="status" aria-label="Loading the task" className="view-state-delayed px-6">
+      <Skeleton className="-mt-10 h-7 w-24 rounded-full" />
+      <Skeleton className="mt-6 h-8 w-4/5 rounded-full" />
+      <div className="mt-6 space-y-5">
+        {[60, 45, 70, 50, 35].map((width) => (
+          <div key={width} className="flex gap-6">
+            <Skeleton className="h-3 w-20 rounded-full" />
+            <Skeleton className="h-3 rounded-full" style={{ width: `${width / 1.6}%` }} />
+          </div>
+        ))}
+      </div>
+      <Skeleton className="mt-9 h-4 w-20 rounded-full" />
+      <Skeleton className="mt-4 h-3 w-2/3 rounded-full" />
+      <Skeleton className="mt-3 h-3 w-1/2 rounded-full" />
+    </div>
   );
 }

@@ -1,21 +1,24 @@
 import { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Plus } from "lucide-react";
+import { TaskContextMenu, TaskMenuButton } from "@/components/tasks/TaskMenu";
 import { TaskCheckbox } from "@/components/tasks/TaskCheckbox";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { FailedLine } from "@/components/projects/FailedLine";
+import { Collapse } from "@/components/ui/motion";
 import { Skeleton } from "@/components/ui/skeleton";
 import { openTarget } from "@/lib/openTarget";
 import { cn } from "@/lib/utils";
 import { usePlanningStore } from "@/stores/planningStore";
 import type { TaskStatus } from "@/types/task";
 import { dueText } from "./dueText";
-import { isOpenTask, type HomeTasks } from "./useHomeTasks";
+import { homeMenu, isOpenTask, openTask, type HomeTasks } from "./useHomeTasks";
 
 const SHOWN = 6;
 
 export function TodayCard({ tasks }: { tasks: HomeTasks }) {
-  const { loaded, error, open, closed, projects, today, setDone } = tasks;
+  const { loaded, error, reload, open, closed, projects, today, setDone } = tasks;
   const all = [...open, ...closed];
   const more = all.length - SHOWN;
 
@@ -34,6 +37,13 @@ export function TodayCard({ tasks }: { tasks: HomeTasks }) {
         </button>
       </div>
 
+      <Collapse open={error !== null}>
+        <FailedLine
+          text="Couldn't load today's tasks"
+          onRetry={() => void reload()}
+          className="mb-1.5 rounded-xl bg-well"
+        />
+      </Collapse>
       {!loaded && error === null && (
         <div aria-hidden className="view-state-delayed space-y-3.5 px-2 py-2">
           <Skeleton className="h-5 w-4/5" />
@@ -60,37 +70,46 @@ export function TodayCard({ tasks }: { tasks: HomeTasks }) {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0 }}
                 transition={{ type: "spring", stiffness: 420, damping: 34 }}
-                className="flex h-11 items-center gap-3 rounded-xl px-2 transition-colors hover:bg-well"
               >
-                <TaskCheckbox
-                  status={task.status as TaskStatus}
-                  label={task.title || "Untitled"}
-                  onChange={() => void setDone(task, isOpen)}
-                  className="size-5"
-                />
-                <button
-                  type="button"
-                  onClick={() => openTarget(`/tasks?selected=${encodeURIComponent(task.id)}`)}
-                  className={cn(
-                    "h-full min-w-0 flex-1 truncate text-left text-sm outline-none focus-visible:underline",
-                    !isOpen && "text-muted-foreground line-through",
-                  )}
-                >
-                  {task.title || "Untitled"}
-                </button>
-                {project && (
-                  <Badge variant="secondary" className="hidden @md:inline-flex">
-                    <span className="max-w-32 truncate">{project}</span>
-                  </Badge>
-                )}
-                <span
-                  className={cn(
-                    "shrink-0 empty:hidden text-right text-[13px] text-muted-foreground tabular-nums",
-                    isLate && "font-medium text-danger-ink",
-                  )}
-                >
-                  {isLate ? `Overdue, ${dueText(task, today).replace("Yesterday", "yesterday")}` : dueText(task, today)}
-                </span>
+                <TaskContextMenu {...homeMenu(task)}>
+                  <div className="group flex h-11 items-center gap-3 rounded-xl px-2 transition-colors hover:bg-well">
+                    <TaskCheckbox
+                      status={task.status as TaskStatus}
+                      label={task.title || "Untitled"}
+                      onChange={() => void setDone(task, isOpen)}
+                      className="size-5"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => openTask(task.id)}
+                      className={cn(
+                        "h-full min-w-0 flex-1 truncate text-left text-sm outline-none focus-visible:underline",
+                        !isOpen && "text-muted-foreground line-through",
+                      )}
+                    >
+                      {task.title || "Untitled"}
+                    </button>
+                    {project && (
+                      <Badge variant="secondary" className="hidden @md:inline-flex">
+                        <span className="max-w-32 truncate">{project}</span>
+                      </Badge>
+                    )}
+                    <span
+                      className={cn(
+                        "shrink-0 empty:hidden text-right text-[13px] text-muted-foreground tabular-nums",
+                        isLate && "font-medium text-danger-ink",
+                      )}
+                    >
+                      {isLate
+                        ? `Overdue, ${dueText(task, today).replace("Yesterday", "yesterday")}`
+                        : dueText(task, today)}
+                    </span>
+                    <TaskMenuButton
+                      {...homeMenu(task)}
+                      className="-mr-1 -ml-2 opacity-0 focus-visible:opacity-100 group-hover:opacity-100"
+                    />
+                  </div>
+                </TaskContextMenu>
               </motion.li>
             );
           })}

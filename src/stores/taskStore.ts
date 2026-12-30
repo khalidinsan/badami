@@ -1,5 +1,4 @@
 import { create } from "zustand";
-import { toast } from "sonner";
 import { v4 as uuidv4 } from "uuid";
 import type { TaskRow, LabelRow } from "@/types/db";
 import type { SmartListType, SmartListCounts, TaskSortBy, TaskStatus } from "@/types/task";
@@ -8,7 +7,7 @@ import * as labelQueries from "@/db/queries/labels";
 import { emitDataChanged } from "@/lib/dataEvents";
 import { now as nowISO } from "@/lib/dateUtils";
 import { toastError } from "@/lib/errors";
-import { setTasksStatus, setTaskStatus } from "@/lib/taskActions";
+import { tickTask } from "@/lib/taskChanges";
 
 export type ViewMode = "list" | "board";
 
@@ -73,7 +72,6 @@ interface TaskState {
   updateTask: (id: string, data: TaskPatch) => Promise<boolean>;
   setStatus: (id: string, status: TaskStatus) => Promise<boolean>;
   toggleStar: (id: string) => Promise<boolean>;
-  deleteTask: (id: string) => Promise<boolean>;
   reorderTasks: (updates: Array<{ id: string; sort_order: number }>) => Promise<boolean>;
   toggleTaskLabel: (taskId: string, label: LabelRow) => Promise<boolean>;
 
@@ -82,16 +80,14 @@ interface TaskState {
 
   toggleSelectId: (id: string) => void;
   clearSelection: () => void;
-  bulkComplete: () => Promise<boolean>;
-  bulkDelete: () => Promise<boolean>;
-  bulkSetPriority: (priority: string) => Promise<boolean>;
-  bulkMoveToProject: (projectId: string | null) => Promise<boolean>;
 
+  // These reject on failure.
   createLabel: (data: { name: string; color?: string }) => Promise<LabelRow>;
-  deleteLabel: (id: string) => Promise<boolean>;
+  updateLabel: (id: string, data: { name?: string; color?: string }) => Promise<void>;
+  deleteLabel: (id: string) => Promise<void>;
 }
 
-const countTasks = (count: number) => (count === 1 ? "1 task" : `${count} tasks`);
+const byName = (a: LabelRow, b: LabelRow) => a.name.localeCompare(b.name);
 
 export const useTaskStore = create<TaskState>((set, get) => {
   // Only the newest load may write the list.
@@ -139,7 +135,9 @@ export const useTaskStore = create<TaskState>((set, get) => {
       await run();
       return true;
     } catch (err) {
-      set(Object.fromEntries(Object.keys(patch).map((key) => [key, before[key as keyof TaskState]])));
+      set(
+        Object.fromEntries(Object.keys(patch).map((key) => [key, before[key as keyof TaskState]])),
+      );
       toastError(failed, err);
       return false;
     } finally {
@@ -289,7 +287,7 @@ export const useTaskStore = create<TaskState>((set, get) => {
             status,
             completed_at: status === "done" || status === "cancelled" ? nowISO() : null,
           }),
-        () => setTaskStatus(id, status),
+        () => tickTask(id, status),
       ),
 
     toggleStar: async (id) => {
@@ -311,19 +309,6 @@ export const useTaskStore = create<TaskState>((set, get) => {
           emitDataChanged("tasks", id);
         },
       );
-    },
-
-    deleteTask: async (id) => {
-      const deleted = await save(
-        "Couldn't delete the task",
-        (state) => ({ tasks: state.tasks.filter((t) => t.id !== id) }),
-        async () => {
-          await taskQueries.deleteTask(id);
-          emitDataChanged("tasks", id);
-        },
-      );
-      if (deleted && get().selectedTaskId === id) set({ selectedTaskId: null });
-      return deleted;
     },
 
     reorderTasks: (updates) => {
@@ -376,87 +361,30 @@ export const useTaskStore = create<TaskState>((set, get) => {
 
     clearSelection: () => set({ selectedIds: new Set() }),
 
-    bulkComplete: async () => {
-      const ids = get().selectedIds;
-      const done = await save(
-        "Couldn't complete the tasks",
-        (state) => patchTasks(state, ids, { status: "done", completed_at: nowISO() }),
-        () => setTasksStatus([...ids], "done"),
-      );
-      if (done) {
-        get().clearSelection();
-        toast.success(`${countTasks(ids.size)} completed`);
-      }
-      return done;
-    },
-
-    bulkDelete: async () => {
-      const ids = get().selectedIds;
-      const done = await save(
-        "Couldn't delete the tasks",
-        (state) => ({ tasks: state.tasks.filter((t) => !ids.has(t.id)) }),
-        async () => {
-          await taskQueries.bulkDeleteTasks([...ids]);
-          emitDataChanged("tasks");
-        },
-      );
-      if (done) {
-        get().clearSelection();
-        toast.success(`${countTasks(ids.size)} deleted`);
-      }
-      return done;
-    },
-
-    bulkSetPriority: async (priority) => {
-      const ids = get().selectedIds;
-      const done = await save(
-        "Couldn't change the priority",
-        (state) => patchTasks(state, ids, { priority }),
-        async () => {
-          await taskQueries.bulkUpdateTasks([...ids], { priority });
-          emitDataChanged("tasks");
-        },
-      );
-      if (done) {
-        get().clearSelection();
-        toast.success(`Priority changed for ${countTasks(ids.size)}`);
-      }
-      return done;
-    },
-
-    bulkMoveToProject: async (projectId) => {
-      const ids = get().selectedIds;
-      const done = await save(
-        "Couldn't move the tasks",
-        (state) => patchTasks(state, ids, { project_id: projectId }),
-        async () => {
-          await taskQueries.bulkUpdateTasks([...ids], { project_id: projectId });
-          emitDataChanged("tasks");
-        },
-      );
-      if (done) {
-        get().clearSelection();
-        toast.success(`${countTasks(ids.size)} moved`);
-      }
-      return done;
-    },
-
     createLabel: async (data) => {
       const label = await labelQueries.createLabel(data);
       set((state) => ({
-        labels: [...state.labels, label].sort((a, b) => a.name.localeCompare(b.name)),
+        labels: [...state.labels, label].sort(byName),
       }));
       emitDataChanged("tasks");
       return label;
     },
 
+    updateLabel: async (id, data) => {
+      await labelQueries.updateLabel(id, data);
+      const change = (labels: LabelRow[]) =>
+        labels.map((l) => (l.id === id ? { ...l, ...data } : l));
+      set((state) => ({
+        labels: change(state.labels).sort(byName),
+        taskLabels: new Map(
+          [...state.taskLabels].map(([taskId, labels]) => [taskId, change(labels)]),
+        ),
+      }));
+      emitDataChanged("tasks");
+    },
+
     deleteLabel: async (id) => {
-      try {
-        await labelQueries.deleteLabel(id);
-      } catch (err) {
-        toastError("Couldn't delete the label", err);
-        return false;
-      }
+      await labelQueries.deleteLabel(id);
       set((state) => ({
         labels: state.labels.filter((l) => l.id !== id),
         taskLabels: new Map(
@@ -469,7 +397,6 @@ export const useTaskStore = create<TaskState>((set, get) => {
       const { filters } = get();
       if (filters.label_id === id) void get().loadTasks({ ...filters, label_id: undefined });
       emitDataChanged("tasks");
-      return true;
     },
   };
 });

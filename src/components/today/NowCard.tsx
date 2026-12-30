@@ -1,16 +1,13 @@
 import { useState } from "react";
 import dayjs from "dayjs";
 import { motion } from "framer-motion";
-import { Check, Ellipsis, Pause, Play, SkipForward, Square } from "lucide-react";
+import { Check, CircleCheck, Ellipsis, Pause, Play, SkipForward, Square } from "lucide-react";
 import { isDoneStatus, SETTLE, TaskTick } from "@/components/planning/TaskDone";
 import { TaskCheckbox } from "@/components/tasks/TaskCheckbox";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Tip } from "@/components/ui/tooltip";
+import { TaskContextMenu, type TaskMenuOptions } from "@/components/tasks/TaskMenu";
 import { ProgressRing } from "@/components/ui/progress";
 import { cn } from "@/lib/utils";
 import { usePomodoroStore } from "@/stores/pomodoroStore";
@@ -34,6 +31,7 @@ interface NowCardProps {
   /** Little room: a smaller ring and fewer words */
   small: boolean;
   selected: boolean;
+  menu?: TaskMenuOptions;
   onOpen: (id: string) => void;
   onSetStatus: (id: string, status: TaskStatus) => void;
 }
@@ -47,6 +45,7 @@ export function NowCard({
   wide,
   small,
   selected,
+  menu,
   onOpen,
   onSetStatus,
 }: NowCardProps) {
@@ -91,8 +90,8 @@ export function NowCard({
   };
   const PlayIcon = isIdle || isPaused ? Play : Pause;
   const skipLabel = isBreak ? "End break" : "Skip to break";
-  const skipHint = isBreak ? "End the break" : "Skip to the break without counting this session";
-  const stopHint = "Stop without counting this session";
+  const lost = "This session won't count";
+  const stopHint = isBreak ? "The timer goes back to the start" : lost;
 
   const text = (
     <>
@@ -104,7 +103,6 @@ export function NowCard({
       {task && !isBreak ? (
         <button
           type="button"
-          title="Show the details"
           onClick={() => onOpen(task.id)}
           className={cn(
             "max-w-full text-left text-[0.8rem] leading-snug font-semibold break-words outline-none hover:text-blue-ink focus-visible:text-blue-ink",
@@ -132,7 +130,7 @@ export function NowCard({
     </>
   );
 
-  return (
+  const card = (
     <motion.section
       aria-label={label}
       initial={{ opacity: 0, y: 6 }}
@@ -164,7 +162,9 @@ export function NowCard({
             isPaused && "[&_svg]:opacity-50",
             wide
               ? "aspect-square h-auto max-h-[min(34vh,28vw,220px)] min-h-20 w-auto flex-1 [container-type:size]"
-              : small ? "size-12" : "size-14",
+              : small
+                ? "size-12"
+                : "size-14",
           )}
         />
       )}
@@ -181,25 +181,36 @@ export function NowCard({
           <div className="flex gap-0.5">
             {!isIdle && (
               <>
-                <Button size="icon-sm" variant="ghost" className="size-7" aria-label={skipLabel} title={skipHint} onClick={skip}>
-                  <SkipForward />
-                </Button>
-                <Button size="icon-sm" variant="ghost" className="size-7" aria-label="Stop" title={stopHint} onClick={reset}>
-                  <Square />
-                </Button>
+                <Tip label={isBreak ? skipLabel : `${skipLabel}. ${lost}`}>
+                  <Button size="icon-sm" variant="ghost" className="size-7" aria-label={skipLabel} onClick={skip}>
+                    <SkipForward />
+                  </Button>
+                </Tip>
+                <Tip label={`Stop. ${stopHint}`}>
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    className="size-7 hover:bg-danger-soft hover:text-danger-ink"
+                    aria-label="Stop"
+                    onClick={reset}
+                  >
+                    <Square />
+                  </Button>
+                </Tip>
               </>
             )}
             {canMarkDone && (
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                className="size-7"
-                aria-label="Mark done"
-                title="Mark done"
-                onClick={() => onSetStatus(task.id, "done")}
-              >
-                <Check />
-              </Button>
+              <Tip label="Mark done">
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  className="size-7"
+                  aria-label="Mark done"
+                  onClick={() => onSetStatus(task.id, "done")}
+                >
+                  <Check />
+                </Button>
+              </Tip>
             )}
           </div>
         </div>
@@ -209,7 +220,6 @@ export function NowCard({
             size="icon"
             loading={starting}
             aria-label={starting ? "Starting focus" : playLabel}
-            title={playLabel}
             onClick={handlePlay}
           >
             <PlayIcon className="fill-current" />
@@ -217,32 +227,36 @@ export function NowCard({
           {!isIdle && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button size="icon-xs" variant="ghost" className="h-5 w-9" aria-label="Timer actions" title="Skip or stop">
+                <Button size="icon-xs" variant="ghost" className="h-5 w-9" aria-label="Timer actions">
                   <Ellipsis className="size-4" />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                {canMarkDone && (
-                  <DropdownMenuItem className="text-xs" onSelect={() => onSetStatus(task.id, "done")}>
-                    <Check />
-                    Mark done
-                  </DropdownMenuItem>
-                )}
-                <DropdownMenuItem className="text-xs" title={skipHint} onSelect={skip}>
-                  <SkipForward />
-                  {skipLabel}
-                </DropdownMenuItem>
-                <DropdownMenuItem className="text-xs" title={stopHint} onSelect={reset}>
-                  <Square />
-                  Stop
-                </DropdownMenuItem>
-              </DropdownMenuContent>
+              <DropdownMenuContent
+                align="end"
+                className="w-56"
+                menu={{
+                  groups: [
+                    {
+                      items: [
+                        canMarkDone && {
+                          label: "Mark done",
+                          icon: CircleCheck,
+                          onSelect: () => onSetStatus(task.id, "done"),
+                        },
+                        { label: skipLabel, icon: SkipForward, sub: isBreak ? undefined : lost, onSelect: skip },
+                      ],
+                    },
+                  ],
+                  danger: [{ label: "Stop", icon: Square, sub: stopHint, onSelect: reset }],
+                }}
+              />
             </DropdownMenu>
           )}
         </div>
       )}
     </motion.section>
   );
+  return menu && !isBreak ? <TaskContextMenu {...menu}>{card}</TaskContextMenu> : card;
 }
 
 // Its own component, so only the ring renders every second
@@ -268,9 +282,7 @@ function TimerRing({
       <span className="flex flex-col items-center text-foreground tabular-nums">
         {caption ? (
           <>
-            <span className="font-display text-[length:21cqh] leading-tight font-bold">
-              {formatTime(secondsLeft)}
-            </span>
+            <span className="font-display text-[length:21cqh] leading-tight font-bold">{formatTime(secondsLeft)}</span>
             <span role="status" className={cn(CAPTION, "font-semibold")}>
               {caption}
             </span>

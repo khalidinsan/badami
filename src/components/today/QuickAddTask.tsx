@@ -1,5 +1,9 @@
-import { useState, type RefObject } from "react";
-import { Plus, X } from "lucide-react";
+import { useId, useState, type RefObject } from "react";
+import { AnimatePresence, motion } from "framer-motion";
+import { CornerDownLeft, Folder, Plus, X } from "lucide-react";
+import { popupRow, popupSurface } from "@/components/ui/menu";
+import { EASE_LEAVE, EASE_OUT } from "@/components/ui/motion";
+import { ProjectDot as ListDot } from "@/components/projects/ProjectDot";
 import { cn } from "@/lib/utils";
 import { usePlanningStore } from "@/stores/planningStore";
 import { today } from "@/lib/dateUtils";
@@ -36,6 +40,9 @@ export function QuickAddTask({ projects, defaultProject, onAdded, inputRef }: Qu
     mentionQuery === null
       ? []
       : projects.filter((p) => p.name.toLowerCase().includes(mentionQuery.toLowerCase())).slice(0, 5);
+
+  const isListOpen = mentionQuery !== null && (matches.length > 0 || mentionQuery.trim() !== "");
+  const listId = useId();
 
   const clear = () => {
     setText("");
@@ -93,26 +100,47 @@ export function QuickAddTask({ projects, defaultProject, onAdded, inputRef }: Qu
 
   return (
     <div className="relative shrink-0">
-      {matches.length > 0 && (
-        <div className="elev-pop absolute inset-x-0 bottom-full z-50 mb-1.5 max-h-40 overflow-y-auto rounded-2xl bg-popover p-1.5">
-          {matches.map((p, i) => (
-            <button
-              key={p.id}
-              onMouseDown={(e) => {
-                e.preventDefault(); // Keeps the focus in the field
-                selectProject(p);
-              }}
-              className={cn(
-                "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs hover:bg-accent",
-                i === mentionIndex && "bg-accent",
-              )}
-            >
-              <ProjectDot color={p.color} />
-              <span className="truncate">{p.name}</span>
-            </button>
-          ))}
-        </div>
-      )}
+      <AnimatePresence>
+        {isListOpen && (
+          <motion.div
+            id={listId}
+            role="listbox"
+            aria-label="Projects"
+            initial={{ opacity: 0, y: 6, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.97, transition: { duration: 0.12, ease: EASE_LEAVE } }}
+            transition={{ duration: 0.26, ease: EASE_OUT }}
+            // Keeps the focus in the field
+            onMouseDown={(e) => e.preventDefault()}
+            className={cn(
+              popupSurface(),
+              "absolute inset-x-0 bottom-full mb-1.5 max-h-48 origin-bottom-left overflow-y-auto p-1.5",
+            )}
+          >
+            {matches.map((p, i) => (
+              <div
+                key={p.id}
+                id={`${listId}-${i}`}
+                role="option"
+                aria-selected={i === mentionIndex}
+                onPointerMove={() => setMentionIndex(i)}
+                onClick={() => selectProject(p)}
+                className={cn(popupRow, i === mentionIndex && "bg-blue-soft")}
+              >
+                <ListDot color={p.color} />
+                <span className="min-w-0 flex-1 truncate">{p.name}</span>
+                {i === mentionIndex && <CornerDownLeft className="size-3.5 text-ink-2" />}
+              </div>
+            ))}
+            {matches.length === 0 && (
+              <p role="status" className={cn(popupRow, "text-muted-foreground")}>
+                <Folder />
+                <span className="min-w-0 flex-1 truncate">No project called “{mentionQuery.trim()}”</span>
+              </p>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <div
         onClick={() => inputRef.current?.focus()}
@@ -126,6 +154,7 @@ export function QuickAddTask({ projects, defaultProject, onAdded, inputRef }: Qu
               "flex max-w-[45%] shrink-0 items-center gap-1 rounded-full bg-blue-soft py-0.5 pr-1 pl-2 font-semibold text-blue-ink",
             )}
           >
+            <ProjectDot color={project.color} />
             <span className="truncate">{project.name}</span>
             <button
               type="button"
@@ -155,6 +184,11 @@ export function QuickAddTask({ projects, defaultProject, onAdded, inputRef }: Qu
             if (!text.trim()) clear();
           }}
           aria-label="New task"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={isListOpen}
+          aria-controls={isListOpen ? listId : undefined}
+          aria-activedescendant={isListOpen && matches.length > 0 ? `${listId}-${mentionIndex}` : undefined}
           aria-keyshortcuts="n"
           placeholder={project ? "Task title" : focused ? "Add a task, @ for a project" : "Add a task"}
           className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-ink-2"

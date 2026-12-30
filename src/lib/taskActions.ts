@@ -2,7 +2,6 @@ import type { TaskRow } from "@/types/db";
 import type { TaskStatus } from "@/types/task";
 import * as taskQueries from "@/db/queries/tasks";
 import { cancelAutosave, flushAutosave, hasPendingAutosave } from "@/lib/autosave";
-import { confirmAction } from "@/lib/confirm";
 import { emitDataChanged } from "@/lib/dataEvents";
 import { today } from "@/lib/dateUtils";
 import { getNextInstance } from "@/lib/recurrence";
@@ -130,18 +129,32 @@ export async function setTasksStatus(ids: string[], status: TaskStatus): Promise
   return { changed, nextIds };
 }
 
-export async function setTaskStatus(id: string, status: TaskStatus): Promise<void> {
-  await setTasksStatus([id], status);
+/** Fields that were changed, with what they were before */
+export interface FieldChange {
+  id: string;
+  from: Partial<TaskRow>;
+  to: Partial<TaskRow>;
 }
 
-/** Ask before deleting a task, naming how many subtasks go with it. */
-export async function confirmDeleteTask(id: string, title: string): Promise<boolean> {
-  const subtasks = await taskQueries.countDescendants(id);
-  const also = subtasks === 0 ? "" : subtasks === 1 ? " and its step" : ` and its ${subtasks} steps`;
-  return confirmAction({
-    title: "Delete this task?",
-    description: `"${title}"${also} will be permanently deleted.`,
-    confirmLabel: "Delete task",
-    destructive: true,
-  });
+const statusOf = ({ status, completed_at }: TaskRow) => ({ status, completed_at });
+
+/** Everything needed to take a new status back */
+export const statusChanges = ({ changed }: StatusResult): FieldChange[] =>
+  changed.map(({ before, after }) => ({ id: before.id, from: statusOf(before), to: statusOf(after) }));
+
+/**
+ * Put back what was there before, and delete the instances that were planned.
+ * Resolves to how many tasks were changed again in the meantime: those stay as they are.
+ */
+export async function undoChanges(changes: FieldChange[], nextIds: string[] = []): Promise<number> {
+  let skipped = 0;
+  try {
+    for (const { id, from, to } of changes) {
+      if (!(await taskQueries.replaceTaskFields(id, from, to))) skipped++;
+    }
+    await taskQueries.bulkDeleteTasks(nextIds);
+  } finally {
+    emitDataChanged("tasks");
+  }
+  return skipped;
 }

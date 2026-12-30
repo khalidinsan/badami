@@ -1,21 +1,19 @@
-import { useState } from "react";
 import { DropdownMenu as MenuPrimitive } from "radix-ui";
-import { CalendarDays, Check, ChevronRight, Ellipsis, Filter, Inbox, RotateCw, Timer } from "lucide-react";
+import { CalendarDays, Check, Ellipsis, Filter, Inbox, LayoutGrid, RotateCw, Timer } from "lucide-react";
+import { ProjectDot } from "@/components/projects/ProjectDot";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuSeparator,
-  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Tip } from "@/components/ui/tooltip";
+import type { MenuAction, MenuDef } from "@/components/ui/menu";
 import { isMacOS } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import type { ProjectRow, TaskRow } from "@/types/db";
-import { ProjectDot } from "./parts";
 
 export const TEXT_SIZES = [
   { value: "sm", label: "Small", root: "15px", sample: "text-[12px]" },
@@ -70,131 +68,119 @@ export function TodayMenu({
   color,
   onColorChange,
 }: TodayMenuProps) {
-  const [open, setOpen] = useState(false);
-  // In place of the menu, because a submenu beside it doesn't fit in a small window
-  const [choosingProject, setChoosingProject] = useState(false);
-
   const counts = new Map<string, number>();
   for (const { project_id } of tasks) {
     const key = project_id ?? "inbox";
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
   const filterName =
-    filter === "all" ? "All projects" : filter === "inbox" ? "Inbox" : projects.find((p) => p.id === filter)?.name;
+    filter === "all" ? "All projects" : filter === "inbox" ? "No project" : projects.find((p) => p.id === filter)?.name;
 
-  const filterItem = (value: string, icon: React.ReactNode, name: string, count: number) => (
-    <DropdownMenuItem key={value} className="text-xs" onSelect={() => onFilterChange(value)}>
-      <span className="flex w-4 shrink-0 justify-center">{icon}</span>
-      <span className="min-w-0 flex-1 truncate">{name}</span>
-      {filter === value && <Check className="text-primary" aria-label="Chosen" />}
-      <span className="text-muted-foreground tabular-nums">{count}</span>
-    </DropdownMenuItem>
-  );
+  const source = (value: string, icon: MenuAction["icon"], label: string, count: number): MenuAction => ({
+    label,
+    icon,
+    value: String(count),
+    checked: filter === value,
+    onSelect: () => onFilterChange(value),
+  });
+
+  const menu = (): MenuDef => ({
+    groups: [
+      {
+        items: [
+          {
+            label: "Show tasks from",
+            icon: Filter,
+            value: filterName,
+            // Below 560 px it takes the place of the menu
+            groups: [
+              {
+                items: [
+                  source("all", LayoutGrid, "All projects", tasks.length),
+                  counts.has("inbox") && source("inbox", Inbox, "No project", counts.get("inbox")!),
+                  ...projects
+                    .filter((p) => counts.has(p.id))
+                    .map((p) => source(p.id, <ProjectDot color={p.color} />, p.name, counts.get(p.id)!)),
+                ],
+              },
+            ],
+          },
+          {
+            label: refreshing ? "Refreshing" : "Refresh",
+            icon: RotateCw,
+            running: refreshing,
+            keys: isMacOS() ? "⌘R" : ["Ctrl", "R"],
+            stay: true,
+            onSelect: onRefresh,
+          },
+          { label: "Open Planning", icon: CalendarDays, onSelect: onOpenPlanning },
+          onStartTimer && { label: "Start focus without a task", icon: Timer, onSelect: onStartTimer },
+        ],
+      },
+    ],
+  });
 
   return (
-    <DropdownMenu
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        if (next) setChoosingProject(false);
-      }}
-    >
-      <DropdownMenuTrigger asChild>
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          aria-label={refreshing ? "Menu, refreshing" : "Menu"}
-          title={refreshing ? "Refreshing" : "Menu"}
-          className="data-[state=open]:bg-card/70"
+    <DropdownMenu>
+      <Tip label={refreshing ? "Refreshing" : "Menu"}>
+        <DropdownMenuTrigger asChild>
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label={refreshing ? "Menu, refreshing" : "Menu"}
+            className="aria-expanded:bg-card/70"
+          >
+            {refreshing ? <RotateCw className="animate-spin" /> : <Ellipsis />}
+          </Button>
+        </DropdownMenuTrigger>
+      </Tip>
+      <DropdownMenuContent align="end" className="w-[260px]" menu={menu}>
+        <DropdownMenuSeparator />
+        {/* These two keep the menu open, to try more than one */}
+        <DropdownMenuRadioGroup
+          aria-label="Text size"
+          value={textSize}
+          onValueChange={onTextSizeChange}
+          className="flex h-10 items-center gap-0.5 px-2.5 text-[13px] font-medium"
         >
-          {refreshing ? <RotateCw className="animate-spin" /> : <Ellipsis />}
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" collisionPadding={8} className="w-60 max-w-[calc(100vw-16px)]">
-        {choosingProject ? (
-          <>
-            <DropdownMenuLabel className="text-xs font-semibold text-muted-foreground">Show tasks from</DropdownMenuLabel>
-            {filterItem("all", <Filter />, "All projects", tasks.length)}
-            {counts.has("inbox") && filterItem("inbox", <Inbox />, "Inbox", counts.get("inbox")!)}
-            {projects
-              .filter((p) => counts.has(p.id))
-              .map((p) => filterItem(p.id, <ProjectDot color={p.color} />, p.name, counts.get(p.id)!))}
-          </>
-        ) : (
-          <>
-            <DropdownMenuItem
-              className="text-xs"
-              aria-label={`Filter by project: ${filterName}`}
-              onSelect={(e) => {
-                e.preventDefault();
-                setChoosingProject(true);
-              }}
+          <span className="mr-auto">Text size</span>
+          <span className="flex rounded-full bg-track p-0.5">
+            {TEXT_SIZES.map((size) => (
+              <MenuPrimitive.RadioItem
+                key={size.value}
+                value={size.value}
+                aria-label={size.label}
+                onSelect={(e) => e.preventDefault()}
+                className={cn(
+                  "grid h-7 w-8 place-items-center rounded-full font-semibold text-ink-2 outline-none transition-[background-color,color] duration-150 focus:text-blue-ink data-[state=checked]:elev-card data-[state=checked]:bg-card data-[state=checked]:text-blue-ink",
+                  size.sample,
+                )}
+              >
+                A
+              </MenuPrimitive.RadioItem>
+            ))}
+          </span>
+        </DropdownMenuRadioGroup>
+        <DropdownMenuRadioGroup
+          aria-label="Color"
+          value={color}
+          onValueChange={onColorChange}
+          className="flex h-9 items-center gap-1.5 px-2.5 text-[13px] font-medium"
+        >
+          <span className="mr-auto">Color</span>
+          {NOTE_COLORS.map((c) => (
+            <MenuPrimitive.RadioItem
+              key={c.value}
+              value={c.value}
+              aria-label={c.label}
+              onSelect={(e) => e.preventDefault()}
+              style={{ backgroundColor: c.swatch }}
+              className="grid size-[22px] place-items-center rounded-full text-[#0b1430] inset-ring inset-ring-black/10 outline-offset-1 outline-primary transition-transform duration-150 focus:scale-115 data-[state=checked]:outline-2"
             >
-              <Filter />
-              <span className="min-w-0 flex-1 truncate">{filterName}</span>
-              <ChevronRight />
-            </DropdownMenuItem>
-            <DropdownMenuItem className="text-xs" disabled={refreshing} onSelect={onRefresh}>
-              <RotateCw />
-              {refreshing ? "Refreshing" : "Refresh"}
-              <DropdownMenuShortcut>{isMacOS() ? "⌘R" : "Ctrl+R"}</DropdownMenuShortcut>
-            </DropdownMenuItem>
-            <DropdownMenuItem className="text-xs" onSelect={onOpenPlanning}>
-              <CalendarDays />
-              Open Planning
-            </DropdownMenuItem>
-            {onStartTimer && (
-              <DropdownMenuItem className="text-xs" onSelect={onStartTimer}>
-                <Timer />
-                Start focus without a task
-              </DropdownMenuItem>
-            )}
-            <DropdownMenuSeparator />
-            {/* These two keep the menu open, to try more than one */}
-            <DropdownMenuRadioGroup
-              aria-label="Text size"
-              value={textSize}
-              onValueChange={onTextSizeChange}
-              className="flex h-9 items-center gap-0.5 px-2 text-xs"
-            >
-              <span className="mr-auto text-ink-2">Text size</span>
-              {TEXT_SIZES.map((size) => (
-                <MenuPrimitive.RadioItem
-                  key={size.value}
-                  value={size.value}
-                  aria-label={size.label}
-                  title={size.label}
-                  onSelect={(e) => e.preventDefault()}
-                  className={cn(
-                    "grid size-8 place-items-center rounded-full font-semibold outline-none focus:bg-accent data-[state=checked]:text-blue-ink data-[state=checked]:ring-2 data-[state=checked]:ring-primary data-[state=checked]:ring-inset",
-                    size.sample,
-                  )}
-                >
-                  A
-                </MenuPrimitive.RadioItem>
-              ))}
-            </DropdownMenuRadioGroup>
-            <DropdownMenuRadioGroup
-              aria-label="Color"
-              value={color}
-              onValueChange={onColorChange}
-              className="flex h-9 items-center gap-1.5 px-2 text-xs"
-            >
-              <span className="mr-auto text-ink-2">Color</span>
-              {NOTE_COLORS.map((c) => (
-                <MenuPrimitive.RadioItem
-                  key={c.value}
-                  value={c.value}
-                  aria-label={c.label}
-                  title={c.label}
-                  onSelect={(e) => e.preventDefault()}
-                  style={{ backgroundColor: c.swatch }}
-                  className="size-5 rounded-full inset-ring inset-ring-black/10 outline-offset-1 outline-primary transition-transform duration-150 focus:scale-115 data-[state=checked]:outline-2"
-                />
-              ))}
-            </DropdownMenuRadioGroup>
-          </>
-        )}
+              {c.value === color && <Check className="motion-mark size-3" strokeWidth={3} />}
+            </MenuPrimitive.RadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
       </DropdownMenuContent>
     </DropdownMenu>
   );

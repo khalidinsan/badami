@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
-import { PROJECT_ICON_COLORS } from "@/components/projects/ProjectCard";
+import { CircleAlert, TriangleAlert } from "lucide-react";
+import { ProjectDot as Dot } from "@/components/projects/ProjectDot";
 import { cn } from "@/lib/utils";
 import type { ProjectRow } from "@/types/db";
 
@@ -20,14 +21,44 @@ export function useMedia(query: string): boolean {
   );
 }
 
-export function ProjectDot({ color }: Pick<ProjectRow, "color">) {
+/** The colour of a project beside small text */
+export const ProjectDot = ({ color }: Pick<ProjectRow, "color">) => (
+  <Dot color={color} className="mx-0 size-2 rounded-[3px]" />
+);
+
+/** What went wrong, at its own place, always with a way on */
+export function Problem({
+  tone = "danger",
+  text,
+  actions,
+}: {
+  tone?: "danger" | "warning";
+  text: string;
+  actions: { label: string; run: () => void }[];
+}) {
+  const Icon = tone === "danger" ? CircleAlert : TriangleAlert;
   return (
-    <span
-      aria-hidden
+    <div
+      role="alert"
       className={cn(
-        "size-2 shrink-0 rounded-[3px]",
-        PROJECT_ICON_COLORS[color ?? ""] ?? "bg-muted-foreground",
+        "flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl px-2.5 py-1.5 text-xs",
+        tone === "danger"
+          ? "bg-danger-soft text-danger-ink"
+          : "bg-warning-soft text-warning-ink",
       )}
-    />
+    >
+      <Icon aria-hidden className="size-3.5 shrink-0" />
+      <span className="min-w-32 flex-1">{text}</span>
+      {actions.map(({ label, run }) => (
+        <button
+          key={label}
+          type="button"
+          onClick={run}
+          className="rounded-md font-semibold text-blue-ink outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {label}
+        </button>
+      ))}
+    </div>
   );
 }

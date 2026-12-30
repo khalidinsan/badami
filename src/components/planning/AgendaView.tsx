@@ -1,11 +1,14 @@
 import { useEffect, useMemo } from "react";
 import dayjs from "dayjs";
-import { ChevronRight, Flame, ArrowUp, AlertTriangle, AlertCircle } from "lucide-react";
+import { CalendarDays, ChevronRight } from "lucide-react";
 import { TaskCheckbox } from "@/components/tasks/TaskCheckbox";
+import { TaskContextMenu, TaskMenuButton, type TaskMenuOptions } from "@/components/tasks/TaskMenu";
+import { shownPriority } from "@/components/tasks/taskDisplay";
 import { ErrorState } from "@/components/ui/view-state";
 import { useToday } from "@/hooks/useToday";
 import { cn } from "@/lib/utils";
 import { formatDate } from "@/lib/dateUtils";
+import { requestStep } from "@/lib/taskChanges";
 import { AGENDA_DAYS, usePlanningStore } from "@/stores/planningStore";
 import type { TaskRow } from "@/types/db";
 import type { TaskStatus } from "@/types/task";
@@ -16,13 +19,6 @@ interface AgendaViewProps {
   onSelectDate: (date: string) => void;
   onSelectTask: (taskId: string) => void;
 }
-
-const PRIORITY_CONFIG: Record<string, { icon: typeof Flame; color: string; label: string }> = {
-  urgent: { icon: Flame, color: "text-danger-ink", label: "Urgent" },
-  high: { icon: ArrowUp, color: "text-warning-ink", label: "High priority" },
-  medium: { icon: AlertTriangle, color: "text-almond-ink", label: "Medium priority" },
-  low: { icon: AlertCircle, color: "text-blue-ink", label: "Low priority" },
-};
 
 export function AgendaView({ onSelectDate, onSelectTask }: AgendaViewProps) {
   const agenda = usePlanningStore((s) => s.agenda);
@@ -64,7 +60,7 @@ export function AgendaView({ onSelectDate, onSelectTask }: AgendaViewProps) {
           {/* Date header */}
           <button
             type="button"
-            title="Show this day"
+            aria-description="Show this day"
             className="group flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left outline-none transition-colors hover:bg-well focus-visible:ring-2 focus-visible:ring-ring"
             onClick={() => onSelectDate(group.date)}
           >
@@ -88,39 +84,58 @@ export function AgendaView({ onSelectDate, onSelectTask }: AgendaViewProps) {
           {/* Tasks */}
           {group.tasks.map((task) => {
             const isDone = isDoneStatus(task.status);
-            const priority = PRIORITY_CONFIG[task.priority];
+            const priority = shownPriority(task);
+            const menu: TaskMenuOptions = {
+              task,
+              keys: "row",
+              onOpen: () => onSelectTask(task.id),
+              onAddStep: () => {
+                requestStep(task.id);
+                onSelectTask(task.id);
+              },
+              extra: {
+                label: "Show this day",
+                icon: CalendarDays,
+                onSelect: () => onSelectDate(group.date),
+              },
+            };
 
             return (
-              <div
-                key={task.id}
-                className="flex min-h-10 items-center gap-2.5 rounded-xl px-2.5 py-1 transition-colors hover:bg-well"
-              >
-                <TaskTick done={isDone}>
-                  <TaskCheckbox
-                    status={task.status as TaskStatus}
-                    onChange={(status) => void setStatus(task.id, status)}
-                    label={task.title}
-                  />
-                </TaskTick>
-                <button
-                  type="button"
-                  className="flex min-w-0 flex-1 items-center gap-2 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  onClick={() => onSelectTask(task.id)}
-                >
-                  <span className="min-w-0 flex-1">
-                    <TaskTitle done={isDone}>{task.title || "Untitled"}</TaskTitle>
-                  </span>
-                  {priority && (
-                    <priority.icon
-                      aria-label={priority.label}
-                      className={cn("size-3.5 shrink-0", priority.color)}
+              <TaskContextMenu key={task.id} {...menu}>
+                <div className="group flex min-h-10 items-center gap-2.5 rounded-xl px-2.5 py-1 transition-colors hover:bg-well">
+                  <TaskTick done={isDone}>
+                    <TaskCheckbox
+                      status={task.status as TaskStatus}
+                      onChange={(status) => void setStatus(task.id, status)}
+                      label={task.title}
                     />
-                  )}
-                  {task.due_time && (
-                    <span className="shrink-0 text-xs text-ink-2 tabular-nums">{task.due_time}</span>
-                  )}
-                </button>
-              </div>
+                  </TaskTick>
+                  <button
+                    type="button"
+                    className="flex min-w-0 flex-1 items-center gap-2 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    onClick={() => onSelectTask(task.id)}
+                  >
+                    <span className="min-w-0 flex-1">
+                      <TaskTitle done={isDone}>{task.title || "Untitled"}</TaskTitle>
+                    </span>
+                    {priority && (
+                      <priority.icon
+                        aria-label={`Priority: ${priority.label}`}
+                        className={cn("size-3.5 shrink-0", priority.color)}
+                      />
+                    )}
+                    {task.due_time && (
+                      <span className="shrink-0 text-xs text-ink-2 tabular-nums">
+                        {task.due_time}
+                      </span>
+                    )}
+                  </button>
+                  <TaskMenuButton
+                    {...menu}
+                    className="-ml-1 opacity-0 focus-visible:opacity-100 group-hover:opacity-100"
+                  />
+                </div>
+              </TaskContextMenu>
             );
           })}
         </section>

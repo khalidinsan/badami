@@ -7,7 +7,8 @@ const queries = vi.hoisted(() => ({
 }));
 vi.mock("@/db/queries/planning", () => queries);
 vi.mock("@/db/queries/tasks", () => ({}));
-vi.mock("@/lib/taskActions", () => ({ setTaskStatus: vi.fn(), saveNotes: vi.fn() }));
+vi.mock("@/lib/taskActions", () => ({ saveNotes: vi.fn() }));
+vi.mock("@/lib/taskChanges", () => ({ tickTask: vi.fn(), countTasks: vi.fn(), undoAction: vi.fn() }));
 vi.mock("@/lib/dataEvents", () => ({ emitDataChanged: vi.fn() }));
 vi.mock("@/lib/errors", () => ({ toastError: vi.fn() }));
 

@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo } from "react";
+import { create } from "zustand";
 import { useToday } from "@/hooks/useToday";
 import { useTaskStore } from "@/stores/taskStore";
 import * as projectQueries from "@/db/queries/projects";
-import { useDataChanged } from "@/lib/dataEvents";
+import { onDataChanged, useDataChanged } from "@/lib/dataEvents";
 import type { ProjectRow } from "@/types/db";
 
 function refresh() {
@@ -30,15 +31,34 @@ export function useTasks() {
   return store;
 }
 
+// One list for every picker and menu of the window, loaded when the first one needs it
+const useProjectRows = create<{ rows: ProjectRow[] }>(() => ({ rows: [] }));
+let isLoaded = false;
+let isListening = false;
+
+async function loadProjectRows() {
+  try {
+    useProjectRows.setState({ rows: await projectQueries.getProjects() });
+    isLoaded = true;
+  } catch (err) {
+    console.error("Failed to load projects", err);
+  }
+}
+
+/** All projects, archived ones too, for menus of tasks. Empty until they have loaded. */
+export function useAllProjects(): ProjectRow[] {
+  useEffect(() => {
+    if (!isListening) {
+      isListening = true;
+      onDataChanged(["projects"], () => void loadProjectRows());
+      void loadProjectRows();
+    } else if (!isLoaded) void loadProjectRows();
+  }, []);
+  return useProjectRows((s) => s.rows);
+}
+
 /** Active projects, for pickers and groups. */
 export function useActiveProjects(): ProjectRow[] {
-  const [projects, setProjects] = useState<ProjectRow[]>([]);
-  const load = () =>
-    projectQueries
-      .getProjects("active")
-      .then(setProjects)
-      .catch((err) => console.error("Failed to load projects", err));
-  useEffect(() => void load(), []);
-  useDataChanged(["projects"], load);
-  return projects;
+  const projects = useAllProjects();
+  return useMemo(() => projects.filter((p) => p.status === "active"), [projects]);
 }

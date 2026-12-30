@@ -38,7 +38,7 @@ export function HomePage() {
     <div className="@container h-full overflow-y-auto">
       <PageHeader title={greeting()} subtitle={summary(tasks)} />
       <div className="mx-auto max-w-[1400px] space-y-5 px-6 pt-2 pb-24">
-        <div className="grid gap-5 @4xl:grid-cols-[minmax(0,1.75fr)_minmax(0,1fr)]">
+        <div className="grid grid-cols-1 gap-5 @4xl:grid-cols-[minmax(0,1.75fr)_minmax(0,1fr)]">
           <UpNextCard tasks={tasks} />
           <LiveNowCard />
           <TodayCard tasks={tasks} />

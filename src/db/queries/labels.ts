@@ -38,6 +38,14 @@ export async function createLabel(data: {
   return (await getLabelById(id))!;
 }
 
+export async function updateLabel(
+  id: string,
+  data: { name?: string; color?: string },
+): Promise<void> {
+  const result = await db.updateTable("labels").set(data).where("id", "=", id).executeTakeFirst();
+  if (!result.numUpdatedRows) throw new Error("This label no longer exists.");
+}
+
 export async function deleteLabel(id: string): Promise<void> {
   await db.deleteFrom("labels").where("id", "=", id).execute();
 }
@@ -73,6 +81,17 @@ export async function countTasksWithLabel(labelId: string): Promise<number> {
     .where("label_id", "=", labelId)
     .executeTakeFirst();
   return Number(row?.count ?? 0);
+}
+
+/** How many tasks have each label. Labels without tasks are left out. */
+export async function countTasksByLabel(): Promise<Map<string, number>> {
+  const rows = await db
+    .selectFrom("task_labels")
+    .select("label_id")
+    .select(db.fn.countAll<number>().as("count"))
+    .groupBy("label_id")
+    .execute();
+  return new Map(rows.map((row) => [row.label_id, Number(row.count)]));
 }
 
 export async function getLabelsForTasks(

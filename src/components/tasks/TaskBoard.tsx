@@ -1,16 +1,19 @@
 import { useState, useRef, useCallback, useEffect, useId } from "react";
 import { createPortal } from "react-dom";
 import { LayoutGroup, motion } from "framer-motion";
-import { AlertCircle, Clock, ListChecks, Plus } from "lucide-react";
+import { AlertCircle, Clock, Inbox, ListChecks, Plus } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ProgressBar } from "@/components/ui/progress";
+import { EASE_OUT, GLIDE } from "@/components/ui/motion";
+import { Tip } from "@/components/ui/tooltip";
 import { formatDuration } from "@/lib/duration";
 import { cn } from "@/lib/utils";
 import { useTaskStore } from "@/stores/taskStore";
 import type { LabelRow, ProjectRow, TaskRow } from "@/types/db";
 import type { TaskStatus } from "@/types/task";
 import { TaskCheckbox } from "./TaskCheckbox";
+import { TaskContextMenu, TaskMenuButton, type TaskMenuOptions } from "./TaskMenu";
 import { dayLabel, dueInfo, isClosed, shownPriority, STATUSES } from "./taskDisplay";
 
 interface TaskBoardProps {
@@ -19,13 +22,16 @@ interface TaskBoardProps {
   selectedTaskId: string | null;
   /** Finished tasks that are about to leave the board */
   leavingIds?: Set<string>;
+  /** Which shortcuts work on the cards of this page */
+  menuKeys: TaskMenuOptions["keys"];
   onSelectTask: (id: string) => void;
+  /** Open the task with a field for a new step */
+  onAddStep: (id: string) => void;
   onMoveTask: (id: string, status: TaskStatus) => void;
   /** Start a new task. New tasks are always "To do". */
   onAddTask: () => void;
 }
 
-const PANEL = { type: "spring", stiffness: 420, damping: 34 } as const;
 /** More cards than this jump to their new place instead of sliding */
 const MAX_SLIDING = 100;
 
@@ -34,13 +40,16 @@ export function TaskBoard({
   projects,
   selectedTaskId,
   leavingIds,
+  menuKeys,
   onSelectTask,
+  onAddStep,
   onMoveTask,
   onAddTask,
 }: TaskBoardProps) {
   const [draggingId, setDraggingId] = useState<string | null>(null);
-  const [ghostPos, setGhostPos] = useState<{ x: number; y: number } | null>(null);
-  const [ghostTitle, setGhostTitle] = useState("");
+  // The card that follows the pointer. After a drop it settles in `home`, and then goes.
+  const [ghost, setGhost] = useState<{ x: number; y: number; width: number; home?: boolean } | null>(null);
+  const draggingTask = tasks.find((t) => t.id === draggingId);
   const [hoverCol, setHoverCol] = useState<TaskStatus | null>(null);
   const taskLabels = useTaskStore((s) => s.taskLabels);
   const subtaskProgress = useTaskStore((s) => s.subtaskProgress);
@@ -63,7 +72,11 @@ export function TaskBoard({
     (e: React.PointerEvent, task: TaskRow) => {
       // Only left/primary pointer
       if (e.button !== 0 && e.pointerType === "mouse") return;
+      // An open menu or dialog of the card is not the card
+      if (!e.currentTarget.contains(e.target as Node)) return;
 
+      const card = e.currentTarget.getBoundingClientRect();
+      const grab = { x: e.clientX - card.left, y: e.clientY - card.top };
       const startX = e.clientX;
       const startY = e.clientY;
       let dragging = false;
@@ -72,12 +85,7 @@ export function TaskBoard({
         let found: TaskStatus | null = null;
         columnElsRef.current.forEach((el, key) => {
           const rect = el.getBoundingClientRect();
-          if (
-            clientX >= rect.left &&
-            clientX <= rect.right &&
-            clientY >= rect.top &&
-            clientY <= rect.bottom
-          ) {
+          if (clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom) {
             found = key as TaskStatus;
           }
         });
@@ -92,13 +100,12 @@ export function TaskBoard({
         if (!dragging && Math.sqrt(dx * dx + dy * dy) > 6) {
           dragging = true;
           setDraggingId(task.id);
-          setGhostTitle(task.title);
           document.body.style.cursor = "grabbing";
           document.body.style.webkitUserSelect = "none";
         }
 
         if (dragging) {
-          setGhostPos({ x: ev.clientX, y: ev.clientY });
+          setGhost({ x: ev.clientX - grab.x, y: ev.clientY - grab.y, width: card.width });
           updateHoverCol(ev.clientX, ev.clientY);
         }
       };
@@ -116,10 +123,15 @@ export function TaskBoard({
           else if (col && col !== task.status) onMoveTask(task.id, col);
         }
 
+        const moved = dragging && ev.type === "pointerup" && hoverColRef.current && hoverColRef.current !== task.status;
         hoverColRef.current = null;
-        setDraggingId(null);
-        setGhostPos(null);
         setHoverCol(null);
+        if (!dragging) return;
+        if (moved) {
+          // The card in the new column takes over
+          setDraggingId(null);
+          setGhost(null);
+        } else setGhost({ x: card.left, y: card.top, width: card.width, home: true });
       };
 
       document.addEventListener("pointermove", handleMove);
@@ -130,6 +142,13 @@ export function TaskBoard({
   );
 
   const slides = tasks.length <= MAX_SLIDING;
+
+  const cardOf = (task: TaskRow) => ({
+    task,
+    projectName: projects.find((p) => p.id === task.project_id)?.name,
+    labels: taskLabels.get(task.id),
+    progress: subtaskProgress.get(task.id),
+  });
 
   return (
     <LayoutGroup id={groupId}>
@@ -149,7 +168,7 @@ export function TaskBoard({
               className="relative flex min-w-50 flex-1 flex-col"
             >
               {isOver && (
-                <div className="pointer-events-none absolute -inset-1.5 rounded-3xl bg-blue-soft/70 ring-2 ring-primary/40" />
+                <div className="pointer-events-none absolute -inset-1.5 rounded-3xl bg-blue-soft/70 ring-[1.5px] ring-primary" />
               )}
 
               {/* Column header */}
@@ -158,16 +177,17 @@ export function TaskBoard({
                 <h2 className="text-sm font-semibold">{col.label}</h2>
                 <span className="text-[13px] tabular-nums text-muted-foreground">{columnTasks.length}</span>
                 {col.value === "todo" && (
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    className="ml-auto"
-                    aria-label="New task"
-                    title="New task"
-                    onClick={onAddTask}
-                  >
-                    <Plus />
-                  </Button>
+                  <Tip label="New task" keys={menuKeys === "tasks" ? "N" : undefined}>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      className="ml-auto"
+                      aria-label="New task"
+                      onClick={onAddTask}
+                    >
+                      <Plus />
+                    </Button>
+                  </Tip>
                 )}
               </div>
 
@@ -183,13 +203,16 @@ export function TaskBoard({
                       layoutDependency={tasks}
                       initial={false}
                       animate={{ opacity: leavingIds?.has(task.id) ? 0 : 1 }}
-                      transition={{ layout: PANEL, opacity: { duration: 0.2, delay: 0.5 } }}
+                      transition={{ layout: GLIDE, opacity: { duration: 0.2, delay: 0.5 } }}
                     >
                       <BoardCard
-                        task={task}
-                        projectName={projects.find((p) => p.id === task.project_id)?.name}
-                        labels={taskLabels.get(task.id)}
-                        progress={subtaskProgress.get(task.id)}
+                        {...cardOf(task)}
+                        menu={{
+                          task,
+                          keys: menuKeys,
+                          onOpen: () => onSelectTask(task.id),
+                          onAddStep: () => onAddStep(task.id),
+                        }}
                         selected={selectedTaskId === task.id}
                         dragging={draggingId === task.id}
                         justCompleted={task.status === "done" && before !== undefined && before !== "done"}
@@ -201,10 +224,18 @@ export function TaskBoard({
                   );
                 })}
 
-                {columnTasks.length === 0 && (
-                  <div className="rounded-2xl border border-dashed border-input py-8 text-center text-xs text-muted-foreground">
-                    {isOver ? "Drop here" : "No tasks"}
+                {/* The place opens before the card is let go */}
+                {isOver && draggingTask?.status !== col.value ? (
+                  <div className="motion-step grid h-20 place-items-center rounded-2xl border-[1.5px] border-dashed border-primary text-xs font-semibold text-blue-ink">
+                    Drop here
                   </div>
+                ) : (
+                  columnTasks.length === 0 && (
+                    <div className="flex flex-col items-center gap-2 rounded-2xl bg-card/50 py-8 text-xs text-muted-foreground">
+                      <Inbox className="size-4" />
+                      No tasks here
+                    </div>
+                  )
                 )}
               </div>
             </section>
@@ -213,23 +244,28 @@ export function TaskBoard({
       </div>
 
       {/* Drag ghost, in the body so it's above everything */}
-      {ghostPos &&
-        draggingId &&
+      {ghost &&
+        draggingTask &&
         createPortal(
-          <div
-            style={{
-              position: "fixed",
-              left: ghostPos.x - 12,
-              top: ghostPos.y - 12,
-              width: 260,
-              pointerEvents: "none",
-              zIndex: 9999,
-              transform: "rotate(2deg)",
+          <motion.div
+            className="pointer-events-none fixed top-0 left-0 z-[9999]"
+            style={{ width: ghost.width }}
+            initial={{ x: ghost.x, y: ghost.y, rotate: 0, scale: 1 }}
+            animate={{ x: ghost.x, y: ghost.y, rotate: ghost.home ? 0 : 1.5, scale: ghost.home ? 1 : 1.02 }}
+            transition={{
+              duration: ghost.home ? 0.26 : 0,
+              ease: EASE_OUT,
+              rotate: { duration: 0.2 },
+              scale: { duration: 0.2 },
             }}
-            className="elev-pop rounded-2xl bg-card p-3.5"
+            onAnimationComplete={() => {
+              if (!ghost.home) return;
+              setDraggingId(null);
+              setGhost(null);
+            }}
           >
-            <span className="block text-sm leading-snug font-medium">{ghostTitle}</span>
-          </div>,
+            <BoardCard {...cardOf(draggingTask)} lifted />
+          </motion.div>,
           document.body,
         )}
     </LayoutGroup>
@@ -241,13 +277,18 @@ interface BoardCardProps {
   projectName?: string;
   labels?: LabelRow[];
   progress?: { done: number; total: number };
-  selected: boolean;
-  dragging: boolean;
-  justCompleted: boolean;
-  onPointerDown: (e: React.PointerEvent) => void;
-  onOpen: () => void;
-  onStatusChange: (status: TaskStatus) => void;
+  selected?: boolean;
+  dragging?: boolean;
+  /** Follows the pointer. A picture of the card, nothing in it works. */
+  lifted?: boolean;
+  justCompleted?: boolean;
+  menu?: TaskMenuOptions;
+  onPointerDown?: (e: React.PointerEvent) => void;
+  onOpen?: () => void;
+  onStatusChange?: (status: TaskStatus) => void;
 }
+
+const NOTHING = () => {};
 
 function BoardCard({
   task,
@@ -256,23 +297,27 @@ function BoardCard({
   progress,
   selected,
   dragging,
+  lifted,
   justCompleted,
+  menu,
   onPointerDown,
-  onOpen,
-  onStatusChange,
+  onOpen = NOTHING,
+  onStatusChange = NOTHING,
 }: BoardCardProps) {
   const closed = isClosed(task);
   const priority = shownPriority(task);
   const due = dueInfo(task);
 
-  return (
+  const card = (
     <div
+      inert={lifted}
       onPointerDown={onPointerDown}
       className={cn(
-        "surface-card cursor-grab p-3.5 select-none transition-[box-shadow,opacity] duration-150 hover:elev-raised",
+        "group surface-card cursor-grab p-3.5 select-none transition-[box-shadow,opacity] duration-150 hover:elev-raised",
         // An outline, because the shadow of the card takes the place of a ring
         selected && "outline-2 outline-primary/50",
         dragging && "opacity-40",
+        lifted && "elev-pop",
       )}
     >
       <div className="flex items-start gap-2.5">
@@ -306,37 +351,35 @@ function BoardCard({
         >
           {task.title}
         </button>
+        {menu && (
+          <TaskMenuButton
+            {...menu}
+            className="-mt-0.5 -mr-1.5 opacity-0 focus-visible:opacity-100 group-hover:opacity-100"
+          />
+        )}
       </div>
 
       {progress && (
-        <ProgressBar
-          value={progress.done / progress.total}
-          label={`Steps of ${task.title}`}
-          className="mt-3 h-1"
-        />
+        <ProgressBar value={progress.done / progress.total} label={`Steps of ${task.title}`} className="mt-3 h-1" />
       )}
 
       <div className="mt-2.5 flex flex-wrap items-center gap-1.5 empty:hidden">
-        {projectName && (
-          <Badge className="block max-w-full truncate">{projectName}</Badge>
-        )}
+        {projectName && <Badge className="block max-w-full truncate">{projectName}</Badge>}
         {task.status === "done" && task.completed_at ? (
-          <Badge variant="success" title="Finished">
+          <Badge variant="success">
+            <span className="sr-only">Finished </span>
             {dayLabel(task.completed_at)}
           </Badge>
         ) : (
           due && (
-            <Badge
-              variant={due.state === "overdue" ? "destructive" : due.state === "today" ? "warning" : "secondary"}
-              title={due.state === "overdue" ? "Overdue" : "Due"}
-            >
+            <Badge variant={due.state === "overdue" ? "destructive" : due.state === "today" ? "warning" : "secondary"}>
               {due.state === "overdue" && <AlertCircle aria-label="Overdue" />}
               {due.label}
             </Badge>
           )
         )}
         {priority && (
-          <Badge variant="secondary" title="Priority">
+          <Badge variant="secondary">
             <priority.icon className={priority.color} />
             {priority.label}
           </Badge>
@@ -348,18 +391,19 @@ function BoardCard({
           </Badge>
         ))}
         {!!task.estimated_min && (
-          <span className="flex items-center gap-1 text-xs text-muted-foreground" title="Estimate">
-            <Clock className="size-3" />
+          <span className="flex items-center gap-1 text-xs text-muted-foreground">
+            <Clock className="size-3" aria-label="Estimate" />
             {formatDuration(task.estimated_min)}
           </span>
         )}
         {progress && (
-          <span className="ml-auto flex items-center gap-1 text-xs tabular-nums text-muted-foreground" title="Steps done">
-            <ListChecks className="size-3.5" />
+          <span className="ml-auto flex items-center gap-1 text-xs tabular-nums text-muted-foreground">
+            <ListChecks className="size-3.5" aria-label="Steps done" />
             {progress.done} of {progress.total}
           </span>
         )}
       </div>
     </div>
   );
+  return menu ? <TaskContextMenu {...menu}>{card}</TaskContextMenu> : card;
 }

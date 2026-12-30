@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
+import { motion } from "framer-motion";
 import {
   Inbox,
   Star,
@@ -6,15 +7,16 @@ import {
   CalendarClock,
   CalendarRange,
   AlertCircle,
-  FolderKanban,
-  Tag,
   CheckSquare,
   ChevronRight,
 } from "lucide-react";
+import { ProjectDot } from "@/components/projects/ProjectDot";
+import { Collapse, GLIDE, RollingNumber } from "@/components/ui/motion";
 import { cn } from "@/lib/utils";
 import { useTaskStore } from "@/stores/taskStore";
 import type { ProjectRow, LabelRow } from "@/types/db";
 import type { SmartListType } from "@/types/task";
+import { Dot } from "./taskOptions";
 
 interface SmartListDef {
   type: SmartListType;
@@ -57,13 +59,15 @@ export function TaskSidebar({
   dragHoverProjectId,
 }: TaskSidebarProps) {
   const smartListCounts = useTaskStore((s) => s.smartListCounts);
+  const pill = useId();
   const isAllActive = !activeFilter.smart_list && !activeFilter.project_id && !activeFilter.label_id;
 
   return (
     <aside aria-label="Task lists" className="sidebar-scroll h-full w-52 shrink-0 space-y-4 pr-1 pb-24 pl-6">
       <div className="space-y-0.5">
         <SidebarItem
-          icon={CheckSquare}
+          pill={pill}
+          icon={<CheckSquare />}
           label="All tasks"
           active={isAllActive}
           onClick={() => onSelectSmartList(undefined)}
@@ -72,8 +76,9 @@ export function TaskSidebar({
           const count = smartListCounts[sl.type] ?? 0;
           return (
             <SidebarItem
+              pill={pill}
               key={sl.type}
-              icon={sl.icon}
+              icon={<sl.icon />}
               label={sl.label}
               active={activeFilter.smart_list === sl.type}
               count={count}
@@ -92,17 +97,17 @@ export function TaskSidebar({
               data-droppable-project={isDraggingTask ? p.id : undefined}
               className={cn(
                 "rounded-xl transition-colors",
-                isDraggingTask && "cursor-copy ring-1 ring-input ring-inset",
-                isDraggingTask && dragHoverProjectId === p.id && "bg-blue-soft ring-primary/50",
+                isDraggingTask && "cursor-copy bg-card/70 ring-1 ring-input ring-inset",
+                isDraggingTask && dragHoverProjectId === p.id && "bg-blue-soft ring-[1.5px] ring-primary",
               )}
             >
               <SidebarItem
-                icon={FolderKanban}
+                pill={pill}
+                icon={<ProjectDot color={p.color} />}
                 label={p.name}
                 active={activeFilter.project_id === p.id}
                 onClick={() => {
-                  if (!isDraggingTask)
-                    onSelectProject(activeFilter.project_id === p.id ? undefined : p.id);
+                  if (!isDraggingTask) onSelectProject(activeFilter.project_id === p.id ? undefined : p.id);
                 }}
               />
             </div>
@@ -114,12 +119,12 @@ export function TaskSidebar({
               className={cn(
                 "flex h-8 items-center gap-2 rounded-xl px-2.5 text-[13px] ring-1 transition-colors ring-inset",
                 dragHoverProjectId === "__inbox__"
-                  ? "bg-blue-soft text-blue-ink ring-primary/50"
+                  ? "bg-blue-soft text-blue-ink ring-[1.5px] ring-primary"
                   : "text-ink-2 ring-input",
               )}
             >
               <Inbox className="size-4 shrink-0" />
-              <span>Move to Inbox</span>
+              <span>No project</span>
             </div>
           )}
         </SidebarSection>
@@ -129,11 +134,11 @@ export function TaskSidebar({
         <SidebarSection title="Labels">
           {labels.map((label) => (
             <SidebarItem
+              pill={pill}
               key={label.id}
-              icon={Tag}
+              icon={<Dot color={label.color} className="mx-[3px] size-2.5" />}
               label={label.name}
               active={activeFilter.label_id === label.id}
-              dot={label.color}
               onClick={() => onSelectLabel(activeFilter.label_id === label.id ? undefined : label.id)}
             />
           ))}
@@ -154,40 +159,45 @@ function SidebarSection({ title, children }: { title: string; children: ReactNod
         className="mb-1 flex h-6 w-full items-center gap-1 rounded-md px-2.5 text-[11px] font-semibold text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
       >
         {title}
-        <ChevronRight className={cn("size-3 transition-transform", open && "rotate-90")} />
+        <ChevronRight className={cn("size-3 transition-transform duration-200 ease-out-quint", open && "rotate-90")} />
       </button>
-      {open && <div className="space-y-0.5">{children}</div>}
+      <Collapse open={open}>
+        <div className="space-y-0.5">{children}</div>
+      </Collapse>
     </section>
   );
 }
 
 interface SidebarItemProps {
-  icon: React.ComponentType<{ className?: string }>;
+  /** Shared by the list, so the mark of the chosen one glides */
+  pill: string;
+  icon: ReactNode;
   label: string;
   active?: boolean;
   count?: number;
   urgent?: boolean;
-  /** Color of a dot that replaces the icon */
-  dot?: string;
   onClick: () => void;
 }
 
-function SidebarItem({ icon: Icon, label, active, count, urgent, dot, onClick }: SidebarItemProps) {
+function SidebarItem({ pill, icon, label, active, count, urgent, onClick }: SidebarItemProps) {
   return (
     <button
       type="button"
       aria-current={active || undefined}
       onClick={onClick}
       className={cn(
-        "flex h-8 w-full items-center gap-2 rounded-xl px-2.5 text-left text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
-        active ? "bg-card font-semibold text-blue-ink dark:bg-blue-soft" : "text-ink-2 hover:bg-card/70 hover:text-foreground",
+        "relative flex h-8 w-full items-center gap-2 rounded-xl px-2.5 text-left text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring [&>svg]:size-4 [&>svg]:shrink-0 *:relative",
+        active ? "font-semibold text-blue-ink" : "text-ink-2 hover:bg-card/70 hover:text-foreground",
       )}
     >
-      {dot ? (
-        <span className="mx-[3px] size-2.5 shrink-0 rounded-full" style={{ backgroundColor: dot }} />
-      ) : (
-        <Icon className="size-4 shrink-0" />
+      {active && (
+        <motion.span
+          layoutId={pill}
+          transition={GLIDE}
+          className="elev-card absolute! inset-0 rounded-xl bg-card dark:bg-blue-soft"
+        />
       )}
+      {icon}
       <span className="flex-1 truncate">{label}</span>
       {count !== undefined && count > 0 && (
         <span
@@ -196,7 +206,7 @@ function SidebarItem({ icon: Icon, label, active, count, urgent, dot, onClick }:
             urgent ? "bg-danger-soft text-danger-ink" : active ? "text-blue-ink" : "bg-track text-ink-2",
           )}
         >
-          {count}
+          <RollingNumber value={count} />
         </span>
       )}
     </button>

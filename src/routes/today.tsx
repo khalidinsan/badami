@@ -11,7 +11,7 @@ function TodayPage() {
     <>
       <StickyNote />
       {/* Above the field for a new task */}
-      <Toaster richColors position="bottom-center" offset={{ bottom: 60 }} mobileOffset={{ bottom: 60 }} />
+      <Toaster position="center" bottom={60} />
     </>
   );
 }

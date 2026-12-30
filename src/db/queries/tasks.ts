@@ -570,7 +570,7 @@ export async function reorderTasks(
 
 export async function bulkUpdateTasks(
   ids: string[],
-  data: { priority?: string; project_id?: string | null },
+  data: Partial<Pick<TaskRow, "priority" | "project_id" | "due_date" | "due_time">>,
 ): Promise<void> {
   if (ids.length === 0) return;
   await db

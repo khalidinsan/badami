@@ -1,6 +1,7 @@
 import { AlertCircle, ChevronRight, Clock, ListChecks, Repeat, Star } from "lucide-react";
 import { TaskCheckbox } from "@/components/tasks/TaskCheckbox";
 import { TaskTitle } from "@/components/tasks/TaskTitle";
+import { Tip } from "@/components/ui/tooltip";
 import { dueInfo, isClosed, shownPriority } from "@/components/tasks/taskDisplay";
 import { formatDuration } from "@/lib/duration";
 import { cn } from "@/lib/utils";
@@ -91,61 +92,68 @@ export function TaskItem({
         </TaskTitle>
 
         {hasChildren && subtaskProgress && (
-          <span
-            className="hidden shrink-0 items-center gap-1 text-xs tabular-nums text-muted-foreground @md:flex"
-            title="Steps done"
-          >
-            <ListChecks className="size-3.5" />
+          <span className="hidden shrink-0 items-center gap-1 text-xs tabular-nums text-muted-foreground @md:flex">
+            <ListChecks className="size-3.5" aria-label="Steps done" />
             {subtaskProgress.done} of {subtaskProgress.total}
           </span>
         )}
 
         {labels.length > 0 && (
-          <span className="hidden shrink-0 gap-1 @xs:flex">
-            {labels.map((label) => (
-              <span
-                key={label.id}
-                className="inline-block size-2 rounded-full"
-                style={{ backgroundColor: label.color }}
-                title={label.name}
-              />
-            ))}
-          </span>
+          <Tip label={labels.map((l) => l.name).join(", ")}>
+            <span className="hidden shrink-0 gap-1 @xs:flex">
+              {labels.map((label) => (
+                <span
+                  key={label.id}
+                  role="img"
+                  aria-label={label.name}
+                  className="inline-block size-2 rounded-full"
+                  style={{ backgroundColor: label.color }}
+                />
+              ))}
+            </span>
+          </Tip>
         )}
       </button>
 
       {/* Right side info */}
       <div className="flex shrink-0 items-center gap-2.5 text-xs text-muted-foreground">
         {onToggleStar && (
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              onToggleStar(task.id);
-            }}
-            className={cn(
-              "size-6 items-center justify-center rounded-md transition-[color,opacity,transform] duration-150 hover:bg-track active:scale-90",
-              task.is_starred
-                ? "flex text-almond"
-                : "hidden text-muted-foreground opacity-0 @md:flex group-hover:opacity-100 focus-visible:opacity-100",
-            )}
-            title={task.is_starred ? "Unstar" : "Star"}
-            aria-label={task.is_starred ? "Unstar" : "Star"}
-          >
-            <Star className={cn("size-3.5", task.is_starred && "fill-current")} />
-          </button>
+          <Tip label={task.is_starred ? "Unstar" : "Star"}>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleStar(task.id);
+              }}
+              className={cn(
+                "size-6 items-center justify-center rounded-md transition-[color,opacity,transform] duration-150 hover:bg-track active:scale-90",
+                task.is_starred
+                  ? "flex text-almond"
+                  : "hidden text-muted-foreground opacity-0 @md:flex group-hover:opacity-100 focus-visible:opacity-100",
+              )}
+              aria-label={task.is_starred ? "Unstar" : "Star"}
+            >
+              <Star
+                key={task.is_starred}
+                className={cn("size-3.5", task.is_starred && "motion-mark fill-current")}
+              />
+            </button>
+          </Tip>
         )}
 
         {priority && (
-          <span className={cn("flex items-center gap-1 font-medium", priority.color)} title={`Priority: ${priority.label}`}>
-            <priority.icon className="size-3.5" aria-hidden />
-            {/* Only its icon is seen where there is little room */}
-            <span className="@max-xl:sr-only">{priority.label}</span>
-          </span>
+          <Tip label={`Priority: ${priority.label}`}>
+            <span className={cn("flex items-center gap-1 font-medium", priority.color)}>
+              <priority.icon className="size-3.5" aria-hidden />
+              {/* Only its icon is seen where there is little room */}
+              <span className="@max-xl:sr-only">{priority.label}</span>
+            </span>
+          </Tip>
         )}
 
         {!!task.estimated_min && (
-          <span className="hidden items-center gap-1 @lg:flex" title="Estimate">
-            <Clock className="size-3" />
+          <span className="hidden items-center gap-1 @lg:flex">
+            <Clock className="size-3" aria-label="Estimate" />
             {formatDuration(task.estimated_min)}
           </span>
         )}
@@ -157,7 +165,6 @@ export function TaskItem({
               due.state === "overdue" && "font-medium text-danger-ink",
               due.state === "today" && "font-medium text-warning-ink",
             )}
-            title={due.state === "overdue" ? "Overdue" : "Due"}
           >
             {due.state === "overdue" && <AlertCircle className="size-3" aria-label="Overdue" />}
             {due.label}

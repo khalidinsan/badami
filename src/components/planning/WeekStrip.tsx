@@ -43,9 +43,7 @@ export function WeekStrip({ selectedDate, events, onSelect, className }: WeekStr
   return (
     <section aria-label="Week" className={cn("surface-card p-3", className)}>
       <div className="flex items-center gap-1 pb-2 pl-2">
-        <h2 className="flex-1 truncate font-display text-[15px] font-semibold">
-          {selected.format("MMMM YYYY")}
-        </h2>
+        <h2 className="flex-1 truncate font-display text-[15px] font-semibold">{selected.format("MMMM YYYY")}</h2>
         {selectedDate !== today && (
           <Button size="sm" variant="ghost" className="h-7 text-blue-ink" onClick={() => onSelect(today)}>
             Today
@@ -61,8 +59,7 @@ export function WeekStrip({ selectedDate, events, onSelect, className }: WeekStr
       <div className="grid grid-cols-7 gap-1">
         {days.map(({ day, date, total, done }) => {
           const isSelected = date === selectedDate;
-          const load =
-            total === 0 ? "nothing planned" : `${total} ${total === 1 ? "task" : "tasks"}, ${done} done`;
+          const load = total === 0 ? "nothing planned" : `${total} ${total === 1 ? "task" : "tasks"}, ${done} done`;
           return (
             <button
               key={date}
@@ -70,7 +67,6 @@ export function WeekStrip({ selectedDate, events, onSelect, className }: WeekStr
               aria-pressed={isSelected}
               aria-current={date === today ? "date" : undefined}
               aria-label={`${day.format("dddd, MMMM D")}, ${load}`}
-              title={load}
               onClick={() => onSelect(date)}
               className={cn(
                 "relative flex flex-col items-center rounded-xl py-2.5 outline-none transition-[background-color,transform] duration-150 active:scale-[0.97] focus-visible:ring-2 focus-visible:ring-ring",

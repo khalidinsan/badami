@@ -1,19 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { toast } from "sonner";
 import { useTabActive } from "@/components/layout/TabActive";
 import { getTasksForDateWithOverdue } from "@/db/queries/planning";
 import { getProjects } from "@/db/queries/projects";
-import { bulkDeleteTasks, replaceTaskFields } from "@/db/queries/tasks";
 import { useToday } from "@/hooks/useToday";
-import { emitDataChanged, useDataChanged } from "@/lib/dataEvents";
+import { useDataChanged } from "@/lib/dataEvents";
 import { today as todayNow } from "@/lib/dateUtils";
 import { toastError } from "@/lib/errors";
-import { setTasksStatus, type StatusResult } from "@/lib/taskActions";
+import { setTasksStatus } from "@/lib/taskActions";
+import { answerStatus, requestStep } from "@/lib/taskChanges";
+import { openTarget } from "@/lib/openTarget";
+import type { TaskMenuOptions } from "@/components/tasks/TaskMenu";
 import { usePomodoroStore } from "@/stores/pomodoroStore";
 import type { TaskRow } from "@/types/db";
 
-export const isOpenTask = (task: Pick<TaskRow, "status">) =>
-  task.status === "todo" || task.status === "in_progress";
+export const isOpenTask = (task: Pick<TaskRow, "status">) => task.status === "todo" || task.status === "in_progress";
 
 export interface HomeTasks {
   loaded: boolean;
@@ -32,25 +32,20 @@ export interface HomeTasks {
   setDone: (task: TaskRow, done: boolean) => Promise<void>;
 }
 
-async function undoStatus({ changed, nextIds }: StatusResult) {
-  try {
-    let skipped = 0;
-    for (const { before, after } of changed) {
-      const isBack = await replaceTaskFields(
-        before.id,
-        { status: before.status, completed_at: before.completed_at },
-        { status: after.status, completed_at: after.completed_at },
-      );
-      if (!isBack) skipped++;
-    }
-    await bulkDeleteTasks(nextIds);
-    if (skipped > 0) toast.info("Some tasks were changed in the meantime, so they stay as they are.");
-  } catch (err) {
-    toastError("Couldn't undo", err, () => void undoStatus({ changed, nextIds }));
-  } finally {
-    emitDataChanged("tasks");
-  }
-}
+/** Opens a task in Tasks */
+export const openTask = (id: string) => openTarget(`/tasks?selected=${encodeURIComponent(id)}`);
+
+export const homeMenu = (task: TaskRow): TaskMenuOptions => ({
+  task,
+  keys: "row",
+  onOpen: () => openTask(task.id),
+  onAddStep: () => {
+    requestStep(task.id);
+    openTask(task.id);
+  },
+  // The card has the buttons of the timer
+  opensTimer: false,
+});
 
 /** First what is late, then by the time it is due */
 function byUrgency(a: TaskRow, b: TaskRow) {
@@ -103,12 +98,7 @@ export function useHomeTasks(): HomeTasks {
     setTasks((all) => all?.map((t) => (t.id === task.id ? { ...t, status } : t)) ?? null);
     try {
       const result = await setTasksStatus([task.id], status);
-      if (done && result.changed.length > 0) {
-        toast.success(`"${task.title || "Untitled"}" is done`, {
-          duration: 10_000,
-          action: { label: "Undo", onClick: () => void undoStatus(result) },
-        });
-      }
+      if (done) answerStatus(result, status);
     } catch (err) {
       toastError("Couldn't update the task", err);
     }
@@ -128,8 +118,7 @@ export function useHomeTasks(): HomeTasks {
     projects,
     open,
     closed,
-    next:
-      open.find((t) => t.id === focusedId) ?? open.find((t) => t.status === "in_progress") ?? open[0],
+    next: open.find((t) => t.id === focusedId) ?? open.find((t) => t.status === "in_progress") ?? open[0],
     setDone,
   };
 }

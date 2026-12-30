@@ -1,13 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import dayjs from "dayjs";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { CalendarCheck, Check, ChevronDown, Pin, X } from "lucide-react";
+import { Check, ChevronDown, Pin, X } from "lucide-react";
 import { isDoneStatus, SETTLE, TaskTick } from "@/components/planning/TaskDone";
+import { RowsSkeleton } from "@/components/planning/RowsSkeleton";
 import { nextStatus, TaskCheckbox } from "@/components/tasks/TaskCheckbox";
+import { TaskContextMenu, TaskMenuButton, type TaskMenuOptions } from "@/components/tasks/TaskMenu";
 import { Art } from "@/components/ui/art";
 import { Button } from "@/components/ui/button";
+import { CloseButton } from "@/components/ui/dialog";
+import { Collapse } from "@/components/ui/motion";
+import { Plate } from "@/components/ui/plate";
 import { ProgressBar } from "@/components/ui/progress";
-import { ErrorState, LoadingState } from "@/components/ui/view-state";
+import { Tip } from "@/components/ui/tooltip";
+import { ErrorState } from "@/components/ui/view-state";
 import * as projectQueries from "@/db/queries/projects";
 import * as taskQueries from "@/db/queries/tasks";
 import { usePlanning } from "@/hooks/usePlanning";
@@ -19,7 +25,8 @@ import { useDataChanged } from "@/lib/dataEvents";
 import { formatDuration } from "@/lib/duration";
 import { toastError } from "@/lib/errors";
 import { isMacOS } from "@/lib/platform";
-import { confirmDeleteTask, discardTaskEdits, flushTaskEdits } from "@/lib/taskActions";
+import { flushTaskEdits } from "@/lib/taskActions";
+import { askDeleteTasks, requestStep } from "@/lib/taskChanges";
 import { cn } from "@/lib/utils";
 import type { TaskRow, ProjectRow } from "@/types/db";
 import type { TaskStatus } from "@/types/task";
@@ -31,8 +38,7 @@ import { useSettingsStore } from "@/stores/settingsStore";
 import { NowCard } from "./NowCard";
 import { CAPTION, ProjectDot, QUICK, useMedia } from "./parts";
 import { QuickAddTask } from "./QuickAddTask";
-import type { StickyTaskActionsProps } from "./StickyTaskActions";
-import { StickyTaskExpand } from "./StickyTaskExpand";
+import { StickyTaskExpand, type StickyTaskActions } from "./StickyTaskExpand";
 import { NOTE_COLORS, NOTE_LIGHT, TEXT_SIZES, TodayMenu } from "./TodayMenu";
 
 type SectionName = "overdue" | "today" | "done";
@@ -55,16 +61,7 @@ const byUrgency = (a: TaskRow, b: TaskRow) =>
 
 export function StickyNote() {
   const today = useToday();
-  const {
-    tasks: todayTasks,
-    overdue: overdueTasks,
-    errors,
-    load,
-    refresh,
-    setStatus,
-    updateTask,
-    deleteTask,
-  } = usePlanning();
+  const { tasks: todayTasks, overdue: overdueTasks, errors, load, refresh, setStatus } = usePlanning();
   const [projects, setProjects] = useState<ProjectRow[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
@@ -131,8 +128,7 @@ export function StickyNote() {
 
   const allTasks = [...(overdueTasks ?? []), ...(todayTasks ?? [])];
   const isShown = (t: TaskRow) =>
-    filterProjectId === "all" ||
-    (filterProjectId === "inbox" ? !t.project_id : t.project_id === filterProjectId);
+    filterProjectId === "all" || (filterProjectId === "inbox" ? !t.project_id : t.project_id === filterProjectId);
   const isLate = (t: TaskRow) => !!t.due_date && t.due_date < today;
 
   const todayShown = (todayTasks ?? []).filter(isShown);
@@ -146,17 +142,20 @@ export function StickyNote() {
   // Stays the same until it is done, so ticking another task doesn't move the rows.
   const [nextId, setNextId] = useState<string | null>(null);
   const byNeed = [...openShown].sort(byUrgency);
+  // A tick can fail, so the next one comes only after the answer
+  const [tickingId, setTickingId] = useState<string | null>(null);
   const nextTask =
-    byNeed.find((t) => t.id === nextId) ?? byNeed.find((t) => t.status === "in_progress") ?? byNeed[0];
+    allTasks.find((t) => t.id === tickingId) ??
+    byNeed.find((t) => t.id === nextId) ??
+    byNeed.find((t) => t.status === "in_progress") ??
+    byNeed[0];
   // After a session, its task is still the next one.
   const stickyId = (timerIdle ? nextTask?.id : focusedTaskId) ?? null;
   if (loaded && stickyId !== nextId) setNextId(stickyId);
 
   // The task of the Now card. It has no row, unless it is open.
   const nowTask = timerIdle ? nextTask : (focusedTask ?? undefined);
-  const showNow = timerIdle
-    ? loaded && !!nextTask && (wide || expandedTaskId !== nextTask.id)
-    : true;
+  const showNow = timerIdle ? loaded && !!nextTask && (wide || expandedTaskId !== nextTask.id) : true;
   const liftedId = showNow && !onBreak && expandedTaskId !== nowTask?.id ? nowTask?.id : undefined;
 
   const allDone = openShown.length === 0 && closedShown.length > 0;
@@ -184,30 +183,22 @@ export function StickyNote() {
     localStorage.setItem(FOLDED_KEY, JSON.stringify(next));
   };
 
-  const handleSetStatus = (taskId: string, status: TaskStatus) => void setStatus(taskId, status);
+  const handleSetStatus = async (taskId: string, status: TaskStatus) => {
+    if (taskId === nextId && isDoneStatus(status)) setTickingId(taskId);
+    await setStatus(taskId, status);
+    setTickingId((id) => (id === taskId ? null : id));
+  };
 
   const handleDeleteTask = async (taskId: string) => {
     const task = [...(overdueTasks ?? []), ...(todayTasks ?? [])].find((t) => t.id === taskId);
     if (!task || deletingRef.current) return;
     deletingRef.current = true;
-    try {
-      if (!(await confirmDeleteTask(taskId, task.title || "Untitled"))) return;
-
-      // Notes still being typed come back with the task when the delete fails.
-      await flushTaskEdits(taskId);
-      const position = visibleTasks.findIndex((t) => t.id === taskId);
-      if (!(await deleteTask(taskId))) return;
-      discardTaskEdits(taskId);
-      const next = visibleTasks[position + 1] ?? visibleTasks[position - 1];
+    const position = visibleTasks.findIndex((t) => t.id === taskId);
+    const next = visibleTasks[position + 1] ?? visibleTasks[position - 1];
+    if (await askDeleteTasks([task])) {
       setSelectedTaskId((selected) => (selected === taskId ? (next?.id ?? null) : selected));
-      const pomodoro = usePomodoroStore.getState();
-      if (pomodoro.linkedTaskId === taskId) void pomodoro.focusTask(null);
-      if (pomodoro.finishedTaskId === taskId) pomodoro.dismissFinished();
-    } catch (err) {
-      toastError("Couldn't delete the task", err);
-    } finally {
-      deletingRef.current = false;
     }
+    deletingRef.current = false;
   };
 
   const handleExpandToggle = (taskId: string) => {
@@ -240,14 +231,21 @@ export function StickyNote() {
     handleExpandToggle(taskId);
   };
 
-  const taskActions: Omit<StickyTaskActionsProps, "task" | "focused"> = {
-    projects,
-    onPriorityChange: (taskId, priority) => void updateTask(taskId, { priority }),
-    onProjectChange: (taskId, projectId) => void updateTask(taskId, { project_id: projectId }),
+  const taskActions: Omit<StickyTaskActions, "focused"> = {
     onOpenInMain: handleOpenTask,
-    onDelete: (taskId) => void handleDeleteTask(taskId),
     onFocus: handleFocusToggle,
   };
+  const menuOf = (task: TaskRow): TaskMenuOptions => ({
+    task,
+    keys: "today",
+    openLabel: "Open in Tasks",
+    onOpen: () => handleOpenTask(task.id),
+    onAddStep: () => {
+      requestStep(task.id);
+      if (expandedTaskId !== task.id) handleOpenNow(task.id);
+    },
+    opensTimer: false,
+  });
 
   const finishedTask = useTask(finishedTaskId, allTasks);
   const handleFocusDone = async () => {
@@ -270,10 +268,7 @@ export function StickyNote() {
       }
       if (e.metaKey || e.ctrlKey) return;
       if (target.closest("[role=dialog],[role=alertdialog],[role=menu],[role=listbox]")) return;
-      const isInput =
-        target.tagName === "INPUT" ||
-        target.tagName === "TEXTAREA" ||
-        target.isContentEditable;
+      const isInput = target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable;
 
       if (e.key === "Escape") {
         if (expandedTaskId) setExpandedTaskId(null);
@@ -294,9 +289,7 @@ export function StickyNote() {
         if (visibleTasks.length === 0) return;
         const currentIdx = visibleTasks.findIndex((t) => t.id === selectedTaskId);
         const nextIdx =
-          e.key === "ArrowDown"
-            ? Math.min(currentIdx + 1, visibleTasks.length - 1)
-            : Math.max(currentIdx - 1, 0);
+          e.key === "ArrowDown" ? Math.min(currentIdx + 1, visibleTasks.length - 1) : Math.max(currentIdx - 1, 0);
         setSelectedTaskId(visibleTasks[nextIdx].id);
         return;
       }
@@ -308,7 +301,7 @@ export function StickyNote() {
         // Space presses a focused button.
         if (target.closest("button")) return;
         e.preventDefault();
-        handleSetStatus(selected.id, nextStatus(selected.status as TaskStatus));
+        void handleSetStatus(selected.id, nextStatus(selected.status as TaskStatus));
       } else if (e.key === "e" || e.key === "p") {
         // The expanded task has the priority and the other details.
         e.preventDefault();
@@ -328,8 +321,7 @@ export function StickyNote() {
 
   const projectOf = (task: TaskRow | null | undefined) => projects.find((p) => p.id === task?.project_id);
   const showDone = reviewingDone || openShown.length > 0;
-  const filterName =
-    filterProjectId === "inbox" ? "Inbox" : projects.find((p) => p.id === filterProjectId)?.name;
+  const filterName = filterProjectId === "inbox" ? "no project" : projects.find((p) => p.id === filterProjectId)?.name;
 
   const now = showNow && (
     <NowCard
@@ -341,13 +333,15 @@ export function StickyNote() {
       wide={wide}
       small={compact || narrow}
       selected={!!liftedId && selectedTaskId === liftedId}
+      menu={nowTask && menuOf(nowTask)}
       onOpen={handleOpenNow}
-      onSetStatus={handleSetStatus}
+      onSetStatus={(id, status) => void handleSetStatus(id, status)}
     />
   );
   // A task that was done in the meantime needs no answer.
   const finished = finishedTask && !isDoneStatus(finishedTask.status) && (
     <FinishedCard
+      title={finishedTask.title || "Untitled"}
       onContinue={() => void usePomodoroStore.getState().start(finishedTaskId)}
       onDone={() => void handleFocusDone()}
     />
@@ -404,26 +398,19 @@ export function StickyNote() {
             color={color.value}
             onColorChange={(value) => void saveSetting("sticky_note_color", value)}
           />
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            className={cn(pinned && "bg-card/70 text-blue-ink hover:bg-card hover:text-blue-ink")}
-            onClick={() => void togglePin()}
-            aria-pressed={pinned}
-            aria-label="Keep on top"
-            title={pinned ? "Stays on top. Click to unpin." : "Keep on top"}
-          >
-            <Pin className="rotate-45" />
-          </Button>
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            onClick={() => void getCurrentWindow().close()}
-            aria-label="Close"
-            title="Close"
-          >
-            <X />
-          </Button>
+          <Tip label={pinned ? "Stays on top. Click to unpin." : "Keep on top"}>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              className={cn(pinned && "bg-card/70 text-blue-ink hover:bg-card hover:text-blue-ink")}
+              onClick={() => void togglePin()}
+              aria-pressed={pinned}
+              aria-label="Keep on top"
+            >
+              <Pin className="rotate-45" />
+            </Button>
+          </Tip>
+          <CloseButton className="ml-1 size-7 bg-card/70" onClick={() => void getCurrentWindow().close()} />
         </div>
         {!compact && todayShown.length > 0 && <DayProgress done={doneToday} total={todayShown.length} />}
       </header>
@@ -436,28 +423,35 @@ export function StickyNote() {
       >
         {now}
 
-        <div className="flex min-h-0 flex-1 flex-col gap-2">
-          {finished}
-          {filterName && openShown.length + closedShown.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setFilterProjectId("all")}
-              title="Show all projects"
-              className={cn(
-                CAPTION,
-                "flex max-w-full shrink-0 items-center gap-1.5 self-start rounded-full bg-blue-soft px-2.5 py-0.5 font-semibold text-blue-ink hover:brightness-95",
-              )}
-            >
-              <span className="truncate">Only {filterName}</span>
-              <X className="size-3 shrink-0" />
-            </button>
-          )}
+        <div className="flex min-h-0 flex-1 flex-col">
+          <Collapse open={!!finished} className="shrink-0">
+            <div className="pb-2">{finished}</div>
+          </Collapse>
+          <Collapse open={!!filterName && openShown.length + closedShown.length > 0} className="shrink-0">
+            <div className="flex pb-2">
+              <button
+                type="button"
+                onClick={() => setFilterProjectId("all")}
+                aria-description="Shows all projects"
+                className={cn(
+                  CAPTION,
+                  "flex max-w-full items-center gap-1.5 rounded-full bg-blue-soft px-2.5 py-0.5 font-semibold text-blue-ink hover:brightness-95",
+                )}
+              >
+                <span className="truncate">
+                  {filterProjectId === "inbox" ? "Without a project" : `Only ${filterName}`}
+                </span>
+                <X className="size-3 shrink-0" />
+              </button>
+            </div>
+          </Collapse>
 
           {!loaded ? (
             <div className="surface-card overflow-y-auto">
               {loadError ? (
                 <ErrorState
-                  compact
+                  compact={compact}
+                  className="min-h-0 px-4 py-5"
                   title="Couldn't load today's tasks"
                   error={loadError}
                   onRetry={() => {
@@ -466,7 +460,9 @@ export function StickyNote() {
                   }}
                 />
               ) : (
-                <LoadingState compact label="Loading today's tasks" />
+                <div className="p-1.5">
+                  <RowsSkeleton rows={3} label="Loading today's tasks" />
+                </div>
               )}
             </div>
           ) : showDone ? (
@@ -516,8 +512,9 @@ export function StickyNote() {
                             expanded={expandedTaskId === task.id}
                             selected={selectedTaskId === task.id}
                             actions={{ ...taskActions, focused: focusedTaskId === task.id }}
+                            menu={menuOf(task)}
                             listRef={listRef}
-                            onSetStatus={handleSetStatus}
+                            onSetStatus={(id, status) => void handleSetStatus(id, status)}
                             onExpandToggle={handleExpandToggle}
                           />
                         ))}
@@ -533,8 +530,7 @@ export function StickyNote() {
               description={<DoneSummary tasks={closedShown.length} />}
               compact={compact}
               action={
-                <Button size="sm" variant="outline" className="text-xs" onClick={handleOpenPlanning}>
-                  <CalendarCheck />
+                <Button size="xs" variant="ghost" className="text-blue-ink" onClick={handleOpenPlanning}>
                   Plan what's next
                 </Button>
               }
@@ -547,16 +543,20 @@ export function StickyNote() {
               description="Add a task, or pull one in from your plan."
               compact={compact}
               action={
-                <Button size="sm" variant="outline" className="text-xs" onClick={handleOpenPlanning}>
-                  <CalendarCheck />
+                <Button size="xs" variant="ghost" className="text-blue-ink" onClick={handleOpenPlanning}>
                   Pick from Planning
                 </Button>
               }
             />
           ) : (
             <EmptyToday
-              title="No tasks in this project"
-              description={`Nothing from ${filterName ?? "this project"} is due today.`}
+              art="searchempty"
+              title={filterProjectId === "inbox" ? "Nothing without a project" : "No tasks in this project"}
+              description={
+                filterProjectId === "inbox"
+                  ? "Every task of today has a project."
+                  : `Nothing from ${filterName ?? "this project"} is due today.`
+              }
               compact={compact}
               link={{ label: "Show all projects", onClick: () => setFilterProjectId("all") }}
             />
@@ -608,7 +608,14 @@ function DayProgress({ done, total }: { done: number; total: number }) {
       {total > MAX_SEGMENTS ? (
         <ProgressBar value={done / total} label={label} className="h-[3px]" />
       ) : (
-        <div role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={total} aria-valuenow={done} className="flex gap-1">
+        <div
+          role="progressbar"
+          aria-label={label}
+          aria-valuemin={0}
+          aria-valuemax={total}
+          aria-valuenow={done}
+          className="flex gap-1"
+        >
           {Array.from({ length: total }, (_, i) => (
             <span
               key={i}
@@ -641,7 +648,7 @@ function EmptyToday({
   action,
   link,
 }: {
-  art?: "calendar" | "alldone";
+  art?: "calendar" | "alldone" | "searchempty";
   title: string;
   description: React.ReactNode;
   compact: boolean;
@@ -681,36 +688,26 @@ function EmptyToday({
   );
 }
 
-function FinishedCard({ onContinue, onDone }: { onContinue: () => void; onDone: () => void }) {
+function FinishedCard({ title, onContinue, onDone }: { title: string; onContinue: () => void; onDone: () => void }) {
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 6 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={SETTLE}
-      className="surface-card flex shrink-0 flex-wrap items-center gap-1 py-1.5 pr-1.5 pl-3"
-    >
-      <span role="status" className="mr-auto text-xs font-semibold">
-        Focus session done
-      </span>
-      <div className="flex items-center gap-1">
-        <Button size="xs" variant="ghost" onClick={onContinue}>
+    <section aria-label="Focus session done" className="surface-card p-2.5">
+      <div className="flex items-center gap-2.5">
+        <Plate icon={Check} tone="success" className="motion-mark" />
+        <div role="status" className="min-w-0 flex-1">
+          <p className="text-xs font-semibold">Focus session done</p>
+          <p className={cn(CAPTION, "truncate text-ink-2")}>{title}</p>
+        </div>
+        <CloseButton label="Dismiss" className="size-7" onClick={() => usePomodoroStore.getState().dismissFinished()} />
+      </div>
+      <div className="mt-2.5 flex gap-2 *:flex-1">
+        <Button size="sm" variant="neutral" onClick={onContinue}>
           Keep going
         </Button>
-        <Button size="xs" onClick={onDone}>
-          <Check />
+        <Button size="sm" onClick={onDone}>
           Mark done
         </Button>
-        <Button
-          size="icon-xs"
-          variant="ghost"
-          onClick={() => usePomodoroStore.getState().dismissFinished()}
-          aria-label="Dismiss"
-          title="Dismiss"
-        >
-          <X />
-        </Button>
       </div>
-    </motion.div>
+    </section>
   );
 }
 
@@ -723,6 +720,7 @@ function StickyTaskRow({
   expanded,
   selected,
   actions,
+  menu,
   listRef,
   onSetStatus,
   onExpandToggle,
@@ -734,7 +732,8 @@ function StickyTaskRow({
   animateLayout: boolean;
   expanded: boolean;
   selected: boolean;
-  actions: Omit<StickyTaskActionsProps, "task">;
+  actions: StickyTaskActions;
+  menu: TaskMenuOptions;
   listRef: React.RefObject<HTMLDivElement | null>;
   onSetStatus: (id: string, status: TaskStatus) => void;
   onExpandToggle: (id: string) => void;
@@ -771,53 +770,55 @@ function StickyTaskRow({
       exit={{ opacity: 0 }}
       transition={{ ...QUICK, layout: SETTLE }}
     >
-      <div
-        className={cn(
-          "flex items-center gap-2.5 rounded-xl px-2 transition-colors duration-150",
-          expanded ? "bg-blue-soft" : "hover:bg-well",
-          selected && "ring-2 ring-primary/60 ring-inset",
-        )}
-      >
-        <TaskTick done={isDone}>
-          <TaskCheckbox
-            status={task.status as TaskStatus}
-            onChange={(status) => onSetStatus(task.id, status)}
-            label={title}
-          />
-        </TaskTick>
-        <button
-          type="button"
-          aria-expanded={expanded}
-          onClick={() => onExpandToggle(task.id)}
-          className="flex min-w-0 flex-1 items-center gap-2 rounded-lg py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      <TaskContextMenu {...menu}>
+        <div
+          className={cn(
+            "flex items-center gap-2.5 rounded-xl px-2 transition-colors duration-150",
+            expanded ? "bg-blue-soft" : "hover:bg-well",
+            selected && "ring-2 ring-primary/60 ring-inset",
+          )}
         >
-          <span className="min-w-0 flex-1">
-            <span
-              className={cn(
-                "text-xs leading-snug break-words",
-                expanded ? "block" : compact ? "block truncate" : "line-clamp-2",
-                isDone && "text-muted-foreground line-through",
+          <TaskTick done={isDone}>
+            <TaskCheckbox
+              status={task.status as TaskStatus}
+              onChange={(status) => onSetStatus(task.id, status)}
+              label={title}
+            />
+          </TaskTick>
+          <button
+            type="button"
+            aria-expanded={expanded}
+            onClick={() => onExpandToggle(task.id)}
+            className="flex min-w-0 flex-1 items-center gap-2 rounded-lg py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <span className="min-w-0 flex-1">
+              <span
+                className={cn(
+                  "text-xs leading-snug break-words",
+                  expanded ? "block" : compact ? "block truncate" : "line-clamp-2",
+                  isDone && "text-muted-foreground line-through",
+                )}
+              >
+                {title}
+              </span>
+              {project && !compact && (
+                <span className={cn(CAPTION, "mt-0.5 flex items-center gap-1.5 text-ink-2")}>
+                  <ProjectDot color={project.color} />
+                  <span className="truncate">{project.name}</span>
+                </span>
               )}
-            >
-              {title}
             </span>
-            {project && !compact && (
-              <span className={cn(CAPTION, "mt-0.5 flex items-center gap-1.5 text-ink-2")}>
-                <ProjectDot color={project.color} />
-                <span className="truncate">{project.name}</span>
+            {!isDone && (isLate || task.due_time) && (
+              <span
+                className={cn(CAPTION, "shrink-0 tabular-nums", isLate ? "font-medium text-danger-ink" : "text-ink-2")}
+              >
+                {isLate ? dayjs(task.due_date).format("MMM D") : task.due_time!.slice(0, 5)}
               </span>
             )}
-          </span>
-          {!isDone && (isLate || task.due_time) && (
-            <span
-              title={isLate ? "Was due" : "Due"}
-              className={cn(CAPTION, "shrink-0 tabular-nums", isLate ? "font-medium text-danger-ink" : "text-ink-2")}
-            >
-              {isLate ? dayjs(task.due_date).format("MMM D") : task.due_time!.slice(0, 5)}
-            </span>
-          )}
-        </button>
-      </div>
+          </button>
+          {expanded && <TaskMenuButton {...menu} className="-mr-1" />}
+        </div>
+      </TaskContextMenu>
 
       <AnimatePresence initial={false}>
         {expanded && <StickyTaskExpand key={task.id} task={task} actions={actions} />}

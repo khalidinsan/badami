@@ -973,7 +973,7 @@ const createLabel: ToolSpec = {
           if ((await labelQueries.countTasksWithLabel(label.id)) > 0) {
             throw new Error("Can't undo: the label is used by tasks now. Delete it instead.");
           }
-          if (!(await store.deleteLabel(label.id))) throw new Error("The label was not deleted.");
+          await store.deleteLabel(label.id);
         },
       },
     };
@@ -1001,9 +1001,7 @@ const deleteLabel: ToolSpec = {
   },
   run: async (args) => {
     const [label] = await findLabels([args.label]);
-    if (!(await useTaskStore.getState().deleteLabel(label.id))) {
-      throw new Error("The label could not be deleted.");
-    }
+    await useTaskStore.getState().deleteLabel(label.id);
     return {
       data: { deleted: label.name },
       change: { summary: `Deleted label ${quote(label.name)}` },

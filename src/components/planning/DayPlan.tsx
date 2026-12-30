@@ -1,7 +1,7 @@
 import dayjs from "dayjs";
-import { Plus, X } from "lucide-react";
+import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { ErrorState } from "@/components/ui/view-state";
+import { CloseButton } from "@/components/ui/dialog";
 import { useToday } from "@/hooks/useToday";
 import { formatDate } from "@/lib/dateUtils";
 import { cn } from "@/lib/utils";
@@ -34,7 +34,7 @@ export function DayPlan({
   const date = usePlanningStore((s) => s.selectedDate);
   const tasks = usePlanningStore((s) => s.tasks);
   const error = usePlanningStore((s) => s.errors.tasks);
-  const { load, setStatus, scheduleTask, reorderTasks, createNote } = usePlanningStore.getState();
+  const { setStatus, scheduleTask, reorderTasks, createNote } = usePlanningStore.getState();
   const isToday = useToday() === date;
 
   const handleAdd = async () => {
@@ -56,35 +56,29 @@ export function DayPlan({
           </h2>
           <p className="truncate text-xs text-muted-foreground">
             {formatDate(date)}
-            {onClose && !!tasks?.length && `, ${done}/${tasks.length} completed`}
+            {onClose && !!tasks?.length && `, ${done} of ${tasks.length} done`}
           </p>
         </div>
         <ImportProjectMenu date={date} />
-        {onClose && (
-          <Button variant="ghost" size="icon-sm" aria-label="Close" onClick={onClose}>
-            <X />
-          </Button>
-        )}
+        {onClose && <CloseButton onClick={onClose} />}
       </div>
 
       {tasks ? (
-        <DailyTaskList
-          key={date}
-          tasks={tasks}
-          projectNames={projectNames}
-          onSetStatus={(id, status) => void setStatus(id, status)}
-          onRemove={(id) => void scheduleTask(id, null)}
-          onOpen={onOpenTask}
-          onDropTask={(id) => void scheduleTask(id, date)}
-          onReorder={(reordered) => void reorderTasks(reordered)}
-        />
+        <div key={date} className="motion-page flex flex-1 flex-col">
+          <DailyTaskList
+            tasks={tasks}
+            projectNames={projectNames}
+            onSetStatus={(id, status) => void setStatus(id, status)}
+            onRemove={(id) => void scheduleTask(id, null)}
+            onOpen={onOpenTask}
+            onDropTask={(id) => void scheduleTask(id, date)}
+            onReorder={(reordered) => void reorderTasks(reordered)}
+          />
+        </div>
       ) : error ? (
-        <ErrorState
-          compact
-          title="Couldn't load this day"
-          error={error}
-          onRetry={() => void load("tasks")}
-        />
+        <p className="flex min-h-32 flex-1 items-center justify-center rounded-xl bg-well px-4 text-center text-[13px] text-muted-foreground">
+          The tasks of this day are not loaded.
+        </p>
       ) : (
         <RowsSkeleton rows={4} label="Loading this day" />
       )}

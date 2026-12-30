@@ -1,44 +1,37 @@
 import { useState, useRef, useCallback, useEffect } from "react";
-import dayjs from "dayjs";
-import { Bell, Plus, Maximize2, Minimize2 } from "lucide-react";
-import { motion } from "framer-motion";
+import { ExternalLink, Maximize2, Minimize2, Play, Plus, Target } from "lucide-react";
+import { AnimatePresence, motion } from "framer-motion";
 import { cn } from "@/lib/utils";
 import { isDoneStatus } from "@/components/planning/TaskDone";
 import { Button } from "@/components/ui/button";
-import { DatePicker } from "@/components/ui/date-picker";
+import { Collapse, EASE_LEAVE, EASE_OUT, ListRow } from "@/components/ui/motion";
+import { Tip } from "@/components/ui/tooltip";
 import { MiniBlockNote } from "@/components/editor/MiniBlockNote";
+import { ReminderValue } from "@/components/tasks/ReminderPicker";
 import { TaskCheckbox } from "@/components/tasks/TaskCheckbox";
+import { TaskContextMenu } from "@/components/tasks/TaskMenu";
+import { DueValue, PriorityValue, ProjectValue } from "@/components/tasks/TaskValues";
 import * as reminderQueries from "@/db/queries/reminders";
 import * as taskQueries from "@/db/queries/tasks";
 import { cancelAutosave, useAutosave } from "@/lib/autosave";
 import { emitDataChanged, useDataChanged } from "@/lib/dataEvents";
 import { toastError } from "@/lib/errors";
-import {
-  keepMyNotes,
-  NotesConflictError,
-  savedNotes,
-  taskAutosaveKey,
-} from "@/lib/taskActions";
+import { keepMyNotes, NotesConflictError, savedNotes, taskAutosaveKey } from "@/lib/taskActions";
+import { useStepRequest } from "@/lib/taskChanges";
 import { usePlanningStore } from "@/stores/planningStore";
 import type { ReminderRow, TaskRow } from "@/types/db";
 import type { TaskStatus } from "@/types/task";
-import { CAPTION, QUICK } from "./parts";
-import { StickyTaskActions, type StickyTaskActionsProps } from "./StickyTaskActions";
+import { Problem } from "./parts";
+
+export interface StickyTaskActions {
+  focused: boolean;
+  onOpenInMain: (id: string) => void;
+  onFocus: (id: string) => void;
+}
 
 interface StickyTaskExpandProps {
   task: TaskRow;
-  actions: Omit<StickyTaskActionsProps, "task">;
-}
-
-/** "15 min before" for a reminder shortly before the task, else its date and time. */
-function reminderText(remindAt: string, { due_date, due_time }: TaskRow): string {
-  const at = dayjs(remindAt);
-  if (due_date && due_time) {
-    const minutes = dayjs(`${due_date}T${due_time}`).diff(at, "minute");
-    if (minutes === 0) return "On time";
-    if (minutes > 0 && minutes < 60) return `${minutes} min before`;
-  }
-  return at.format(at.format("YYYY-MM-DD") === due_date ? "HH:mm" : "MMM D, HH:mm");
+  actions: StickyTaskActions;
 }
 
 // Typed notes that are not stored yet, to show again after closing and reopening a task
@@ -49,7 +42,6 @@ export function StickyTaskExpand({ task, actions }: StickyTaskExpandProps) {
   const updateTask = usePlanningStore((s) => s.updateTask);
   const saveNotes = usePlanningStore((s) => s.saveNotes);
   const setStatus = usePlanningStore((s) => s.setStatus);
-  const [dueTime, setDueTime] = useState(task.due_time ?? "");
   const [subtasks, setSubtasks] = useState<TaskRow[]>([]);
   const [reminders, setReminders] = useState<ReminderRow[]>([]);
   const [subtasksFailed, setSubtasksFailed] = useState(false);
@@ -57,9 +49,13 @@ export function StickyTaskExpand({ task, actions }: StickyTaskExpandProps) {
   const [newSubtaskTitle, setNewSubtaskTitle] = useState("");
   const [notesExpanded, setNotesExpanded] = useState(false);
 
+  // A menu asked for a new step before the task was open
+  const stepRequested = useStepRequest((s) => s.taskId === task.id);
   useEffect(() => {
-    setDueTime(task.due_time ?? "");
-  }, [task.due_time]);
+    if (!stepRequested) return;
+    useStepRequest.setState({ taskId: null });
+    setAddingSubtask(true);
+  }, [stepRequested]);
 
   const mounted = useRef(false);
   useEffect(() => {
@@ -149,48 +145,95 @@ export function StickyTaskExpand({ task, actions }: StickyTaskExpandProps) {
     }
   };
 
-  const reminder = reminders.find((r) => !r.is_sent);
+  const values = {
+    task,
+    look: "chip" as const,
+    onChange: (patch: Parameters<typeof updateTask>[1]) => void updateTask(task.id, patch),
+  };
 
   return (
     <motion.div
       initial={{ height: 0, opacity: 0 }}
       animate={{ height: "auto", opacity: 1 }}
-      exit={{ height: 0, opacity: 0 }}
-      transition={QUICK}
+      exit={{ height: 0, opacity: 0, transition: { duration: 0.16, ease: EASE_LEAVE } }}
+      transition={{ duration: 0.26, ease: EASE_OUT }}
       className="overflow-hidden"
     >
       <div className="space-y-2 px-1.5 pt-1 pb-2.5">
-        <div className="border-b border-border pb-1">
-          <StickyTaskActions task={task} {...actions} />
+        {/* What is set. Every value opens its picker. */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <DueValue {...values} />
+          <ReminderValue task={task} reminders={reminders} look="chip" />
+          <PriorityValue {...values} />
+          <ProjectValue {...values} />
+          <span className="ml-auto flex gap-1">
+            <Tip
+              label={actions.focused ? "Stop focusing on this task" : "Focus on this task"}
+              keys="F"
+            >
+              <Button
+                size="icon-xs"
+                variant="neutral"
+                className={cn("size-7", actions.focused && "bg-blue-soft text-blue-ink")}
+                aria-pressed={actions.focused}
+                aria-label={actions.focused ? "Stop focusing on this task" : "Focus on this task"}
+                onClick={() => actions.onFocus(task.id)}
+              >
+                {actions.focused ? <Target className="size-3.5" /> : <Play className="size-3.5" />}
+              </Button>
+            </Tip>
+            <Tip label="Open in Tasks">
+              <Button
+                size="icon-xs"
+                variant="neutral"
+                className="size-7"
+                aria-label="Open in Tasks"
+                onClick={() => actions.onOpenInMain(task.id)}
+              >
+                <ExternalLink className="size-3.5" />
+              </Button>
+            </Tip>
+          </span>
         </div>
 
         {/* Steps */}
         <div>
-          {subtasksFailed && (
-            <p role="alert" className="px-1 pb-1 text-xs text-danger-ink">
-              Couldn't load the steps.{" "}
-              <button className="font-semibold underline" onClick={() => void loadDetails()}>
-                Retry
-              </button>
-            </p>
-          )}
-          {subtasks.map((sub) => (
-            <div key={sub.id} className="flex items-start gap-2 rounded-lg px-1 py-1 hover:bg-well">
-              <TaskCheckbox
-                status={sub.status as TaskStatus}
-                onChange={(status) => void handleSubtaskStatus(sub.id, status)}
-                label={sub.title}
+          <Collapse open={subtasksFailed}>
+            <div className="pb-1">
+              <Problem
+                text="Couldn't load the steps."
+                actions={[{ label: "Try again", run: () => void loadDetails() }]}
               />
-              <span
-                className={cn(
-                  "min-w-0 text-xs leading-[18px] break-words",
-                  isDoneStatus(sub.status) && "text-muted-foreground line-through",
-                )}
-              >
-                {sub.title || "Untitled"}
-              </span>
             </div>
-          ))}
+          </Collapse>
+          <AnimatePresence initial={false}>
+            {subtasks.map((sub, index) => (
+              <ListRow key={sub.id}>
+                <TaskContextMenu
+                  task={sub}
+                  keys="none"
+                  opensTimer={false}
+                  position={`Step ${index + 1} of ${subtasks.length}`}
+                >
+                  <div className="flex items-start gap-2 rounded-lg px-1 py-1 hover:bg-well">
+                    <TaskCheckbox
+                      status={sub.status as TaskStatus}
+                      onChange={(status) => void handleSubtaskStatus(sub.id, status)}
+                      label={sub.title}
+                    />
+                    <span
+                      className={cn(
+                        "min-w-0 text-xs leading-[18px] break-words",
+                        isDoneStatus(sub.status) && "text-muted-foreground line-through",
+                      )}
+                    >
+                      {sub.title || "Untitled"}
+                    </span>
+                  </div>
+                </TaskContextMenu>
+              </ListRow>
+            ))}
+          </AnimatePresence>
           {addingSubtask ? (
             <input
               // eslint-disable-next-line jsx-a11y/no-autofocus
@@ -214,7 +257,7 @@ export function StickyTaskExpand({ task, actions }: StickyTaskExpandProps) {
                 void handleAddSubtask();
               }}
               placeholder="What is the step?"
-              className="mt-0.5 h-8 w-full rounded-lg bg-well px-2 text-xs outline-none placeholder:text-ink-2 focus:ring-2 focus:ring-ring focus:ring-inset"
+              className="mt-0.5 h-8 w-full rounded-lg border border-input bg-card px-2 text-xs outline-none placeholder:text-muted-foreground focus:border-ring focus:ring-1 focus:ring-ring"
             />
           ) : (
             <button
@@ -229,39 +272,6 @@ export function StickyTaskExpand({ task, actions }: StickyTaskExpandProps) {
           )}
         </div>
 
-        {/* Due date and time, reminder */}
-        <div className="flex flex-wrap items-center gap-x-1 rounded-xl bg-well px-1 py-0.5">
-          <DatePicker
-            value={task.due_date}
-            onChange={(date) => void updateTask(task.id, { due_date: date })}
-            size="xs"
-            placeholder="Due date"
-            className="h-7 border-0 text-xs font-medium"
-          />
-          <input
-            type="time"
-            aria-label="Due time"
-            value={dueTime}
-            onChange={(e) => {
-              setDueTime(e.target.value);
-              void updateTask(task.id, { due_time: e.target.value || null });
-            }}
-            className={cn(
-              "h-7 rounded-md bg-transparent px-1 text-xs outline-none focus:ring-2 focus:ring-ring dark:[color-scheme:dark]",
-              dueTime ? "font-medium" : "text-muted-foreground",
-            )}
-          />
-          {reminder && (
-            <span
-              title="Reminder. Change it in Tasks."
-              className={cn(CAPTION, "ml-auto flex h-7 items-center gap-1.5 px-1.5 text-ink-2")}
-            >
-              <Bell aria-label="Reminder" className="size-3" />
-              {reminderText(reminder.remind_at, task)}
-            </span>
-          )}
-        </div>
-
         {/* Notes */}
         <div className="group/notes relative">
           <div
@@ -269,48 +279,48 @@ export function StickyTaskExpand({ task, actions }: StickyTaskExpandProps) {
             onBlur={(e) => {
               if (!e.currentTarget.contains(e.relatedTarget)) setNotesFocused(false);
             }}
-            className={cn("overflow-y-auto", notesExpanded ? "max-h-[400px]" : "max-h-[120px]")}
+            className={cn(
+              "overflow-y-auto rounded-xl bg-well py-1.5",
+              notesExpanded ? "max-h-[400px]" : "max-h-[120px]",
+            )}
           >
             <MiniBlockNote initialContent={shownNotes} onChange={handleNotesChange} />
           </div>
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            className="absolute top-0 right-0 bg-card opacity-0 group-focus-within/notes:opacity-100 group-hover/notes:opacity-100"
-            onClick={() => setNotesExpanded((v) => !v)}
-            title={notesExpanded ? "Show less of the notes" : "Show more of the notes"}
-            aria-label={notesExpanded ? "Show less of the notes" : "Show more of the notes"}
-          >
-            {notesExpanded ? <Minimize2 /> : <Maximize2 />}
-          </Button>
+          <Tip label={notesExpanded ? "Show less of the notes" : "Show more of the notes"}>
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              className="absolute top-1 right-1 bg-card opacity-0 group-focus-within/notes:opacity-100 group-hover/notes:opacity-100"
+              onClick={() => setNotesExpanded((v) => !v)}
+              aria-label={notesExpanded ? "Show less of the notes" : "Show more of the notes"}
+            >
+              {notesExpanded ? <Minimize2 /> : <Maximize2 />}
+            </Button>
+          </Tip>
         </div>
-        {notes.status === "error" && (
-          <p role="alert" className="space-x-2 px-1 text-xs text-danger-ink">
-            {notes.error instanceof NotesConflictError ? (
-              <>
-                <span>The notes were changed in another window.</span>
-                <button className="font-semibold underline" onClick={handleUseOtherNotes}>
-                  Reload
-                </button>
-                <button
-                  className="font-semibold underline"
-                  onClick={() =>
-                    keepMyNotes(task.id).catch((err) => toastError("Couldn't save the notes", err))
-                  }
-                >
-                  Keep mine
-                </button>
-              </>
-            ) : (
-              <>
-                <span>Couldn't save the notes.</span>
-                <button className="font-semibold underline" onClick={() => void notes.retry()}>
-                  Retry
-                </button>
-              </>
-            )}
-          </p>
-        )}
+        <Collapse open={notes.status === "error"}>
+          {notes.error instanceof NotesConflictError ? (
+            <Problem
+              tone="warning"
+              text="The notes were changed in another window."
+              actions={[
+                { label: "Use the other", run: handleUseOtherNotes },
+                {
+                  label: "Keep mine",
+                  run: () =>
+                    void keepMyNotes(task.id).catch((err) =>
+                      toastError("Couldn't save the notes", err),
+                    ),
+                },
+              ]}
+            />
+          ) : (
+            <Problem
+              text="Couldn't save the notes."
+              actions={[{ label: "Try again", run: () => void notes.retry() }]}
+            />
+          )}
+        </Collapse>
       </div>
     </motion.div>
   );

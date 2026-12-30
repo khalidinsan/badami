@@ -1,13 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ComponentProps } from "react";
 import { BarChart3, CalendarDays, Plus } from "lucide-react";
 import { Art } from "@/components/ui/art";
 import { Button } from "@/components/ui/button";
 import { HeroCard } from "@/components/ui/page-header";
-import { EmptyState } from "@/components/ui/view-state";
+import { EmptyState as Empty } from "@/components/ui/view-state";
 import * as taskQueries from "@/db/queries/tasks";
 import { useAppTabStore } from "@/stores/appTabStore";
 import type { TaskFilters } from "@/stores/taskStore";
 import { hasPopoverFilters, withoutPopoverFilters } from "./TaskFilters";
+
+/** Every reason for an empty list is the same card */
+const EmptyState = (props: ComponentProps<typeof Empty>) => <Empty {...props} className="surface-card" />;
 
 const doneText = (count: number) => (count === 1 ? "1 task done." : `${count} tasks done.`);
 
@@ -81,7 +84,7 @@ export function NoTasks({ filters, onFilterChange, onCreate, onStartTask }: NoTa
     return (
       <EmptyState
         art="searchempty"
-        title={`Nothing matches "${search}"`}
+        title={`Nothing matches “${search}”`}
         description={
           hasPopoverFilters(filters) || filters.smart_list || filters.hide_completed
             ? "Only this list and its filters were searched. Search all tasks, or create it."
@@ -94,11 +97,11 @@ export function NoTasks({ filters, onFilterChange, onCreate, onStartTask }: NoTa
               Create this task
             </Button>
             {hasPopoverFilters(filters) || filters.smart_list || filters.hide_completed ? (
-              <Button variant="outline" onClick={() => onFilterChange({ search: filters.search })}>
+              <Button variant="ghost" onClick={() => onFilterChange({ search: filters.search })}>
                 Search all tasks
               </Button>
             ) : (
-              <Button variant="outline" onClick={() => onFilterChange({ ...filters, search: undefined })}>
+              <Button variant="ghost" onClick={() => onFilterChange({ ...filters, search: undefined })}>
                 Clear search
               </Button>
             )}

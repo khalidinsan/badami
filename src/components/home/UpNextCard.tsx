@@ -1,9 +1,12 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { CalendarDays, Check, Pause, Play } from "lucide-react";
+import { TaskContextMenu, TaskMenuButton } from "@/components/tasks/TaskMenu";
 import { Art } from "@/components/ui/art";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { FailedLine } from "@/components/projects/FailedLine";
+import { Collapse } from "@/components/ui/motion";
 import { ErrorState } from "@/components/ui/view-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatDuration } from "@/lib/duration";
@@ -11,13 +14,25 @@ import { openTarget } from "@/lib/openTarget";
 import { usePomodoroStore } from "@/stores/pomodoroStore";
 import type { TaskRow } from "@/types/db";
 import { dueText } from "./dueText";
-import type { HomeTasks } from "./useHomeTasks";
+import { homeMenu, openTask, type HomeTasks } from "./useHomeTasks";
 
 const CARD = "elev-card relative min-h-[232px] overflow-hidden rounded-3xl bg-card";
 
 /** The one thing to do now, or that nothing is left. */
 export function UpNextCard({ tasks }: { tasks: HomeTasks }) {
-  const { loaded, error, reload, next, closed } = tasks;
+  const { loaded, error, reload, closed, setDone } = tasks;
+  // The next one comes when this one is really done
+  const [marking, setMarking] = useState<HomeTasks["next"]>();
+  const busy = useRef(false);
+  const next = marking ?? tasks.next;
+  const markDone = async (task: NonNullable<HomeTasks["next"]>) => {
+    if (busy.current) return;
+    busy.current = true;
+    setMarking(task);
+    await setDone(task, true);
+    busy.current = false;
+    setMarking(undefined);
+  };
 
   if (!loaded) {
     return (
@@ -41,6 +56,13 @@ export function UpNextCard({ tasks }: { tasks: HomeTasks }) {
 
   return (
     <section aria-label="Up next" className={CARD}>
+      <Collapse open={error !== null}>
+        <FailedLine
+          text="Couldn't load today's tasks"
+          onRetry={() => void reload()}
+          className="mx-5 mt-5 rounded-xl bg-well"
+        />
+      </Collapse>
       <AnimatePresence mode="wait" initial={false}>
         <motion.div
           key={next?.id ?? "nothing"}
@@ -50,14 +72,28 @@ export function UpNextCard({ tasks }: { tasks: HomeTasks }) {
           transition={{ duration: 0.16, ease: "easeOut" }}
           className="flex min-h-[232px] items-center gap-6 px-7 py-6"
         >
-          {next ? <NextTask task={next} tasks={tasks} /> : <NothingLeft hasDone={closed.length > 0} />}
+          {next ? (
+            <NextTask task={next} tasks={tasks} marking={!!marking} onDone={() => void markDone(next)} />
+          ) : (
+            <NothingLeft hasDone={closed.length > 0} />
+          )}
         </motion.div>
       </AnimatePresence>
     </section>
   );
 }
 
-function NextTask({ task, tasks: { projects, today, setDone } }: { task: TaskRow; tasks: HomeTasks }) {
+function NextTask({
+  task,
+  tasks: { projects, today },
+  marking,
+  onDone,
+}: {
+  task: TaskRow;
+  tasks: HomeTasks;
+  marking: boolean;
+  onDone: () => void;
+}) {
   const project = task.project_id ? projects.get(task.project_id) : undefined;
   const isLate = !!task.due_date && task.due_date < today;
   const when = dueText(task, today);
@@ -68,43 +104,43 @@ function NextTask({ task, tasks: { projects, today, setDone } }: { task: TaskRow
 
   return (
     <>
-      <div className="min-w-0 flex-1">
-        <p className="text-[13px] font-semibold text-almond-ink">Up next</p>
-        <h2 className="mt-1.5 line-clamp-3 font-display text-[26px] leading-8 font-bold break-words">
-          <button
-            type="button"
-            title="Open this task"
-            onClick={() => openTarget(`/tasks?selected=${encodeURIComponent(task.id)}`)}
-            className="text-left outline-none hover:text-blue-ink focus-visible:text-blue-ink"
-          >
-            {task.title || "Untitled"}
-          </button>
-        </h2>
-        <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[13px] text-ink-2">
-          {project && (
-            <Badge>
-              <span className="max-w-48 truncate">{project}</span>
-            </Badge>
-          )}
-          <span>{about.filter(Boolean).join(", ")}</span>
+      <TaskContextMenu {...homeMenu(task)}>
+        <div className="min-w-0 flex-1">
+          <p className="text-[13px] font-semibold text-almond-ink">Up next</p>
+          <h2 className="mt-1.5 line-clamp-3 font-display text-[26px] leading-8 font-bold break-words">
+            <button
+              type="button"
+              onClick={() => openTask(task.id)}
+              className="text-left outline-none hover:text-blue-ink focus-visible:text-blue-ink"
+            >
+              {task.title || "Untitled"}
+            </button>
+          </h2>
+          <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[13px] text-ink-2">
+            {project && (
+              <Badge>
+                <span className="max-w-48 truncate">{project}</span>
+              </Badge>
+            )}
+            <span>{about.filter(Boolean).join(", ")}</span>
+          </div>
+          <div className="mt-5 flex flex-wrap items-center gap-2.5">
+            <FocusButton taskId={task.id} />
+            <Button variant="secondary" loading={marking} onClick={onDone}>
+              <Check />
+              {marking ? "Marking done" : "Mark done"}
+            </Button>
+            <TaskMenuButton {...homeMenu(task)} size="icon-sm" />
+          </div>
         </div>
-        <div className="mt-5 flex flex-wrap items-center gap-2.5">
-          <FocusButton taskId={task.id} />
-          <Button variant="secondary" onClick={() => void setDone(task, true)}>
-            <Check />
-            Mark done
-          </Button>
-        </div>
-      </div>
+      </TaskContextMenu>
       <Art name="focus" className="hidden size-44 @xl:block" />
     </>
   );
 }
 
 function FocusButton({ taskId }: { taskId: string }) {
-  const isFocused = usePomodoroStore(
-    (s) => s.linkedTaskId === taskId && (s.pausedFrom ?? s.status) === "working",
-  );
+  const isFocused = usePomodoroStore((s) => s.linkedTaskId === taskId && (s.pausedFrom ?? s.status) === "working");
   const isPaused = usePomodoroStore((s) => s.status === "paused");
   const [starting, setStarting] = useState(false);
   const { focusTask, pause, resume } = usePomodoroStore.getState();

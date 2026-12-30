@@ -52,7 +52,6 @@ export function AskCard({ roomy }: { roomy: boolean }) {
           type="submit"
           size="icon-sm"
           aria-label={opening ? "Opening the chat" : "Ask"}
-          title={question.trim() ? "Ask" : "Type a question first"}
           disabled={opening || !question.trim()}
         >
           {opening ? <Spinner /> : <ArrowUp />}

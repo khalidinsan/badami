@@ -5,63 +5,49 @@ import { motion } from "framer-motion";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import {
-  Plus,
-  List,
-  LayoutGrid,
-  Tag,
-  X,
-  Rows3,
-  FolderKanban,
   ArrowUpDown,
-  EyeOff,
   Eye,
+  EyeOff,
+  FolderKanban,
+  LayoutGrid,
+  List,
+  Minus,
   PanelLeft,
+  Plus,
+  Rows3,
+  SquarePlus,
+  Tag,
 } from "lucide-react";
+import { ProjectDot } from "@/components/projects/ProjectDot";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { SkeletonSwap } from "@/components/ui/motion";
 import { PageHeader } from "@/components/ui/page-header";
 import { Segmented } from "@/components/ui/segmented";
 import { Skeleton } from "@/components/ui/skeleton";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuTrigger,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-} from "@/components/ui/dropdown-menu";
-import { Separator } from "@/components/ui/separator";
+import { Tip } from "@/components/ui/tooltip";
 import { ErrorState } from "@/components/ui/view-state";
 import { useTabKeydown } from "@/components/layout/TabActive";
+import { useMakeRoom } from "@/hooks/useMakeRoom";
 import { useActiveProjects, useTasks } from "@/hooks/useTasks";
 import { TaskTree } from "@/components/tasks/TaskTree";
 import { TaskBoard } from "@/components/tasks/TaskBoard";
 import { TaskDetailDrawer } from "@/components/tasks/TaskDetailDrawer";
 import { AllDoneCard, NoTasks } from "@/components/tasks/TaskEmptyStates";
-import { ActiveFilterChips, SORT_LABELS, TaskFiltersBar, TaskSearch } from "@/components/tasks/TaskFilters";
+import { ActiveFilterChips, SORTS, TaskFiltersBar, TaskSearch } from "@/components/tasks/TaskFilters";
+import { LabelsDialog } from "@/components/tasks/LabelsDialog";
 import { TaskSidebar } from "@/components/tasks/TaskSidebar";
 import { BulkActionBar } from "@/components/tasks/BulkActionBar";
-import { nextStatus } from "@/components/tasks/TaskCheckbox";
 import { isClosed } from "@/components/tasks/taskDisplay";
 import { useSettledTasks } from "@/components/tasks/useSettledTasks";
-import * as labelQueries from "@/db/queries/labels";
-import * as taskQueries from "@/db/queries/tasks";
-import { confirmAction } from "@/lib/confirm";
+import { isTyping, useTaskKeys } from "@/components/tasks/useTaskKeys";
 import { useShowing } from "@/lib/currentView";
 import { today } from "@/lib/dateUtils";
-import { errorText, toastError } from "@/lib/errors";
 import { useOpenIntent } from "@/lib/openIntent";
-import { confirmDeleteTask } from "@/lib/taskActions";
+import { askDeleteTasks, changePriority, changeStatus, moveToProject, requestStep } from "@/lib/taskChanges";
 import { useTaskStore, type TaskFilters } from "@/stores/taskStore";
-import type { LabelRow, ProjectRow, TaskRow } from "@/types/db";
-import type { SmartListType, TaskSortBy, TaskStatus } from "@/types/task";
+import type { ProjectRow, TaskRow } from "@/types/db";
+import type { SmartListType, TaskSortBy } from "@/types/task";
 
 const SMART_LIST_TITLES: Record<SmartListType, string> = {
   inbox: "Inbox",
@@ -98,6 +84,7 @@ export const Route = createFileRoute("/tasks/")({
 
 /** More selected tasks than this are only counted for the assistant. */
 const MAX_SHARED_IDS = 50;
+const SIDEBAR_WIDTH = 208;
 
 export function TasksPage() {
   const {
@@ -112,32 +99,19 @@ export function TasksPage() {
     sortBy,
     createTask,
     setStatus,
-    toggleStar,
-    updateTask,
-    deleteTask,
     setSelectedTaskId,
     setViewMode,
     setSortBy,
     loadTasks,
-    createLabel,
-    deleteLabel,
     selectedIds,
     toggleSelectId,
     clearSelection,
-    bulkComplete,
-    bulkDelete,
-    bulkSetPriority,
-    bulkMoveToProject,
   } = useTasks();
 
   const [newTitle, setNewTitle] = useState("");
   // In a small window the lists would leave too little room for the tasks
   const [taskSidebarOpen, setTaskSidebarOpen] = useState(() => window.innerWidth >= 900);
   const [labelDialogOpen, setLabelDialogOpen] = useState(false);
-  const [newLabelName, setNewLabelName] = useState("");
-  const [newLabelColor, setNewLabelColor] = useState("#6b7280");
-  const [labelError, setLabelError] = useState<string | null>(null);
-  const [savingLabel, setSavingLabel] = useState(false);
   const [groupBy, setGroupBy] = useState<"none" | "project">("project");
   const projects = useActiveProjects();
   const [isDraggingTask, setIsDraggingTask] = useState(false);
@@ -153,29 +127,16 @@ export function TasksPage() {
     else inputRef.current?.focus();
   });
 
-  const handleDeleteTask = useCallback(
-    async (task: Pick<TaskRow, "id" | "title">) => {
-      try {
-        if (await confirmDeleteTask(task.id, task.title)) await deleteTask(task.id);
-      } catch (err) {
-        toastError("Couldn't delete the task", err);
-      }
-    },
-    [deleteTask],
-  );
+  const mainRef = useMakeRoom<HTMLDivElement>(taskSidebarOpen, SIDEBAR_WIDTH);
+  useTaskKeys(!selectedTaskId);
 
-  // Arrow keys move between the tasks, and the other keys act on the focused one.
+  // Arrow keys move between the tasks.
   useTabKeydown((e) => {
     if (selectedTaskId || e.defaultPrevented) return;
     if (e.repeat && !e.key.startsWith("Arrow")) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const target = e.target as HTMLElement;
-    if (
-      target.isContentEditable ||
-      target.closest("input, textarea, select, [role=menu], [role=listbox], [role=dialog], [role=alertdialog]")
-    ) {
-      return;
-    }
+    if (isTyping(target)) return;
 
     const focusedId = target.closest<HTMLElement>("[data-task-id]")?.dataset.taskId;
 
@@ -186,29 +147,6 @@ export function TasksPage() {
       const index = rows.findIndex((row) => row.dataset.taskId === focusedId);
       const next = index === -1 ? 0 : index + (e.key === "ArrowDown" ? 1 : -1);
       rows[Math.max(0, Math.min(next, rows.length - 1))].focus();
-      return;
-    }
-
-    if (focusedId && (e.key === "d" || e.key === "s" || e.key === "Delete")) {
-      e.preventDefault();
-      if (e.key === "s") {
-        void toggleStar(focusedId);
-        return;
-      }
-      const act = (task: TaskRow | undefined) => {
-        if (!task) return;
-        if (e.key === "d") void setStatus(task.id, nextStatus(task.status as TaskStatus));
-        else void handleDeleteTask(task);
-      };
-      const task = tasks.find((t) => t.id === focusedId);
-      if (task) act(task);
-      else {
-        // Subtasks are not in the list of the store
-        taskQueries
-          .getTaskById(focusedId)
-          .then(act)
-          .catch((err) => toastError("Couldn't load the task", err));
-      }
       return;
     }
 
@@ -233,7 +171,8 @@ export function TasksPage() {
     await useTaskStore.getState().silentLoadTasks();
     if (useTaskStore.getState().tasks.some((t) => t.id === created.id)) return;
     toast.success("Task added", {
-      description: "It doesn't match the current list, so it isn't shown here.",
+      description: "It doesn't match this list",
+      icon: <SquarePlus />,
       action: { label: "Open", onClick: () => setSelectedTaskId(created.id) },
     });
   };
@@ -253,46 +192,9 @@ export function TasksPage() {
   const showList = (f: TaskFilters) =>
     void loadTasks({ ...f, hide_completed: filters.hide_completed });
 
-  const handleCreateLabel = async () => {
-    const name = newLabelName.trim();
-    if (!name || savingLabel) return;
-    if (labels.some((l) => l.name.toLowerCase() === name.toLowerCase())) {
-      setLabelError("A label with this name already exists.");
-      return;
-    }
-    setSavingLabel(true);
-    try {
-      await createLabel({ name, color: newLabelColor });
-      setNewLabelName("");
-      setNewLabelColor("#6b7280");
-      setLabelError(null);
-    } catch (err) {
-      setLabelError(
-        /unique/i.test(errorText(err))
-          ? "A label with this name already exists."
-          : `Couldn't add the label. ${errorText(err)}`,
-      );
-    } finally {
-      setSavingLabel(false);
-    }
-  };
-
-  const handleDeleteLabel = async (label: LabelRow) => {
-    try {
-      const count = await labelQueries.countTasksWithLabel(label.id);
-      const confirmed = await confirmAction({
-        title: `Delete the label "${label.name}"?`,
-        description:
-          count === 0
-            ? "No tasks use this label."
-            : `It will be removed from ${count === 1 ? "1 task" : `${count} tasks`}. The tasks stay.`,
-        confirmLabel: "Delete label",
-        destructive: true,
-      });
-      if (confirmed) await deleteLabel(label.id);
-    } catch (err) {
-      toastError("Couldn't delete the label", err);
-    }
+  /** Afterwards nothing is selected, unless it failed */
+  const forSelected = async (change: (ids: string[]) => Promise<boolean>) => {
+    if (await change([...selectedIds])) clearSelection();
   };
 
   const { shown, leavingIds } = useSettledTasks(tasks, filters);
@@ -332,26 +234,29 @@ export function TasksPage() {
         title={activeTitle}
         subtitle={subtitle}
         actions={
-          <Button onClick={() => inputRef.current?.focus()}>
-            <Plus />
-            New task
-          </Button>
+          <Tip label="New task" keys="N">
+            <Button onClick={() => inputRef.current?.focus()}>
+              <Plus />
+              New task
+            </Button>
+          </Tip>
         }
       />
 
       {/* Toolbar */}
       <div className="flex shrink-0 flex-wrap items-center gap-2 px-6 pt-1 pb-3">
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="-ml-1.5"
-          onClick={() => setTaskSidebarOpen((o) => !o)}
-          title={taskSidebarOpen ? "Hide lists" : "Show lists"}
-          aria-label={taskSidebarOpen ? "Hide lists" : "Show lists"}
-          aria-expanded={taskSidebarOpen}
-        >
-          <PanelLeft />
-        </Button>
+        <Tip label={taskSidebarOpen ? "Hide lists" : "Show lists"}>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="-ml-1.5"
+            onClick={() => setTaskSidebarOpen((o) => !o)}
+            aria-label={taskSidebarOpen ? "Hide lists" : "Show lists"}
+            aria-expanded={taskSidebarOpen}
+          >
+            <PanelLeft />
+          </Button>
+        </Tip>
         <Segmented
           label="View"
           value={viewMode}
@@ -373,39 +278,51 @@ export function TasksPage() {
 
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm" className="data-[state=open]:bg-track">
+              <Button variant="ghost" size="sm" className="aria-expanded:bg-track">
                 <ArrowUpDown />
-                Sort
+                {sortBy === "manual" ? "Sort" : SORTS[sortBy].label}
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuLabel>Sort by</DropdownMenuLabel>
-              <DropdownMenuSeparator />
-              <DropdownMenuRadioGroup value={sortBy} onValueChange={(v) => setSortBy(v as TaskSortBy)}>
-                {Object.entries(SORT_LABELS).map(([value, label]) => (
-                  <DropdownMenuRadioItem key={value} value={value}>
-                    {label}
-                  </DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuContent>
+            <DropdownMenuContent
+              align="end"
+              menu={{
+                groups: [
+                  {
+                    label: "Sort by",
+                    items: Object.entries(SORTS).map(([value, sort]) => ({
+                      ...sort,
+                      checked: value === sortBy,
+                      onSelect: () => setSortBy(value as TaskSortBy),
+                    })),
+                  },
+                ],
+              }}
+            />
           </DropdownMenu>
 
           {/* Group by (list only) */}
           {viewMode === "list" && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="sm" className="data-[state=open]:bg-track">
+                <Button variant="ghost" size="sm" className="aria-expanded:bg-track">
                   <Rows3 />
                   {groupBy === "project" ? "By project" : "Not grouped"}
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuRadioGroup value={groupBy} onValueChange={(v) => setGroupBy(v as "none" | "project")}>
-                  <DropdownMenuRadioItem value="none">No grouping</DropdownMenuRadioItem>
-                  <DropdownMenuRadioItem value="project">By project</DropdownMenuRadioItem>
-                </DropdownMenuRadioGroup>
-              </DropdownMenuContent>
+              <DropdownMenuContent
+                align="end"
+                menu={{
+                  groups: [
+                    {
+                      label: "Group by",
+                      items: [
+                        { label: "No grouping", icon: Minus, checked: groupBy === "none", onSelect: () => setGroupBy("none") },
+                        { label: "Project", icon: FolderKanban, checked: groupBy === "project", onSelect: () => setGroupBy("project") },
+                      ],
+                    },
+                  ],
+                }}
+              />
             </DropdownMenu>
           )}
 
@@ -418,15 +335,11 @@ export function TasksPage() {
             {filters.hide_completed ? "Show done" : "Hide done"}
           </Button>
 
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            onClick={() => setLabelDialogOpen(true)}
-            title="Manage labels"
-            aria-label="Manage labels"
-          >
-            <Tag />
-          </Button>
+          <Tip label="Manage labels">
+            <Button variant="ghost" size="icon-sm" onClick={() => setLabelDialogOpen(true)} aria-label="Manage labels">
+              <Tag />
+            </Button>
+          </Tip>
         </div>
       </div>
 
@@ -439,13 +352,13 @@ export function TasksPage() {
         onSortChange={setSortBy}
       />
 
-      <div className="flex min-h-0 flex-1">
+      <div className="relative flex min-h-0 flex-1">
         {/* Task sidebar */}
         <div
           inert={!taskSidebarOpen}
           className={cn(
-            "shrink-0 overflow-hidden transition-[width] duration-200",
-            taskSidebarOpen ? "w-52" : "w-0",
+            "shrink-0 transition-transform duration-[260ms] ease-out-quint",
+            !taskSidebarOpen && "absolute inset-y-0 left-0 -translate-x-full",
           )}
         >
           <TaskSidebar
@@ -465,7 +378,7 @@ export function TasksPage() {
         </div>
 
         {/* Main area */}
-        <div className="min-w-0 flex-1 overflow-auto px-6 pt-1 pb-24">
+        <div ref={mainRef} className="min-w-0 flex-1 overflow-auto px-6 pt-1 pb-24">
           {/* Inline add task input */}
           <div className="surface-card mb-4 flex h-11 items-center gap-2.5 px-4 focus-within:outline-2 focus-within:outline-primary/50">
             <Plus className="size-4 shrink-0 text-muted-foreground" />
@@ -496,64 +409,69 @@ export function TasksPage() {
             )}
           >
             {error ? (
-              <ErrorState title="Couldn't load tasks" error={error} onRetry={() => loadTasks()} />
-            ) : !loaded ? (
-              <div className="surface-card p-3">
-                {Array.from({ length: 7 }).map((_, i) => (
-                  <div key={i} className="flex h-10 items-center gap-3 px-3">
-                    <Skeleton className="size-[18px] shrink-0 rounded-full" />
-                    <Skeleton className="h-4" style={{ width: `${35 + (i % 3) * 15}%` }} />
-                    <Skeleton className="ml-auto h-4 w-14 shrink-0 rounded-full" />
-                  </div>
-                ))}
-              </div>
-            ) : shown.length === 0 ? (
-              <NoTasks
-                filters={filters}
-                onFilterChange={handleFilterChange}
-                onCreate={(title) => void addTask(title)}
-                onStartTask={() => inputRef.current?.focus()}
+              <ErrorState
+                className="surface-card"
+                title="Couldn't load tasks"
+                error={error}
+                onRetry={() => void loadTasks()}
               />
             ) : (
-              <>
-                {allDone && (
-                  <motion.div
-                    initial={{ opacity: 0, y: 12 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ type: "spring", stiffness: 420, damping: 34 }}
-                  >
-                    <AllDoneCard count={doneCount} />
-                  </motion.div>
-                )}
-                {viewMode === "list" ? (
-                  <GroupedTaskList
-                    tasks={shown}
-                    leavingIds={leavingIds}
-                    groupBy={groupBy}
-                    projects={projects}
-                    selectedTaskId={selectedTaskId}
-                    onSelectTask={setSelectedTaskId}
-                    onDeleteTask={handleDeleteTask}
-                    pickedIds={selectedIds}
-                    onTogglePick={toggleSelectId}
-                    onMoveToProject={(taskId, projectId) => updateTask(taskId, { project_id: projectId })}
-                    onDragTaskStart={() => setIsDraggingTask(true)}
-                    onDragTaskEnd={() => { setIsDraggingTask(false); setDragHoverTargetId(null); }}
-                    onDragHoverChange={setDragHoverTargetId}
-                    dragHoverTargetId={dragHoverTargetId}
+              <SkeletonSwap loading={!loaded} skeleton={<ListSkeleton />}>
+                {shown.length === 0 ? (
+                  <NoTasks
+                    filters={filters}
+                    onFilterChange={handleFilterChange}
+                    onCreate={(title) => void addTask(title)}
+                    onStartTask={() => inputRef.current?.focus()}
                   />
                 ) : (
-                  <TaskBoard
-                    tasks={shown}
-                    leavingIds={leavingIds}
-                    projects={projects}
-                    selectedTaskId={selectedTaskId}
-                    onSelectTask={setSelectedTaskId}
-                    onMoveTask={(id, status) => void setStatus(id, status)}
-                    onAddTask={() => inputRef.current?.focus()}
-                  />
+                  <div key={viewMode} className="motion-page">
+                    {allDone && (
+                      <motion.div
+                        initial={{ opacity: 0, y: 12 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ type: "spring", stiffness: 420, damping: 34 }}
+                      >
+                        <AllDoneCard count={doneCount} />
+                      </motion.div>
+                    )}
+                    {viewMode === "list" ? (
+                      <GroupedTaskList
+                        tasks={shown}
+                        leavingIds={leavingIds}
+                        groupBy={groupBy}
+                        projects={projects}
+                        selectedTaskId={selectedTaskId}
+                        onSelectTask={setSelectedTaskId}
+                        pickedIds={selectedIds}
+                        onTogglePick={toggleSelectId}
+                        onMoveToProject={(taskId, projectId) =>
+                          void moveToProject([taskId], projects.find((p) => p.id === projectId) ?? null)
+                        }
+                        onDragTaskStart={() => setIsDraggingTask(true)}
+                        onDragTaskEnd={() => { setIsDraggingTask(false); setDragHoverTargetId(null); }}
+                        onDragHoverChange={setDragHoverTargetId}
+                        dragHoverTargetId={dragHoverTargetId}
+                      />
+                    ) : (
+                      <TaskBoard
+                        tasks={shown}
+                        leavingIds={leavingIds}
+                        projects={projects}
+                        menuKeys="tasks"
+                        selectedTaskId={selectedTaskId}
+                        onSelectTask={setSelectedTaskId}
+                        onAddStep={(id) => {
+                          requestStep(id);
+                          setSelectedTaskId(id);
+                        }}
+                        onMoveTask={(id, status) => void setStatus(id, status)}
+                        onAddTask={() => inputRef.current?.focus()}
+                      />
+                    )}
+                  </div>
                 )}
-              </>
+              </SkeletonSwap>
             )}
           </div>
         </div>
@@ -571,92 +489,29 @@ export function TasksPage() {
       <BulkActionBar
         count={selectedIds.size}
         projects={projects}
-        onComplete={bulkComplete}
-        onDelete={bulkDelete}
-        onSetPriority={bulkSetPriority}
-        onMoveToProject={bulkMoveToProject}
+        onComplete={() => forSelected((ids) => changeStatus(ids, "done"))}
+        onDelete={() => forSelected(() => askDeleteTasks(tasks.filter((t) => selectedIds.has(t.id))))}
+        onSetPriority={(priority) => forSelected((ids) => changePriority(ids, priority))}
+        onMoveToProject={(project) => forSelected((ids) => moveToProject(ids, project))}
         onCancel={clearSelection}
       />
 
-      {/* Label manager dialog */}
-      <Dialog open={labelDialogOpen} onOpenChange={setLabelDialogOpen}>
-        <DialogContent className="sm:max-w-sm" aria-describedby={undefined}>
-          <DialogHeader>
-            <DialogTitle>Manage labels</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-3">
-            {/* Existing labels */}
-            <div className="space-y-0.5">
-              {labels.map((label) => (
-                <div
-                  key={label.id}
-                  className="flex items-center gap-2.5 rounded-xl py-1 pr-1 pl-3 transition-colors hover:bg-well"
-                >
-                  <span
-                    className="size-3 shrink-0 rounded-full"
-                    style={{ backgroundColor: label.color }}
-                  />
-                  <span className="min-w-0 flex-1 truncate text-sm">{label.name}</span>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    className="hover:text-danger-ink"
-                    aria-label={`Delete label ${label.name}`}
-                    onClick={() => handleDeleteLabel(label)}
-                  >
-                    <X />
-                  </Button>
-                </div>
-              ))}
-              {labels.length === 0 && (
-                <p className="py-4 text-center text-[13px] text-muted-foreground">
-                  No labels yet. Add the first one below.
-                </p>
-              )}
-            </div>
+      {labelDialogOpen && <LabelsDialog onClose={() => setLabelDialogOpen(false)} />}
+    </div>
+  );
+}
 
-            <Separator />
-
-            {/* Add label */}
-            <div className="flex items-center gap-2">
-              <input
-                type="color"
-                aria-label="Label color"
-                value={newLabelColor}
-                onChange={(e) => setNewLabelColor(e.target.value)}
-                className="size-8 shrink-0 cursor-pointer rounded-lg border-none bg-transparent"
-              />
-              <Input
-                value={newLabelName}
-                onChange={(e) => {
-                  setNewLabelName(e.target.value);
-                  setLabelError(null);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") handleCreateLabel();
-                }}
-                placeholder="Label name"
-                aria-label="Label name"
-                aria-invalid={!!labelError}
-                className="flex-1"
-              />
-              <Button
-                variant="secondary"
-                onClick={handleCreateLabel}
-                disabled={!newLabelName.trim()}
-                loading={savingLabel}
-              >
-                {savingLabel ? "Adding" : "Add"}
-              </Button>
-            </div>
-            {labelError && (
-              <p role="alert" className="text-xs text-danger-ink">
-                {labelError}
-              </p>
-            )}
-          </div>
-        </DialogContent>
-      </Dialog>
+/** The shape of the list while it loads for the first time */
+function ListSkeleton() {
+  return (
+    <div role="status" aria-label="Loading tasks" className="surface-card view-state-delayed p-3">
+      {Array.from({ length: 7 }, (_, i) => (
+        <div key={i} className="flex h-10 items-center gap-3 px-3">
+          <Skeleton className="size-[18px] shrink-0 rounded-full" />
+          <Skeleton className="h-3 rounded-full" style={{ width: `${35 + (i % 3) * 15}%` }} />
+          <Skeleton className="ml-auto h-3 w-14 shrink-0 rounded-full" />
+        </div>
+      ))}
     </div>
   );
 }
@@ -670,7 +525,6 @@ interface GroupedTaskListProps {
   projects: ProjectRow[];
   selectedTaskId: string | null;
   onSelectTask: (id: string) => void;
-  onDeleteTask: (task: TaskRow) => void;
   pickedIds: Set<string>;
   onTogglePick: (id: string) => void;
   onMoveToProject: (taskId: string, projectId: string | null) => void;
@@ -687,7 +541,6 @@ function GroupedTaskList({
   projects,
   selectedTaskId,
   onSelectTask,
-  onDeleteTask,
   pickedIds,
   onTogglePick,
   onMoveToProject,
@@ -698,7 +551,7 @@ function GroupedTaskList({
 }: GroupedTaskListProps) {
   const groups = useMemo(() => {
     if (groupBy === "none") {
-      return [{ key: "all", label: null, droppable: false, tasks }];
+      return [{ key: "all", label: null, color: null, droppable: false, tasks }];
     }
 
     const map = new Map<string, TaskRow[]>();
@@ -708,13 +561,13 @@ function GroupedTaskList({
       map.get(key)!.push(task);
     }
 
-    const sorted: { key: string; label: string | null; droppable: boolean; tasks: TaskRow[] }[] = [];
+    const sorted: { key: string; label: string | null; color?: string | null; droppable: boolean; tasks: TaskRow[] }[] = [];
 
     // Projects first, sorted by name
     for (const project of projects) {
       const groupTasks = map.get(project.id);
       if (groupTasks && groupTasks.length > 0) {
-        sorted.push({ key: project.id, label: project.name, droppable: true, tasks: groupTasks });
+        sorted.push({ key: project.id, label: project.name, color: project.color, droppable: true, tasks: groupTasks });
         map.delete(project.id);
       }
     }
@@ -754,9 +607,11 @@ function GroupedTaskList({
           >
             {group.label !== null && (
               <div className="mb-1 flex h-8 items-center gap-2 px-2">
-                <FolderKanban
-                  className={cn("size-4 shrink-0", isHoverTarget ? "text-blue-ink" : "text-muted-foreground")}
-                />
+                {group.droppable && group.key !== "__none__" ? (
+                  <ProjectDot color={group.color ?? null} />
+                ) : (
+                  <FolderKanban className="size-4 shrink-0 text-muted-foreground" />
+                )}
                 <h2 className="min-w-0 truncate font-display text-[17px] font-semibold">{group.label}</h2>
                 <span className="ml-auto shrink-0 text-xs text-muted-foreground">
                   {group.tasks.filter((t) => !isClosed(t)).length} open
@@ -767,11 +622,10 @@ function GroupedTaskList({
               tasks={group.tasks}
               selectedTaskId={selectedTaskId}
               onSelectTask={onSelectTask}
-              onDeleteTask={onDeleteTask}
+              menuKeys="tasks"
               pickedIds={pickedIds}
               onTogglePick={onTogglePick}
               leavingIds={leavingIds}
-              projects={projects}
               onMoveToProject={onMoveToProject}
               onDragTaskStart={onDragTaskStart}
               onDragTaskEnd={onDragTaskEnd}

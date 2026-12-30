@@ -20,7 +20,7 @@ vi.mock("@/db/client", async () => {
   return { db: new Kysely({ dialect: LibsqlDialect }) };
 });
 
-const { setTaskStatus, saveNotes, savedNotes, keepMyNotes, taskAutosaveKey, NotesConflictError } =
+const { setTasksStatus, statusChanges, undoChanges, saveNotes, savedNotes, keepMyNotes, taskAutosaveKey, NotesConflictError } =
   await import("../taskActions");
 const { scheduleAutosave, flushAutosave, hasPendingAutosave } = await import("../autosave");
 const queries = await import("@/db/queries/tasks");
@@ -54,7 +54,7 @@ it("completes open subtasks at every level and leaves cancelled ones", async () 
   const other = await queries.createTask({ title: "other" });
   expect(await queries.countDescendants(root.id)).toBe(3);
 
-  await setTaskStatus(root.id, "done");
+  await setTasksStatus([root.id], "done");
 
   const status = async (id: string) => (await queries.getTaskById(id))!.status;
   expect(await status(child.id)).toBe("done");
@@ -65,30 +65,30 @@ it("completes open subtasks at every level and leaves cancelled ones", async () 
 
 it("does not plan a second instance after reopening and completing again", async () => {
   const task = await daily();
-  await setTaskStatus(task.id, "done");
+  await setTasksStatus([task.id], "done");
   const [next] = await open();
   expect(next.recurrence_parent_id).toBe(task.id);
   expect(next.due_date! > today()).toBe(true);
 
-  await setTaskStatus(task.id, "todo");
-  await setTaskStatus(task.id, "done");
+  await setTasksStatus([task.id], "todo");
+  await setTasksStatus([task.id], "done");
   expect((await open()).map((t) => t.id)).toEqual([next.id]);
 });
 
 it("keeps the task open when completing fails, and retrying is safe", async () => {
   const task = await daily();
   failOn = /UPDATE tasks SET status/;
-  await expect(setTaskStatus(task.id, "done")).rejects.toBeTruthy();
+  await expect(setTasksStatus([task.id], "done")).rejects.toBeTruthy();
   expect((await queries.getTaskById(task.id))!.status).toBe("todo");
 
   failOn = null;
-  await setTaskStatus(task.id, "done");
+  await setTasksStatus([task.id], "done");
   expect(await open()).toHaveLength(1);
 });
 
 it("deletes the first task of a series without its later instances", async () => {
   const task = await daily();
-  await setTaskStatus(task.id, "done");
+  await setTasksStatus([task.id], "done");
   await queries.deleteTask(task.id);
   expect(await queries.getTasks()).toHaveLength(1);
 });
@@ -138,6 +138,22 @@ it("copies notes that are still being typed into the next instance", async () =>
   const task = await daily();
   savedNotes.set(task.id, null);
   typeNotes(task.id, "just typed");
-  await setTaskStatus(task.id, "done");
+  await setTasksStatus([task.id], "done");
   expect((await open())[0].content).toBe("just typed");
+});
+
+it("undoes a completed repeating task and removes the next one", async () => {
+  const task = await daily();
+  const other = await queries.createTask({ title: "other" });
+  const result = await setTasksStatus([task.id, other.id], "done");
+  expect(await open()).toHaveLength(1);
+  // Changed again since: that one is left alone
+  await queries.updateTask(other.id, { status: "cancelled" });
+
+  expect(await undoChanges(statusChanges(result), result.nextIds)).toBe(1);
+
+  expect((await open()).map((t) => [t.id, t.status])).toEqual([
+    [task.id, "todo"],
+    [other.id, "cancelled"],
+  ]);
 });

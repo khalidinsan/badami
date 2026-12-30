@@ -1,5 +1,7 @@
 import { create } from "zustand";
+import { createElement } from "react";
 import dayjs from "dayjs";
+import { CalendarPlus, CalendarX, Folder } from "lucide-react";
 import { toast } from "sonner";
 import type { TaskRow } from "@/types/db";
 import type { TaskStatus } from "@/types/task";
@@ -7,9 +9,10 @@ import * as planningQueries from "@/db/queries/planning";
 import * as taskQueries from "@/db/queries/tasks";
 import type { CalendarEventData, ScheduledTask } from "@/db/queries/planning";
 import { emitDataChanged } from "@/lib/dataEvents";
-import { formatDate, today } from "@/lib/dateUtils";
+import { today } from "@/lib/dateUtils";
 import { toastError } from "@/lib/errors";
-import { saveNotes, setTaskStatus } from "@/lib/taskActions";
+import { saveNotes } from "@/lib/taskActions";
+import { countTasks, tickTask, undoAction } from "@/lib/taskChanges";
 
 export const AGENDA_DAYS = 30;
 const agendaEnd = () =>
@@ -54,7 +57,6 @@ interface PlanningState {
   /** Move a task to a date, or off the plan with null */
   scheduleTask: (taskId: string, date: string | null) => Promise<boolean>;
   createNote: (date: string, note: string, projectId?: string | null) => Promise<boolean>;
-  deleteTask: (taskId: string) => Promise<boolean>;
   importTasks: (tasks: ScheduledTask[], date: string) => Promise<boolean>;
   reorderTasks: (tasks: TaskRow[]) => Promise<void>;
 }
@@ -159,6 +161,31 @@ export const usePlanningStore = create<PlanningState>((set, get) => {
       const task = list?.find((t) => t.id === id);
       if (task) return task;
     }
+    return get().calendarEvents?.find((e) => e.id === id)?.task;
+  };
+
+  const shortDay = (date: string) => dayjs(date).format("MMM D");
+
+  /** Say where a task went, with a way back */
+  const answerMove = (task: TaskRow, date: string | null) => {
+    toast.success(
+      !date
+        ? "Removed from this day"
+        : task.due_date
+          ? `Moved to ${shortDay(date)}`
+          : `Added to ${shortDay(date)}`,
+      {
+        description: date
+          ? task.title || "Untitled"
+          : task.parent_id
+            ? "It has no date now"
+            : "It is under Not planned yet",
+        icon: createElement(date ? CalendarPlus : CalendarX),
+        action: undoAction([
+          { id: task.id, from: { due_date: task.due_date }, to: { due_date: date } },
+        ]),
+      },
+    );
   };
 
   const change = async (
@@ -206,7 +233,7 @@ export const usePlanningStore = create<PlanningState>((set, get) => {
     load,
     refresh,
 
-    setStatus: (id, status) => change(id, { status }, () => setTaskStatus(id, status)),
+    setStatus: (id, status) => change(id, { status }, () => tickTask(id, status)),
 
     updateTask: (id, patch) =>
       change(id, patch, async () => {
@@ -227,11 +254,15 @@ export const usePlanningStore = create<PlanningState>((set, get) => {
       }
     },
 
-    scheduleTask: (id, date) =>
-      change(id, { due_date: date }, async () => {
+    scheduleTask: async (id, date) => {
+      const before = findTask(id);
+      const moved = await change(id, { due_date: date }, async () => {
         await planningQueries.setDueDate([id], date);
         emitDataChanged("tasks", id);
-      }),
+      });
+      if (moved && before && before.due_date !== date) answerMove(before, date);
+      return moved;
+    },
 
     createNote: async (date, note, projectId) => {
       try {
@@ -242,28 +273,6 @@ export const usePlanningStore = create<PlanningState>((set, get) => {
         return true;
       } catch (err) {
         toastError("Couldn't add the task", err);
-        return false;
-      }
-    },
-
-    deleteTask: async (id) => {
-      const before = findTask(id);
-      const without = (list: TaskRow[] | null) => list && list.filter((t) => t.id !== id);
-      set((s) => ({
-        tasks: without(s.tasks),
-        overdue: without(s.overdue),
-        pool: without(s.pool),
-        agenda: without(s.agenda),
-      }));
-      try {
-        await write(async () => {
-          await taskQueries.deleteTask(id);
-          emitDataChanged("tasks", id);
-        });
-        return true;
-      } catch (err) {
-        if (before) set((s) => placeTask(s, before));
-        toastError("Couldn't delete the task", err);
         return false;
       }
     },
@@ -292,10 +301,10 @@ export const usePlanningStore = create<PlanningState>((set, get) => {
           toastError("Couldn't undo the import", err, undo);
         }
       };
-      toast.success(
-        `${tasks.length} ${tasks.length === 1 ? "task" : "tasks"} moved to ${formatDate(date)}`,
-        { duration: 10_000, action: { label: "Undo", onClick: undo } },
-      );
+      toast.success(`${countTasks(tasks.length)} moved to ${shortDay(date)}`, {
+        icon: createElement(Folder),
+        action: { label: "Undo", onClick: undo },
+      });
       return true;
     },
 

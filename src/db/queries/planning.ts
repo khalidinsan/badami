@@ -54,7 +54,16 @@ export interface CalendarEventData {
   date: string;
   title: string;
   isDone: boolean;
+  task: TaskRow;
 }
+
+export const calendarEvent = (task: TaskRow): CalendarEventData => ({
+  id: task.id,
+  date: task.due_date!,
+  title: task.title || "Untitled",
+  isDone: task.status === "done" || task.status === "cancelled",
+  task,
+});
 
 export async function getTasksForCalendar(
   startDate: string,
@@ -62,19 +71,14 @@ export async function getTasksForCalendar(
 ): Promise<CalendarEventData[]> {
   const tasks = await db
     .selectFrom("tasks")
-    .select(["id", "title", "due_date", "status"])
+    .selectAll()
     .where("due_date", "is not", null)
     .where("due_date", ">=", startDate)
     .where("due_date", "<=", endDate)
     .orderBy("sort_order", "asc")
     .execute();
 
-  return tasks.map((t) => ({
-    id: t.id,
-    date: t.due_date!,
-    title: t.title || "Untitled",
-    isDone: t.status === "done" || t.status === "cancelled",
-  }));
+  return tasks.map(calendarEvent);
 }
 
 /** Set the due date of one or more tasks. Null takes them off the plan. */
