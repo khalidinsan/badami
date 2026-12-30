@@ -1,6 +1,6 @@
 import { memo } from "react";
 import { Handle, Position, type NodeProps } from "reactflow";
-import { Key } from "lucide-react";
+import { Key, Table2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 interface ColumnData {
@@ -19,8 +19,9 @@ function TableNodeComponent({ data }: NodeProps<TableNodeData>) {
   return (
     <div className="elev-raised min-w-[200px] rounded-xl bg-card">
       {/* Table header */}
-      <div className="rounded-t-xl border-b border-border bg-blue-soft px-3 py-1.5">
-        <span className="text-xs font-semibold text-blue-ink">{data.label}</span>
+      <div className="flex items-center gap-1.5 rounded-t-xl border-b border-border bg-blue-soft px-3 py-1.5 text-blue-ink">
+        <Table2 className="size-3 shrink-0" />
+        <span className="text-xs font-semibold">{data.label}</span>
       </div>
 
       {/* Columns */}

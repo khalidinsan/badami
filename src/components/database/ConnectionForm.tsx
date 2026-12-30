@@ -1,55 +1,90 @@
-import { useState, useEffect, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { open } from "@tauri-apps/plugin-dialog";
 import {
   Database,
-  Shield,
+  Folder,
   KeyRound,
-  FolderOpen,
-  Eye,
-  EyeOff,
   Link2,
-  KeySquare,
-  X,
+  Lock,
+  LockOpen,
+  Minus,
+  Server,
+  ShieldCheck,
+  SquareTerminal,
+  UserRound,
 } from "lucide-react";
+import { toast } from "sonner";
+import { CredentialPage } from "@/components/api/CredentialPicker";
+import { LinkedCredential } from "@/components/api/LinkedCredential";
+import { ChoiceTiles } from "@/components/database/ChoiceTiles";
+import { EnginePlate } from "@/components/database/connectionMeta";
+import { PathInput } from "@/components/database/PathInput";
+import { TestConnectionButton } from "@/components/database/TestConnectionButton";
+import { AppTile } from "@/components/ui/app-tile";
+import { Button } from "@/components/ui/button";
+import { ColorDots, type NamedColor } from "@/components/ui/color-picker";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
-  DialogHeader,
-  DialogTitle,
+  DialogFoot,
+  DialogForm,
+  DialogHead,
+  useLeaveGuard,
 } from "@/components/ui/dialog";
-import { Button } from "@/components/ui/button";
+import { Field, PasswordInput, type FieldControl } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { Collapse, showFirstError, StepSlide } from "@/components/ui/motion";
+import { Notice, NoticeSlot } from "@/components/ui/notice";
+import { Plate } from "@/components/ui/plate";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { toast } from "sonner";
-import { useDbStore } from "@/stores/dbStore";
+import * as projectQueries from "@/db/queries/projects";
+import * as serverQueries from "@/db/queries/servers";
 import {
   DEFAULT_COLOR,
   DEFAULT_PORTS,
   DEFAULT_SSH_LOCAL_PORT,
   defaultUsername,
-  forgetPassword,
+  ENGINE_LABELS,
+  explainFailure,
   saveConnection,
   type ConnectionSettings,
   type TestResult,
 } from "@/lib/dbConnections";
-import { toastError } from "@/lib/errors";
-import { LinkedCredential } from "@/components/api/LinkedCredential";
-import { TestConnectionButton, TestConnectionResult } from "@/components/database/TestConnectionButton";
-import { CredentialPicker } from "@/components/api/CredentialPicker";
-import type { DbConnectionRow, ProjectRow, CredentialRow, ServerCredentialRow } from "@/types/db";
-import * as projectQueries from "@/db/queries/projects";
-import * as serverQueries from "@/db/queries/servers";
-import { open } from "@tauri-apps/plugin-dialog";
-import { cn } from "@/lib/utils";
+import { errorText, toastError } from "@/lib/errors";
+import { useDbStore } from "@/stores/dbStore";
+import type { DbConnectionRow, ProjectRow, ServerCredentialRow } from "@/types/db";
+
+/** Taller than the dialog lets it be, so the body takes what is left between head and foot */
+const FILL = 2000;
+const NONE = "__none__";
+
+const CONNECTION_COLORS: NamedColor[] = [
+  { name: "Grey", value: "#6b7280" },
+  { name: "Red", value: "#ef4444" },
+  { name: "Orange", value: "#f97316" },
+  { name: "Yellow", value: "#eab308" },
+  { name: "Green", value: "#22c55e" },
+  { name: "Cyan", value: "#06b6d4" },
+  { name: "Blue", value: "#3b82f6" },
+  { name: "Purple", value: "#8b5cf6" },
+  { name: "Pink", value: "#ec4899" },
+];
+
+const ENGINES = Object.entries(ENGINE_LABELS).map(([value, label]) => ({
+  value,
+  label,
+  lead: <EnginePlate engine={value} />,
+}));
+
+type Tab = "general" | "ssh" | "ssl";
+type ErrorField = "name" | "port" | "localPort" | "sslMode";
+
+const isPort = (text: string) => /^\d+$/.test(text) && Number(text) >= 1 && Number(text) <= 65535;
+const PORT_ERROR = "1 to 65535";
 
 interface ConnectionFormProps {
   /** Null to add a new one */
@@ -59,36 +94,26 @@ interface ConnectionFormProps {
   onClose: () => void;
 }
 
-const CONNECTION_COLORS = [
-  "#6b7280",
-  "#ef4444",
-  "#f97316",
-  "#eab308",
-  "#22c55e",
-  "#06b6d4",
-  "#3b82f6",
-  "#8b5cf6",
-  "#ec4899",
-];
-
 export function ConnectionForm({ connection, defaultProjectId, onClose }: ConnectionFormProps) {
   const [projects, setProjects] = useState<ProjectRow[]>([]);
-  const [servers, setServers] = useState<ServerCredentialRow[]>([]);
+  /** Null until loaded */
+  const [servers, setServers] = useState<ServerCredentialRow[] | null>(null);
   const [saving, setSaving] = useState(false);
   /** Set once the row exists, so saving again after a keychain failure updates it */
   const savedId = useRef(connection?.id);
+  const form = useRef<HTMLFormElement>(null);
 
   // Form state
+  const [tab, setTab] = useState<Tab>("general");
   const [engine, setEngine] = useState(connection?.engine ?? "mysql");
   const [name, setName] = useState(connection?.name ?? "");
   const [host, setHost] = useState(connection?.host ?? "localhost");
-  const [port, setPort] = useState(connection?.port ?? DEFAULT_PORTS.mysql);
+  const [port, setPort] = useState(String(connection?.port ?? DEFAULT_PORTS[engine]));
   const [databaseName, setDatabaseName] = useState(connection?.database_name ?? "");
   const [username, setUsername] = useState(connection?.username ?? "root");
   const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
   const [projectId, setProjectId] = useState(
-    (connection ? connection.project_id : defaultProjectId) || "__none__",
+    (connection ? connection.project_id : defaultProjectId) || NONE,
   );
   const [color, setColor] = useState(connection?.color ?? DEFAULT_COLOR);
   const [sqliteFilePath, setSqliteFilePath] = useState(connection?.sqlite_file_path ?? "");
@@ -96,15 +121,17 @@ export function ConnectionForm({ connection, defaultProjectId, onClose }: Connec
   // Credential link for password
   const [credentialId, setCredentialId] = useState(connection?.credential_id ?? "");
   const [credentialField, setCredentialField] = useState(connection?.credential_field ?? "");
-  const [credPickerOpen, setCredPickerOpen] = useState(false);
-  const [testResult, setTestResult] = useState<TestResult | null>(null);
+  const [picking, setPicking] = useState(false);
+  const [chosenCredential, setChosenCredential] = useState<string | null>(null);
   const [hasSavedPassword, setHasSavedPassword] = useState(false);
+  /** The saved password goes when the form is saved */
+  const [forget, setForget] = useState(false);
 
   // SSH
   const [useSshTunnel, setUseSshTunnel] = useState(connection?.use_ssh_tunnel === 1);
-  const [sshServerId, setSshServerId] = useState(connection?.ssh_server_id ?? "__none__");
+  const [sshServerId, setSshServerId] = useState(connection?.ssh_server_id ?? NONE);
   const [sshLocalPort, setSshLocalPort] = useState(
-    connection?.ssh_local_port ?? DEFAULT_SSH_LOCAL_PORT,
+    String(connection?.ssh_local_port ?? DEFAULT_SSH_LOCAL_PORT),
   );
 
   // SSL
@@ -113,6 +140,13 @@ export function ConnectionForm({ connection, defaultProjectId, onClose }: Connec
   const [sslCaPath, setSslCaPath] = useState(connection?.ssl_ca_path ?? "");
   const [sslCertPath, setSslCertPath] = useState(connection?.ssl_cert_path ?? "");
   const [sslKeyPath, setSslKeyPath] = useState(connection?.ssl_key_path ?? "");
+
+  // Answers
+  const [testResult, setTestResult] = useState<TestResult | null>(null);
+  const [saveError, setSaveError] = useState<unknown>(null);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  /** Save was pressed, so what is missing is marked until it is there */
+  const [checked, setChecked] = useState(false);
 
   useEffect(() => {
     projectQueries.getProjects("active").then(setProjects).catch(console.error);
@@ -130,58 +164,51 @@ export function ConnectionForm({ connection, defaultProjectId, onClose }: Connec
       .catch(() => setHasSavedPassword(false));
   }, [connection?.id]);
 
-  // Update port when engine changes (new connection only)
-  useEffect(() => {
-    if (!connection) {
-      setPort(DEFAULT_PORTS[engine]);
-      setUsername(defaultUsername(engine));
-    }
-  }, [engine, connection]);
-
   const isSqlite = engine === "sqlite";
+  const chooseEngine = (next: string) => {
+    if (next === "sqlite") setTab("general");
+    // What was typed stays
+    if (!connection) {
+      if (port === String(DEFAULT_PORTS[engine])) setPort(String(DEFAULT_PORTS[next]));
+      if (username === defaultUsername(engine)) setUsername(defaultUsername(next));
+    }
+    setEngine(next);
+  };
 
-  const browseSqliteFile = async () => {
-    const selected = await open({
-      multiple: false,
-      filters: [{ name: "SQLite", extensions: ["db", "sqlite", "sqlite3"] }],
-    });
-    if (selected) {
-      setSqliteFilePath(selected as string);
-      if (!name) setName((selected as string).split("/").pop() ?? "");
+  const browse = async (filter: { name: string; extensions: string[] }, onChosen: (path: string) => void) => {
+    try {
+      const selected = await open({ multiple: false, filters: [filter] });
+      if (typeof selected === "string") onChosen(selected);
+    } catch (err) {
+      toastError("Couldn't open the file dialog", err);
     }
   };
-
-  const browseFile = async (
-    setter: (v: string) => void,
-    exts: string[] = ["pem", "crt", "key", "cer"],
-  ) => {
-    const selected = await open({
-      multiple: false,
-      filters: [{ name: "Certificate", extensions: exts }],
-    });
-    if (selected) setter(selected as string);
-  };
-
-  const handleCredentialSelect = (cred: CredentialRow, fieldKey: string) => {
-    setCredentialId(cred.id);
-    setCredentialField(fieldKey);
-    setPassword("");
-    setCredPickerOpen(false);
-  };
+  const certificate = (label: string, path: string, setPath: (path: string) => void) => (
+    <Field label={label} optional>
+      {(control) => (
+        <PathInput
+          {...control}
+          value={path}
+          onChange={(e) => setPath(e.target.value)}
+          onBrowse={() => void browse({ name: "Certificate", extensions: ["pem", "crt", "key", "cer"] }, setPath)}
+        />
+      )}
+    </Field>
+  );
 
   const settings: ConnectionSettings = {
     name,
     engine,
-    project_id: projectId === "__none__" ? null : projectId,
+    project_id: projectId === NONE ? null : projectId,
     host,
-    port,
+    port: Number(port),
     database_name: databaseName,
     username,
     credential_id: credentialId,
     credential_field: credentialField,
     use_ssh_tunnel: useSshTunnel ? 1 : 0,
-    ssh_server_id: sshServerId === "__none__" ? null : sshServerId,
-    ssh_local_port: sshLocalPort,
+    ssh_server_id: sshServerId === NONE ? null : sshServerId,
+    ssh_local_port: Number(sshLocalPort),
     use_ssl: useSsl ? 1 : 0,
     ssl_mode: sslMode,
     ssl_ca_path: sslCaPath,
@@ -191,402 +218,483 @@ export function ConnectionForm({ connection, defaultProjectId, onClose }: Connec
     color,
   };
 
+  const content = JSON.stringify([settings, port, sshLocalPort, password, forget]);
+  const saved = useRef(content);
+  const guard = useLeaveGuard({
+    dirty: content !== saved.current,
+    onClose,
+    title: connection ? "Discard your changes?" : "Discard this connection?",
+    description: name.trim() ? `What you typed for “${name.trim()}” isn't saved yet.` : "What you typed isn't saved yet.",
+  });
+
+  const errors: Partial<Record<ErrorField, string>> = {};
+  if (!name.trim()) errors.name = "Give the connection a name to save it";
+  if (!isSqlite) {
+    if (!isPort(port)) errors.port = PORT_ERROR;
+    if (useSshTunnel && !isPort(sshLocalPort)) errors.localPort = PORT_ERROR;
+    if (useSsl && useSshTunnel && sslMode === "verify-full") {
+      errors.sslMode = "Verify full can't be used with an SSH tunnel. Choose another one.";
+    }
+  }
+  const shown = checked ? errors : {};
+
   const handleSave = async () => {
-    if (!name.trim() || saving) return;
+    if (saving) return;
+    if (Object.keys(errors).length > 0) {
+      setChecked(true);
+      setTab(errors.name || errors.port ? "general" : errors.localPort ? "ssh" : "ssl");
+      requestAnimationFrame(() => showFirstError(form.current));
+      return;
+    }
     setSaving(true);
+    setSaveError(null);
+    setPasswordError(null);
     try {
-      const saved = await saveConnection(savedId.current, settings, password);
-      savedId.current = saved.id;
-      if (saved.passwordError !== null) {
-        toastError("Connection saved, but not its password", saved.passwordError);
+      const result = await saveConnection(savedId.current, settings, password, forget);
+      savedId.current = result.id;
+      if (result.passwordError !== null) {
+        // The rest is saved
+        saved.current = JSON.stringify([settings, port, sshLocalPort, "", false]);
+        setTab("general");
+        setPasswordError(
+          `The connection is saved, but the keychain didn't ${password ? "take" : "forget"} its password: ${errorText(result.passwordError)}`,
+        );
         return;
       }
-      if (connection) {
+      if (connection && useDbStore.getState().activePoolIds.has(connection.id)) {
         toast.success("Connection saved", {
-          description: useDbStore.getState().activePoolIds.has(connection.id)
-            ? "Disconnect and connect again to use the new settings."
-            : undefined,
+          description: "Disconnect and connect again to use the new settings.",
         });
       }
       onClose();
-    } catch {
-      // The store told the user. The form keeps what was typed.
+    } catch (err) {
+      setSaveError(err);
     } finally {
       setSaving(false);
     }
   };
 
-  const handleClearSavedPassword = async () => {
-    if (!connection) return;
-    try {
-      await forgetPassword(connection.id);
-      setHasSavedPassword(false);
-    } catch (err) {
-      toastError("Couldn't remove the saved password", err);
-    }
-  };
+  const failure = testResult && !testResult.success ? testResult.message : null;
+  const portInput = (control: FieldControl, value: string, onChange: (value: string) => void) => (
+    <Input
+      {...control}
+      inputMode="numeric"
+      autoComplete="off"
+      value={value}
+      onChange={(e) => onChange(e.target.value.trim())}
+      className="tabular-nums"
+    />
+  );
 
-  return (
-    <>
-    <Dialog open onOpenChange={(open) => !open && !saving && onClose()}>
-      {/* A stray click outside must not throw away what was typed */}
-      <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto" onInteractOutside={(e) => e.preventDefault()}>
-        <DialogHeader>
-          <DialogTitle>
-            {connection ? "Edit connection" : "New connection"}
-          </DialogTitle>
-        </DialogHeader>
+  const passwordField = credentialId ? (
+    <Field label="Password">
+      {() => (
+        <div className="flex">
+          <LinkedCredential
+            credentialId={credentialId}
+            field={credentialField || "password"}
+            onUnlink={() => {
+              setCredentialId("");
+              setCredentialField("");
+            }}
+          />
+        </div>
+      )}
+    </Field>
+  ) : hasSavedPassword && !forget ? (
+    <Field label="Password">
+      {() => (
+        <div className="flex h-9 items-center gap-2 rounded-xl bg-success-soft pr-1 pl-3 text-[13px]">
+          <KeyRound className="size-4 shrink-0 text-success-ink" />
+          <span className="flex-1 font-medium text-success-ink">Saved in the keychain</span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-7 rounded-lg text-xs"
+            aria-label="Forget the saved password"
+            onClick={() => setForget(true)}
+          >
+            Forget
+          </Button>
+        </div>
+      )}
+    </Field>
+  ) : (
+    <Field
+      label="Password"
+      error={passwordError}
+      hint={forget && (password ? "It replaces the saved one when you save." : "The saved password goes when you save.")}
+      aside={
+        forget && (
+          <button
+            type="button"
+            className="rounded font-semibold text-blue-ink outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={() => {
+              setForget(false);
+              setPassword("");
+            }}
+          >
+            Keep the saved one
+          </button>
+        )
+      }
+    >
+      {(control) => (
+        <PasswordInput
+          {...control}
+          value={password}
+          onChange={(e) => {
+            setPassword(e.target.value);
+            setPasswordError(null);
+          }}
+          placeholder="Password"
+          className="pr-[184px]"
+          actions={
+            <button
+              type="button"
+              onClick={() => setPicking(true)}
+              className="flex h-7 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-ink-2 outline-none hover:bg-track hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-3.5"
+            >
+              <Link2 />
+              Use a credential
+            </button>
+          }
+        />
+      )}
+    </Field>
+  );
 
-        <Tabs defaultValue="general" className="mt-1">
-          <TabsList className="w-full">
-            <TabsTrigger value="general" className="flex-1 gap-1.5">
-              <Database className="h-3.5 w-3.5" />
-              General
-            </TabsTrigger>
-            {!isSqlite && (
-              <>
-                <TabsTrigger value="ssh" className="flex-1 gap-1.5">
-                  <KeyRound className="h-3.5 w-3.5" />
-                  SSH tunnel
-                </TabsTrigger>
-                <TabsTrigger value="ssl" className="flex-1 gap-1.5">
-                  <Shield className="h-3.5 w-3.5" />
-                  SSL / TLS
-                </TabsTrigger>
-              </>
+  const general = (
+    <div className="space-y-4">
+      <ChoiceTiles label="Engine" value={engine} onChange={chooseEngine} options={ENGINES} />
+      <div className="grid grid-cols-[1fr_190px] gap-3 max-[560px]:grid-cols-1">
+        <Field label="Name" error={shown.name}>
+          {(control) => (
+            <Input {...control} value={name} onChange={(e) => setName(e.target.value)} placeholder="DB Production" autoFocus={!connection} />
+          )}
+        </Field>
+        <Field label="Project" optional>
+          {(control) => (
+            <Select value={projectId} onValueChange={setProjectId}>
+              <SelectTrigger {...control} className="w-full">
+                <SelectValue placeholder="No project" />
+              </SelectTrigger>
+              <SelectContent align="end" className="min-w-56">
+                <SelectItem value={NONE} icon={<Plate icon={Minus} tone="neutral" className="size-6 rounded-lg" />}>
+                  No project
+                </SelectItem>
+                {projects.map((p) => (
+                  <SelectItem key={p.id} value={p.id} icon={<Plate icon={Folder} className="size-6 rounded-lg" />}>
+                    {p.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+        </Field>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs font-medium text-ink-2">Color</span>
+        <ColorDots value={color} onChange={setColor} colors={CONNECTION_COLORS} className="[&>button]:size-6" />
+      </div>
+      {isSqlite ? (
+        <Field label="Database file" hint="A file needs no host, password, tunnel, or SSL.">
+          {(control) => (
+            <PathInput
+              {...control}
+              value={sqliteFilePath}
+              onChange={(e) => setSqliteFilePath(e.target.value)}
+              placeholder="/path/to/database.db"
+              onBrowse={() =>
+                void browse({ name: "SQLite", extensions: ["db", "sqlite", "sqlite3"] }, (path) => {
+                  setSqliteFilePath(path);
+                  if (!name) setName(path.split(/[\\/]/).pop() ?? "");
+                })
+              }
+            />
+          )}
+        </Field>
+      ) : (
+        <>
+          <div className="grid grid-cols-[1fr_96px] gap-3">
+            <Field label="Host">
+              {(control) => <Input {...control} spellCheck={false} value={host} onChange={(e) => setHost(e.target.value)} />}
+            </Field>
+            <Field label="Port" error={shown.port}>
+              {(control) => portInput(control, port, setPort)}
+            </Field>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Database">
+              {(control) => (
+                <Input
+                  {...control}
+                  spellCheck={false}
+                  value={databaseName}
+                  onChange={(e) => setDatabaseName(e.target.value)}
+                  placeholder="myapp"
+                />
+              )}
+            </Field>
+            <Field label="Username">
+              {(control) => (
+                <div className="relative">
+                  <UserRound className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    {...control}
+                    spellCheck={false}
+                    autoComplete="off"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    className="pl-9"
+                  />
+                </div>
+              )}
+            </Field>
+          </div>
+          {passwordField}
+        </>
+      )}
+    </div>
+  );
+
+  const ssh = (
+    <div>
+      <SwitchRow
+        label="Use an SSH tunnel"
+        sub="The database is reached through one of your servers"
+        checked={useSshTunnel}
+        onChange={setUseSshTunnel}
+      />
+      <Collapse open={useSshTunnel}>
+        <div className="space-y-4 pt-4">
+          {servers?.length === 0 && (
+            <Notice tone="blue" title="Add a server first">
+              It then shows up in this list.
+            </Notice>
+          )}
+          <div className="grid grid-cols-[1fr_120px] gap-3">
+            {servers?.length !== 0 && (
+              <Field
+                label="SSH server"
+                error={
+                  servers && sshServerId !== NONE && !servers.some((s) => s.id === sshServerId)
+                    ? "The server of this tunnel no longer exists. Choose another one."
+                    : undefined
+                }
+              >
+                {(control) => (
+                  <Select value={sshServerId} onValueChange={setSshServerId}>
+                    <SelectTrigger {...control} className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NONE} icon={<Plate icon={Minus} tone="neutral" className="size-7 rounded-lg" />}>
+                        No server chosen
+                      </SelectItem>
+                      {servers?.map((s) => (
+                        <SelectItem
+                          key={s.id}
+                          value={s.id}
+                          icon={<Plate icon={Server} className="size-7 rounded-lg" />}
+                          sub={`${s.username}@${s.host}:${s.port}`}
+                        >
+                          {s.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+              </Field>
             )}
-          </TabsList>
+            <Field label="Local port" error={shown.localPort}>
+              {(control) => portInput(control, sshLocalPort, setSshLocalPort)}
+            </Field>
+          </div>
+          <p className="text-xs text-muted-foreground">If this port is in use, a free one is picked.</p>
+        </div>
+      </Collapse>
+    </div>
+  );
 
-          <TabsContent value="general" className="space-y-4 pt-4">
-            {/* Engine */}
-            <div className="space-y-1.5">
-              <Label>Engine</Label>
-              <Select value={engine} onValueChange={setEngine}>
-                <SelectTrigger className="w-full">
+  const ssl = (
+    <div>
+      <SwitchRow
+        label="Use SSL and TLS"
+        sub="Encrypts what travels between this computer and the database"
+        checked={useSsl}
+        onChange={setUseSsl}
+      />
+      <Collapse open={useSsl}>
+        <div className="space-y-4 pt-4">
+          <Field label="SSL mode" error={errors.sslMode}>
+            {(control) => (
+              <Select value={sslMode} onValueChange={setSslMode}>
+                <SelectTrigger {...control} className="w-full">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="mysql">MySQL</SelectItem>
-                  <SelectItem value="mariadb">MariaDB</SelectItem>
-                  <SelectItem value="postgresql">PostgreSQL</SelectItem>
-                  <SelectItem value="sqlite">SQLite</SelectItem>
+                  <SelectItem value="prefer" icon={LockOpen} sub="Encrypts when the server can">
+                    Prefer
+                  </SelectItem>
+                  <SelectItem value="require" icon={Lock} sub="Always encrypts, doesn't check who answers">
+                    Require
+                  </SelectItem>
+                  <SelectItem value="verify-ca" icon={ShieldCheck} sub="Also checks the certificate">
+                    Verify CA
+                  </SelectItem>
+                  <SelectItem
+                    value="verify-full"
+                    icon={ShieldCheck}
+                    disabled={useSshTunnel}
+                    sub={`Also checks the host name${useSshTunnel ? ". Not with an SSH tunnel" : ""}`}
+                  >
+                    Verify full
+                  </SelectItem>
                 </SelectContent>
               </Select>
-            </div>
+            )}
+          </Field>
+          {certificate("CA certificate", sslCaPath, setSslCaPath)}
+          {certificate("Client certificate", sslCertPath, setSslCertPath)}
+          {certificate("Client key", sslKeyPath, setSslKeyPath)}
+        </div>
+      </Collapse>
+    </div>
+  );
 
-            {/* Name + Color */}
-            <div className="flex gap-3">
-              <div className="flex-1 space-y-1.5">
-                <Label>Name</Label>
-                <Input
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="DB Production"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label>Color</Label>
-                <div className="flex h-9 flex-wrap items-center gap-1.5">
-                  {CONNECTION_COLORS.map((c) => (
-                    <button
-                      key={c}
-                      type="button"
-                      aria-label={`Color ${c}`}
-                      aria-pressed={color === c}
-                      className={cn(
-                        "size-5 rounded-full transition-transform",
-                        color === c && "scale-110 ring-2 ring-primary ring-offset-2 ring-offset-card",
-                      )}
-                      style={{ backgroundColor: c }}
-                      onClick={() => setColor(c)}
-                    />
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            {/* Project */}
-            <div className="space-y-1.5">
-              <Label>Project (optional)</Label>
-              <Select value={projectId} onValueChange={setProjectId}>
-                <SelectTrigger className="w-full">
-                  <SelectValue placeholder="No project" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="__none__">No project</SelectItem>
-                  {projects.map((p) => (
-                    <SelectItem key={p.id} value={p.id}>
-                      {p.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            {isSqlite ? (
-              /* SQLite: File path */
-              <div className="space-y-1.5">
-                <Label>Database file</Label>
-                <div className="flex gap-2">
-                  <Input
-                    value={sqliteFilePath}
-                    onChange={(e) => setSqliteFilePath(e.target.value)}
-                    placeholder="/path/to/database.db"
-                    className="flex-1"
-                  />
-                  <Button variant="outline" size="sm" onClick={browseSqliteFile}>
-                    <FolderOpen className="mr-1.5 h-3.5 w-3.5" />
-                    Browse
-                  </Button>
-                </div>
-              </div>
-            ) : (
-              /* MySQL/PG: Host, Port, DB, Username, Password */
-              <>
-                <div className="grid grid-cols-3 gap-3">
-                  <div className="col-span-2 space-y-1.5">
-                    <Label>Host</Label>
-                    <Input value={host} onChange={(e) => setHost(e.target.value)} />
+  return (
+    <Dialog open onOpenChange={(next) => !saving && guard.onOpenChange(next)}>
+      <DialogContent
+        size="lg"
+        stay
+        className="h-[632px]"
+        onEscapeKeyDown={(e) => {
+          if (!picking) return;
+          e.preventDefault();
+          if (chosenCredential) setChosenCredential(null);
+          else setPicking(false);
+        }}
+      >
+        <StepSlide step={picking ? 1 : 0} className="flex min-h-0 flex-1 flex-col">
+          {picking ? (
+            <CredentialPage
+              purpose={`For the password of ${name.trim() || "this connection"}.`}
+              backLabel="Back to the connection"
+              height={FILL}
+              chosenId={chosenCredential}
+              onChoose={setChosenCredential}
+              onLeave={() => {
+                setChosenCredential(null);
+                setPicking(false);
+              }}
+              onSelect={(credential, field) => {
+                setCredentialId(credential.id);
+                setCredentialField(field);
+                setPassword("");
+                setChosenCredential(null);
+                setPicking(false);
+              }}
+            />
+          ) : (
+            <DialogForm ref={form} className="flex-1" onSubmit={() => void handleSave()}>
+              <DialogHead
+                lead={<AppTile name="database" className="size-10" />}
+                title={connection ? "Edit connection" : "Add connection"}
+                description={
+                  connection
+                    ? `${connection.name}, ${ENGINE_LABELS[engine] ?? engine}`
+                    : isSqlite
+                      ? "A SQLite file on this computer."
+                      : "The password stays in the keychain of this computer."
+                }
+              />
+              <Tabs value={tab} onValueChange={(next) => setTab(next as Tab)} className="min-h-0 flex-1 gap-0">
+                {!isSqlite && (
+                  <div className="shrink-0 px-6 pb-2">
+                    <TabsList className="w-full bg-track shadow-none [&_[data-state=active]>span:first-child]:bg-card">
+                      <TabsTrigger value="general">
+                        <Database />
+                        General
+                      </TabsTrigger>
+                      <TabsTrigger value="ssh">
+                        <SquareTerminal />
+                        SSH tunnel
+                      </TabsTrigger>
+                      <TabsTrigger value="ssl">
+                        <ShieldCheck />
+                        SSL and TLS
+                      </TabsTrigger>
+                    </TabsList>
                   </div>
-                  <div className="space-y-1.5">
-                    <Label>Port</Label>
-                    <Input
-                      type="number"
-                      value={port}
-                      onChange={(e) => setPort(Number(e.target.value))}
-                    />
-                  </div>
-                </div>
-                <div className="space-y-1.5">
-                  <Label>Database</Label>
-                  <Input
-                    value={databaseName}
-                    onChange={(e) => setDatabaseName(e.target.value)}
-                    placeholder="myapp"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label>Username</Label>
-                  <Input value={username} onChange={(e) => setUsername(e.target.value)} />
-                </div>
-                {/* Password */}
-                <div className="space-y-1.5">
-                  <Label>Password</Label>
-                  {credentialId ? (
-                    <div className="flex">
-                      <LinkedCredential
-                        credentialId={credentialId}
-                        field={credentialField || "password"}
-                        onUnlink={() => {
-                          setCredentialId("");
-                          setCredentialField("");
-                        }}
-                      />
-                    </div>
+                )}
+                <DialogBody height={FILL}>
+                  <NoticeSlot className="pb-4">
+                    {saveError !== null ? (
+                      <Notice title={connection ? "Couldn't save the connection" : "Couldn't add the connection"}>
+                        {errorText(saveError)}
+                      </Notice>
+                    ) : failure !== null ? (
+                      <Notice title={explainFailure(settings, failure).title} raw={failure} />
+                    ) : null}
+                  </NoticeSlot>
+                  {isSqlite ? (
+                    general
                   ) : (
                     <>
-                    <div className="flex gap-2">
-                      <div className="relative flex-1">
-                        <Input
-                          type={showPassword ? "text" : "password"}
-                          value={password}
-                          onChange={(e) => setPassword(e.target.value)}
-                          placeholder={
-                            hasSavedPassword && !password
-                              ? "Saved in the keychain"
-                              : connection
-                              ? "Leave empty to keep existing"
-                              : "Password"
-                          }
-                          className="pr-9"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowPassword((v) => !v)}
-                          aria-label={showPassword ? "Hide password" : "Show password"}
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                        >
-                          {showPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                        </button>
-                      </div>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setCredPickerOpen(true)}
-                      >
-                        <Link2 className="mr-1.5 h-3.5 w-3.5" />
-                        Credential
-                      </Button>
-                    </div>
-                    {hasSavedPassword && !password && !credentialId && (
-                      <div className="flex items-center justify-between rounded-xl bg-success-soft px-3 py-2 text-xs">
-                        <div className="flex items-center gap-1.5 font-medium text-success-ink">
-                          <KeySquare className="h-3.5 w-3.5" />
-                          Password saved in keychain
-                        </div>
-                        <button
-                          type="button"
-                          onClick={handleClearSavedPassword}
-                          className="flex items-center gap-1 text-muted-foreground hover:text-destructive"
-                        >
-                          <X className="h-3 w-3" />
-                          Clear
-                        </button>
-                      </div>
-                    )}
+                      <TabsContent value="general" className="motion-page">{general}</TabsContent>
+                      <TabsContent value="ssh" className="motion-page">{ssh}</TabsContent>
+                      <TabsContent value="ssl" className="motion-page">{ssl}</TabsContent>
                     </>
                   )}
-                </div>
-              </>
-            )}
-          </TabsContent>
-
-          {!isSqlite && (
-            <TabsContent value="ssh" className="space-y-4 pt-4">
-              <div className="flex items-center justify-between">
-                <Label>Use an SSH tunnel</Label>
-                <Switch checked={useSshTunnel} onCheckedChange={setUseSshTunnel} />
-              </div>
-              {useSshTunnel && (
-                <div className="space-y-3">
-                  {/* SSH Server picker */}
-                  <div className="space-y-1.5">
-                    <Label>SSH server</Label>
-                    <Select value={sshServerId} onValueChange={setSshServerId}>
-                      <SelectTrigger className="w-full">
-                        <SelectValue placeholder="Select a server..." />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="__none__">No server chosen</SelectItem>
-                        {servers.map((s) => (
-                          <SelectItem key={s.id} value={s.id}>
-                            {s.name} ({s.username}@{s.host}:{s.port})
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <p className="text-xs text-muted-foreground">
-                      Pick a server from the Servers module. The SSH session will forward the local port to the DB port.
-                    </p>
-                  </div>
-
-                  {servers.length === 0 && (
-                    <p className="rounded-xl bg-well px-3 py-2 text-xs text-ink-2">
-                      No servers found. Add a server in the Servers module first.
-                    </p>
-                  )}
-
-                  <div className="space-y-1.5">
-                    <Label>Local port (forwarded)</Label>
-                    <Input
-                      type="number"
-                      value={sshLocalPort}
-                      onChange={(e) => setSshLocalPort(Number(e.target.value))}
-                    />
-                    <p className="text-xs text-muted-foreground">
-                      If this port is in use, a free one is picked automatically.
-                    </p>
-                  </div>
-                </div>
-              )}
-            </TabsContent>
-          )}
-
-          {!isSqlite && (
-            <TabsContent value="ssl" className="space-y-4 pt-4">
-              <div className="flex items-center justify-between">
-                <Label>Use SSL / TLS</Label>
-                <Switch checked={useSsl} onCheckedChange={setUseSsl} />
-              </div>
-              {useSsl && (
-                <div className="space-y-3">
-                  <div className="space-y-1.5">
-                    <Label>SSL mode</Label>
-                    <Select value={sslMode} onValueChange={setSslMode}>
-                      <SelectTrigger className="w-full">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="prefer">Prefer</SelectItem>
-                        <SelectItem value="require">Require</SelectItem>
-                        <SelectItem value="verify-ca">Verify CA</SelectItem>
-                        <SelectItem value="verify-full">Verify Full</SelectItem>
-                      </SelectContent>
-                    </Select>
-                    <p className="text-xs text-muted-foreground">
-                      Prefer and Require don't verify the server certificate. Verify Full can't be used with an SSH tunnel.
-                    </p>
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label>CA certificate</Label>
-                    <div className="flex gap-2">
-                      <Input value={sslCaPath} onChange={(e) => setSslCaPath(e.target.value)} className="flex-1" />
-                      <Button variant="outline" size="sm" onClick={() => browseFile(setSslCaPath)}>
-                        Browse
-                      </Button>
-                    </div>
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label>Client certificate</Label>
-                    <div className="flex gap-2">
-                      <Input value={sslCertPath} onChange={(e) => setSslCertPath(e.target.value)} className="flex-1" />
-                      <Button variant="outline" size="sm" onClick={() => browseFile(setSslCertPath)}>
-                        Browse
-                      </Button>
-                    </div>
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label>Client key</Label>
-                    <div className="flex gap-2">
-                      <Input value={sslKeyPath} onChange={(e) => setSslKeyPath(e.target.value)} className="flex-1" />
-                      <Button variant="outline" size="sm" onClick={() => browseFile(setSslKeyPath)}>
-                        Browse
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </TabsContent>
-          )}
-        </Tabs>
-
-        {/* Footer */}
-        <div className="sticky -bottom-6 -mx-[23px] -mb-[23px] flex flex-col gap-3 bg-card px-[23px] pt-3 pb-5">
-          {testResult && <TestConnectionResult result={testResult} />}
-          {!name.trim() && (
-            <p className="text-right text-xs text-muted-foreground">
-              Give the connection a name to save it.
-            </p>
-          )}
-          <div className="flex items-center justify-between">
-            <TestConnectionButton
-              connectionId={connection?.id}
-              settings={settings}
-              password={password}
-              onResult={setTestResult}
-            />
-            <div className="flex gap-2">
-              <Button variant="outline" onClick={onClose} disabled={saving}>
-                Cancel
-              </Button>
-              <Button
-                onClick={handleSave}
-                loading={saving}
-                disabled={!name.trim()}
+                </DialogBody>
+              </Tabs>
+              <DialogFoot
+                left={
+                  <TestConnectionButton
+                    connectionId={forget ? undefined : connection?.id}
+                    settings={settings}
+                    password={password}
+                    result={testResult}
+                    onResult={setTestResult}
+                  />
+                }
               >
-                {saving ? "Saving" : connection ? "Save" : "Add connection"}
-              </Button>
-            </div>
-          </div>
-        </div>
+                <Button type="button" variant="ghost" onClick={guard.leave} disabled={saving}>
+                  Cancel
+                </Button>
+                <Button type="submit" loading={saving}>
+                  {saving ? "Saving" : connection ? "Save" : "Add connection"}
+                </Button>
+              </DialogFoot>
+            </DialogForm>
+          )}
+        </StepSlide>
       </DialogContent>
     </Dialog>
+  );
+}
 
-    <CredentialPicker
-      open={credPickerOpen}
-      onClose={() => setCredPickerOpen(false)}
-      onSelect={handleCredentialSelect}
-    />
-    </>
+function SwitchRow({
+  label,
+  sub,
+  checked,
+  onChange,
+}: {
+  label: string;
+  sub: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  const id = useId();
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <label htmlFor={id} className="text-[13px] font-medium">
+        {label}
+        <span className="block text-xs font-normal text-muted-foreground">{sub}</span>
+      </label>
+      <Switch id={id} checked={checked} onCheckedChange={onChange} />
+    </div>
   );
 }

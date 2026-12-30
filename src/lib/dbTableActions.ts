@@ -1,3 +1,6 @@
+import { createElement } from "react";
+import { Eraser, Trash2 } from "lucide-react";
+import { PlaceFacts } from "@/components/database/PlaceFacts";
 import { refreshDatabases, refreshTables } from "@/hooks/useDbSchema";
 import { notifyTableChanged } from "@/hooks/useTableData";
 import { confirmAction } from "@/lib/confirm";
@@ -45,21 +48,27 @@ async function runOnTable(
   }
 }
 
-function describe({ poolId, database, table, rowCount }: TableTarget): string {
+function place({ poolId, database, table, rowCount }: TableTarget) {
   const conn = useDbStore.getState().connections.find((c) => c.id === poolId);
-  return [
-    `Connection: ${conn?.name ?? poolId}`,
-    `${conn?.engine === "postgresql" ? "Schema" : "Database"}: ${database}`,
-    `Table: ${table}${rowCount === null ? "" : ` (about ${rowCount.toLocaleString()} rows)`}`,
-  ].join("\n");
+  const rows = rowCount === null ? "" : rowCount === 0 ? ", empty" : `, about ${rowCount.toLocaleString()} rows`;
+  return createElement(PlaceFacts, {
+    facts: [
+      ["Connection", conn?.name ?? poolId],
+      [conn?.engine === "postgresql" ? "Schema" : "Database", database],
+      ["Table", `${table}${rows}`],
+    ],
+  });
 }
 
 export async function confirmTruncateTable(target: TableTarget) {
   const { table } = target;
   const confirmed = await confirmAction({
-    title: `Delete all rows in "${table}"?`,
-    description: `${describe(target)}\n\nThe empty table stays. This can't be undone.`,
+    title: `Delete all rows in “${table}”?`,
+    description: "The empty table stays. This can't be undone.",
+    body: place(target),
+    icon: Eraser,
     confirmLabel: "Delete all rows",
+    cancelLabel: "Keep them",
     destructive: true,
   });
   if (!confirmed) return;
@@ -77,9 +86,12 @@ export async function confirmTruncateTable(target: TableTarget) {
 export async function confirmDropTable(target: TableTarget) {
   const { table } = target;
   const confirmed = await confirmAction({
-    title: `Drop table "${table}"?`,
-    description: `${describe(target)}\n\nThe table and all its rows are deleted, and its open tabs close. This can't be undone.`,
+    title: `Drop table “${table}”?`,
+    description: "The table and its rows are gone, and its open tabs close. This can't be undone.",
+    body: place(target),
+    icon: Trash2,
     confirmLabel: "Drop table",
+    cancelLabel: "Keep it",
     destructive: true,
   });
   if (!confirmed) return;

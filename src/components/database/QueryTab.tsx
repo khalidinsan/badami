@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { motion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 import { save } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
 import { toast } from "sonner";
@@ -9,6 +9,7 @@ import { QueryResults } from "./QueryResults";
 import { QueryHistory } from "./QueryHistory";
 import { SavedQueries } from "./SavedQueries";
 import { ExportModal } from "./transfer/ExportModal";
+import { EASE_LEAVE, EASE_OUT, useFlash } from "@/components/ui/motion";
 import { useTabKeydown } from "@/components/layout/TabActive";
 import { useDatabaseList, useTableList } from "@/hooks/useDbSchema";
 import { useQueryEditor } from "@/hooks/useQueryEditor";
@@ -40,8 +41,12 @@ export function QueryTab({ tab, engine, isActive, onDirtyChange }: QueryTabProps
   const editor = useRef<QueryEditorHandle>(null);
   const [sidePanel, setSidePanel] = useState<"history" | "saved" | "save" | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
+  const [hasSelection, setHasSelection] = useState(false);
+  const [needsSelection, askForSelection] = useFlash(2000);
+  const [writing, setWriting] = useState(false);
   const [exporting, setExporting] = useState<{
     sql: string;
+    format: "csv" | "json";
     database?: string;
     hidden: boolean;
   } | null>(null);
@@ -69,7 +74,7 @@ export function QueryTab({ tab, engine, isActive, onDirtyChange }: QueryTabProps
   const handleRunSelection = () => {
     const selection = editor.current?.getSelection() ?? "";
     if (!selection.trim()) {
-      toast.info("Select the SQL you want to run first");
+      askForSelection();
       return;
     }
     void execute(splitStatements(selection, engine));
@@ -113,12 +118,15 @@ export function QueryTab({ tab, engine, isActive, onDirtyChange }: QueryTabProps
           filters: [{ name: "SQL", extensions: ["sql"] }],
         });
         if (!path) return;
+        setWriting(true);
         await writeTextFile(path, content);
         toast.success(`Exported ${result.rows.length.toLocaleString()} rows`, {
           description: `Saved to ${path}. Replace table_name with your table.`,
         });
       } catch (err) {
-        toastError("Couldn't export the rows", err);
+        toastError("Couldn't export the rows", err, () => void exportInserts(result));
+      } finally {
+        setWriting(false);
       }
     },
     [engine],
@@ -126,9 +134,9 @@ export function QueryTab({ tab, engine, isActive, onDirtyChange }: QueryTabProps
   const ranIn = run?.database ?? undefined;
   /** A hidden export goes on, so asking again only shows it */
   const exportAll = useCallback(
-    (statement: string) =>
+    (statement: string, format: "csv" | "json") =>
       setExporting((current) =>
-        current ? { ...current, hidden: false } : { sql: statement, database: ranIn, hidden: false },
+        current ? { ...current, hidden: false } : { sql: statement, format, database: ranIn, hidden: false },
       ),
     [ranIn],
   );
@@ -136,12 +144,14 @@ export function QueryTab({ tab, engine, isActive, onDirtyChange }: QueryTabProps
   const selectResult = useCallback((position: number) => setSelected(position), []);
 
   return (
-    <div className="@container relative h-full">
+    <div className="@container relative -mx-6 h-full overflow-x-clip px-6">
       <div className="flex h-full gap-4">
         <div className="flex min-w-0 flex-1 flex-col">
           <QueryToolbar
             onRun={handleRun}
             onRunSelection={handleRunSelection}
+            hasSelection={hasSelection}
+            needsSelection={needsSelection}
             onStop={() => void stop()}
             onExplain={handleExplain}
             onSave={() => setSidePanel("save")}
@@ -167,6 +177,7 @@ export function QueryTab({ tab, engine, isActive, onDirtyChange }: QueryTabProps
             tableNames={tableNames}
             onRun={handleRun}
             onRunSelection={handleRunSelection}
+            onSelectionChange={setHasSelection}
             className="min-h-[120px] flex-[2]"
           />
 
@@ -183,38 +194,47 @@ export function QueryTab({ tab, engine, isActive, onDirtyChange }: QueryTabProps
                 onSelect={selectResult}
                 connected={connected}
                 onExportInserts={exportInserts}
+                exporting={writing}
                 onExportAll={exportAll}
               />
             </motion.div>
           )}
         </div>
 
-        {sidePanel && (
-          <motion.aside
-            // Over the editor when there is no room next to it
-            className="surface-card w-72 max-w-full shrink-0 overflow-hidden @max-3xl:absolute @max-3xl:inset-y-0 @max-3xl:right-0 @max-3xl:z-20 @max-3xl:elev-pop"
-            initial={{ opacity: 0, x: 12 }}
-            animate={{ opacity: 1, x: 0 }}
-            transition={{ type: "spring", stiffness: 420, damping: 34 }}
-          >
-            {sidePanel === "history" ? (
-              <QueryHistory
-                connectionId={poolId}
-                onSelect={handleLoad}
-                onClose={() => setSidePanel(null)}
-              />
-            ) : (
-              <SavedQueries
-                connectionId={poolId}
-                currentSql={sql}
-                saving={sidePanel === "save"}
-                onSavingChange={(saving) => setSidePanel(saving ? "save" : "saved")}
-                onSelect={handleLoad}
-                onClose={() => setSidePanel(null)}
-              />
-            )}
-          </motion.aside>
-        )}
+        <AnimatePresence initial={false} mode="popLayout">
+          {sidePanel && (
+            <motion.aside
+              key="panel"
+              // Over the editor when there is no room next to it
+              className="surface-card w-72 max-w-full shrink-0 overflow-hidden @max-3xl:absolute @max-3xl:inset-y-0 @max-3xl:right-6 @max-3xl:z-20 @max-3xl:elev-pop"
+              initial={{ x: "calc(100% + 24px)" }}
+              animate={{ x: 0, transition: { duration: 0.44, ease: EASE_OUT } }}
+              exit={{ x: "calc(100% + 24px)", transition: { duration: 0.22, ease: EASE_LEAVE } }}
+            >
+              <div
+                key={sidePanel === "history" ? "history" : "saved"}
+                className="h-full animate-[ov-fade-in_200ms_ease-out]"
+              >
+                {sidePanel === "history" ? (
+                  <QueryHistory
+                    connectionId={poolId}
+                    onSelect={handleLoad}
+                    onClose={() => setSidePanel(null)}
+                  />
+                ) : (
+                  <SavedQueries
+                    connectionId={poolId}
+                    currentSql={sql}
+                    saving={sidePanel === "save"}
+                    onSavingChange={(saving) => setSidePanel(saving ? "save" : "saved")}
+                    onSelect={handleLoad}
+                    onClose={() => setSidePanel(null)}
+                  />
+                )}
+              </div>
+            </motion.aside>
+          )}
+        </AnimatePresence>
       </div>
 
       {exporting && (
@@ -222,6 +242,7 @@ export function QueryTab({ tab, engine, isActive, onDirtyChange }: QueryTabProps
           poolId={poolId}
           database={exporting.database}
           initialQuery={exporting.sql}
+          initialFormat={exporting.format}
           hidden={exporting.hidden}
           onHiddenChange={(hidden) => setExporting((current) => current && { ...current, hidden })}
           onClose={() => setExporting(null)}

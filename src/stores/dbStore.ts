@@ -1,12 +1,11 @@
+import { CircleStop, PencilLine } from "lucide-react";
 import { create } from "zustand";
-import { toast } from "sonner";
 import { v4 as uuidv4 } from "uuid";
 import type { DbConnectionRow } from "@/types/db";
 import * as dbQueries from "@/db/queries/dbClient";
 import { now as nowISO } from "@/lib/dateUtils";
 import { confirmAction } from "@/lib/confirm";
 import { emitDataChanged } from "@/lib/dataEvents";
-import { toastError } from "@/lib/errors";
 
 // ── Types ───────────────────────────────────────────────────────────
 
@@ -52,6 +51,8 @@ interface DbClientState {
   /** False until connections were loaded once */
   loaded: boolean;
   loadError: unknown;
+  /** Just added, so its card lights up once */
+  addedConnectionId: string | null;
   /** Pool ids that are connected in the backend. A pool has the id of its connection. */
   activePoolIds: Set<string>;
   /** Connections that are being opened or closed. "stopping" is an attempt the user gave up. */
@@ -78,9 +79,9 @@ interface DbClientState {
   // Actions — connections
   loadConnections: () => Promise<void>;
   createConnection: (data: Parameters<typeof dbQueries.createConnection>[0]) => Promise<DbConnectionRow>;
-  /** Rejects when it was not saved, after telling the user */
+  /** Rejects when it was not saved */
   updateConnection: (id: string, data: Parameters<typeof dbQueries.updateConnection>[1]) => Promise<void>;
-  /** Rejects when it was not deleted, after telling the user */
+  /** Rejects when it was not deleted */
   deleteConnection: (id: string) => Promise<void>;
   touchConnected: (id: string) => void;
   setActiveConnection: (id: string | null) => void;
@@ -133,6 +134,7 @@ export const useDbStore = create<DbClientState>((set, get) => ({
   connections: [],
   loaded: false,
   loadError: null,
+  addedConnectionId: null,
   activePoolIds: new Set(),
   poolActivity: {},
   attempts: {},
@@ -159,37 +161,24 @@ export const useDbStore = create<DbClientState>((set, get) => ({
   },
 
   createConnection: async (data) => {
-    try {
-      const conn = await dbQueries.createConnection(data);
-      set((s) => ({ connections: [...s.connections.filter((c) => c.id !== conn.id), conn] }));
-      emitDataChanged("connections", conn.id);
-      toast.success("Connection added");
-      return conn;
-    } catch (err) {
-      toastError("Couldn't add the connection", err);
-      throw err;
-    }
+    const conn = await dbQueries.createConnection(data);
+    set((s) => ({
+      connections: [...s.connections.filter((c) => c.id !== conn.id), conn],
+      addedConnectionId: conn.id,
+    }));
+    emitDataChanged("connections", conn.id);
+    return conn;
   },
 
   updateConnection: async (id, data) => {
-    try {
-      const updated = await dbQueries.updateConnection(id, data);
-      if (!updated) throw new Error("This connection no longer exists.");
-      set((s) => ({ connections: s.connections.map((c) => (c.id === id ? updated : c)) }));
-      emitDataChanged("connections", id);
-    } catch (err) {
-      toastError("Couldn't save the connection", err);
-      throw err;
-    }
+    const updated = await dbQueries.updateConnection(id, data);
+    if (!updated) throw new Error("This connection no longer exists.");
+    set((s) => ({ connections: s.connections.map((c) => (c.id === id ? updated : c)) }));
+    emitDataChanged("connections", id);
   },
 
   deleteConnection: async (id) => {
-    try {
-      await dbQueries.deleteConnection(id);
-    } catch (err) {
-      toastError("Couldn't delete the connection", err);
-      throw err;
-    }
+    await dbQueries.deleteConnection(id);
     get().closeTabs(get().tabs.filter((t) => t.connectionId === id).map((t) => t.id));
     set((s) => ({
       connections: s.connections.filter((c) => c.id !== id),
@@ -346,18 +335,28 @@ export const useDbStore = create<DbClientState>((set, get) => ({
     const { tabs, dirtyTabIds } = get();
     const dirty = tabs.filter((t) => tabIds.includes(t.id) && dirtyTabIds.has(t.id));
     if (dirty.length === 0) return true;
-    const unapplied = dirty.filter((t) => t.type !== "query").map((t) => t.title);
-    const running = dirty.filter((t) => t.type === "query").map((t) => t.title);
+    const unapplied = dirty.filter((t) => t.type !== "query");
+    const running = dirty.length - unapplied.length;
+    const single = dirty.length === 1;
     return confirmAction({
       title: title ?? (tabIds.length === 1 ? `Close ${dirty[0].title}?` : `Close ${tabIds.length} tabs?`),
       description: [
-        unapplied.length > 0 &&
-          `Changes that are not applied yet will be lost: ${unapplied.join(", ")}.`,
-        running.length > 0 && `Running queries will be stopped: ${running.join(", ")}.`,
+        unapplied.length > 0 && "Changes that are not applied yet will be lost.",
+        running > 0 && (running === 1 ? "A running query will be stopped." : "Running queries will be stopped."),
       ]
         .filter(Boolean)
-        .join("\n"),
+        .join(" "),
+      facts:
+        single && !title
+          ? undefined
+          : dirty.map((t) => ({
+              icon: t.type === "query" ? CircleStop : PencilLine,
+              text: `${t.title}, ${t.type === "query" ? "still running" : "not applied"}`,
+            })),
+      icon: unapplied.length > 0 ? PencilLine : CircleStop,
+      tone: "amber",
       confirmLabel: unapplied.length > 0 ? "Discard changes" : "Stop and close",
+      cancelLabel: unapplied.length > 0 ? "Keep it open" : "Keep it running",
       destructive: true,
     });
   },

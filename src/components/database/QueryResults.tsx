@@ -1,12 +1,10 @@
-import { memo, type ReactNode } from "react";
-import { CheckCircle2, Download } from "lucide-react";
+import { memo, type ComponentType, type ReactNode } from "react";
+import { Ban, Braces, CircleCheck, CodeXml, Download, FileSpreadsheet } from "lucide-react";
+import { SqlBlock } from "@/components/database/SqlBlock";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import type { MenuDef } from "@/components/ui/menu";
+import { Notice, NoticeSlot } from "@/components/ui/notice";
 import { StatusPill } from "@/components/ui/status-pill";
 import { Elapsed, formatTook } from "@/components/database/elapsed";
 import { ResultGrid } from "@/components/database/ResultGrid";
@@ -22,8 +20,10 @@ interface QueryResultsProps {
   onSelect: (position: number) => void;
   connected: boolean;
   onExportInserts: (result: StatementResult) => void;
+  /** The loaded rows are being written to a file */
+  exporting: boolean;
   /** Runs the statement again, so it is only offered for one that reads */
-  onExportAll: (statement: string) => void;
+  onExportAll: (statement: string, format: "csv" | "json") => void;
 }
 
 const rowCount = (n: number) => `${n.toLocaleString()} ${n === 1 ? "row" : "rows"}`;
@@ -42,6 +42,7 @@ export const QueryResults = memo(function QueryResults({
   onSelect,
   connected,
   onExportInserts,
+  exporting,
   onExportAll,
 }: QueryResultsProps) {
   const { results, statements, status, error } = run;
@@ -52,6 +53,30 @@ export const QueryResults = memo(function QueryResults({
   // Stopped between two statements, so no result says it
   const cutShort =
     status === "stopped" && next < statements.length && !results.some((r) => r.cancelled || r.error);
+
+  const exportMenu = (r: StatementResult) => (): MenuDef => {
+    const statement = statements[r.index];
+    const reason = !isReadStatement(statement)
+      ? "Only for a query that reads"
+      : !connected
+        ? "Reconnect first"
+        : undefined;
+    return {
+      groups: [
+        {
+          label: "All rows, the query runs again",
+          items: [
+            { label: "CSV", icon: FileSpreadsheet, reason, onSelect: () => onExportAll(statement, "csv") },
+            { label: "JSON", icon: Braces, reason, onSelect: () => onExportAll(statement, "json") },
+          ],
+        },
+        {
+          label: r.rows.length === 1 ? "Only the row shown" : `Only the ${r.rows.length.toLocaleString()} rows shown`,
+          items: [{ label: "SQL INSERT", icon: CodeXml, onSelect: () => onExportInserts(r) }],
+        },
+      ],
+    };
+  };
 
   return (
     <section aria-label="Results" className="surface-card flex h-full flex-col overflow-hidden">
@@ -80,23 +105,12 @@ export const QueryResults = memo(function QueryResults({
         {result?.columns && result.rows.length > 0 && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm" className="ml-auto">
+              <Button variant="ghost" size="sm" className="ml-auto" loading={exporting}>
                 <Download />
-                Export
+                {exporting ? "Exporting" : "Export"}
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem
-                disabled={!isReadStatement(statements[result.index]) || !connected}
-                onClick={() => onExportAll(statements[result.index])}
-              >
-                All rows as CSV or JSON...
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => onExportInserts(result)}>
-                {result.rows.length.toLocaleString()} loaded {result.rows.length === 1 ? "row" : "rows"}{" "}
-                as SQL INSERT...
-              </DropdownMenuItem>
-            </DropdownMenuContent>
+            <DropdownMenuContent align="end" menu={exportMenu(result)} />
           </DropdownMenu>
         )}
       </header>
@@ -108,7 +122,6 @@ export const QueryResults = memo(function QueryResults({
               key={i}
               onClick={() => onSelect(i)}
               aria-pressed={i === position}
-              title={statements[r.index]}
               className={cn(
                 "h-7 shrink-0 rounded-full px-3 text-xs font-medium transition-colors",
                 i === position ? "bg-blue-soft text-blue-ink" : "text-ink-2 hover:bg-well",
@@ -117,35 +130,32 @@ export const QueryResults = memo(function QueryResults({
               )}
             >
               Result {i + 1}
-              {r.cancelled ? " (stopped)" : r.error ? " (failed)" : ""}
+              {r.cancelled ? ", stopped" : r.error ? ", failed" : ""}
             </button>
           ))}
         </div>
       )}
 
+      <NoticeSlot className="mx-4 mb-3">
+        {run.stopError && busy && <Notice title="Couldn't stop the query">{run.stopError}</Notice>}
+      </NoticeSlot>
       {cutShort && (
-        <Notice>
-          {next} of {statements.length} statements ran.
-        </Notice>
+        <Line icon={Ban}>
+          You stopped it. {next} of {statements.length} statements ran.
+        </Line>
       )}
-      {error && (
-        <Notice title="The run didn't finish normally" failed>
-          {error}
-        </Notice>
-      )}
+      {error && <Notice title="The run didn't finish normally" raw={error} className="mx-4 mb-3 select-text" />}
 
       {result && (
         <div className="min-h-0 flex-1 overflow-auto">
           {result.cancelled ? (
-            <Notice>{cancelledNote(statements.length, result.index)}</Notice>
+            <Line icon={Ban}>{cancelledNote(statements.length, result.index)}</Line>
           ) : result.error ? (
             <>
-              <Notice title="The database said" failed>
-                <span className="font-mono">{result.error}</span>
-              </Notice>
-              <Notice title="Statement">
-                <code className="font-mono">{statements[result.index]}</code>
-              </Notice>
+              <Notice title="The database said" raw={result.error} className="mx-4 mb-3 select-text" />
+              <div className="mx-4 mb-3 select-text">
+                <SqlBlock>{statements[result.index]}</SqlBlock>
+              </div>
               {result.index + 1 < statements.length && (
                 <p className="px-5 pb-4 text-xs text-muted-foreground">
                   {statements.length - result.index - 1 === 1
@@ -157,10 +167,9 @@ export const QueryResults = memo(function QueryResults({
           ) : result.columns ? (
             <ResultGrid result={result} className="h-full" />
           ) : (
-            <div className="flex items-center gap-2 px-5 py-2 text-sm text-ink-2">
-              <CheckCircle2 className="size-4 text-success" />
+            <Line icon={CircleCheck} done>
               The statement ran and returned no table.
-            </div>
+            </Line>
           )}
         </div>
       )}
@@ -173,25 +182,12 @@ function cancelledNote(total: number, index: number): string {
   return `Statement ${index + 1} of ${total} was stopped. The ones after it did not run.`;
 }
 
-function Notice({
-  title,
-  failed,
-  children,
-}: {
-  title?: string;
-  failed?: boolean;
-  children: ReactNode;
-}) {
+/** How a run ended when there is nothing to show */
+function Line({ icon: Icon, done, children }: { icon: ComponentType<{ className?: string }>; done?: boolean; children: ReactNode }) {
   return (
-    <div
-      role={failed ? "alert" : undefined}
-      className={cn(
-        "mx-4 mb-3 shrink-0 rounded-xl px-4 py-3 text-[13px] select-text",
-        failed ? "bg-danger-soft text-danger-ink" : "bg-well text-ink-2",
-      )}
-    >
-      {title && <p className="mb-1 text-xs font-semibold">{title}</p>}
-      <div className="break-words whitespace-pre-wrap">{children}</div>
-    </div>
+    <p role="status" className="mx-4 mb-3 flex shrink-0 items-center gap-2.5 rounded-2xl bg-well px-4 py-3 text-[13px] text-ink-2">
+      <Icon className={cn("size-4 shrink-0", done && "text-success-ink")} />
+      {children}
+    </p>
   );
 }

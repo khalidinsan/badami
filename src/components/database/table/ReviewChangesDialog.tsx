@@ -29,24 +29,25 @@ export function ReviewChangesDialog({
   return (
     <DbDialog
       title="Review and save"
+      icon={Save}
+      description={
+        <>
+          These go to <strong className="font-semibold text-foreground">{target}</strong> together. If one fails,
+          nothing is saved.
+        </>
+      }
       onClose={onClose}
-      className="sm:max-w-xl"
       footer={
         <>
-          <Button variant="ghost" size="sm" onClick={onClose}>
+          <Button variant="ghost" onClick={onClose}>
             Keep editing
           </Button>
-          <Button size="sm" onClick={onSave}>
-            <Save />
+          <Button onClick={onSave}>
             Save {count === 1 ? "1 change" : `${count} changes`}
           </Button>
         </>
       }
     >
-      <p className="text-[13px] text-ink-2">
-        These go to <strong className="font-semibold text-foreground">{target}</strong> together. If
-        one fails, nothing is saved.
-      </p>
       <ul className="space-y-2">
         {[...edits].map(([id, { key, values }]) => (
           <li key={id} className="rounded-2xl bg-well px-4 py-3">

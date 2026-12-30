@@ -1,11 +1,8 @@
 import { memo, useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, Copy, FileJson } from "lucide-react";
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuTrigger,
-} from "@/components/ui/context-menu";
+import { ArrowDown, ArrowUp, Braces, Copy, Rows3 } from "lucide-react";
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
+import { Notice } from "@/components/ui/notice";
+import { EmptyState } from "@/components/ui/view-state";
 import type { DbValue, StatementResult } from "@/lib/dbApi";
 import { isNumberType } from "@/lib/tableEdits";
 import { cn } from "@/lib/utils";
@@ -71,9 +68,9 @@ export const ResultGrid = memo(function ResultGrid({ result, className }: Result
   return (
     <div className={cn("flex flex-col overflow-hidden", className)}>
       {truncated && (
-        <p className="mx-4 mb-2 shrink-0 rounded-xl bg-warning-soft px-3 py-2 text-xs text-warning-ink">
-          First {rows.length.toLocaleString()} rows. There are more, and sorting covers only these.
-        </p>
+        <Notice tone="warning" title={`First ${rows.length.toLocaleString()} rows`} className="mx-4 mb-2 shrink-0">
+          There are more, and sorting covers only these.
+        </Notice>
       )}
 
       <ContextMenu>
@@ -153,27 +150,27 @@ export const ResultGrid = memo(function ResultGrid({ result, className }: Result
               </tbody>
             </table>
             {rows.length === 0 && (
-              <p className="p-8 text-center text-[13px] text-muted-foreground">
-                The query ran and returned no rows.
-              </p>
+              <EmptyState compact icon={Rows3} title="No rows" description="The query ran and found nothing." />
             )}
           </div>
         </ContextMenuTrigger>
         {menuCell && (
-          <ContextMenuContent>
-            <ContextMenuItem
-              onSelect={() =>
-                void copyText(String(menuCell.row[menuCell.column] ?? "NULL"), "Cell copied")
-              }
-            >
-              <Copy />
-              Copy cell
-            </ContextMenuItem>
-            <ContextMenuItem onSelect={() => copyRowAsJson(menuCell.row)}>
-              <FileJson />
-              Copy row as JSON
-            </ContextMenuItem>
-          </ContextMenuContent>
+          <ContextMenuContent
+            menu={() => ({
+              groups: [
+                {
+                  items: [
+                    {
+                      label: "Copy cell",
+                      icon: Copy,
+                      onSelect: () => void copyText(String(menuCell.row[menuCell.column] ?? "NULL"), "Cell copied"),
+                    },
+                    { label: "Copy row as JSON", icon: Braces, onSelect: () => copyRowAsJson(menuCell.row) },
+                  ],
+                },
+              ],
+            })}
+          />
         )}
       </ContextMenu>
     </div>

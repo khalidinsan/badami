@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { v4 as uuidv4 } from "uuid";
 import { addQueryHistory } from "@/db/queries/dbClient";
 import { cancelOperation, runScript, type StatementResult } from "@/lib/dbApi";
-import { errorText, toastError } from "@/lib/errors";
+import { errorText } from "@/lib/errors";
 import { useActivityStore } from "@/stores/activityStore";
 import { useAppTabStore } from "@/stores/appTabStore";
 import { useDbStore } from "@/stores/dbStore";
@@ -25,6 +25,8 @@ export interface QueryRun {
   /** Set when the run itself failed. Results from before that still count, for
    * example when the script left a transaction open, which was rolled back. */
   error: string | null;
+  /** Stop was pressed and didn't work */
+  stopError: string | null;
 }
 
 /** Add a statement that ran to the query history. */
@@ -94,15 +96,20 @@ export function useQueryEditor(poolId: string, tabId: string) {
       setRun((current) =>
         current?.id === id && current.status === from ? { ...current, status: to } : current,
       );
+    const setStopError = (stopError: string | null) =>
+      setRun((current) => (current?.id === id ? { ...current, stopError } : current));
     setStatus("running", "stopping");
+    setStopError(null);
     try {
       await cancelOperation(id);
     } catch (err) {
       stoppedId.current = null;
       setStatus("stopping", "running");
-      toastError("Couldn't stop the query", err);
+      console.error("Couldn't stop the query", err);
+      setStopError(errorText(err));
+      useActivityStore.getState().updateActivity(activity, { detail: `Couldn't stop it. ${errorText(err)}` });
     }
-  }, []);
+  }, [activity]);
 
   const runStatements = useCallback(
     async (statements: string[], database: string | null) => {
@@ -115,6 +122,7 @@ export function useQueryEditor(poolId: string, tabId: string) {
         startedAt: Date.now(),
         status: "running",
         error: null,
+        stopError: null,
       };
       const update = (change: (current: QueryRun) => Partial<QueryRun>) =>
         setRun((current) =>

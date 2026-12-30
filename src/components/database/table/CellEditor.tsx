@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { Keys } from "@/components/ui/keys";
 import { cn } from "@/lib/utils";
 
 /** Where to go after the edit: "blur" when the user already clicked elsewhere */
@@ -40,48 +41,62 @@ export function CellEditor({
 
   return (
     <div className="relative h-9 min-w-32">
-      <textarea
-        autoFocus
-        aria-label={label}
-        rows={1}
-        spellCheck={false}
+      <div
         className={cn(
-          "absolute top-0 left-0 z-20 resize-none rounded-md bg-card px-3 py-2 font-sans text-[13px] leading-5 text-foreground outline-2 -outline-offset-2 outline-primary",
-          large ? "elev-raised h-36 w-80 resize rounded-xl" : "h-full w-full overflow-hidden",
+          "absolute top-0 left-0 z-20 overflow-hidden bg-card outline-2 -outline-offset-2 outline-primary",
+          large ? "elev-raised rounded-xl" : "size-full rounded-md",
         )}
-        value={text}
-        onFocus={(e) => e.currentTarget.setSelectionRange(text.length, text.length)}
-        onChange={(e) => {
-          setText(e.target.value);
-          if (!touched.current) {
-            touched.current = true;
-            onTouched();
-          }
-        }}
-        onBlur={() => commit("blur")}
-        onContextMenu={(e) => e.stopPropagation()}
-        onKeyDown={(e) => {
-          if (e.nativeEvent.isComposing) return;
-          if (e.key === "Escape") {
-            e.preventDefault();
-            finished.current = true;
-            onCancel();
-          } else if (e.key === "Tab") {
-            e.preventDefault();
-            commit(e.shiftKey ? "previous" : "next");
-          } else if (e.key === "Enter") {
-            // In multi-line text Enter adds a line; Shift+Enter always does
-            if (e.shiftKey || (multiline && !e.metaKey && !e.ctrlKey)) return;
-            e.preventDefault();
-            commit("stay");
-          }
-        }}
-      />
-      {multiline && (
-        <span className="pointer-events-none absolute top-[7.5rem] left-2 z-20 rounded-md bg-track px-1.5 text-[11px] leading-4 text-ink-2">
-          Cmd/Ctrl+Enter to finish
-        </span>
-      )}
+      >
+        <textarea
+          autoFocus
+          aria-label={label}
+          rows={1}
+          spellCheck={false}
+          className={cn(
+            "block bg-transparent px-3 py-2 text-left font-sans text-[13px] leading-5 text-foreground outline-none",
+            large ? "h-28 min-h-16 w-80 min-w-64 resize" : "size-full resize-none overflow-hidden",
+          )}
+          value={text}
+          onFocus={(e) => e.currentTarget.setSelectionRange(text.length, text.length)}
+          onChange={(e) => {
+            setText(e.target.value);
+            if (!touched.current) {
+              touched.current = true;
+              onTouched();
+            }
+          }}
+          onBlur={() => commit("blur")}
+          onContextMenu={(e) => e.stopPropagation()}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === "Escape") {
+              e.preventDefault();
+              finished.current = true;
+              onCancel();
+            } else if (e.key === "Tab") {
+              e.preventDefault();
+              commit(e.shiftKey ? "previous" : "next");
+            } else if (e.key === "Enter") {
+              // In multi-line text Enter adds a line; Shift+Enter always does
+              if (e.shiftKey || (multiline && !e.metaKey && !e.ctrlKey)) return;
+              e.preventDefault();
+              commit("stay");
+            }
+          }}
+        />
+        {large && (
+          <div
+            // A press here must not end the edit
+            onMouseDown={(e) => e.preventDefault()}
+            className="flex items-center gap-1.5 px-3 pt-1 pb-2.5 text-[11px] whitespace-nowrap text-muted-foreground"
+          >
+            Finish
+            <Keys keys={multiline ? "⌘↵" : "↵"} />
+            <span className="pl-2">Leave it as it was</span>
+            <Keys keys={["Esc"]} />
+          </div>
+        )}
+      </div>
     </div>
   );
 }

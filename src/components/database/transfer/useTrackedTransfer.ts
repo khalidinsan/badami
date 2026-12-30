@@ -1,5 +1,4 @@
 import { useEffect, useRef } from "react";
-import { toast } from "sonner";
 import { v4 as uuidv4 } from "uuid";
 import { useTabActive } from "@/components/layout/TabActive";
 import { useDbTransfer } from "@/hooks/useDbTransfer";
@@ -25,7 +24,7 @@ export function useTrackedTransfer(
   name: string,
   visibility: TransferVisibility,
 ) {
-  const { running, cancelling, progress, run: start, cancel } = useDbTransfer(name);
+  const { running, cancelling, cancelError, progress, run: start, cancel } = useDbTransfer(name);
   const { tabId, isActive } = useTabActive();
   const visible = isActive && !visibility.hidden;
   const latest = useRef({ ...visibility, visible, cancel });
@@ -37,14 +36,15 @@ export function useTrackedTransfer(
   useEffect(() => {
     if (!running || !activity.current) return;
     const { updateActivity } = useActivityStore.getState();
-    if (cancelling) updateActivity(activity.current, { detail: "Stopping" });
+    if (cancelError) updateActivity(activity.current, { detail: `Couldn't stop it. ${cancelError}` });
+    else if (cancelling) updateActivity(activity.current, { detail: "Stopping" });
     else if (progress) {
       updateActivity(activity.current, {
         detail: progressText(progress),
         progress: progress.total ? progress.done / progress.total : undefined,
       });
     }
-  }, [running, cancelling, progress]);
+  }, [running, cancelling, cancelError, progress]);
 
   // The user came back to a failure
   useEffect(() => {
@@ -57,10 +57,17 @@ export function useTrackedTransfer(
     mounted.current = true;
     return () => {
       mounted.current = false;
-      if (activity.current) useActivityStore.getState().dismissActivity(activity.current);
+      const { activities, finishActivity, dismissActivity } = useActivityStore.getState();
+      const last = activities.find((a) => a.id === activity.current);
+      if (last && last.state !== "failed" && last.state !== "success") {
+        finishActivity(last.id, {
+          title: `${kind === "import" ? "Import" : "Export"} stopped`,
+          detail: "Its tab was closed",
+        });
+      } else if (last) dismissActivity(last.id);
       activity.current = null;
     };
-  }, []);
+  }, [kind]);
 
   /** Rejects like the transfer itself */
   const run = async <T extends { cancelled: boolean }>(
@@ -119,16 +126,15 @@ export function useTrackedTransfer(
       if (latest.current.hidden) latest.current.onClose();
     } else if (result.cancelled) {
       activity.current = null;
-      dismissActivity(id);
       if (latest.current.hidden) {
-        toast.info(summary.title, { description: summary.detail });
+        finishActivity(id, { title: summary.title, detail: summary.detail });
         latest.current.onClose();
-      }
+      } else dismissActivity(id);
     } else {
       fail(summary.title, summary.detail);
     }
     return { result, summary };
   };
 
-  return { running, cancelling, progress, run, cancel };
+  return { running, cancelling, cancelError, progress, run, cancel };
 }

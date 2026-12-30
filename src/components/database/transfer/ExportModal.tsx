@@ -1,8 +1,12 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
-import { Archive, Download, FileCode, FileJson, FileSpreadsheet } from "lucide-react";
+import { Braces, CodeXml, FileCode, FileSpreadsheet, Info, Table2, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Field } from "@/components/ui/field";
+import { showFirstError } from "@/components/ui/motion";
+import { Notice } from "@/components/ui/notice";
+import { Segmented } from "@/components/ui/segmented";
 import {
   Select,
   SelectContent,
@@ -10,21 +14,16 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Segmented } from "@/components/ui/segmented";
 import { Textarea } from "@/components/ui/textarea";
-import { ErrorState, LoadingState } from "@/components/ui/view-state";
+import { LoadingState } from "@/components/ui/view-state";
 import { useDbSchema } from "@/hooks/useDbSchema";
 import { exportRows, exportSql } from "@/lib/dbApi";
 import { errorText } from "@/lib/errors";
+import { cn } from "@/lib/utils";
+import { useDbStore } from "@/stores/dbStore";
+import { ChoiceTiles } from "../ChoiceTiles";
 import { DbDialog } from "../DbDialog";
-import { FormatPicker } from "./FormatPicker";
-import {
-  summarizeExport,
-  TransferError,
-  TransferProgress,
-  TransferResult,
-  type TransferSummary,
-} from "./TransferProgress";
+import { summarizeExport, TransferEnd, TransferRunning, type TransferSummary } from "./TransferProgress";
 import { useTrackedTransfer, type TransferVisibility } from "./useTrackedTransfer";
 
 type ExportFormat = "csv" | "json" | "sql";
@@ -34,23 +33,25 @@ interface ExportModalProps extends TransferVisibility {
   database?: string;
   /** Export all rows of this query, as CSV or JSON */
   initialQuery?: string;
+  initialFormat?: "csv" | "json";
 }
 
 const FORMATS = [
-  { value: "csv", label: "CSV", icon: FileSpreadsheet },
-  { value: "json", label: "JSON", icon: FileJson },
-  { value: "sql", label: "SQL", icon: FileCode },
-] as const;
+  { value: "csv", label: "CSV", sub: "For a spreadsheet", lead: <FileSpreadsheet className="size-5" /> },
+  { value: "json", label: "JSON", sub: "For code", lead: <Braces className="size-5" /> },
+  { value: "sql", label: "SQL", sub: "To import again", lead: <FileCode className="size-5" /> },
+] satisfies { value: ExportFormat; label: string; sub: string; lead: React.ReactNode }[];
 
 export function ExportModal({
   poolId,
   database,
   onClose,
   initialQuery,
+  initialFormat = "csv",
   hidden,
   onHiddenChange,
 }: ExportModalProps) {
-  const { running, cancelling, progress, run, cancel } = useTrackedTransfer(
+  const { running, cancelling, cancelError, progress, run, cancel } = useTrackedTransfer(
     "export",
     "the running database export",
     { hidden, onHiddenChange, onClose },
@@ -60,7 +61,7 @@ export function ExportModal({
     "loading",
   );
 
-  const [format, setFormat] = useState<ExportFormat>("csv");
+  const [format, setFormat] = useState<ExportFormat>(initialFormat);
   const [mode, setMode] = useState<"query" | "table">(initialQuery ? "query" : "table");
   const [query, setQuery] = useState(initialQuery ?? "");
   const [table, setTable] = useState("");
@@ -68,6 +69,10 @@ export function ExportModal({
   const [withData, setWithData] = useState(true);
   const [compress, setCompress] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Export was pressed too early */
+  const [checked, setChecked] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const connection = useDbStore((s) => s.connections.find((c) => c.id === poolId)?.name);
   const [summary, setSummary] = useState<TransferSummary | null>(null);
 
   const loadTables = useCallback(async () => {
@@ -90,19 +95,17 @@ export function ExportModal({
         ? query.trim() !== ""
         : table !== "";
   const allSelected = tables.length > 0 && selectedTables.length === tables.length;
-  const missing = ready
-    ? null
-    : format === "sql"
-      ? "Choose at least one table."
-      : mode === "query"
-        ? "Write a query."
-        : "Choose a table.";
   const exportTitle =
     format !== "sql" && mode === "table"
       ? `Exporting ${table}`
       : `Exporting${format === "sql" && database ? ` ${database}` : " the query result"}`;
 
   const handleExport = async () => {
+    if (!ready) {
+      setChecked(true);
+      requestAnimationFrame(() => showFirstError(root.current));
+      return;
+    }
     setError(null);
     const extension = format === "sql" && compress ? "sql.gz" : format;
     const subject =
@@ -144,205 +147,197 @@ export function ExportModal({
     }
   };
 
+  if (hidden) return null;
+  if (running) {
+    return (
+      <TransferRunning
+        kind="export"
+        title={exportTitle}
+        progress={progress}
+        cancelling={cancelling}
+        cancelError={cancelError}
+        onCancel={() => void cancel()}
+        onHide={onHiddenChange && (() => onHiddenChange(true))}
+      />
+    );
+  }
+  if (summary) {
+    return <TransferEnd summary={summary} onBack={() => setSummary(null)} onClose={onClose} />;
+  }
+
   const tablesPlaceholder =
     tablesState === "loading" ? (
       <LoadingState compact label="Loading tables" />
     ) : tablesState !== "ready" ? (
-      <ErrorState
-        compact
+      <Notice
         title="Couldn't load tables"
-        error={tablesState.error}
-        onRetry={() => void loadTables()}
-      />
+        action={
+          <Button size="sm" variant="outline" onClick={() => void loadTables()}>
+            Try again
+          </Button>
+        }
+      >
+        {tablesState.error}
+      </Notice>
     ) : tables.length === 0 ? (
-      <p className="p-3 text-center text-xs text-muted-foreground">There are no tables here.</p>
+      <Notice tone="blue" icon={Info} title="There are no tables here" />
     ) : null;
+  const rows = (n: number | null | undefined) => (n == null ? undefined : `${n.toLocaleString()} rows`);
 
-  if (hidden) return null;
-  const hide = running && onHiddenChange ? () => onHiddenChange(true) : undefined;
   return (
     <DbDialog
-      title={`Export data${database ? ` from ${database}` : ""}`}
-      icon={<Download className="size-5 text-primary" />}
-      busy={running && !hide}
-      onClose={hide ?? onClose}
+      title="Export data"
+      description={
+        initialQuery
+          ? "Every row of the query, not only the ones shown."
+          : `From ${[database, connection].filter(Boolean).join(", on ") || "this database"}.`
+      }
+      icon={Upload}
+      onClose={onClose}
+      size="lg"
+      height={352}
       footer={
-        summary ? (
-          <>
-            {summary.tone !== "success" && (
-              <Button variant="ghost" size="sm" onClick={() => setSummary(null)}>
-                Back to the form
-              </Button>
-            )}
-            <Button size="sm" onClick={onClose}>
-              Close
-            </Button>
-          </>
-        ) : running ? (
-          <>
-            <Button
-              variant="destructive"
-              size="sm"
-              onClick={() => void cancel()}
-              loading={cancelling}
-            >
-              {cancelling ? "Stopping" : "Cancel export"}
-            </Button>
-            {hide && (
-              <Button variant="outline" size="sm" onClick={hide}>
-                Hide
-              </Button>
-            )}
-          </>
-        ) : (
-          <>
-            {missing && <span className="mr-auto text-xs text-muted-foreground">{missing}</span>}
-            <Button variant="ghost" size="sm" onClick={onClose}>
-              Cancel
-            </Button>
-            <Button size="sm" onClick={() => void handleExport()} disabled={!ready}>
-              <Download />
-              Export...
-            </Button>
-          </>
-        )
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button onClick={() => void handleExport()}>Export {format.toUpperCase()}</Button>
+        </>
       }
     >
-      {summary ? (
-        <TransferResult summary={summary} />
-      ) : running ? (
-        <TransferProgress
-          label={exportTitle}
-          progress={progress}
-          cancelling={cancelling}
-          canHide={!!hide}
+      <div ref={root} className="space-y-4">
+        {error && <Notice title="Export failed" raw={error} />}
+        <ChoiceTiles
+          label="Format"
+          value={format}
+          options={FORMATS.filter(({ value }) => !initialQuery || value !== "sql")}
+          onChange={(next) => {
+            setFormat(next);
+            setChecked(false);
+          }}
         />
-      ) : (
-        <>
-          {error && <TransferError title="Export failed" error={error} />}
-          <FormatPicker
-            value={format}
-            options={FORMATS.filter(({ value }) => !initialQuery || value !== "sql")}
-            onChange={setFormat}
-          />
 
-          {format === "sql" ? (
-            <>
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <p className="text-xs font-medium text-muted-foreground">
-                    Tables ({selectedTables.length} selected)
-                  </p>
-                  {tables.length > 0 && (
-                    <button
-                      onClick={() => setSelectedTables(allSelected ? [] : tables.map((t) => t.name))}
-                      className="text-xs font-semibold text-blue-ink hover:underline"
-                    >
-                      {allSelected ? "Select none" : "Select all"}
-                    </button>
-                  )}
-                </div>
-                <div className="max-h-48 overflow-y-auto rounded-2xl bg-well p-1.5">
-                  {tablesPlaceholder ??
-                    tables.map((t) => (
-                      <label
-                        key={t.name}
-                        className="flex cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-1.5 transition-colors hover:bg-track"
-                      >
-                        <Checkbox
-                          checked={selectedTables.includes(t.name)}
-                          onCheckedChange={(checked) =>
-                            setSelectedTables((prev) =>
-                              checked === true
-                                ? [...prev, t.name]
-                                : prev.filter((name) => name !== t.name),
-                            )
-                          }
-                        />
-                        <span className="truncate text-[13px]">{t.name}</span>
-                        <span className="ml-auto text-xs whitespace-nowrap text-muted-foreground tabular-nums">
-                          {t.row_count != null && `${t.row_count.toLocaleString()} rows`}
-                        </span>
-                      </label>
-                    ))}
-                </div>
-              </div>
-              <div className="flex gap-4">
-                <label className="flex items-center gap-2">
-                  <Checkbox
-                    checked={withData}
-                    onCheckedChange={(v) => setWithData(v === true)}
-                  />
-                  <span className="text-[13px]">Include data</span>
-                </label>
-                <label className="flex items-center gap-2">
-                  <Checkbox
-                    checked={compress}
-                    onCheckedChange={(v) => setCompress(v === true)}
-                  />
-                  <span className="flex items-center gap-1.5 text-[13px]">
-                    <Archive className="size-3.5" />
-                    Compress (.gz)
-                  </span>
-                </label>
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="space-y-1.5">
-                <p className="text-xs font-medium text-muted-foreground">Source</p>
-                <Segmented
-                  label="Source"
-                  value={mode}
-                  onChange={setMode}
-                  options={[
-                    { value: "table", label: "Table" },
-                    { value: "query", label: "Query" },
-                  ]}
-                />
-              </div>
-              {mode === "query" ? (
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="export-query"
-                    className="text-xs font-medium text-muted-foreground"
+        {format === "sql" ? (
+          <div key="sql" className="motion-page space-y-4">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <p className="font-medium text-ink-2">
+                  Tables, {selectedTables.length} of {tables.length}
+                </p>
+                {tables.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedTables(allSelected ? [] : tables.map((t) => t.name))}
+                    className="rounded font-semibold text-blue-ink outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    SQL query
-                  </label>
+                    {allSelected ? "Select none" : "Select all"}
+                  </button>
+                )}
+              </div>
+              {tablesPlaceholder ?? (
+                <div
+                  className={cn(
+                    "max-h-36 overflow-y-auto rounded-2xl bg-well p-1.5",
+                    checked && !ready && "ring-1 ring-destructive",
+                  )}
+                >
+                  {tables.map((t, i) => (
+                    <label
+                      key={t.name}
+                      className="flex cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-1.5 transition-colors hover:bg-track"
+                    >
+                      <Checkbox
+                        aria-invalid={(checked && !ready && i === 0) || undefined}
+                        checked={selectedTables.includes(t.name)}
+                        onCheckedChange={(on) =>
+                          setSelectedTables((prev) =>
+                            on === true ? [...prev, t.name] : prev.filter((name) => name !== t.name),
+                          )
+                        }
+                      />
+                      <span className="truncate text-[13px]">{t.name}</span>
+                      <span className="ml-auto text-xs whitespace-nowrap text-muted-foreground tabular-nums">
+                        {rows(t.row_count)}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              )}
+              {checked && !ready && (
+                <p role="alert" className="text-xs text-danger-ink">
+                  Choose at least one table
+                </p>
+              )}
+            </div>
+            <div className="flex gap-5 text-[13px]">
+              <label className="flex items-center gap-2">
+                <Checkbox checked={withData} onCheckedChange={(v) => setWithData(v === true)} />
+                Include data
+              </label>
+              <label className="flex items-center gap-2">
+                <Checkbox checked={compress} onCheckedChange={(v) => setCompress(v === true)} />
+                Compress (.gz)
+              </label>
+            </div>
+          </div>
+        ) : (
+          <div key="rows" className="motion-page space-y-4">
+            <div>
+              <p className="mb-1.5 text-xs font-medium text-ink-2">What to export</p>
+              <Segmented
+                label="What to export"
+                value={mode}
+                onChange={(next) => {
+                  setMode(next);
+                  setChecked(false);
+                }}
+                options={[
+                  { value: "table", label: <><Table2 className="size-3.5" />A table</> },
+                  { value: "query", label: <><CodeXml className="size-3.5" />A query</> },
+                ]}
+                className="bg-well shadow-none"
+              />
+            </div>
+            {mode === "query" ? (
+              <Field
+                label="Query"
+                error={checked && !ready && "Write a query"}
+                hint="The query runs again and all its rows are exported."
+              >
+                {(control) => (
                   <Textarea
-                    id="export-query"
+                    {...control}
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    className="max-h-48 min-h-24 font-mono text-xs md:text-xs"
+                    spellCheck={false}
+                    className="dark max-h-40 min-h-20 border-transparent bg-console font-mono text-xs text-[#dce6ff] md:text-xs"
                     placeholder="SELECT * FROM users WHERE active = 1"
                   />
-                  <p className="text-xs text-muted-foreground">
-                    The query runs again and all its rows are exported.
-                  </p>
-                </div>
-              ) : (
-                (tablesPlaceholder ?? (
-                  <div className="space-y-1.5">
-                    <p className="text-xs font-medium text-muted-foreground">Table</p>
+                )}
+              </Field>
+            ) : (
+              (tablesPlaceholder ?? (
+                <Field label="Table" error={checked && !ready && "Choose a table"}>
+                  {(control) => (
                     <Select value={table} onValueChange={setTable}>
-                      <SelectTrigger aria-label="Table" className="w-full text-[13px]">
+                      <SelectTrigger {...control} className="w-full text-[13px]">
                         <SelectValue placeholder="Choose a table" />
                       </SelectTrigger>
                       <SelectContent>
                         {tables.map((t) => (
-                          <SelectItem key={t.name} value={t.name}>
+                          <SelectItem key={t.name} value={t.name} icon={Table2} aside={rows(t.row_count)}>
                             {t.name}
                           </SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
-                  </div>
-                ))
-              )}
-            </>
-          )}
-        </>
-      )}
+                  )}
+                </Field>
+              ))
+            )}
+          </div>
+        )}
+      </div>
     </DbDialog>
   );
 }

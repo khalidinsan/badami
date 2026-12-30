@@ -96,6 +96,8 @@ export async function saveConnection(
   id: string | undefined,
   settings: ConnectionSettings,
   password: string,
+  /** Remove the saved password when none is typed */
+  forget = false,
 ): Promise<{ id: string; passwordError: unknown }> {
   const data = cleanSettings(settings);
   const { createConnection, updateConnection } = useDbStore.getState();
@@ -109,6 +111,12 @@ export async function saveConnection(
       return { id: savedId, passwordError: err };
     }
     sessionPasswords.delete(savedId);
+  } else if (forget) {
+    try {
+      await forgetPassword(savedId);
+    } catch (err) {
+      return { id: savedId, passwordError: err };
+    }
   }
   return { id: savedId, passwordError: null };
 }
@@ -225,7 +233,10 @@ export interface ConnectFailure {
 }
 
 /** A failed attempt in plain words. Show the text of the server next to it. */
-export function explainFailure(conn: DbConnectionRow, error: string): ConnectFailure {
+export function explainFailure(
+  conn: Pick<DbConnectionRow, "name" | "host" | "port" | "database_name" | "credential_id">,
+  error: string,
+): ConnectFailure {
   const place = conn.host || "localhost";
   const failure = (title: string, description: string) => ({ title, description, isPassword: false });
   if (WRONG_PASSWORD.test(error)) {
@@ -501,23 +512,40 @@ export async function closeConnection(poolId: string) {
 
 // ── Deleting ────────────────────────────────────────────────────────
 
-/** What goes with a connection when it is deleted, for the question before it. */
-export async function describeDeletion(conn: DbConnectionRow): Promise<string> {
+/** What else a deletion changes. Only what is true for this connection. */
+export async function deletionEffects(conn: DbConnectionRow): Promise<{ text: string; stays: boolean }[]> {
   const savedQueries = await countSavedQueries(conn.id);
   const { tabs, dirtyTabIds } = useDbStore.getState();
   const own = tabs.filter((t) => t.connectionId === conn.id);
   const openQueries = own.filter((t) => t.type === "query" && t.sqlContent?.trim()).length;
+  const effects: { text: string; stays: boolean }[] = [];
+  if (savedQueries > 0) {
+    effects.push({
+      stays: true,
+      text: `${savedQueries} saved ${savedQueries === 1 ? "query is" : "queries are"} kept and shown with your other connections.`,
+    });
+  }
+  if (openQueries > 0) {
+    effects.push({
+      stays: false,
+      text: `${openQueries} open query ${openQueries === 1 ? "tab closes" : "tabs close"} and ${openQueries === 1 ? "its" : "their"} unsaved SQL is lost.`,
+    });
+  }
+  if (own.some((t) => dirtyTabIds.has(t.id))) {
+    effects.push({
+      stays: false,
+      text: "Changes that are not applied yet are lost and running queries are stopped.",
+    });
+  }
+  return effects;
+}
+
+/** The same in one text, for the assistant. */
+export async function describeDeletion(conn: DbConnectionRow): Promise<string> {
   return [
     "Its settings and saved password are removed from Badami. The database itself is not touched.",
-    savedQueries > 0 &&
-      `${savedQueries} saved ${savedQueries === 1 ? "query is" : "queries are"} kept and shown with your other connections.`,
-    openQueries > 0 &&
-      `${openQueries} open query ${openQueries === 1 ? "tab closes" : "tabs close"} and its unsaved SQL is lost.`,
-    own.some((t) => dirtyTabIds.has(t.id)) &&
-      "Changes that are not applied yet are lost and running queries are stopped.",
-  ]
-    .filter(Boolean)
-    .join("\n");
+    ...(await deletionEffects(conn)).map((e) => e.text),
+  ].join("\n");
 }
 
 /**

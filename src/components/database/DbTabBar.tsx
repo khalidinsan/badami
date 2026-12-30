@@ -1,14 +1,24 @@
 import { memo, useEffect, useRef } from "react";
-import { X, Table2, FileCode2, LayoutGrid, Plus, Workflow, Columns3 } from "lucide-react";
+import { AnimatePresence, motion } from "framer-motion";
+import {
+  ArrowRightToLine,
+  CircleX,
+  Columns3,
+  FileCode2,
+  LayoutGrid,
+  Plus,
+  RotateCcw,
+  SquareX,
+  Table2,
+  Workflow,
+  X,
+} from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { useDbStore, type DbTab } from "@/stores/dbStore";
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuSeparator,
-  ContextMenuTrigger,
-} from "@/components/ui/context-menu";
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
+import type { MenuDef } from "@/components/ui/menu";
+import { EASE_LEAVE, EASE_OUT, GLIDE } from "@/components/ui/motion";
+import { Tip } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
@@ -30,21 +40,32 @@ export function DbTabBar({ connectionId }: { connectionId: string }) {
 
   return (
     <div className="flex h-9 min-w-0 flex-1 items-center">
-      <div role="tablist" aria-label="Open tabs" className="flex h-full min-w-0 items-center gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none]">
-        {tabIds.map((id) => (
-          <Tab key={id} tabId={id} isActive={id === activeTabId} />
-        ))}
+      <div role="tablist" aria-label="Open tabs" className="flex h-full min-w-0 items-center gap-1 overflow-x-auto overflow-y-hidden isolate [scrollbar-width:none]">
+        <AnimatePresence initial={false}>
+          {tabIds.map((id) => (
+            <motion.div
+              key={id}
+              className="shrink-0"
+              initial={{ width: 0, opacity: 0 }}
+              animate={{ width: "auto", opacity: 1, transition: { duration: 0.2, ease: EASE_OUT } }}
+              exit={{ width: 0, opacity: 0, overflow: "hidden", transition: { duration: 0.12, ease: EASE_LEAVE } }}
+            >
+              <Tab tabId={id} isActive={id === activeTabId} />
+            </motion.div>
+          ))}
+        </AnimatePresence>
       </div>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        className="ml-1"
-        onClick={() => openQueryTab(connectionId)}
-        aria-label="New query"
-        title="New query (Cmd+T)"
-      >
-        <Plus />
-      </Button>
+      <Tip label="New query" keys="⌘T" side="bottom">
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="ml-1"
+          onClick={() => openQueryTab(connectionId)}
+          aria-label="New query"
+        >
+          <Plus />
+        </Button>
+      </Tip>
     </div>
   );
 }
@@ -88,8 +109,8 @@ const Tab = memo(function Tab({ tabId, isActive }: { tabId: string; isActive: bo
       aria-selected={isActive}
       title={closable && database ? `${title} in ${database}` : title}
       className={cn(
-        "group flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl px-3 text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-        isActive ? "bg-card font-medium text-foreground" : "text-ink-2 hover:bg-card/60 hover:text-foreground",
+        "group relative flex h-8 w-max cursor-pointer items-center gap-1.5 rounded-xl px-3 text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+        isActive ? "font-medium text-foreground" : "text-ink-2 hover:bg-card/60 hover:text-foreground",
       )}
       onClick={() => setActiveTab(tabId)}
       onKeyDown={(e) => {
@@ -101,13 +122,21 @@ const Tab = memo(function Tab({ tabId, isActive }: { tabId: string; isActive: bo
         if (e.button === 1 && closable) closeThis();
       }}
     >
+      {isActive && (
+        <motion.span
+          layoutId={`db-tab-${connectionId}`}
+          layoutDependency={tabId}
+          className="absolute inset-0 -z-10 rounded-xl bg-card"
+          transition={GLIDE}
+        />
+      )}
       <Icon className={cn("size-3.5 shrink-0", isActive ? "text-primary" : "text-muted-foreground")} />
       <span className="max-w-[150px] truncate">{title}</span>
       {isDirty && (
         <span
           role="img"
-          aria-label={type === "query" ? "Query running" : "Unapplied changes"}
-          title={type === "query" ? "Query running" : "Unapplied changes"}
+          aria-label={type === "query" ? "Query running" : "Changes not saved"}
+          title={type === "query" ? "Query running" : "Changes not saved"}
           className="shrink-0"
         >
           {type === "query" ? (
@@ -132,27 +161,33 @@ const Tab = memo(function Tab({ tabId, isActive }: { tabId: string; isActive: bo
     </div>
   );
 
+  const menu = (): MenuDef => ({
+    groups: [
+      {
+        items: [
+          closable && { label: "Close", icon: X, onSelect: closeThis },
+          closable && { label: "Close others", icon: CircleX, onSelect: () => close((i, own) => i !== own) },
+          closable && { label: "Close to the right", icon: ArrowRightToLine, onSelect: () => close((i, own) => i > own) },
+          { label: "Close all", icon: SquareX, onSelect: () => close(() => true) },
+        ],
+      },
+      {
+        items: [
+          {
+            label: "Reopen closed query",
+            icon: RotateCcw,
+            keys: "⇧⌘T",
+            disabled: !canReopen,
+            onSelect: () => reopenClosedQuery(connectionId),
+          },
+        ],
+      },
+    ],
+  });
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>{element}</ContextMenuTrigger>
-      <ContextMenuContent>
-        {closable && (
-          <>
-            <ContextMenuItem onClick={closeThis}>Close</ContextMenuItem>
-            <ContextMenuItem onClick={() => close((i, own) => i !== own)}>
-              Close others
-            </ContextMenuItem>
-            <ContextMenuItem onClick={() => close((i, own) => i > own)}>
-              Close to the right
-            </ContextMenuItem>
-          </>
-        )}
-        <ContextMenuItem onClick={() => close(() => true)}>Close all</ContextMenuItem>
-        <ContextMenuSeparator />
-        <ContextMenuItem disabled={!canReopen} onClick={() => reopenClosedQuery(connectionId)}>
-          Reopen closed query
-        </ContextMenuItem>
-      </ContextMenuContent>
+      <ContextMenuContent menu={menu} />
     </ContextMenu>
   );
 });

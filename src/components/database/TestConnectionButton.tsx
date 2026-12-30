@@ -1,21 +1,25 @@
-import { useState, useEffect, useRef } from "react";
-import { Zap, CheckCircle2, XCircle } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { CircleCheck, CircleX, Plug } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
+import { Tip } from "@/components/ui/tooltip";
 import { testConnection, type ConnectionSettings, type TestResult } from "@/lib/dbConnections";
-import { cn } from "@/lib/utils";
 
 interface TestConnectionButtonProps {
   /** Missing for a new connection. Finds the saved password when none was typed. */
   connectionId?: string;
   settings: ConnectionSettings;
   password: string;
+  result: TestResult | null;
   onResult: (result: TestResult | null) => void;
 }
 
+/** The answer takes the place of the link until something is edited. A press tests again. */
 export function TestConnectionButton({
   connectionId,
   settings,
   password,
+  result,
   onResult,
 }: TestConnectionButtonProps) {
   const [testing, setTesting] = useState(false);
@@ -23,7 +27,7 @@ export function TestConnectionButton({
   const run = useRef(0);
 
   // A result only counts for the settings it was tested with
-  const tested = JSON.stringify([settings, password]);
+  const tested = JSON.stringify([connectionId, settings, password]);
   useEffect(() => {
     run.current++;
     setTesting(false);
@@ -34,44 +38,40 @@ export function TestConnectionButton({
     const current = ++run.current;
     setTesting(true);
     onResult(null);
-    const result = await testConnection(connectionId, settings, password || null);
+    const answer = await testConnection(connectionId, settings, password || null);
     if (run.current !== current) return;
-    onResult(result);
+    onResult(answer);
     setTesting(false);
   };
 
+  if (testing) {
+    return (
+      <span role="status" className="flex h-9 items-center gap-2 px-3 text-[13px] font-semibold text-ink-2">
+        <Spinner className="text-blue-ink" />
+        Testing
+      </span>
+    );
+  }
+  if (!result) {
+    return (
+      <Button type="button" variant="ghost" className="text-blue-ink hover:text-blue-ink" onClick={() => void handleTest()}>
+        <Plug />
+        Test connection
+      </Button>
+    );
+  }
   return (
-    <Button
-      variant="outline"
-      onClick={handleTest}
-      loading={testing}
-    >
-      <Zap />
-      {testing ? "Testing" : "Test connection"}
-    </Button>
-  );
-}
-
-// Exported separately so the parent can place it wherever it wants
-export function TestConnectionResult({ result }: { result: TestResult | null }) {
-  if (!result) return null;
-  return (
-    <div
-      role={result.success ? "status" : "alert"}
-      className={cn(
-        "flex max-h-32 items-start gap-2 overflow-y-auto rounded-xl px-3 py-2 text-[13px]",
-        result.success ? "bg-success-soft text-success-ink" : "bg-danger-soft text-danger-ink",
-      )}
-    >
-      {result.success ? (
-        <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
-      ) : (
-        <XCircle className="mt-0.5 size-4 shrink-0" />
-      )}
-      <span className="min-w-0 break-words">{result.message}</span>
-      {result.success && (
-        <span className="shrink-0 font-mono text-xs leading-5">{result.latency_ms} ms</span>
-      )}
-    </div>
+    <Tip label="Test again">
+      <Button
+        type="button"
+        variant="ghost"
+        role="status"
+        className={result.success ? "text-success-ink hover:text-success-ink" : "text-danger-ink hover:text-danger-ink"}
+        onClick={() => void handleTest()}
+      >
+        {result.success ? <CircleCheck className="motion-mark" /> : <CircleX className="motion-mark" />}
+        {result.success ? `Connected, ${result.latency_ms} ms` : "Couldn't connect"}
+      </Button>
+    </Tip>
   );
 }

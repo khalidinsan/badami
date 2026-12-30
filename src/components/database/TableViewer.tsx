@@ -5,32 +5,35 @@ import {
   ArrowUp,
   ArrowUpDown,
   Ban,
-  ClipboardCopy,
+  CircleMinus,
+  CodeXml,
   Copy,
+  CopyPlus,
   Filter,
   Lock,
+  Pencil,
   Plus,
-  RefreshCw,
+  Rows3,
+  SquarePlus,
   Table2,
   Trash2,
   Type,
   Undo2,
   X,
 } from "lucide-react";
-import { toast } from "sonner";
 import { v4 as uuidv4 } from "uuid";
 import { useTabActive, useTabKeydown } from "@/components/layout/TabActive";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuSeparator,
-  ContextMenuTrigger,
-} from "@/components/ui/context-menu";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { EmptyState, ErrorState } from "@/components/ui/view-state";
+import { Checkbox } from "@/components/ui/checkbox";
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
+import type { MenuDef } from "@/components/ui/menu";
+import { RefreshIcon } from "@/components/ui/motion";
+import { Notice, NoticeSlot } from "@/components/ui/notice";
+import { Plate } from "@/components/ui/plate";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Tip, Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { EmptyState } from "@/components/ui/view-state";
 import type { ColumnInfo } from "@/hooks/useDbSchema";
 import { useTableChanged, useTableData, type RowsQuery } from "@/hooks/useTableData";
 import { useTableStructure } from "@/hooks/useTableStructure";
@@ -62,9 +65,8 @@ import { useActivityStore } from "@/stores/activityStore";
 import { useAppTabStore } from "@/stores/appTabStore";
 import { useDbStore, type DbEngine } from "@/stores/dbStore";
 import { copyText } from "./copyText";
-import { AlertStrip } from "./table/AlertStrip";
 import type { AfterEdit } from "./table/CellEditor";
-import { FILTER_LABELS, FilterBar, filterNeedsValue } from "./table/FilterBar";
+import { FILTER_LABELS, FilterForm, filterNeedsValue } from "./table/FilterForm";
 import { GridFooter } from "./table/GridFooter";
 import { GridRow, type GridActions, type GridColumn } from "./table/GridRow";
 import { GridSkeleton } from "./table/GridSkeleton";
@@ -97,6 +99,14 @@ interface Failure {
   /** That row in words */
   row?: string;
 }
+
+/** In and out of the header, such as the chip of the filter */
+const CHIP_MOTION = {
+  initial: { opacity: 0, scale: 0.9 },
+  animate: { opacity: 1, scale: 1 },
+  exit: { opacity: 0, scale: 0.9 },
+  transition: { duration: 0.16, ease: "easeOut" },
+} as const;
 
 const NO_EDITS: RowEdits = new Map();
 /** How long the bar says that something worked */
@@ -156,7 +166,11 @@ export function TableViewer({
   const [reviewing, setReviewing] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
   const [filterOpen, setFilterOpen] = useState(false);
-  const [menu, setMenu] = useState<{ line: GridLine; column: number } | null>(null);
+  const [menu, setMenu] = useState<{ line: GridLine; index: number; column: number } | null>(null);
+  /** Something to know about what was just done */
+  const [note, setNote] = useState<string | null>(null);
+  /** Deleted, and fading until the page without them is there */
+  const [leaving, setLeaving] = useState<ReadonlySet<string>>(new Set());
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const refresh = () => {
@@ -197,7 +211,10 @@ export function TableViewer({
   }, [page, structure]);
 
   // The ticked rows may not be on the page that just arrived
-  useEffect(() => setSelected(new Map()), [page]);
+  useEffect(() => {
+    setSelected(new Map());
+    setLeaving(new Set());
+  }, [page]);
   useEffect(() => {
     if (editing && !lines.some((line) => line.id === editing.id)) {
       setEditing(null);
@@ -362,7 +379,7 @@ export function TableViewer({
       else values[name] = name in changes ? changes[name] : row[i];
     });
     addRow(values);
-    if (skippedBinary) toast.info("Binary values were left out of the copy");
+    setNote(skippedBinary ? "Binary values were left out of the copy" : null);
   };
 
   // ── Saving ──────────────────────────────────────────────────────
@@ -417,6 +434,7 @@ export function TableViewer({
     setDone(null);
     setEditing(null);
     setFailure(null);
+    setNote(null);
     try {
       await applyTableChanges({
         poolId,
@@ -457,8 +475,11 @@ export function TableViewer({
       dirty &&
       !(await confirmAction({
         title: "Discard your changes?",
-        description: `The changes to ${tableName} that you haven't saved will be lost.`,
+        description: `The changes to ${tableName} that aren't saved are lost.`,
+        icon: Undo2,
+        tone: "amber",
         confirmLabel: "Discard changes",
+        cancelLabel: "Keep them",
         destructive: true,
       }))
     ) {
@@ -467,14 +488,16 @@ export function TableViewer({
     setEdits(NO_EDITS);
     setNewRows([]);
     setFailure(null);
+    setNote(null);
   };
 
   const deleteRows = async (rows: ReadonlyMap<string, ColumnValue[]>) => {
     const count = plural(rows.size, "row");
     const confirmed = await confirmAction({
       title: `Delete ${count}?`,
-      description: `${count} will be deleted from ${database ? `${database}.` : ""}${tableName}. This can't be undone.`,
+      description: `${rows.size === 1 ? "It goes" : "They go"} from ${database ? `${database}.` : ""}${tableName}. This can't be undone.`,
       confirmLabel: `Delete ${count}`,
+      cancelLabel: rows.size === 1 ? "Keep it" : "Keep them",
       destructive: true,
     });
     if (!confirmed) return;
@@ -490,6 +513,7 @@ export function TableViewer({
       });
       setEdits((current) => new Map([...current].filter(([id]) => !rows.has(id))));
       setSelected(new Map());
+      setLeaving(new Set(rows.keys()));
       succeed(`${count} deleted`);
       void reload();
     } catch (err) {
@@ -550,8 +574,110 @@ export function TableViewer({
   const allSelected = storedIds.length > 0 && selected.size === storedIds.length;
   const menuColumn = menu ? columns[menu.column] : undefined;
   const menuValues = menu?.line.row ? edits.get(menu.line.id ?? "")?.values : menu?.line.values;
-  const menuEditable =
-    !!menu && menu.line.id !== null && !!menuColumn && !isBinaryType(menuColumn.type_name) && !busy;
+  /** Why the cell of the menu can't be changed */
+  const menuLocked =
+    menu?.line.id === null
+      ? "The table has no primary key"
+      : menuColumn && isBinaryType(menuColumn.type_name)
+        ? "Binary values can't be edited here"
+        : undefined;
+  const cellMenu = (): MenuDef => {
+    const { line, index, column } = menu!;
+    const { name, type_name } = menuColumn!;
+    const { row, key } = line;
+    const isChanged = !!menuValues && name in menuValues;
+    const values = [
+      {
+        label: "Set NULL",
+        icon: Ban,
+        disabled: busy,
+        reason: menuLocked,
+        onSelect: () => setValue(line, column, null),
+      },
+      isTextType(type_name) && {
+        label: "Set empty text",
+        icon: Type,
+        disabled: busy || !!menuLocked,
+        onSelect: () => setValue(line, column, ""),
+      },
+      isChanged && {
+        label: row ? "Undo change" : "Leave out",
+        icon: row ? Undo2 : CircleMinus,
+        disabled: busy || !!menuLocked,
+        onSelect: () => resetValue(line, column),
+      },
+    ];
+    if (!row) {
+      return {
+        header: {
+          lead: <Plate icon={Plus} tone="almond" />,
+          title: `${name} in new row ${index - (page?.rows.length ?? 0) + 1}`,
+          subtitle: type_name,
+        },
+        groups: [{ items: values }],
+        danger: [
+          { label: "Remove new row", icon: Trash2, disabled: busy, onSelect: () => actions.removeNewRow(line.id!) },
+        ],
+      };
+    }
+    const noKey = key ? undefined : "The table has no primary key";
+    return {
+      header: {
+        lead: Table2,
+        title: `${name} in row ${(firstRow + index).toLocaleString()}`,
+        subtitle: `${type_name}${isChanged ? ", changed" : ""}`,
+      },
+      tiles: [
+        {
+          label: "Copy cell",
+          icon: Copy,
+          onSelect: () => void copyText(String(row[column] ?? "NULL"), "Cell copied"),
+        },
+        {
+          label: "Copy row",
+          icon: Rows3,
+          onSelect: () => void copyText(row.map((v) => String(v ?? "NULL")).join("\t"), "Row copied"),
+        },
+        {
+          label: "Clone row",
+          icon: CopyPlus,
+          disabled: busy,
+          takesFocus: true,
+          // The open menu would take the focus back from the new row's editor
+          onSelect: () => setTimeout(() => cloneRow(row, menuValues)),
+        },
+      ],
+      groups: [
+        {
+          items: [
+            {
+              label: "Copy as SQL",
+              icon: CodeXml,
+              groups: [
+                {
+                  items: [
+                    { label: "INSERT", icon: SquarePlus, onSelect: () => copySql("insert", line) },
+                    { label: "UPDATE", icon: Pencil, reason: noKey, onSelect: () => copySql("update", line) },
+                    { label: "DELETE", icon: Trash2, reason: noKey, onSelect: () => copySql("delete", line) },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+        { items: values },
+      ],
+      danger: [
+        {
+          label: "Delete row",
+          icon: Trash2,
+          disabled: busy,
+          reason: noKey,
+          onSelect: () => void deleteRows(new Map([[line.id!, key!]])),
+        },
+      ],
+    };
+  };
 
   const range =
     !page || page.rows.length === 0
@@ -590,43 +716,37 @@ export function TableViewer({
               Stop loading
             </Button>
           )}
-          {selected.size > 0 && (
-            <Button
-              variant="destructive"
-              size="sm"
-              onClick={() => void deleteRows(selected)}
-              disabled={busy}
-            >
-              <Trash2 />
-              Delete {plural(selected.size, "row")}
-            </Button>
-          )}
+          <AnimatePresence initial={false}>
+            {selected.size > 0 && (
+              <motion.span key="delete" {...CHIP_MOTION}>
+                <Button variant="destructive" size="sm" onClick={() => void deleteRows(selected)} disabled={busy}>
+                  <Trash2 />
+                  Delete {plural(selected.size, "row")}
+                </Button>
+              </motion.span>
+            )}
+          </AnimatePresence>
           <AnimatePresence initial={false}>
             {filter && (
               <motion.span
                 key="chip"
-                initial={{ opacity: 0, scale: 0.9 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.9 }}
-                transition={{ duration: 0.16, ease: "easeOut" }}
+                {...CHIP_MOTION}
                 className="flex h-8 max-w-80 min-w-0 items-center rounded-full bg-blue-soft pr-1 pl-3 text-[13px] font-medium text-blue-ink"
               >
                 <button
                   type="button"
-                  title="Change the filter"
                   className="flex min-w-0 items-center gap-1.5"
                   onClick={() => setFilterOpen(true)}
                 >
                   <Filter className="size-3.5 shrink-0 fill-current" />
                   <span className="truncate">
                     {filter.column} {FILTER_LABELS[filter.operator].toLowerCase()}
-                    {filterNeedsValue(filter.operator) && ` "${filter.value}"`}
+                    {filterNeedsValue(filter.operator) && ` “${filter.value}”`}
                   </span>
                 </button>
                 <button
                   type="button"
                   aria-label="Remove filter"
-                  title="Remove filter"
                   className="ml-1 grid size-6 shrink-0 place-items-center rounded-full transition-colors hover:bg-card"
                   onClick={clearFilter}
                 >
@@ -635,35 +755,46 @@ export function TableViewer({
               </motion.span>
             )}
           </AnimatePresence>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Filter"
-                aria-expanded={filterOpen}
-                disabled={columns.length === 0}
-                onClick={() => setFilterOpen(!filterOpen)}
-              >
-                <Filter />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>Filter</TooltipContent>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Refresh"
-                onClick={refresh}
-                disabled={loading || busy}
-              >
-                <RefreshCw className={cn(loading && "animate-spin")} />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>Refresh</TooltipContent>
-          </Tooltip>
+          <Popover open={filterOpen && isActive} onOpenChange={setFilterOpen}>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <PopoverTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="Filter"
+                    className="data-[state=open]:bg-blue-soft data-[state=open]:text-blue-ink"
+                    disabled={columns.length === 0}
+                  >
+                    <Filter />
+                  </Button>
+                </PopoverTrigger>
+              </TooltipTrigger>
+              {!filterOpen && <TooltipContent side="bottom">Filter</TooltipContent>}
+            </Tooltip>
+            <PopoverContent align="end" className="w-[500px]">
+              <FilterForm
+                applied={filter}
+                columns={columns.map((c) => c.name)}
+                onApply={(next) => {
+                  setQuery((q) => ({ ...q, filter: next, page: 1 }));
+                  setFilterOpen(false);
+                }}
+                onClear={clearFilter}
+              />
+            </PopoverContent>
+          </Popover>
+          <Tip label="Refresh" side="bottom">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Refresh"
+              onClick={() => !loading && refresh()}
+              disabled={busy}
+            >
+              <RefreshIcon busy={loading} />
+            </Button>
+          </Tip>
           <Button variant="secondary" size="sm" onClick={() => addRow()} disabled={!page || busy}>
             <Plus />
             Add row
@@ -671,52 +802,52 @@ export function TableViewer({
         </div>
       </div>
 
-      <AnimatePresence initial={false}>
-        {filterOpen && (
-          <motion.div
-            key="filter"
-            className="shrink-0"
-            initial={{ opacity: 0, y: -8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8 }}
-            transition={{ duration: 0.16, ease: "easeOut" }}
+      <NoticeSlot className="mx-4 mb-2">
+        {failure && (
+          <Notice
+            title={failure.title}
+            action={
+              <Button size="sm" variant="ghost" onClick={() => setFailure(null)}>
+                Dismiss
+              </Button>
+            }
           >
-            <FilterBar
-              applied={filter}
-              columns={columns.map((c) => c.name)}
-              onApply={(next) => setQuery((q) => ({ ...q, filter: next, page: 1 }))}
-              onClear={clearFilter}
-            />
-          </motion.div>
+            {failure.row ? `${failure.row}: ${failure.message}` : failure.message}
+          </Notice>
         )}
-      </AnimatePresence>
-
-      {failure && (
-        <AlertStrip
-          title={failure.title}
-          message={failure.row ? `${failure.row}: ${failure.message}` : failure.message}
-        >
-          <Button size="sm" variant="ghost" onClick={() => setFailure(null)}>
-            Dismiss
-          </Button>
-        </AlertStrip>
-      )}
-      {page && error && (
-        <AlertStrip title="Couldn't load rows. These are the earlier ones." message={error}>
-          <Button size="sm" variant="outline" onClick={refresh}>
-            Retry
-          </Button>
-        </AlertStrip>
-      )}
+      </NoticeSlot>
+      <NoticeSlot className="mx-4 mb-2">
+        {note && (
+          <Notice
+            tone="blue"
+            title={note}
+            action={
+              <Button size="sm" variant="ghost" onClick={() => setNote(null)}>
+                Dismiss
+              </Button>
+            }
+          />
+        )}
+      </NoticeSlot>
+      <NoticeSlot className="mx-4 mb-2">
+        {error && !(loading && !page) && (
+          <Notice
+            tone={page ? "warning" : "danger"}
+            title={page ? "Couldn't load rows. These are the earlier ones." : `Couldn't load ${tableName}`}
+            action={
+              <Button size="sm" variant="outline" onClick={refresh}>
+                Try again
+              </Button>
+            }
+          >
+            {error}
+          </Notice>
+        )}
+      </NoticeSlot>
 
       {!page ? (
         error ? (
-          <ErrorState
-            className="flex-1"
-            title={`Couldn't load ${tableName}`}
-            error={error}
-            onRetry={refresh}
-          />
+          <div className="flex-1" />
         ) : (
           <GridSkeleton label={`Loading the rows of ${tableName}`} />
         )
@@ -734,7 +865,7 @@ export function TableViewer({
                 const cell = (e.target as HTMLElement).closest<HTMLElement>("td[data-row]");
                 const line = cell && lines[Number(cell.dataset.row)];
                 if (!line) return e.preventDefault();
-                setMenu({ line, column: Number(cell.dataset.column) });
+                setMenu({ line, index: Number(cell.dataset.row), column: Number(cell.dataset.column) });
               }}
               onKeyDown={(e) => {
                 const cell = e.target as HTMLElement;
@@ -764,17 +895,14 @@ export function TableViewer({
                   <tr>
                     {selectable && (
                       <th className="w-9 border-b border-border px-2 text-center">
-                        <input
-                          type="checkbox"
+                        <Checkbox
                           aria-label="Select all rows on this page"
-                          className="size-3.5 align-middle accent-primary dark:[color-scheme:dark]"
+                          className="mx-auto"
                           disabled={storedIds.length === 0 || busy}
                           checked={allSelected}
-                          onChange={() =>
+                          onCheckedChange={() =>
                             setSelected(
-                              new Map(
-                                allSelected ? [] : storedIds.map((line) => [line.id!, line.key!]),
-                              ),
+                              new Map(allSelected ? [] : storedIds.map((line) => [line.id!, line.key!])),
                             )
                           }
                         />
@@ -833,6 +961,7 @@ export function TableViewer({
                       hints={line.row ? undefined : hints}
                       selectable={selectable}
                       selected={line.id !== null && selected.has(line.id)}
+                      leaving={line.id !== null && leaving.has(line.id)}
                       editingColumn={
                         editing !== null && editing.id === line.id ? editing.column : null
                       }
@@ -854,7 +983,7 @@ export function TableViewer({
                     icon={Filter}
                     title="No rows match the filter"
                     action={
-                      <Button size="sm" variant="outline" onClick={clearFilter}>
+                      <Button size="sm" variant="secondary" onClick={clearFilter}>
                         Clear filter
                       </Button>
                     }
@@ -870,6 +999,7 @@ export function TableViewer({
                         onClick={() => addRow()}
                         disabled={busy}
                       >
+                        <Plus />
                         Add row
                       </Button>
                     }
@@ -880,100 +1010,12 @@ export function TableViewer({
 
           {menu && menuColumn && (
             <ContextMenuContent
+              menu={cellMenu}
               onCloseAutoFocus={(e) => {
                 // "Clone row" opens an editor, which has to keep the focus
                 if (editing) e.preventDefault();
               }}
-            >
-              {menu.line.row && (
-                <>
-                  <ContextMenuItem
-                    onSelect={() =>
-                      void copyText(String(menu.line.row![menu.column] ?? "NULL"), "Cell copied")
-                    }
-                  >
-                    <Copy /> Copy cell
-                  </ContextMenuItem>
-                  <ContextMenuItem
-                    onSelect={() =>
-                      void copyText(
-                        menu.line.row!.map((v) => String(v ?? "NULL")).join("\t"),
-                        "Row copied",
-                      )
-                    }
-                  >
-                    <Copy /> Copy row
-                  </ContextMenuItem>
-                  <ContextMenuItem onSelect={() => copySql("insert", menu.line)}>
-                    <ClipboardCopy /> Copy as INSERT
-                  </ContextMenuItem>
-                  <ContextMenuItem
-                    disabled={!menu.line.key}
-                    onSelect={() => copySql("update", menu.line)}
-                  >
-                    <ClipboardCopy /> Copy as UPDATE
-                  </ContextMenuItem>
-                  <ContextMenuItem
-                    disabled={!menu.line.key}
-                    onSelect={() => copySql("delete", menu.line)}
-                  >
-                    <ClipboardCopy /> Copy as DELETE
-                  </ContextMenuItem>
-                  <ContextMenuSeparator />
-                </>
-              )}
-              <ContextMenuItem
-                disabled={!menuEditable}
-                onSelect={() => setValue(menu.line, menu.column, null)}
-              >
-                <Ban /> Set NULL
-              </ContextMenuItem>
-              {isTextType(menuColumn.type_name) && (
-                <ContextMenuItem
-                  disabled={!menuEditable}
-                  onSelect={() => setValue(menu.line, menu.column, "")}
-                >
-                  <Type /> Set empty text
-                </ContextMenuItem>
-              )}
-              {menuValues && menuColumn.name in menuValues && (
-                <ContextMenuItem
-                  disabled={!menuEditable}
-                  onSelect={() => resetValue(menu.line, menu.column)}
-                >
-                  <Undo2 /> {menu.line.row ? "Undo change" : "Leave out"}
-                </ContextMenuItem>
-              )}
-              <ContextMenuSeparator />
-              {menu.line.row ? (
-                <>
-                  <ContextMenuItem
-                    disabled={busy}
-                    // The open menu would take the focus back from the new row's editor
-                    onSelect={() => setTimeout(() => cloneRow(menu.line.row!, menuValues))}
-                  >
-                    <Plus /> Clone row
-                  </ContextMenuItem>
-                  <ContextMenuItem
-                    variant="destructive"
-                    disabled={!menu.line.key || busy}
-                    onSelect={() =>
-                      void deleteRows(new Map([[menu.line.id!, menu.line.key!]]))
-                    }
-                  >
-                    <Trash2 /> Delete row...
-                  </ContextMenuItem>
-                </>
-              ) : (
-                <ContextMenuItem
-                  variant="destructive"
-                  disabled={busy}
-                  onSelect={() => actions.removeNewRow(menu.line.id!)}
-                >
-                  <Trash2 /> Remove new row
-                </ContextMenuItem>
-              )}
-            </ContextMenuContent>
+            />
           )}
         </ContextMenu>
       )}

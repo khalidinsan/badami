@@ -1,34 +1,19 @@
 import { useState } from "react";
-import {
-  Table2,
-  Eye,
-  Search,
-  RefreshCw,
-  Columns3,
-  Eraser,
-  Trash2,
-  Plus,
-  ArrowUpDown,
-  ArrowUp,
-  ArrowDown,
-} from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, Eye, Plus, Search, Table2 } from "lucide-react";
+import { CreateTableWizard } from "@/components/database/schema/CreateTableWizard";
+import { tableMenu } from "@/components/database/tableMenu";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuTrigger,
-} from "@/components/ui/context-menu";
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
+import { SearchField } from "@/components/ui/field";
+import { RefreshIcon } from "@/components/ui/motion";
+import { Notice, NoticeSlot } from "@/components/ui/notice";
 import { Segmented } from "@/components/ui/segmented";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Spinner } from "@/components/ui/spinner";
-import { EmptyState, ErrorState } from "@/components/ui/view-state";
+import { Tip } from "@/components/ui/tooltip";
+import { EmptyState } from "@/components/ui/view-state";
 import { refreshTables, useTableList, type TableInfo } from "@/hooks/useDbSchema";
-import { useDbStore, type DbEngine } from "@/stores/dbStore";
-import { confirmDropTable, confirmTruncateTable } from "@/lib/dbTableActions";
-import { CreateTableWizard } from "@/components/database/schema/CreateTableWizard";
 import { errorText } from "@/lib/errors";
+import { useDbStore, type DbEngine } from "@/stores/dbStore";
 
 interface ObjectBrowserProps {
   poolId: string;
@@ -112,21 +97,11 @@ export function ObjectBrowser({ poolId, engine }: ObjectBrowserProps) {
       database: db,
     });
 
-  const handleOpenStructure = (tableName: string) =>
-    openTab({
-      type: "structure",
-      title: `Structure: ${tableName}`,
-      connectionId: poolId,
-      tableName,
-      database: db,
-    });
-
-  const target = (table: TableInfo) => ({
-    poolId,
-    database: db ?? "",
-    table: table.name,
-    rowCount: table.row_count,
-  });
+  const tryAgain = connected && (
+    <Button size="sm" variant="outline" onClick={refresh}>
+      Try again
+    </Button>
+  );
 
   const tableCount = tables.filter((t) => t.table_type === "table").length;
   const viewCount = tables.filter((t) => t.table_type === "view").length;
@@ -150,27 +125,25 @@ export function ObjectBrowser({ poolId, engine }: ObjectBrowserProps) {
           ]}
           className="bg-well shadow-none"
         />
-        <div className="relative min-w-40 max-w-xs flex-1">
-          <Search className="absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            placeholder={`Find a ${activeFilter === "tables" ? "table" : "view"}`}
-            aria-label="Filter objects"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="h-8 rounded-full border-transparent bg-well pl-8 text-[13px] md:text-[13px]"
-          />
-        </div>
+        <SearchField
+          value={search}
+          onChange={setSearch}
+          label="Filter objects"
+          placeholder={`Find a ${activeFilter === "tables" ? "table" : "view"}`}
+          className="max-w-xs min-w-40 flex-1 [&_input]:h-8 [&_input]:border-transparent [&_input]:bg-well [&_input]:text-[13px]"
+        />
         <div className="ml-auto flex items-center gap-1">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            onClick={refresh}
-            disabled={!connected || loading}
-            aria-label={loading ? "Refreshing" : "Refresh"}
-            title={loading ? "Refreshing" : "Refresh"}
-          >
-            {loading ? <Spinner /> : <RefreshCw />}
-          </Button>
+          <Tip label={loading ? "Refreshing" : "Refresh"} side="bottom">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              onClick={() => !loading && refresh()}
+              disabled={!connected}
+              aria-label={loading ? "Refreshing" : "Refresh"}
+            >
+              <RefreshIcon busy={loading} />
+            </Button>
+          </Tip>
           {activeFilter === "tables" && (
             <Button
               variant="secondary"
@@ -185,41 +158,48 @@ export function ObjectBrowser({ poolId, engine }: ObjectBrowserProps) {
         </div>
       </div>
 
-      {error && items && connected && !loading ? (
-        <p role="status" className="mx-5 mb-2 rounded-xl bg-warning-soft px-3 py-2 text-xs text-warning-ink">
-          Couldn't refresh, so this list may be out of date. {errorText(error)}
-        </p>
-      ) : null}
+      <NoticeSlot className="mx-5 mb-2">
+        {error && items && connected && !loading ? (
+          <Notice tone="warning" title="This list may be old" action={tryAgain}>
+            Couldn't refresh it. {errorText(error)}
+          </Notice>
+        ) : null}
+      </NoticeSlot>
 
       {/* Table content */}
       <div className="min-h-0 flex-1 overflow-auto px-2 pb-24">
         {items === null ? (
           error && !loading ? (
-            <ErrorState
-              title="Couldn't load tables"
-              error={error}
-              onRetry={connected ? refresh : undefined}
-            />
+            <Notice title="Couldn't load tables" className="mx-3" action={tryAgain}>
+              {errorText(error)}
+            </Notice>
           ) : (
             connected && db && (
-              <div role="status" aria-label="Loading tables" className="space-y-4 px-6 py-4">
-                {[0, 1, 2, 3, 4, 5].map((i) => (
-                  <Skeleton key={i} className="h-5" />
+              <div role="status" aria-label="Loading tables" className="space-y-[26px] px-3 py-4">
+                {[38, 24, 32, 46, 28, 35].map((width) => (
+                  <Skeleton key={width} className="h-3 rounded-full" style={{ width: `${width}%` }} />
                 ))}
               </div>
             )
           )
         ) : filteredItems.length === 0 ? (
           <EmptyState
-            icon={activeFilter === "tables" ? Table2 : Eye}
-            title={
-              search ? `No ${activeFilter} match "${search}"` : `No ${activeFilter} in ${db}`
-            }
+            icon={search ? Search : activeFilter === "tables" ? Table2 : Eye}
+            title={search ? `No ${activeFilter} match “${search}”` : `No ${activeFilter} in ${db}`}
+            description={!search && activeFilter === "tables" ? "Create one, or import a file." : undefined}
             action={
-              search && (
-                <Button variant="outline" size="sm" onClick={() => setSearch("")}>
-                  Clear filter
+              search ? (
+                <Button variant="secondary" size="sm" onClick={() => setSearch("")}>
+                  Clear search
                 </Button>
+              ) : (
+                activeFilter === "tables" &&
+                connected && (
+                  <Button variant="secondary" size="sm" onClick={() => setShowCreateTable(true)}>
+                    <Plus />
+                    Create table
+                  </Button>
+                )
               )
             }
           />
@@ -318,36 +298,7 @@ export function ObjectBrowser({ poolId, engine }: ObjectBrowserProps) {
                       </td>
                     </tr>
                   </ContextMenuTrigger>
-                  <ContextMenuContent>
-                    <ContextMenuItem onClick={() => handleOpenTable(item)}>
-                      <Table2 />
-                      Open data
-                    </ContextMenuItem>
-                    <ContextMenuItem onClick={() => handleOpenStructure(item.name)}>
-                      <Columns3 />
-                      View structure
-                    </ContextMenuItem>
-                    {item.table_type === "table" && (
-                      <>
-                        <ContextMenuItem
-                          disabled={!connected}
-                          onClick={() => void confirmTruncateTable(target(item))}
-                          variant="destructive"
-                        >
-                          <Eraser />
-                          Delete all rows...
-                        </ContextMenuItem>
-                        <ContextMenuItem
-                          disabled={!connected}
-                          onClick={() => void confirmDropTable(target(item))}
-                          variant="destructive"
-                        >
-                          <Trash2 />
-                          Drop table...
-                        </ContextMenuItem>
-                      </>
-                    )}
-                  </ContextMenuContent>
+                  <ContextMenuContent menu={() => tableMenu(poolId, db ?? "", item)} />
                 </ContextMenu>
               ))}
             </tbody>

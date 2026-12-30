@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import { motion } from "framer-motion";
 import {
   ArrowLeft,
   Download,
@@ -12,9 +12,11 @@ import {
 } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { Button } from "@/components/ui/button";
+import { Notice, NoticeSlot } from "@/components/ui/notice";
 import { PageHeader } from "@/components/ui/page-header";
 import { Segmented } from "@/components/ui/segmented";
 import { StatusPill } from "@/components/ui/status-pill";
+import { Tip } from "@/components/ui/tooltip";
 import { useDbStore, type DbEngine, type DbTab } from "@/stores/dbStore";
 import {
   databaseToShow,
@@ -41,7 +43,6 @@ import type { DbConnectionRow } from "@/types/db";
 
 const MIN_W = 200;
 const MAX_W = 480;
-const SPRING = { type: "spring", stiffness: 420, damping: 34 } as const;
 
 type View = "tables" | "query" | "diagram";
 type TransferKind = "import" | "export";
@@ -165,15 +166,11 @@ function Workspace({ connection, onBackToList, onReconnect, onDisconnect }: DbWo
   return (
     <div className="flex h-full flex-col">
       <div className="flex shrink-0 items-center pl-4">
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          onClick={onBackToList}
-          aria-label="Back to connections"
-          title="Back to connections"
-        >
-          <ArrowLeft />
-        </Button>
+        <Tip label="Back to connections" side="bottom">
+          <Button variant="ghost" size="icon-sm" onClick={onBackToList} aria-label="Back to connections">
+            <ArrowLeft />
+          </Button>
+        </Tip>
         <PageHeader
           title={connection.name}
           subtitle={
@@ -218,57 +215,50 @@ function Workspace({ connection, onBackToList, onReconnect, onDisconnect }: DbWo
         />
       </div>
 
-      <AnimatePresence initial={false}>
+      <NoticeSlot className="mx-6 mb-3">
         {lostReason !== undefined && (
-          <motion.div
-            role="alert"
-            initial={{ opacity: 0, y: -8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8 }}
-            transition={SPRING}
-            className="mx-6 mb-3 flex shrink-0 items-center gap-3 rounded-2xl bg-warning-soft px-4 py-2.5 text-warning-ink"
+          <Notice
+            tone="warning"
+            icon={WifiOff}
+            title={
+              attemptError
+                ? `${explainFailure(connection, attemptError).title}. Your tabs and SQL are still here.`
+                : "Connection lost. Your tabs and SQL are still here."
+            }
+            className="items-center"
+            action={
+              <span className="flex shrink-0 items-center gap-1.5">
+                <Button size="sm" variant="outline" onClick={onReconnect} loading={!!activity}>
+                  <RotateCcw />
+                  {activity === "connecting" ? "Reconnecting" : activity ? "Closing" : "Reconnect"}
+                </Button>
+                {activity === "connecting" && (
+                  <Button size="sm" variant="ghost" onClick={() => stopConnecting(poolId)}>
+                    <X />
+                    Stop
+                  </Button>
+                )}
+              </span>
+            }
           >
-            <WifiOff className="size-4 shrink-0" />
-            <div className="min-w-0 flex-1">
-              <p className="text-[13px] font-semibold">
-                {attemptError
-                  ? `${explainFailure(connection, attemptError).title}. Your tabs and SQL are still here.`
-                  : "Connection lost. Your tabs and SQL are still here."}
-              </p>
-              <p className="text-xs break-words select-text">{attemptError ?? lostReason}</p>
-            </div>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={onReconnect}
-              loading={activity === "connecting"}
-              disabled={!!activity}
-            >
-              <RotateCcw />
-              {activity === "connecting" ? "Reconnecting" : activity ? "Closing" : "Reconnect"}
-            </Button>
-            {activity === "connecting" && (
-              <Button size="sm" variant="ghost" onClick={() => stopConnecting(poolId)}>
-                <X />
-                Stop
-              </Button>
-            )}
-          </motion.div>
+            <span className="text-xs select-text">{attemptError ?? lostReason}</span>
+          </Notice>
         )}
-      </AnimatePresence>
+      </NoticeSlot>
 
       <div className="flex shrink-0 items-center gap-2 px-6 pb-3">
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="-ml-2"
-          onClick={() => setSidebarOpen((o) => !o)}
-          aria-label={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
-          aria-expanded={sidebarOpen}
-          title={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
-        >
-          <PanelLeft />
-        </Button>
+        <Tip label={sidebarOpen ? "Hide sidebar" : "Show sidebar"} side="bottom">
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="-ml-2"
+            onClick={() => setSidebarOpen((o) => !o)}
+            aria-label={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
+            aria-expanded={sidebarOpen}
+          >
+            <PanelLeft />
+          </Button>
+        </Tip>
         <Segmented
           label="View"
           value={view}
@@ -318,7 +308,7 @@ function Workspace({ connection, onBackToList, onReconnect, onDisconnect }: DbWo
           {tabs
             .filter((t) => visited.has(t.id))
             .map((tab) => (
-              <div key={tab.id} className={tab.id === activeTabId ? "h-full" : "hidden"}>
+              <div key={tab.id} className={tab.id === activeTabId ? "motion-page h-full" : "hidden"}>
                 <TabBody
                   tab={tab}
                   engine={connection.engine as DbEngine}

@@ -1,23 +1,30 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
-  AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  Ban,
+  Download,
   FileCode,
   FileSpreadsheet,
-  Upload,
+  SkipForward,
+  Table2,
+  Undo2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { Field } from "@/components/ui/field";
+import { showFirstError, StepSlide } from "@/components/ui/motion";
+import { Notice, NoticeSlot } from "@/components/ui/notice";
 import {
   Select,
   SelectContent,
   SelectItem,
+  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { ErrorState, LoadingState } from "@/components/ui/view-state";
+import { Skeleton } from "@/components/ui/skeleton";
+import { LoadingState } from "@/components/ui/view-state";
 import { useDbSchema } from "@/hooks/useDbSchema";
 import { notifyTableChanged } from "@/hooks/useTableData";
 import { useTableStructure } from "@/hooks/useTableStructure";
@@ -31,19 +38,14 @@ import {
   type CsvPreview,
   type SqlPreview,
 } from "@/lib/dbApi";
-import { errorText, toastError } from "@/lib/errors";
+import { errorText } from "@/lib/errors";
 import { useDbStore } from "@/stores/dbStore";
 import { CellValue } from "../CellValue";
+import { ChoiceTiles } from "../ChoiceTiles";
 import { DbDialog } from "../DbDialog";
+import { PathInput } from "../PathInput";
 import { Stepper } from "../schema/Stepper";
-import { FormatPicker } from "./FormatPicker";
-import {
-  summarizeImport,
-  TransferError,
-  TransferProgress,
-  TransferResult,
-  type TransferSummary,
-} from "./TransferProgress";
+import { summarizeImport, TransferEnd, TransferRunning, type TransferSummary } from "./TransferProgress";
 import { useTrackedTransfer, type TransferVisibility } from "./useTrackedTransfer";
 
 type ImportFormat = "csv" | "sql";
@@ -55,16 +57,21 @@ interface ImportModalProps extends TransferVisibility {
 }
 
 const FORMATS = [
-  { value: "csv", label: "CSV", icon: FileSpreadsheet },
-  { value: "sql", label: "SQL", icon: FileCode },
-] as const;
+  { value: "csv", label: "CSV", sub: "Into one table", lead: <FileSpreadsheet className="size-5" /> },
+  { value: "sql", label: "SQL", sub: "Runs a whole file", lead: <FileCode className="size-5" /> },
+] satisfies { value: ImportFormat; label: string; sub: string; lead: React.ReactNode }[];
 
-const DELIMITERS = [
-  { value: ",", label: "Comma (,)" },
-  { value: "\t", label: "Tab" },
-  { value: ";", label: "Semicolon (;)" },
-  { value: "|", label: "Pipe (|)" },
+const SEPARATORS = [
+  { value: ",", label: "Comma", mark: "," },
+  { value: "\t", label: "Tab", mark: "⇥" },
+  { value: ";", label: "Semicolon", mark: ";" },
+  { value: "|", label: "Pipe", mark: "|" },
 ];
+const Mark = ({ children }: { children: string }) => (
+  <span className="grid size-6 shrink-0 place-items-center rounded-lg bg-track font-mono text-xs font-semibold text-ink-2">
+    {children}
+  </span>
+);
 
 const SKIP = "__skip__";
 
@@ -100,7 +107,7 @@ export function ImportModal({
   const schema = database ?? null;
   const connectionName = useDbStore((s) => s.connections.find((c) => c.id === poolId)?.name);
   const target = [connectionName, database].filter(Boolean).join(" / ") || "this database";
-  const { running, cancelling, progress, run, cancel } = useTrackedTransfer(
+  const { running, cancelling, cancelError, progress, run, cancel } = useTrackedTransfer(
     "import",
     `the running import into ${target}`,
     { hidden, onHiddenChange, onClose },
@@ -114,7 +121,10 @@ export function ImportModal({
   /** What the user picked instead of the matching column. Null skips the header. */
   const [overrides, setOverrides] = useState<Record<string, string | null>>({});
   const [stopOnError, setStopOnError] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ title: string; reason: string } | null>(null);
+  /** The main button was pressed too early */
+  const [checked, setChecked] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
   const [summary, setSummary] = useState<TransferSummary | null>(null);
 
   // ── What to import, and into what ───────────────────────────────
@@ -170,9 +180,9 @@ export function ImportModal({
   const duplicate = mapped.find((column, i) => mapped.indexOf(column) !== i);
   const mappingProblem =
     mapped.length === 0
-      ? "Match at least one column."
+      ? { title: "Nothing would be imported", text: "Match at least one column." }
       : duplicate
-        ? `Two CSV columns go into ${duplicate}. Skip one of them.`
+        ? { title: `Two columns go into ${duplicate}`, text: "Skip one of them, or choose another." }
         : null;
 
   const pickFile = async () => {
@@ -188,7 +198,8 @@ export function ImportModal({
       });
       if (path) setFilePath(path);
     } catch (err) {
-      toastError("Couldn't open the file dialog", err);
+      console.error("Couldn't open the file dialog", err);
+      setError({ title: "Couldn't open the file dialog", reason: errorText(err) });
     }
   };
 
@@ -201,12 +212,11 @@ export function ImportModal({
       if (!sql.data) return;
       const { statements, destroys } = sql.data;
       const confirmed = await confirmAction({
-        title: `Import into ${target}?`,
+        title: `Import into ${database ?? target}?`,
         description:
-          `${statements.toLocaleString()} statements will run on ${target}.` +
-          (destroys.length > 0
-            ? `\n\nThe file deletes these tables or their rows first: ${destroys.join(", ")}.`
-            : ""),
+          `${statements.toLocaleString()} ${statements === 1 ? "statement" : "statements"} will run on ${target}.` +
+          (destroys.length > 0 ? ` The file first deletes ${destroys.join(", ")}, or their rows.` : ""),
+        icon: Download,
         confirmLabel: "Import",
         destructive: destroys.length > 0,
       });
@@ -235,7 +245,7 @@ export function ImportModal({
       setSummary(outcome);
       if (result.rolled_back) return;
     } catch (err) {
-      setError(errorText(err));
+      setError({ title: "Import failed", reason: errorText(err) });
     }
     // Also after an error: part of the import may have reached the database
     notifyTableChanged({ poolId, database: schema, table: format === "csv" ? table : null });
@@ -244,127 +254,114 @@ export function ImportModal({
 
   // ── Render ──────────────────────────────────────────────────────
 
-  const errorChoice = (
-    <div className="space-y-1.5">
-      <p className="text-xs font-medium text-muted-foreground">
-        If a {format === "csv" ? "row" : "statement"} fails
-      </p>
-      <Select
-        value={stopOnError ? "stop" : "skip"}
-        onValueChange={(v) => setStopOnError(v === "stop")}
-      >
-        <SelectTrigger aria-label="When something fails" className="w-full text-[13px]">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="stop">
-            {format === "csv" ? "Stop and undo the whole import" : "Stop at the first error"}
-          </SelectItem>
-          <SelectItem value="skip">Skip it and continue</SelectItem>
-        </SelectContent>
-      </Select>
-    </div>
-  );
-
   if (hidden) return null;
-  const hide = running && onHiddenChange ? () => onHiddenChange(true) : undefined;
-  const missing =
-    step === "mapping" || preview.error
-      ? null
-      : !filePath
-        ? "Choose a file."
-        : format === "csv" && !table
-          ? "Choose a table."
-          : null;
+  if (running) {
+    return (
+      <TransferRunning
+        kind="import"
+        title={importTitle}
+        progress={progress}
+        cancelling={cancelling}
+        cancelError={cancelError}
+        onCancel={() => void cancel()}
+        onHide={onHiddenChange && (() => onHiddenChange(true))}
+      />
+    );
+  }
+  if (summary) {
+    return <TransferEnd summary={summary} onBack={() => setSummary(null)} onClose={onClose} />;
+  }
 
-  const footer = summary ? (
-    <>
-      {summary.tone !== "success" && (
-        <Button variant="ghost" size="sm" onClick={() => setSummary(null)}>
-          Back to the form
-        </Button>
+  const fileProblem = !filePath
+    ? "Choose a file"
+    : preview.error
+      ? "This file can't be read. Choose another one"
+      : undefined;
+  const tableProblem = format === "csv" && !table ? "Choose a table" : undefined;
+  const tooEarly = () => {
+    setChecked(true);
+    requestAnimationFrame(() => showFirstError(root.current));
+  };
+  const next = () => {
+    if (fileProblem || tableProblem) return tooEarly();
+    if (!csv.data) return;
+    setChecked(false);
+    setStep("mapping");
+  };
+  const start = () => {
+    if (format === "csv" ? mappingProblem : fileProblem) return tooEarly();
+    if (format === "csv" ? columns && csv.data : sql.data) void handleImport();
+  };
+
+  const errorChoice = (
+    <Field label={`If a ${format === "csv" ? "row" : "statement"} fails`}>
+      {(control) => (
+        <Select value={stopOnError ? "stop" : "skip"} onValueChange={(v) => setStopOnError(v === "stop")}>
+          <SelectTrigger {...control} className="w-full text-[13px]">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="stop" icon={format === "csv" ? Undo2 : Ban}>
+              {format === "csv" ? "Stop and undo the whole import" : "Stop at the first error"}
+            </SelectItem>
+            <SelectItem value="skip" icon={SkipForward}>
+              Skip it and continue
+            </SelectItem>
+          </SelectContent>
+        </Select>
       )}
-      <Button size="sm" onClick={onClose}>
-        Close
-      </Button>
-    </>
-  ) : running ? (
-    <>
-      <Button
-        variant="destructive"
-        size="sm"
-        onClick={() => void cancel()}
-        loading={cancelling}
-      >
-        {cancelling ? "Stopping" : "Cancel import"}
-      </Button>
-      {hide && (
-        <Button variant="outline" size="sm" onClick={hide}>
-          Hide
-        </Button>
-      )}
-    </>
-  ) : (
-    <>
-      {step === "mapping" && (
-        <Button variant="ghost" size="sm" onClick={() => setStep("file")} className="mr-auto">
-          <ArrowLeft />
-          Back
-        </Button>
-      )}
-      {missing && <span className="mr-auto text-xs text-muted-foreground">{missing}</span>}
-      <Button variant="ghost" size="sm" onClick={onClose}>
-        Cancel
-      </Button>
-      {format === "csv" && step === "file" ? (
-        <Button size="sm" onClick={() => setStep("mapping")} disabled={!csv.data || !table}>
-          Next
-          <ArrowRight />
-        </Button>
-      ) : (
-        <Button
-          size="sm"
-          onClick={() => void handleImport()}
-          disabled={format === "csv" ? !csv.data || mappingProblem !== null : !sql.data}
-        >
-          <Upload />
-          Import {format.toUpperCase()}
-        </Button>
-      )}
-    </>
+    </Field>
   );
+  const isMapping = step === "mapping";
 
   return (
     <DbDialog
-      title={step === "mapping" ? `Match columns of ${table}` : `Import data into ${target}`}
-      icon={<Upload className="size-5 text-primary" />}
-      busy={running && !hide}
-      onClose={hide ?? onClose}
-      className="sm:max-w-xl"
-      footer={footer}
-    >
-      {format === "csv" && !summary && (
-        <Stepper
-          steps={["File", "Columns", "Import"]}
-          current={running ? 2 : step === "mapping" ? 1 : 0}
-        />
-      )}
-      {summary ? (
-        <TransferResult summary={summary} />
-      ) : running ? (
-        <TransferProgress
-          label={importTitle}
-          progress={progress}
-          cancelling={cancelling}
-          canHide={!!hide}
-        />
-      ) : (
+      title="Import data"
+      description={
+        isMapping
+          ? `Match the columns of ${filePath.split(/[\\/]/).pop()} with ${table}.`
+          : `Into ${[database, connectionName].filter(Boolean).join(", on ") || "this database"}.`
+      }
+      icon={Download}
+      onClose={onClose}
+      size="lg"
+      height={400}
+      top={format === "csv" && <Stepper steps={["File", "Columns", "Import"]} current={isMapping ? 1 : 0} />}
+      left={
+        isMapping && (
+          <Button
+            variant="ghost"
+            className="text-blue-ink hover:text-blue-ink"
+            onClick={() => {
+              setChecked(false);
+              setStep("file");
+            }}
+          >
+            <ArrowLeft />
+            File
+          </Button>
+        )
+      }
+      footer={
         <>
-          {error && <TransferError title="Import failed" error={error} />}
-
-          {step === "file" && (
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          {format === "csv" && !isMapping ? (
+            <Button onClick={next}>Next</Button>
+          ) : (
+            <Button onClick={start}>Import {format.toUpperCase()}</Button>
+          )}
+        </>
+      }
+    >
+      <div ref={root}>
+        <StepSlide step={isMapping ? 1 : 0} className="space-y-4">
+          {error && <Notice title={error.title} raw={error.reason} />}
+          {!isMapping && (
             <>
-              <FormatPicker
+              <ChoiceTiles
+                label="Format"
                 value={format}
                 options={FORMATS}
                 onChange={(value) => {
@@ -372,79 +369,81 @@ export function ImportModal({
                   setFormat(value);
                   setFilePath("");
                   setError(null);
+                  setChecked(false);
                 }}
               />
-
-              <div className="space-y-1.5">
-                <p className="text-xs font-medium text-muted-foreground">File</p>
-                <div className="flex gap-2">
-                  <Input
-                    aria-label="File"
-                    value={filePath}
-                    readOnly
-                    placeholder="No file chosen"
-                    className="flex-1 text-[13px] md:text-[13px]"
-                  />
-                  <Button variant="secondary" onClick={() => void pickFile()}>
-                    Browse...
-                  </Button>
-                </div>
+              <div className="flex gap-3">
+                <Field label="File" error={checked && fileProblem} className="flex-1">
+                  {(control) => (
+                    <PathInput {...control} value={filePath} readOnly onBrowse={() => void pickFile()} />
+                  )}
+                </Field>
+                {format === "csv" && (
+                  <Field label="Separator" className="w-36">
+                    {(control) => (
+                      <Select value={delimiter} onValueChange={setDelimiter}>
+                        <SelectTrigger {...control} className="w-full text-[13px]">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {SEPARATORS.map(({ value, label, mark }) => (
+                            <SelectItem key={value} value={value} icon={<Mark>{mark}</Mark>}>
+                              {label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    )}
+                  </Field>
+                )}
               </div>
-
-              {format === "csv" && (
-                <div className="flex gap-3">
-                  <div className="space-y-1.5">
-                    <p className="text-xs font-medium text-muted-foreground">Delimiter</p>
-                    <Select value={delimiter} onValueChange={setDelimiter}>
-                      <SelectTrigger aria-label="Delimiter" className="w-40 text-[13px]">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {DELIMITERS.map(({ value, label }) => (
-                          <SelectItem key={value} value={value}>
-                            {label}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="min-w-0 flex-1 space-y-1.5">
-                    <p className="text-xs font-medium text-muted-foreground">Into table</p>
-                    {tablesError ? (
-                      <p role="alert" className="text-xs text-danger-ink">
-                        Couldn't load tables: {tablesError}{" "}
-                        <button
-                          className="font-semibold underline"
-                          onClick={() => void loadTables()}
-                        >
-                          Retry
-                        </button>
-                      </p>
-                    ) : (
+              {format === "csv" &&
+                (tablesError ? (
+                  <Notice
+                    title="Couldn't load tables"
+                    action={
+                      <Button size="sm" variant="outline" onClick={() => void loadTables()}>
+                        Try again
+                      </Button>
+                    }
+                  >
+                    {tablesError}
+                  </Notice>
+                ) : (
+                  <Field label="Into table" error={checked && tableProblem}>
+                    {(control) => (
                       <Select value={table} onValueChange={setTable}>
-                        <SelectTrigger aria-label="Into table" className="w-full text-[13px]">
+                        <SelectTrigger {...control} className="w-full text-[13px]">
                           <SelectValue placeholder="Choose a table" />
                         </SelectTrigger>
                         <SelectContent>
                           {tables.map((t) => (
-                            <SelectItem key={t.name} value={t.name}>
+                            <SelectItem
+                              key={t.name}
+                              value={t.name}
+                              icon={Table2}
+                              aside={t.row_count == null ? undefined : `${t.row_count.toLocaleString()} rows`}
+                            >
                               {t.name}
                             </SelectItem>
                           ))}
                         </SelectContent>
                       </Select>
                     )}
-                  </div>
-                </div>
-              )}
+                  </Field>
+                ))}
 
               {preview.error ? (
-                <ErrorState
-                  compact
+                <Notice
                   title="Couldn't read the file"
-                  error={preview.error}
-                  onRetry={preview.retry}
-                />
+                  action={
+                    <Button size="sm" variant="outline" onClick={preview.retry}>
+                      Try again
+                    </Button>
+                  }
+                >
+                  {preview.error}
+                </Notice>
               ) : (
                 filePath && !preview.data && <LoadingState compact label="Reading the file" />
               )}
@@ -453,43 +452,48 @@ export function ImportModal({
 
               {format === "sql" && sql.data && (
                 <>
-                  <p className="text-[13px] text-ink-2">
-                    {sql.data.statements.toLocaleString()} statements will run on{" "}
-                    <strong className="text-foreground">{target}</strong>.
-                  </p>
                   {sql.data.destroys.length > 0 && (
-                    <div className="flex gap-2.5 rounded-2xl bg-danger-soft px-4 py-3 text-[13px] text-danger-ink">
-                      <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-                      <p className="min-w-0 break-words">
-                        This file deletes these tables or their rows before it adds its own data:{" "}
-                        <strong>{sql.data.destroys.join(", ")}</strong>
-                      </p>
-                    </div>
+                    <Notice title="This file first deletes tables or their rows">
+                      {sql.data.destroys.join(", ")}
+                    </Notice>
                   )}
+                  <p className="text-[13px] text-ink-2">
+                    {sql.data.statements.toLocaleString()}{" "}
+                    {sql.data.statements === 1 ? "statement" : "statements"} will run on {target}.
+                  </p>
                   {errorChoice}
                 </>
               )}
             </>
           )}
 
-          {step === "mapping" &&
+          {isMapping &&
             (structure.error ? (
-              <ErrorState
-                compact
+              <Notice
                 title={`Couldn't load the columns of ${table}`}
-                error={structure.error}
-                onRetry={() => void structure.reload()}
-              />
+                action={
+                  <Button size="sm" variant="outline" onClick={() => void structure.reload()}>
+                    Try again
+                  </Button>
+                }
+              >
+                {structure.error}
+              </Notice>
             ) : !columns || !csv.data ? (
-              <LoadingState compact label="Loading columns" />
+              <div role="status" aria-label="Loading columns" className="space-y-3 rounded-2xl bg-well p-4">
+                {[70, 85, 60, 78].map((width) => (
+                  <Skeleton key={width} className="h-3 rounded-full" style={{ width: `${width}%` }} />
+                ))}
+              </div>
             ) : (
               <>
-                <div className="space-y-0.5 rounded-2xl bg-well p-2">
+                <div className="rounded-2xl bg-well px-3 py-2">
+                  <div className="flex gap-2.5 px-1 pb-1 text-[11px] font-medium text-muted-foreground">
+                    <span className="w-[calc(33%+24px)]">In the file</span>
+                    <span>In {table}</span>
+                  </div>
                   {csv.data.headers.map((header, i) => (
-                    <div
-                      key={i}
-                      className="flex items-center gap-2.5 px-2 py-1"
-                    >
+                    <div key={i} className="flex items-center gap-2.5 px-1 py-1">
                       <span className="w-1/3 truncate text-[13px] font-medium" title={header}>
                         {header}
                       </span>
@@ -503,18 +507,23 @@ export function ImportModal({
                         <SelectTrigger
                           size="sm"
                           aria-label={`Column for ${header}`}
+                          aria-invalid={
+                            (checked &&
+                              (mapped.length === 0 ? i === 0 : !!duplicate && mapping[header] === duplicate)) ||
+                            undefined
+                          }
                           className="min-w-0 flex-1 text-[13px]"
                         >
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value={SKIP}>
-                            <span className="text-muted-foreground">Skip</span>
+                          <SelectItem value={SKIP} icon={Ban}>
+                            Skip this column
                           </SelectItem>
+                          <SelectSeparator />
                           {columns.map((col) => (
-                            <SelectItem key={col.name} value={col.name}>
-                              {col.name}{" "}
-                              <span className="text-muted-foreground">({col.data_type})</span>
+                            <SelectItem key={col.name} value={col.name} aside={col.data_type}>
+                              {col.name}
                             </SelectItem>
                           ))}
                         </SelectContent>
@@ -522,32 +531,35 @@ export function ImportModal({
                     </div>
                   ))}
                 </div>
-                {mappingProblem && (
-                  <p role="status" className="text-[13px] text-warning-ink">
-                    {mappingProblem}
-                  </p>
-                )}
+                <NoticeSlot>
+                  {mappingProblem && (
+                    <Notice tone="warning" title={mappingProblem.title}>
+                      {mappingProblem.text}
+                    </Notice>
+                  )}
+                </NoticeSlot>
                 {errorChoice}
               </>
             ))}
-        </>
-      )}
+        </StepSlide>
+      </div>
     </DbDialog>
   );
 }
 
 function CsvPreviewTable({ preview }: { preview: CsvPreview }) {
   return (
-    <div className="space-y-1.5">
-      <p className="text-xs font-medium text-muted-foreground">
-        Preview ({preview.total_rows.toLocaleString()} rows in total)
+    <div className="motion-page rounded-2xl bg-well px-3 py-2">
+      <p className="flex justify-between px-1 pb-1 text-[11px] font-medium text-muted-foreground">
+        <span>Preview</span>
+        <span className="tabular-nums">{preview.total_rows.toLocaleString()} rows</span>
       </p>
-      <div className="overflow-x-auto rounded-2xl bg-well px-2 py-1">
+      <div className="overflow-x-auto">
         <table className="w-full text-xs">
           <thead>
-            <tr className="border-b border-border">
+            <tr>
               {preview.headers.map((header, i) => (
-                <th key={i} className="px-2 py-1.5 text-left font-medium whitespace-nowrap text-ink-2">
+                <th key={i} className="px-1 py-1 text-left font-medium whitespace-nowrap text-ink-2">
                   {header}
                 </th>
               ))}
@@ -555,9 +567,9 @@ function CsvPreviewTable({ preview }: { preview: CsvPreview }) {
           </thead>
           <tbody>
             {preview.rows.map((row, i) => (
-              <tr key={i} className="border-b border-border last:border-0">
+              <tr key={i}>
                 {row.map((cell, j) => (
-                  <td key={j} className="max-w-[150px] truncate px-2 py-1.5">
+                  <td key={j} className="max-w-[150px] truncate px-1 py-1">
                     <CellValue value={cell} />
                   </td>
                 ))}

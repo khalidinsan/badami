@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogFoot, DialogHead } from "@/components/ui/dialog";
 import { useTabActive } from "@/components/layout/TabActive";
-import { cn } from "@/lib/utils";
+import type { IconLike } from "@/components/ui/plate";
 
 /**
  * Dialog of the database client. It hides together with its app tab, and can't
@@ -10,17 +10,34 @@ import { cn } from "@/lib/utils";
  */
 export function DbDialog({
   title,
+  description,
   icon,
   busy,
   onClose,
+  size = "lg",
+  height,
+  top,
+  above,
+  left,
   footer,
   className,
   children,
 }: {
   title: string;
-  icon?: ReactNode;
+  /** What it works on, in one line */
+  description?: ReactNode;
+  icon?: IconLike;
   busy?: boolean;
   onClose: () => void;
+  size?: "sm" | "md" | "lg" | "xl" | "wide";
+  /** Steady height of the body, for steps */
+  height?: number;
+  /** Between the head and the body, such as steps */
+  top?: ReactNode;
+  /** Between the body and the foot, such as an error */
+  above?: ReactNode;
+  /** Quiet actions at the left of the foot */
+  left?: ReactNode;
   footer: ReactNode;
   className?: string;
   children: ReactNode;
@@ -34,18 +51,19 @@ export function DbDialog({
       }}
     >
       <DialogContent
-        aria-describedby={undefined}
+        {...(!description && { "aria-describedby": undefined })}
         showCloseButton={!busy}
-        className={cn("flex max-h-[85vh] flex-col gap-0 overflow-hidden p-0", className)}
+        size={size}
+        stay
+        className={className}
       >
-        <div className="flex items-center gap-2 px-6 pt-5 pb-2">
-          {icon}
-          <DialogTitle className="truncate pr-8 text-[17px] font-semibold">{title}</DialogTitle>
-        </div>
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-3">{children}</div>
-        <div className="flex items-center justify-end gap-2 px-6 pt-3 pb-5">
-          {footer}
-        </div>
+        <DialogHead lead={icon} title={title} description={description} />
+        {top && <div className="shrink-0 px-6 pb-3">{top}</div>}
+        <DialogBody height={height} className="space-y-4">
+          {children}
+        </DialogBody>
+        {above}
+        <DialogFoot left={left}>{footer}</DialogFoot>
       </DialogContent>
     </Dialog>
   );

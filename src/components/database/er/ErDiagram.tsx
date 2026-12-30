@@ -1,27 +1,32 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useReducedMotion } from "framer-motion";
 import { save } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
-import { Table2 } from "lucide-react";
+import { LayoutGrid, Minus, Plus, Table2 } from "lucide-react";
 import ReactFlow, {
   applyEdgeChanges,
   applyNodeChanges,
   Background,
   BackgroundVariant,
-  Controls,
   MiniMap,
+  Panel,
   ReactFlowProvider,
   useReactFlow,
+  useViewport,
   type EdgeChange,
+  type Node,
   type NodeChange,
 } from "reactflow";
 import "reactflow/dist/style.css";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state";
+import { Notice, NoticeSlot } from "@/components/ui/notice";
+import { EmptyState, LoadingState } from "@/components/ui/view-state";
 import { useErDiagram } from "@/hooks/useErDiagram";
 import { autoLayout } from "@/lib/erLayoutEngine";
 import { toastError } from "@/lib/errors";
 import { erDiagramToSvg } from "@/lib/erSvg";
+import { cn } from "@/lib/utils";
 import { ErToolbar } from "./ErToolbar";
 import { TableNode } from "./TableNode";
 
@@ -30,6 +35,10 @@ interface ErDiagramProps {
   connectionId: string;
   database?: string;
 }
+
+/** Tables glide to their new place, unless there are too many to move smoothly */
+const GLIDE_MS = 420;
+const MAX_GLIDING = 60;
 
 const nodeTypes = { tableNode: TableNode };
 
@@ -51,6 +60,19 @@ function ErDiagramInner({ poolId, connectionId, database }: ErDiagramProps) {
   } = useErDiagram(poolId, connectionId, database);
   const { fitView, getNodes } = useReactFlow();
   const [exporting, setExporting] = useState(false);
+  const still = useReducedMotion();
+  const [gliding, setGliding] = useState(false);
+  const glideTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(glideTimer.current), []);
+  const moveTo = (next: Node[]) => {
+    if (!still && next.length <= MAX_GLIDING) {
+      setGliding(true);
+      clearTimeout(glideTimer.current);
+      glideTimer.current = setTimeout(() => setGliding(false), GLIDE_MS);
+    }
+    setNodes(next);
+    saveLayout(next);
+  };
 
   const onNodesChange = useCallback(
     (changes: NodeChange[]) => setNodes((current) => applyNodeChanges(changes, current)),
@@ -63,26 +85,19 @@ function ErDiagramInner({ poolId, connectionId, database }: ErDiagramProps) {
 
   const handleAutoLayout = () => {
     const previous = new Map(nodes.map((n) => [n.id, n.position]));
-    const next = autoLayout(nodes, edges);
-    setNodes(next);
-    saveLayout(next);
+    moveTo(autoLayout(nodes, edges));
     toast("Tables rearranged", {
+      icon: <LayoutGrid />,
       action: {
         label: "Undo",
         onClick: () => {
-          const restored = getNodes().map((n) => ({
-            ...n,
-            position: previous.get(n.id) ?? n.position,
-          }));
-          setNodes(restored);
-          saveLayout(restored);
+          moveTo(getNodes().map((n) => ({ ...n, position: previous.get(n.id) ?? n.position })));
         },
       },
     });
   };
 
   const handleExport = async () => {
-    setExporting(true);
     try {
       const path = await save({
         title: "Export diagram",
@@ -90,10 +105,11 @@ function ErDiagramInner({ poolId, connectionId, database }: ErDiagramProps) {
         filters: [{ name: "SVG", extensions: ["svg"] }],
       });
       if (!path) return;
+      setExporting(true);
       await writeTextFile(path, erDiagramToSvg(nodes, edges));
-      toast.success("Diagram exported", { description: path });
+      toast.success("Diagram exported", { description: path.split(/[\\/]/).pop() });
     } catch (err) {
-      toastError("Couldn't export the diagram", err);
+      toastError("Couldn't export the diagram", err, () => void handleExport());
     } finally {
       setExporting(false);
     }
@@ -101,12 +117,19 @@ function ErDiagramInner({ poolId, connectionId, database }: ErDiagramProps) {
 
   if (!loaded) {
     return error ? (
-      <ErrorState
-        title="Couldn't load the diagram"
-        error={error}
-        onRetry={() => void reload()}
-        className={CARD}
-      />
+      <div className={CARD}>
+        <Notice
+          title="Couldn't load the diagram"
+          className="m-4"
+          action={
+            <Button size="sm" variant="outline" onClick={() => void reload()}>
+              Try again
+            </Button>
+          }
+        >
+          {error}
+        </Notice>
+      </div>
     ) : (
       <LoadingState label="Reading tables and their links" className={CARD} />
     );
@@ -120,26 +143,53 @@ function ErDiagramInner({ poolId, connectionId, database }: ErDiagramProps) {
         onRefresh={() => void reload()}
         refreshing={loading}
         onExport={() => void handleExport()}
-        exporting={exporting || nodes.length === 0}
+        exporting={exporting}
         tableCount={nodes.length}
       />
-      {error && (
-        <Notice
-          title="Couldn't refresh. This diagram may be out of date."
-          detail={error}
-          onRetry={() => void reload()}
-        />
-      )}
-      {layoutFailed && (
-        <Notice
-          title="Couldn't save where you moved the tables."
-          onRetry={() => void retrySaveLayout()}
-        />
-      )}
+      <NoticeSlot className="mx-4 mb-2">
+        {error && !loading && (
+          <Notice
+            tone="warning"
+            title="Couldn't refresh. This diagram may be old."
+            action={
+              <Button size="sm" variant="outline" onClick={() => void reload()}>
+                Try again
+              </Button>
+            }
+          >
+            {error}
+          </Notice>
+        )}
+      </NoticeSlot>
+      <NoticeSlot className="mx-4 mb-2">
+        {layoutFailed && (
+          <Notice
+            title="Couldn't save where you moved the tables"
+            action={
+              <Button size="sm" variant="outline" onClick={() => void retrySaveLayout()}>
+                Try again
+              </Button>
+            }
+          />
+        )}
+      </NoticeSlot>
       {nodes.length === 0 ? (
-        <EmptyState icon={Table2} title="There are no tables here" className="flex-1" />
+        <EmptyState
+          icon={Table2}
+          title={database ? `No tables in ${database}` : "No tables here"}
+          description="Create one in Tables, or import a file."
+          className="flex-1"
+        />
       ) : (
-        <div className="@container min-h-0 flex-1 bg-well">
+        <div
+          className={cn(
+            "@container min-h-0 flex-1 bg-well",
+            // The links don't glide with them, so they fade until the tables are there
+            gliding &&
+              "[&_.react-flow__edges]:opacity-0 [&_.react-flow__node]:transition-transform [&_.react-flow__node]:duration-[420ms] [&_.react-flow__node]:ease-out-quint",
+            "[&_.react-flow__edges]:transition-opacity [&_.react-flow__edges]:duration-150",
+          )}
+        >
           <ReactFlow
             nodes={nodes}
             edges={edges}
@@ -156,7 +206,9 @@ function ErDiagramInner({ poolId, connectionId, database }: ErDiagramProps) {
             maxZoom={2}
             proOptions={{ hideAttribution: true }}
           >
-            <Controls className="elev-card overflow-hidden rounded-xl [&>button]:!border-border [&>button]:!bg-card [&>button]:!fill-foreground [&>button]:hover:!bg-track" />
+            <Panel position="bottom-left" className="flex items-end gap-2">
+              <ZoomPill />
+            </Panel>
             <Background
               variant={BackgroundVariant.Dots}
               gap={16}
@@ -165,7 +217,7 @@ function ErDiagramInner({ poolId, connectionId, database }: ErDiagramProps) {
             />
             <MiniMap
               position="bottom-left"
-              className="elev-card !ml-14 hidden @3xl:block overflow-hidden rounded-xl !bg-card"
+              className="elev-card !ml-[152px] hidden @3xl:block overflow-hidden rounded-xl !bg-card"
               nodeColor="var(--color-ice)"
               maskColor="var(--color-border)"
             />
@@ -176,26 +228,28 @@ function ErDiagramInner({ poolId, connectionId, database }: ErDiagramProps) {
   );
 }
 
-function Notice({
-  title,
-  detail,
-  onRetry,
-}: {
-  title: string;
-  detail?: string;
-  onRetry: () => void;
-}) {
+const ZOOM_BUTTON =
+  "press grid size-7 place-items-center rounded-full text-ink-2 outline-none hover:bg-track hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-3.5";
+
+function ZoomPill() {
+  const { zoomIn, zoomOut, zoomTo } = useReactFlow();
+  const { zoom } = useViewport();
   return (
-    <div
-      role="alert"
-      className="mx-4 mb-2 flex items-center gap-3 rounded-xl bg-danger-soft px-3 py-2 text-xs"
-    >
-      <p className="min-w-0 flex-1 break-words text-ink-2">
-        <span className="font-semibold text-danger-ink">{title}</span> {detail}
-      </p>
-      <Button size="sm" variant="outline" onClick={onRetry}>
-        Try again
-      </Button>
+    <div className="elev-card flex h-9 items-center rounded-full bg-card px-1">
+      <button type="button" className={ZOOM_BUTTON} aria-label="Zoom out" onClick={() => zoomOut({ duration: 200 })}>
+        <Minus />
+      </button>
+      <button
+        type="button"
+        aria-label={`Zoom ${Math.round(zoom * 100)}%. Back to 100%`}
+        className="h-7 w-12 rounded-full text-xs font-semibold tabular-nums outline-none hover:bg-track focus-visible:ring-2 focus-visible:ring-ring"
+        onClick={() => zoomTo(1, { duration: 200 })}
+      >
+        {Math.round(zoom * 100)}%
+      </button>
+      <button type="button" className={ZOOM_BUTTON} aria-label="Zoom in" onClick={() => zoomIn({ duration: 200 })}>
+        <Plus />
+      </button>
     </div>
   );
 }

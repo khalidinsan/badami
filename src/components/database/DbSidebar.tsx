@@ -1,34 +1,16 @@
 import { memo, useState, type ComponentProps, type ReactNode } from "react";
-import {
-  ChevronRight,
-  Columns3,
-  Database,
-  Eraser,
-  Eye,
-  Plus,
-  RefreshCw,
-  Search,
-  Table2,
-  Trash2,
-} from "lucide-react";
+import { ChevronRight, Database, Eye, Plus, Search, Table2 } from "lucide-react";
+import { DatabaseSelect } from "@/components/database/DatabaseSelect";
+import { CreateTableWizard } from "@/components/database/schema/CreateTableWizard";
+import { tableMenu } from "@/components/database/tableMenu";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
+import { SearchField } from "@/components/ui/field";
+import { Collapse, RefreshIcon, SkeletonSwap } from "@/components/ui/motion";
+import { Notice } from "@/components/ui/notice";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Spinner } from "@/components/ui/spinner";
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuTrigger,
-} from "@/components/ui/context-menu";
-import { EmptyState, ErrorState } from "@/components/ui/view-state";
+import { Tip } from "@/components/ui/tooltip";
+import { EmptyState } from "@/components/ui/view-state";
 import {
   refreshDatabases,
   refreshTables,
@@ -36,11 +18,13 @@ import {
   useTableList,
   type TableInfo,
 } from "@/hooks/useDbSchema";
-import { useDbStore, type DbEngine, type DbTab } from "@/stores/dbStore";
-import { confirmDropTable, confirmTruncateTable } from "@/lib/dbTableActions";
-import { CreateTableWizard } from "@/components/database/schema/CreateTableWizard";
+import { errorText } from "@/lib/errors";
 import { cn } from "@/lib/utils";
+import { useDbStore, type DbEngine } from "@/stores/dbStore";
 import type { DbConnectionRow } from "@/types/db";
+
+/** Above this, a section opens at once: heights only move in short lists */
+const ANIMATED_ROWS = 80;
 
 /** Memoized, because typing SQL renders the workspace around it. */
 export const DbSidebar = memo(function DbSidebar({ connection }: { connection: DbConnectionRow }) {
@@ -74,193 +58,166 @@ export const DbSidebar = memo(function DbSidebar({ connection }: { connection: D
   const filteredTables = matches.filter((t) => t.table_type === "table");
   const filteredViews = matches.filter((t) => t.table_type === "view");
 
-  const open = (type: DbTab["type"], title: string, tableName?: string) =>
-    openTab({ type, title, connectionId: poolId, tableName, database: activeDatabase });
-  const target = (table: TableInfo) => ({
-    poolId,
-    database: activeDatabase ?? "",
-    table: table.name,
-    rowCount: table.row_count,
-  });
+  const row = (item: TableInfo) => (
+    <ContextMenu key={item.name}>
+      <ContextMenuTrigger asChild>
+        <TreeItem
+          name={item.name}
+          icon={item.table_type === "view" ? Eye : Table2}
+          count={item.table_type === "view" ? undefined : item.row_count}
+          selected={item.name === shownTable}
+          onClick={() =>
+            openTab({
+              type: "table",
+              title: item.name,
+              connectionId: poolId,
+              tableName: item.name,
+              database: activeDatabase,
+            })
+          }
+        />
+      </ContextMenuTrigger>
+      <ContextMenuContent menu={() => tableMenu(poolId, activeDatabase ?? "", item)} />
+    </ContextMenu>
+  );
+  const tryAgain = connected && (
+    <Button size="sm" variant="outline" onClick={refresh}>
+      Try again
+    </Button>
+  );
+  const firstLoad = tables.items === null;
 
   return (
     <div className="surface-card flex h-full w-full flex-col overflow-hidden">
       <div className="flex shrink-0 items-center gap-1.5 px-3 pt-3">
-        <div className="relative min-w-0 flex-1">
-          <Search className="absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            placeholder="Find a table"
-            aria-label="Find a table"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="h-8 rounded-full border-transparent bg-well pl-8 text-[13px] md:text-[13px]"
-          />
-        </div>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          onClick={refresh}
-          disabled={!connected || loading}
-          aria-label={loading ? "Refreshing" : "Refresh"}
-          title={loading ? "Refreshing" : "Refresh"}
-        >
-          {loading ? <Spinner /> : <RefreshCw />}
-        </Button>
+        <SearchField
+          value={search}
+          onChange={setSearch}
+          label="Find a table"
+          className="min-w-0 flex-1 [&_input]:h-8 [&_input]:border-transparent [&_input]:bg-well [&_input]:text-[13px]"
+        />
+        <Tip label={loading ? "Refreshing" : "Refresh"} side="bottom">
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            onClick={() => !loading && refresh()}
+            disabled={!connected}
+            aria-label={loading ? "Refreshing" : "Refresh"}
+          >
+            <RefreshIcon busy={loading} />
+          </Button>
+        </Tip>
       </div>
 
       {/* Database or schema selector */}
       {connection.engine !== "sqlite" && databases.items && databases.items.length > 0 && (
         <div className="shrink-0 px-3 pt-2">
-          <Select
-            value={activeDatabase ?? ""}
-            onValueChange={(name) => setActiveDatabase(poolId, name)}
-          >
-            <SelectTrigger
-              size="sm"
-              className="w-full border-transparent bg-well text-[13px]"
-              aria-label={`Select ${kind}`}
-              title={kind === "schema" ? "Schema" : "Database"}
-            >
-              <Database className="text-muted-foreground" />
-              <span className="min-w-0 flex-1 truncate text-left">
-                <SelectValue placeholder={`Select a ${kind}`} />
-              </span>
-            </SelectTrigger>
-            <SelectContent>
-              {databases.items.map((d) => (
-                <SelectItem key={d.name} value={d.name}>
-                  {d.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <DatabaseSelect
+            kind={kind}
+            value={activeDatabase}
+            names={databases.items.map((d) => d.name)}
+            onChange={(name) => setActiveDatabase(poolId, name)}
+            label={`Select ${kind}`}
+            className="w-full border-transparent bg-well text-[13px]"
+          />
         </div>
       )}
 
       {/* Object tree */}
       <div className="flex-1 overflow-y-auto px-3 pt-1.5 pb-3">
         {databases.error && !databases.loading && !activeDatabase ? (
-          <ErrorState
-            compact
-            title={`Couldn't load the ${kind} list`}
-            error={databases.error}
-            onRetry={connected ? refresh : undefined}
-          />
+          <Notice title={`Couldn't load the ${kind} list`} className="mt-1.5 flex-wrap" action={tryAgain}>
+            {errorText(databases.error)}
+          </Notice>
         ) : databases.items?.length === 0 ? (
-          <EmptyState compact icon={Database} title={`No ${kind}s you can open`} />
-        ) : tables.items === null ? (
-          tables.error && !tables.loading ? (
-            <ErrorState
-              compact
-              title="Couldn't load tables"
-              error={tables.error}
-              onRetry={connected ? refresh : undefined}
-            />
-          ) : (
-            connected && (
-              <div role="status" aria-label="Loading tables" className="space-y-2 pt-3">
-                {[70, 45, 60, 80, 50].map((width) => (
-                  <Skeleton key={width} className="h-5" style={{ width: `${width}%` }} />
-                ))}
-              </div>
-            )
-          )
+          <EmptyState
+            compact
+            icon={Database}
+            title={`No ${kind}s you can open`}
+            description={`This user has no access to any ${kind} here.`}
+          />
+        ) : firstLoad && tables.error && !tables.loading ? (
+          <Notice title="Couldn't load tables" className="mt-1.5 flex-wrap" action={tryAgain}>
+            {errorText(tables.error)}
+          </Notice>
         ) : (
-          <>
-            {tables.error && connected && !tables.loading ? (
-              <button
-                className="mb-1 rounded-xl bg-warning-soft px-3 py-2 text-left text-xs text-warning-ink transition-[filter] hover:brightness-95"
-                onClick={refresh}
-              >
-                Couldn't refresh, so this list may be out of date. Try again
-              </button>
-            ) : null}
-            {/* Tables */}
-            <TreeSection
-              label="Tables"
-              count={filteredTables.length}
-              expanded={expandedTables}
-              onToggle={() => setExpandedTables(!expandedTables)}
-              action={
-                connected && (
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    onClick={() => setCreating(true)}
-                    aria-label="Create table"
-                    title="Create table"
+          <SkeletonSwap
+            loading={firstLoad}
+            skeleton={
+              connected && (
+                <div role="status" aria-label="Loading tables" className="space-y-4 px-1.5 pt-4">
+                  {[60, 40, 55, 72, 46].map((width) => (
+                    <Skeleton key={width} className="h-2.5 rounded-full" style={{ width: `${width}%` }} />
+                  ))}
+                </div>
+              )
+            }
+          >
+            <Collapse open={!!tables.error && connected && !tables.loading}>
+              <Notice tone="warning" title="This list may be old" className="my-1.5 flex-wrap" action={tryAgain}>
+                Couldn't refresh it
+              </Notice>
+            </Collapse>
+            {matches.length === 0 ? (
+              query ? (
+                <EmptyState
+                  compact
+                  icon={Search}
+                  title={`No tables match “${search}”`}
+                  action={
+                    <Button size="sm" variant="secondary" onClick={() => setSearch("")}>
+                      Clear search
+                    </Button>
+                  }
+                />
+              ) : (
+                <EmptyState
+                  compact
+                  icon={Table2}
+                  title={`No tables in ${activeDatabase}`}
+                  description="Create one, or import a file."
+                  action={
+                    connected && (
+                      <Button size="sm" variant="secondary" onClick={() => setCreating(true)}>
+                        <Plus />
+                        Create table
+                      </Button>
+                    )
+                  }
+                />
+              )
+            ) : (
+              <>
+                <TreeSection
+                  label="Tables"
+                  count={filteredTables.length}
+                  expanded={expandedTables}
+                  onToggle={() => setExpandedTables(!expandedTables)}
+                  action={
+                    connected && (
+                      <Tip label="Create table" side="right">
+                        <Button variant="ghost" size="icon-xs" onClick={() => setCreating(true)} aria-label="Create table">
+                          <Plus />
+                        </Button>
+                      </Tip>
+                    )
+                  }
+                >
+                  {filteredTables.map(row)}
+                </TreeSection>
+                {filteredViews.length > 0 && (
+                  <TreeSection
+                    label="Views"
+                    count={filteredViews.length}
+                    expanded={expandedViews}
+                    onToggle={() => setExpandedViews(!expandedViews)}
                   >
-                    <Plus />
-                  </Button>
-                )
-              }
-            >
-              {filteredTables.length === 0 && (
-                <p className="px-2.5 py-1 text-xs text-muted-foreground">
-                  {search ? `No tables match "${search}"` : `No tables in ${activeDatabase}`}
-                </p>
-              )}
-              {filteredTables.map((t) => (
-                <ContextMenu key={t.name}>
-                  <ContextMenuTrigger asChild>
-                    <TreeItem
-                      name={t.name}
-                      icon={Table2}
-                      count={t.row_count}
-                      selected={t.name === shownTable}
-                      onClick={() => open("table", t.name, t.name)}
-                    />
-                  </ContextMenuTrigger>
-                  <ContextMenuContent>
-                    <ContextMenuItem onClick={() => open("table", t.name, t.name)}>
-                      <Table2 />
-                      Open data
-                    </ContextMenuItem>
-                    <ContextMenuItem onClick={() => open("structure", `Structure: ${t.name}`, t.name)}>
-                      <Columns3 />
-                      View structure
-                    </ContextMenuItem>
-                    <ContextMenuItem
-                      disabled={!connected}
-                      onClick={() => void confirmTruncateTable(target(t))}
-                      variant="destructive"
-                    >
-                      <Eraser />
-                      Delete all rows...
-                    </ContextMenuItem>
-                    <ContextMenuItem
-                      disabled={!connected}
-                      onClick={() => void confirmDropTable(target(t))}
-                      variant="destructive"
-                    >
-                      <Trash2 />
-                      Drop table...
-                    </ContextMenuItem>
-                  </ContextMenuContent>
-                </ContextMenu>
-              ))}
-            </TreeSection>
-
-            {/* Views */}
-            {filteredViews.length > 0 && (
-              <TreeSection
-                label="Views"
-                count={filteredViews.length}
-                expanded={expandedViews}
-                onToggle={() => setExpandedViews(!expandedViews)}
-              >
-                {filteredViews.map((v) => (
-                  <TreeItem
-                    key={v.name}
-                    name={v.name}
-                    icon={Eye}
-                    selected={v.name === shownTable}
-                    onClick={() => open("table", v.name, v.name)}
-                  />
-                ))}
-              </TreeSection>
+                    {filteredViews.map(row)}
+                  </TreeSection>
+                )}
+              </>
             )}
-          </>
+          </SkeletonSwap>
         )}
       </div>
 
@@ -305,13 +262,13 @@ function TreeSection({
           onClick={onToggle}
           aria-expanded={expanded}
         >
-          <ChevronRight className={cn("size-3 transition-transform", expanded && "rotate-90")} />
+          <ChevronRight className={cn("size-3 transition-transform duration-200 ease-out-quint", expanded && "rotate-90")} />
           {label}
           <span className="font-normal tabular-nums">{count.toLocaleString()}</span>
         </button>
         {action}
       </div>
-      {expanded && children}
+      {count > ANIMATED_ROWS ? expanded && children : <Collapse open={expanded}>{children}</Collapse>}
     </section>
   );
 }

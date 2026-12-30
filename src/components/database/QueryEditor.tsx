@@ -1,16 +1,46 @@
 import { useRef, useEffect, useImperativeHandle, useMemo, type Ref } from "react";
-import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter } from "@codemirror/view";
+import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, placeholder } from "@codemirror/view";
 import { EditorState, Compartment } from "@codemirror/state";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
-import { sql, type SQLConfig } from "@codemirror/lang-sql";
-import { autocompletion, closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
+import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 import { bracketMatching, foldGutter, indentOnInput } from "@codemirror/language";
 import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
 import { lintGutter } from "@codemirror/lint";
+import { findPanel } from "@/components/database/FindPanel";
+import { sqlWithSuggestions, suggestions } from "@/components/database/suggestions";
 import { consoleEditor } from "@/components/database/editorTheme";
 import { getSqlDialect } from "@/lib/sqlDialect";
 import { cn } from "@/lib/utils";
 import type { DbEngine } from "@/stores/dbStore";
+
+const HINTS: [keys: string[], text: string][] = [
+  [["⌘", "↵"], "Run everything"],
+  [["⇧", "⌘", "↵"], "Run the selection"],
+  [["⌘", "E"], "Show the plan"],
+  [["⌘", "F"], "Find and replace"],
+  [["⌘", "S"], "Save the query"],
+];
+
+/** In the empty editor, until the first letter */
+function keyHints(): HTMLElement {
+  const hints = document.createElement("span");
+  hints.className = "inline-block pl-1";
+  hints.append("Write SQL here");
+  for (const [keys, text] of HINTS) {
+    const line = hints.appendChild(document.createElement("span"));
+    line.className = "mt-2 flex items-center gap-1 font-sans text-[13px] leading-5 first-of-type:mt-3.5";
+    const caps = line.appendChild(document.createElement("span"));
+    caps.className = "flex w-20 gap-1";
+    for (const key of keys) {
+      const cap = caps.appendChild(document.createElement("kbd"));
+      cap.className =
+        "grid h-5 min-w-5 place-items-center rounded-[6px] bg-white/10 px-1.5 font-sans text-[11px] leading-none font-semibold text-[#dce6ff]";
+      cap.textContent = key;
+    }
+    line.append(text);
+  }
+  return hints;
+}
 
 export interface QueryEditorHandle {
   /** The selected SQL, or an empty string */
@@ -26,6 +56,7 @@ interface QueryEditorProps {
   tableNames?: string[];
   onRun?: () => void;
   onRunSelection?: () => void;
+  onSelectionChange?: (selected: boolean) => void;
   className?: string;
 }
 
@@ -37,6 +68,7 @@ export function QueryEditor({
   tableNames,
   onRun,
   onRunSelection,
+  onSelectionChange,
   className,
 }: QueryEditorProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -47,23 +79,18 @@ export function QueryEditor({
   onChangeRef.current = onChange;
   onRunRef.current = onRun;
   onRunSelectionRef.current = onRunSelection;
+  const onSelectionChangeRef = useRef(onSelectionChange);
+  onSelectionChangeRef.current = onSelectionChange;
   /** What the editor last reported, to tell changes from outside apart */
   const reported = useRef(value);
 
   // Reconfigured when the engine or its tables change
   const sqlLangCompartment = useRef(new Compartment());
 
-  // Build SQL config for CodeMirror
-  const sqlConfig = useMemo<SQLConfig>(() => {
-    const dialect = getSqlDialect(engine);
-    const schema: Record<string, string[]> = {};
-    if (tableNames) {
-      for (const t of tableNames) {
-        schema[t] = [];
-      }
-    }
-    return { dialect, schema, upperCaseKeywords: true };
-  }, [engine, tableNames]);
+  const language = useMemo(
+    () => sqlWithSuggestions(getSqlDialect(engine), Object.fromEntries((tableNames ?? []).map((t) => [t, []]))),
+    [engine, tableNames],
+  );
 
   // Custom keymap for run/run-selection
   const runKeymap = useMemo(
@@ -102,11 +129,13 @@ export function QueryEditor({
         indentOnInput(),
         bracketMatching(),
         closeBrackets(),
-        autocompletion(),
+        suggestions,
+        findPanel,
+        placeholder(keyHints),
         highlightSelectionMatches(),
         lintGutter(),
         consoleEditor,
-        sqlLangCompartment.current.of(sql(sqlConfig)),
+        sqlLangCompartment.current.of(language),
         runKeymap,
         keymap.of([
           ...defaultKeymap,
@@ -119,6 +148,9 @@ export function QueryEditor({
           if (update.docChanged) {
             reported.current = update.state.doc.toString();
             onChangeRef.current(reported.current);
+          }
+          if (update.selectionSet || update.docChanged) {
+            onSelectionChangeRef.current?.(!update.state.selection.main.empty);
           }
         }),
         EditorView.theme({
@@ -152,9 +184,9 @@ export function QueryEditor({
   useEffect(() => {
     if (!viewRef.current) return;
     viewRef.current.dispatch({
-      effects: sqlLangCompartment.current.reconfigure(sql(sqlConfig)),
+      effects: sqlLangCompartment.current.reconfigure(language),
     });
-  }, [sqlConfig]);
+  }, [language]);
 
   // Take over changes from outside, such as a loaded query
   useEffect(() => {

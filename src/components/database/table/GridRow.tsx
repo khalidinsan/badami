@@ -1,6 +1,7 @@
 import { memo } from "react";
 import { X } from "lucide-react";
 import type { DbValue } from "@/lib/dbApi";
+import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
 import { CellValue } from "../CellValue";
 import { CellEditor, type AfterEdit } from "./CellEditor";
@@ -38,6 +39,8 @@ interface GridRowProps {
   /** Whether the grid has the column with checkboxes */
   selectable: boolean;
   selected: boolean;
+  /** Just deleted */
+  leaving?: boolean;
   editingColumn: string | null;
   /** Editing is off while changes are being saved */
   busy: boolean;
@@ -55,6 +58,7 @@ export const GridRow = memo(function GridRow({
   hints,
   selectable,
   selected,
+  leaving,
   editingColumn,
   busy,
   error,
@@ -65,8 +69,9 @@ export const GridRow = memo(function GridRow({
     <tr
       title={error}
       className={cn(
-        "hover:bg-well",
-        isNew && "bg-almond-soft/50",
+        "transition-opacity duration-200 hover:bg-well",
+        isNew && "animate-[ov-fade-in_260ms_ease-out] bg-almond-soft/50",
+        leaving && "pointer-events-none opacity-0",
         selected && "bg-blue-soft hover:bg-blue-soft",
         error && "bg-danger-soft hover:bg-danger-soft",
       )}
@@ -76,7 +81,6 @@ export const GridRow = memo(function GridRow({
           {isNew ? (
             <button
               aria-label="Remove new row"
-              title="Remove new row"
               disabled={busy}
               className="grid size-6 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-danger-soft hover:text-danger-ink"
               onClick={() => id && actions.removeNewRow(id)}
@@ -84,13 +88,12 @@ export const GridRow = memo(function GridRow({
               <X className="size-3.5" />
             </button>
           ) : (
-            <input
-              type="checkbox"
+            <Checkbox
               aria-label={`Select row ${index + 1}`}
-              className="size-3.5 align-middle accent-primary dark:[color-scheme:dark]"
+              className="mx-auto"
               disabled={id === null || busy}
               checked={selected}
-              onChange={(e) => id && actions.select(id, e.target.checked)}
+              onCheckedChange={(on) => id && actions.select(id, on === true)}
             />
           )}
         </td>
@@ -116,7 +119,7 @@ export const GridRow = memo(function GridRow({
             }
             aria-invalid={(error && changed) || undefined}
             className={cn(
-              "max-w-[300px] border-b border-border focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary",
+              "max-w-[300px] border-b border-border transition-[background-color] duration-[400ms] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary",
               editingColumn === name ? "p-0" : "h-9 truncate px-3 py-2",
               numeric && "text-right tabular-nums",
               column.primary && "font-mono text-xs",

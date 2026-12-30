@@ -1,20 +1,15 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { motion } from "framer-motion";
-import { Key, Plus, RefreshCw, Trash2, X } from "lucide-react";
-import { toast } from "sonner";
+import { Key, Link2, ListFilter, Plus, Trash2, Undo2, X } from "lucide-react";
 import { v4 as uuidv4 } from "uuid";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { ErrorState } from "@/components/ui/view-state";
+import { GLIDE, RefreshIcon, showFirstError } from "@/components/ui/motion";
+import { Notice, NoticeSlot } from "@/components/ui/notice";
+import { Tip } from "@/components/ui/tooltip";
+import { EmptyState } from "@/components/ui/view-state";
 import type { ColumnInfo, ForeignKeyInfo, IndexInfo } from "@/hooks/useDbSchema";
 import { notifyTableChanged, useTableChanged } from "@/hooks/useTableData";
 import { useTableStructure } from "@/hooks/useTableStructure";
@@ -28,18 +23,29 @@ import {
   generateDropColumn,
   generateDropForeignKey,
   generateDropIndex,
-  isMysql,
   type ColumnDef,
   type ForeignKeyDef,
   type IndexDef,
 } from "@/lib/ddlGenerator";
 import { cn } from "@/lib/utils";
 import type { DbEngine } from "@/stores/dbStore";
-import { AlertStrip } from "../table/AlertStrip";
+import { removeWithUndo } from "../undoRemoval";
+import { SqlBlock } from "../SqlBlock";
 import { GridSkeleton } from "../table/GridSkeleton";
 import { PendingBar } from "../table/PendingBar";
 import { ColumnMultiSelect } from "./ColumnMultiSelect";
-import { DdlPreviewModal } from "./DdlPreviewModal";
+import {
+  actionLabel,
+  INDEX_LABELS,
+  IndexTypeSelect,
+  KeyActionSelect,
+  keyIsComplete,
+  OwnColumnField,
+  ReferenceFields,
+} from "./keyFields";
+import { ListField } from "./ListField";
+import { ReviewAdditionsDialog } from "./ReviewAdditionsDialog";
+import { splitDataType, TYPE_ARGUMENTS, typeGroups, withArgument } from "./sqlTypes";
 import { useDdlRun } from "./useDdlRun";
 
 interface TableStructureEditorProps {
@@ -57,8 +63,7 @@ type Pending<T> = T & { id: string };
 
 /** Statements waiting for the user's go-ahead */
 interface Plan {
-  steps: { sql: string; /** The pending addition it applies */ pendingId?: string }[];
-  destructiveLabel?: string;
+  steps: { sql: string; /** The addition it applies */ pendingId: string }[];
   error: string | null;
 }
 
@@ -68,6 +73,8 @@ interface PendingList<T> {
   add: (item: T) => void;
   update: (id: string, patch: Partial<T>) => void;
   remove: (ids: string[]) => void;
+  /** Take one out, with Undo */
+  discard: (id: string, title: string) => void;
 }
 
 function usePending<T extends object>(): PendingList<T> {
@@ -78,6 +85,10 @@ function usePending<T extends object>(): PendingList<T> {
     update: (id: string, patch: Partial<T>) =>
       setItems((all) => all.map((item) => (item.id === id ? { ...item, ...patch } : item))),
     remove: (ids: string[]) => setItems((all) => all.filter((item) => !ids.includes(item.id))),
+    discard: (id: string, title: string) => {
+      const item = items.find((other) => other.id === id);
+      if (item) removeWithUndo(setItems, item, title);
+    },
   };
 }
 
@@ -99,16 +110,19 @@ export function TableStructureEditor({
   const newIndexes = usePending<IndexDef>();
   const newFks = usePending<ForeignKeyDef>();
   const [plan, setPlan] = useState<Plan | null>(null);
+  /** Review was pressed too early, so what is missing is marked */
+  const [checked, setChecked] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
   const { running, run } = useDdlRun(poolId, schema);
 
-  const availableColumns = [
-    ...(structure?.columns ?? []).map((c) => c.name),
-    ...newColumns.items.map((c) => c.name.trim()).filter(Boolean),
+  const ownColumns = [
+    ...(structure?.columns ?? []).map((c) => ({ name: c.name, type: c.data_type })),
+    ...newColumns.items.filter((c) => c.name.trim()).map((c) => ({ name: c.name.trim(), type: c.dataType })),
   ];
   // Renaming or removing a new column takes it out of the new indexes
   const indexesToAdd = newIndexes.items.map((idx) => ({
     ...idx,
-    columns: idx.columns.filter((c) => availableColumns.includes(c)),
+    columns: idx.columns.filter((c) => ownColumns.some((own) => own.name === c)),
   }));
 
   const pendingCount = newColumns.items.length + newIndexes.items.length + newFks.items.length;
@@ -116,22 +130,46 @@ export function TableStructureEditor({
   reportDirty.current = onDirtyChange;
   useEffect(() => reportDirty.current(pendingCount > 0), [pendingCount]);
 
-  const reviewDrop = (destructiveLabel: string, sql: string) =>
-    setPlan({ steps: [{ sql }], destructiveLabel, error: null });
+  const words = {
+    running: `Changing the structure of ${tableName}`,
+    done: `Structure of ${tableName} updated`,
+    failed: `Couldn't change ${tableName}`,
+  };
+  const target = database ? `${database}.${tableName}` : tableName;
+
+  const drop = (what: "column" | "index" | "foreign key", name: string, sql: string, loss: string) =>
+    void confirmAction({
+      title: `Drop ${what} “${name}”?`,
+      description: `${loss} ${target}. This can't be undone.`,
+      body: <SqlBlock>{sql}</SqlBlock>,
+      icon: Trash2,
+      confirmLabel: `Drop ${what}`,
+      cancelLabel: "Keep it",
+      destructive: true,
+      run: async () => {
+        const result = await run([sql], words);
+        if (result.error !== null) throw new Error(result.error);
+        notifyTableChanged({ poolId, database: schema, table: tableName });
+      },
+      runningLabel: "Dropping",
+      failedTitle: `Couldn't drop the ${what}`,
+    });
 
   const reviewPending = () => {
-    const incomplete: [TabType, string] | null = newColumns.items.some((c) => !c.name.trim())
-      ? ["columns", "Name every new column, or remove it"]
+    const incomplete: TabType | null = newColumns.items.some((c) => !c.name.trim())
+      ? "columns"
       : indexesToAdd.some((i) => i.columns.length === 0)
-        ? ["indexes", "Choose the columns of every new index, or remove it"]
-        : newFks.items.some((f) => !f.column || !f.refTable.trim() || !f.refColumn.trim())
-          ? ["foreign_keys", "Fill in every new foreign key, or remove it"]
+        ? "indexes"
+        : !newFks.items.every(keyIsComplete)
+          ? "foreign_keys"
           : null;
     if (incomplete) {
-      setActiveTab(incomplete[0]);
-      toast.error(incomplete[1]);
+      setActiveTab(incomplete);
+      setChecked(true);
+      requestAnimationFrame(() => showFirstError(root.current));
       return;
     }
+    setChecked(false);
     // Columns come first, because the others can use them
     setPlan({
       steps: [
@@ -156,37 +194,33 @@ export function TableStructureEditor({
     if (!plan) return;
     const result = await run(
       plan.steps.map((s) => s.sql),
-      {
-        running: `Changing the structure of ${tableName}`,
-        done: `Structure of ${tableName} updated`,
-        failed: `Couldn't change ${tableName}`,
-      },
+      words,
     );
-    const applied = plan.steps.slice(0, result.executed).flatMap((s) => s.pendingId ?? []);
+    const applied = plan.steps.slice(0, result.executed).map((s) => s.pendingId);
     newColumns.remove(applied);
     newIndexes.remove(applied);
     newFks.remove(applied);
     // Also reloads this view
     if (result.executed > 0) notifyTableChanged({ poolId, database: schema, table: tableName });
-    setPlan(
-      result.error === null
-        ? null
-        : { ...plan, steps: plan.steps.slice(result.executed), error: result.error },
-    );
+    setPlan(result.error === null ? null : { ...plan, steps: plan.steps.slice(result.executed), error: result.error });
   };
 
   const undoAll = async () => {
     if (
       !(await confirmAction({
         title: "Discard your changes?",
-        description: `The additions to ${tableName} that you haven't saved will be lost.`,
+        description: `The additions to ${tableName} that aren't saved are lost.`,
+        icon: Undo2,
+        tone: "amber",
         confirmLabel: "Discard changes",
+        cancelLabel: "Keep them",
         destructive: true,
       }))
     ) {
       return;
     }
     for (const list of [newColumns, newIndexes, newFks]) list.remove(list.items.map((i) => i.id));
+    setChecked(false);
   };
 
   const tabs: { key: TabType; label: string; count?: number; added: number }[] = [
@@ -211,30 +245,31 @@ export function TableStructureEditor({
   ];
 
   const hasPrimaryKey =
-    !!structure?.columns.some((c) => c.is_primary_key) ||
-    newColumns.items.some((c) => c.isPrimaryKey);
+    !!structure?.columns.some((c) => c.is_primary_key) || newColumns.items.some((c) => c.isPrimaryKey);
 
   return (
-    <div className="surface-card relative flex h-full flex-col overflow-hidden">
+    <div ref={root} className="surface-card relative flex h-full flex-col overflow-hidden">
       <div className="flex shrink-0 flex-wrap items-center gap-2 px-5 pt-4 pb-2">
-        <h2 className="min-w-0 truncate font-display text-[17px] font-semibold">
-          Structure: {tableName}
-        </h2>
-        {database && <span className="text-xs text-muted-foreground">{database}</span>}
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="ml-auto"
-          onClick={() => void reload()}
-          disabled={loading}
-          aria-label="Reload structure"
-          title="Reload structure"
-        >
-          <RefreshCw className={cn(loading && "animate-spin")} />
-        </Button>
+        <h2 className="min-w-0 truncate font-display text-[17px] font-semibold">{tableName}</h2>
+        <span className="text-xs text-muted-foreground">Structure{database && `, in ${database}`}</span>
+        <span className="ml-auto">
+          <Tip label="Reload structure" side="bottom">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              onClick={() => !loading && void reload()}
+              aria-label="Reload structure"
+            >
+              <RefreshIcon busy={loading} />
+            </Button>
+          </Tip>
+        </span>
       </div>
 
-      <div role="tablist" className="flex shrink-0 gap-1 overflow-x-auto border-b border-border px-4 pb-3 [scrollbar-width:none]">
+      <div
+        role="tablist"
+        className="flex shrink-0 gap-1 overflow-x-auto border-b border-border px-4 pb-3 [scrollbar-width:none]"
+      >
         {tabs.map((tab) => (
           <button
             key={tab.key}
@@ -243,16 +278,15 @@ export function TableStructureEditor({
             onClick={() => setActiveTab(tab.key)}
             className={cn(
               "relative h-8 shrink-0 rounded-full px-3.5 text-[13px] whitespace-nowrap transition-colors",
-              activeTab === tab.key
-                ? "font-semibold text-blue-ink"
-                : "font-medium text-ink-2 hover:text-foreground",
+              activeTab === tab.key ? "font-semibold text-blue-ink" : "font-medium text-ink-2 hover:text-foreground",
             )}
           >
             {activeTab === tab.key && (
               <motion.span
                 layoutId={tabMarker}
+                layoutDependency={activeTab}
                 className="absolute inset-0 rounded-full bg-blue-soft"
-                transition={{ type: "spring", stiffness: 420, damping: 34 }}
+                transition={GLIDE}
               />
             )}
             <span className="relative">
@@ -266,28 +300,27 @@ export function TableStructureEditor({
         ))}
       </div>
 
-      {structure && error && (
-        <div className="shrink-0 pt-3">
-          <AlertStrip
-            title="Couldn't reload the structure. This may be out of date."
-            message={error}
+      <NoticeSlot className="px-4 pt-3">
+        {error && !(loading && !structure) && (
+          <Notice
+            tone={structure ? "warning" : "danger"}
+            title={
+              structure ? "Couldn't reload. This may be out of date." : `Couldn't load the structure of ${tableName}`
+            }
+            action={
+              <Button size="sm" variant="outline" onClick={() => void reload()}>
+                Try again
+              </Button>
+            }
           >
-            <Button size="sm" variant="outline" onClick={() => void reload()}>
-              Retry
-            </Button>
-          </AlertStrip>
-        </div>
-      )}
+            {error}
+          </Notice>
+        )}
+      </NoticeSlot>
 
-      <div className="min-h-0 flex-1 overflow-auto px-2 pb-28">
+      <div key={activeTab} className="motion-page min-h-0 flex-1 overflow-auto px-2 pb-28">
         {!structure ? (
-          error ? (
-            <ErrorState
-              title={`Couldn't load the structure of ${tableName}`}
-              error={error}
-              onRetry={() => void reload()}
-            />
-          ) : (
+          error && !loading ? null : (
             <GridSkeleton label={`Loading the structure of ${tableName}`} />
           )
         ) : activeTab === "columns" ? (
@@ -295,11 +328,15 @@ export function TableStructureEditor({
             columns={structure.columns}
             pending={newColumns}
             engine={engine}
-            canAddPrimaryKey={
-              engine !== "sqlite" && !structure.columns.some((c) => c.is_primary_key)
-            }
+            canAddPrimaryKey={engine !== "sqlite" && !structure.columns.some((c) => c.is_primary_key)}
+            checked={checked}
             onDrop={(name) =>
-              reviewDrop(`Drop column ${name}`, generateDropColumn(tableName, name, engine))
+              drop(
+                "column",
+                name,
+                generateDropColumn(tableName, name, engine),
+                "The column and its values are gone from",
+              )
             }
           />
         ) : activeTab === "indexes" ? (
@@ -307,23 +344,29 @@ export function TableStructureEditor({
             tableName={tableName}
             indexes={structure.indexes}
             pending={{ ...newIndexes, items: indexesToAdd }}
-            availableColumns={availableColumns}
+            columns={ownColumns}
+            checked={checked}
             canAddPrimaryKey={engine !== "sqlite" && !hasPrimaryKey}
             onDrop={(name) =>
-              reviewDrop(`Drop index ${name}`, generateDropIndex(tableName, name, engine))
+              drop("index", name, generateDropIndex(tableName, name, engine), "The rows stay. Only the index goes from")
             }
           />
         ) : (
           <ForeignKeysPanel
+            poolId={poolId}
+            database={database}
             tableName={tableName}
             foreignKeys={structure.foreign_keys}
             pending={newFks}
-            availableColumns={availableColumns}
+            columns={ownColumns}
+            checked={checked}
             editable={engine !== "sqlite"}
             onDrop={(name) =>
-              reviewDrop(
-                `Drop foreign key ${name}`,
+              drop(
+                "foreign key",
+                name,
                 generateDropForeignKey(tableName, name, engine),
+                "The rows stay. Only the link goes from",
               )
             }
           />
@@ -337,60 +380,17 @@ export function TableStructureEditor({
         onUndoAll={() => void undoAll()}
       />
       {plan && isActive && (
-        <DdlPreviewModal
+        <ReviewAdditionsDialog
           statements={plan.steps.map((s) => s.sql)}
-          destructiveLabel={plan.destructiveLabel}
-          target={database ? `${database}.${tableName}` : tableName}
+          target={target}
           running={running}
           error={plan.error}
-          onExecute={() => void execute()}
+          onSave={() => void execute()}
           onClose={() => setPlan(null)}
         />
       )}
     </div>
   );
-}
-
-// ── Data types ──────────────────────────────────────────────────────
-
-const MYSQL_TYPES = [
-  "INT", "BIGINT", "SMALLINT", "TINYINT", "MEDIUMINT",
-  "FLOAT", "DOUBLE", "DECIMAL",
-  "VARCHAR", "CHAR", "TEXT", "MEDIUMTEXT", "LONGTEXT", "TINYTEXT",
-  "DATE", "DATETIME", "TIMESTAMP", "TIME", "YEAR",
-  "BOOLEAN", "BOOL",
-  "JSON", "BLOB", "MEDIUMBLOB", "LONGBLOB", "BINARY", "VARBINARY",
-  "ENUM", "SET",
-];
-
-const PG_TYPES = [
-  "INTEGER", "BIGINT", "SMALLINT", "SERIAL", "BIGSERIAL",
-  "FLOAT", "DOUBLE PRECISION", "DECIMAL", "NUMERIC", "REAL",
-  "VARCHAR", "CHAR", "TEXT",
-  "DATE", "TIMESTAMP", "TIMESTAMPTZ", "TIME", "TIMETZ", "INTERVAL",
-  "BOOLEAN",
-  "JSON", "JSONB", "UUID", "BYTEA",
-];
-
-const SQLITE_TYPES = ["INTEGER", "TEXT", "REAL", "BLOB", "NUMERIC"];
-
-/** Types with an argument, and the one to start with */
-const TYPE_ARGUMENTS: Record<string, string> = {
-  VARCHAR: "255",
-  CHAR: "1",
-  VARBINARY: "255",
-  BINARY: "16",
-  DECIMAL: "10,2",
-  NUMERIC: "10,2",
-  ENUM: "'a','b'",
-  SET: "'a','b'",
-};
-
-/** "varchar(255)" → { base: "VARCHAR", argument: "255" } */
-function splitDataType(raw: string): { base: string; argument: string } {
-  const m = raw.trim().match(/^([A-Z _]+?)(?:\((.*)\))?$/i);
-  if (!m) return { base: raw.toUpperCase(), argument: "" };
-  return { base: m[1].trim().toUpperCase(), argument: m[2] ?? "" };
 }
 
 // ── Shared parts ────────────────────────────────────────────────────
@@ -401,10 +401,7 @@ function PanelTable({ headers, children }: { headers: string[]; children: ReactN
       <thead>
         <tr className="border-b border-border">
           {headers.map((label) => (
-            <th
-              key={label}
-              className="px-3 py-2 text-left text-xs font-medium whitespace-nowrap text-ink-2"
-            >
+            <th key={label} className="px-3 py-2 text-left text-xs font-medium whitespace-nowrap text-ink-2">
               {label}
             </th>
           ))}
@@ -416,21 +413,12 @@ function PanelTable({ headers, children }: { headers: string[]; children: ReactN
   );
 }
 
-function RowButton({
-  label,
-  icon: Icon,
-  onClick,
-}: {
-  label: string;
-  icon: typeof Trash2;
-  onClick: () => void;
-}) {
+function RowButton({ label, icon: Icon, onClick }: { label: string; icon: typeof Trash2; onClick: () => void }) {
   return (
     <button
       type="button"
       aria-label={label}
-      title={label}
-      className="grid size-7 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-danger-soft hover:text-danger-ink"
+      className="press grid size-7 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-danger-soft hover:text-danger-ink"
       onClick={onClick}
     >
       <Icon className="size-3.5" />
@@ -449,44 +437,16 @@ function AddButton({ label, onClick }: { label: string; onClick: () => void }) {
   );
 }
 
-function EmptyRow({ span, children }: { span: number; children: ReactNode }) {
+/** What a new line still needs */
+function Missing({ children }: { children: ReactNode }) {
   return (
-    <tr>
-      <td colSpan={span} className="px-3 py-8 text-center text-muted-foreground">
-        {children}
-      </td>
-    </tr>
+    <p role="alert" className="pt-1 text-xs text-danger-ink">
+      {children}
+    </p>
   );
 }
 
-function OptionSelect({
-  label,
-  value,
-  options,
-  onChange,
-  className,
-}: {
-  label: string;
-  value: string;
-  options: string[];
-  onChange: (value: string) => void;
-  className?: string;
-}) {
-  return (
-    <Select value={value} onValueChange={onChange}>
-      <SelectTrigger size="sm" aria-label={label} className={cn("text-[13px]", className)}>
-        <SelectValue placeholder={label} />
-      </SelectTrigger>
-      <SelectContent>
-        {options.map((option) => (
-          <SelectItem key={option} value={option}>
-            {option}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  );
-}
+const NEW_ROW = "animate-[ov-fade-in_260ms_ease-out] border-b border-border bg-almond-soft/50 align-top";
 
 // ── Columns ─────────────────────────────────────────────────────────
 
@@ -495,24 +455,23 @@ function ColumnsPanel({
   pending,
   engine,
   canAddPrimaryKey,
+  checked,
   onDrop,
 }: {
   columns: ColumnInfo[];
   pending: PendingList<ColumnDef>;
   engine: DbEngine;
   canAddPrimaryKey: boolean;
+  checked: boolean;
   onDrop: (name: string) => void;
 }) {
-  const types = isMysql(engine) ? MYSQL_TYPES : engine === "sqlite" ? SQLITE_TYPES : PG_TYPES;
-
   return (
     <div className="overflow-x-auto">
-      <PanelTable headers={["#", "Name", "Type", "Length", "PK", "Null", "Default", "Extra"]}>
-        {columns.map((col, i) => {
+      <PanelTable headers={["Name", "Type", "Length", "Key", "Empty", "Default", "Extra"]}>
+        {columns.map((col) => {
           const { base, argument } = splitDataType(col.data_type);
           return (
             <tr key={col.name} className="border-b border-border hover:bg-well">
-              <td className="px-3 py-1.5 text-muted-foreground">{i + 1}</td>
               <td className="px-3 py-1.5 font-medium">
                 {col.is_primary_key && <Key className="mr-1.5 inline size-3.5 text-almond-ink" />}
                 {col.name}
@@ -521,9 +480,7 @@ function ColumnsPanel({
                 <Badge variant="secondary">{base}</Badge>
               </td>
               <td className="px-3 py-1.5 text-muted-foreground">{argument}</td>
-              <td className="px-3 py-1.5">
-                {col.is_primary_key && <Badge variant="almond">PK</Badge>}
-              </td>
+              <td className="px-3 py-1.5">{col.is_primary_key && <Badge variant="almond">Yes</Badge>}</td>
               <td className="px-3 py-1.5">
                 <span className={col.is_nullable ? "text-muted-foreground" : "font-medium"}>
                   {col.is_nullable ? "Yes" : "No"}
@@ -534,11 +491,7 @@ function ColumnsPanel({
               </td>
               <td className="px-3 py-1.5 text-muted-foreground">{col.extra ?? ""}</td>
               <td className="px-3 py-1.5">
-                <RowButton
-                  label={`Drop column ${col.name}`}
-                  icon={Trash2}
-                  onClick={() => onDrop(col.name)}
-                />
+                <RowButton label={`Drop column ${col.name}`} icon={Trash2} onClick={() => onDrop(col.name)} />
               </td>
             </tr>
           );
@@ -547,34 +500,32 @@ function ColumnsPanel({
         {pending.items.map((col) => {
           const { base, argument } = splitDataType(col.dataType);
           return (
-            <tr key={col.id} className="border-b border-border bg-almond-soft/50">
-              <td className="px-3 py-1.5 font-semibold text-almond-ink">
-                <Plus aria-label="New" className="size-3.5" />
-              </td>
+            <tr key={col.id} className={NEW_ROW}>
               <td className="px-3 py-1.5">
                 <Input
                   autoFocus
                   aria-label="Column name"
                   value={col.name}
                   onChange={(e) => pending.update(col.id, { name: e.target.value })}
-                  placeholder="column_name"
-                  className="h-8 min-w-28 text-[13px] md:text-[13px]"
+                  aria-invalid={(checked && !col.name.trim()) || undefined}
+                  placeholder="Name this column"
+                  spellCheck={false}
+                  className="h-8 min-w-28 text-[13px]"
                 />
+                {checked && !col.name.trim() && <Missing>Name this column, or remove it</Missing>}
               </td>
               <td className="px-3 py-1.5">
-                <OptionSelect
+                <ListField
                   label="Type"
+                  placeholder="Type"
+                  search="Find a type"
+                  mono
+                  typed
+                  note="Or type your own"
                   value={base}
-                  options={types}
-                  className="min-w-[110px]"
-                  onChange={(type) =>
-                    pending.update(col.id, {
-                      dataType:
-                        type in TYPE_ARGUMENTS && engine !== "sqlite"
-                          ? `${type}(${TYPE_ARGUMENTS[type]})`
-                          : type,
-                    })
-                  }
+                  groups={typeGroups(engine)}
+                  className="min-w-[120px]"
+                  onChange={(type) => type !== base && pending.update(col.id, { dataType: withArgument(type, engine) })}
                 />
               </td>
               <td className="px-3 py-1.5">
@@ -588,7 +539,7 @@ function ColumnsPanel({
                       })
                     }
                     placeholder={TYPE_ARGUMENTS[base]}
-                    className="h-8 w-24 text-[13px] md:text-[13px]"
+                    className="h-8 w-24 text-[13px]"
                   />
                 )}
               </td>
@@ -610,24 +561,19 @@ function ColumnsPanel({
               </td>
               <td className="px-3 py-1.5">
                 <Checkbox
-                  aria-label="Allows NULL"
+                  aria-label="Can be empty"
                   checked={col.nullable && !col.isPrimaryKey}
                   disabled={col.isPrimaryKey}
-                  onCheckedChange={(checked) =>
-                    pending.update(col.id, { nullable: checked === true })
-                  }
+                  onCheckedChange={(checked) => pending.update(col.id, { nullable: checked === true })}
                 />
               </td>
               <td className="px-3 py-1.5">
                 <Input
                   aria-label="Default value as SQL"
-                  title="A SQL value, such as 0 or 'text'"
                   value={col.defaultValue ?? ""}
-                  onChange={(e) =>
-                    pending.update(col.id, { defaultValue: e.target.value || null })
-                  }
+                  onChange={(e) => pending.update(col.id, { defaultValue: e.target.value || null })}
                   placeholder="0 or 'text'"
-                  className="h-8 min-w-28 text-[13px] md:text-[13px]"
+                  className="h-8 min-w-28 text-[13px]"
                 />
               </td>
               <td className="px-3 py-1.5">
@@ -635,15 +581,15 @@ function ColumnsPanel({
                   aria-label="Extra SQL"
                   value={col.extra ?? ""}
                   onChange={(e) => pending.update(col.id, { extra: e.target.value || null })}
-                  placeholder="extra"
-                  className="h-8 min-w-28 text-[13px] md:text-[13px]"
+                  placeholder="Extra SQL"
+                  className="h-8 min-w-28 text-[13px]"
                 />
               </td>
               <td className="px-3 py-1.5">
                 <RowButton
                   label="Remove new column"
                   icon={X}
-                  onClick={() => pending.remove([col.id])}
+                  onClick={() => pending.discard(col.id, `Column${col.name ? ` “${col.name}”` : ""} removed`)}
                 />
               </td>
             </tr>
@@ -655,7 +601,7 @@ function ColumnsPanel({
         onClick={() =>
           pending.add({
             name: "",
-            dataType: engine === "sqlite" ? "TEXT" : "VARCHAR(255)",
+            dataType: withArgument(engine === "sqlite" ? "TEXT" : "VARCHAR", engine),
             nullable: true,
             isPrimaryKey: false,
             defaultValue: null,
@@ -673,54 +619,60 @@ function IndexesPanel({
   tableName,
   indexes,
   pending,
-  availableColumns,
+  columns,
+  checked,
   canAddPrimaryKey,
   onDrop,
 }: {
   tableName: string;
   indexes: IndexInfo[];
   pending: PendingList<IndexDef>;
-  availableColumns: string[];
+  columns: { name: string; type?: string }[];
+  checked: boolean;
   canAddPrimaryKey: boolean;
   onDrop: (name: string) => void;
 }) {
+  const add = () => pending.add({ name: "", type: "INDEX", columns: [] });
+  if (indexes.length === 0 && pending.items.length === 0) {
+    return (
+      <EmptyState
+        icon={ListFilter}
+        title="This table has no indexes"
+        action={
+          <Button size="sm" variant="secondary" onClick={add}>
+            <Plus />
+            Add index
+          </Button>
+        }
+      />
+    );
+  }
   return (
     <div>
       <PanelTable headers={["Name", "Type", "Columns"]}>
-        {indexes.length === 0 && pending.items.length === 0 && (
-          <EmptyRow span={4}>This table has no indexes.</EmptyRow>
-        )}
         {indexes.map((idx) => (
           <tr key={idx.name} className="border-b border-border hover:bg-well">
             <td className="px-3 py-1.5 font-medium">{idx.name}</td>
             <td className="px-3 py-1.5">
               <Badge
                 variant={
-                  idx.index_type === "PRIMARY"
-                    ? "almond"
-                    : idx.index_type === "UNIQUE"
-                      ? "default"
-                      : "secondary"
+                  idx.index_type === "PRIMARY" ? "almond" : idx.index_type === "UNIQUE" ? "default" : "secondary"
                 }
               >
-                {idx.index_type}
+                {INDEX_LABELS[idx.index_type] ?? idx.index_type}
               </Badge>
             </td>
             <td className="px-3 py-1.5 text-muted-foreground">{idx.columns.join(", ")}</td>
             <td className="px-3 py-1.5">
               {idx.index_type !== "PRIMARY" && (
-                <RowButton
-                  label={`Drop index ${idx.name}`}
-                  icon={Trash2}
-                  onClick={() => onDrop(idx.name)}
-                />
+                <RowButton label={`Drop index ${idx.name}`} icon={Trash2} onClick={() => onDrop(idx.name)} />
               )}
             </td>
           </tr>
         ))}
 
         {pending.items.map((idx) => (
-          <tr key={idx.id} className="border-b border-border bg-almond-soft/50">
+          <tr key={idx.id} className={NEW_ROW}>
             <td className="px-3 py-1.5">
               {idx.type !== "PRIMARY" && (
                 <Input
@@ -728,74 +680,91 @@ function IndexesPanel({
                   value={idx.name}
                   onChange={(e) => pending.update(idx.id, { name: e.target.value })}
                   placeholder={defaultIndexName(tableName, idx.columns)}
-                  className="h-8 min-w-28 text-[13px] md:text-[13px]"
+                  className="h-8 min-w-28 text-[13px]"
                 />
               )}
             </td>
             <td className="px-3 py-1.5">
-              <OptionSelect
-                label="Index type"
+              <IndexTypeSelect
                 value={idx.type}
-                options={[
-                  "INDEX",
-                  "UNIQUE",
-                  ...(canAddPrimaryKey || idx.type === "PRIMARY" ? ["PRIMARY"] : []),
-                ]}
-                onChange={(type) => pending.update(idx.id, { type: type as IndexDef["type"] })}
+                canBePrimary={canAddPrimaryKey || idx.type === "PRIMARY"}
+                onChange={(type) => pending.update(idx.id, { type })}
+                className="w-full min-w-28"
               />
             </td>
             <td className="px-3 py-1.5">
               <ColumnMultiSelect
-                columns={availableColumns}
+                columns={columns}
                 value={idx.columns}
-                onChange={(columns) => pending.update(idx.id, { columns })}
-                className="w-full"
+                onChange={(next) => pending.update(idx.id, { columns: next })}
+                invalid={checked && idx.columns.length === 0}
               />
+              {checked && idx.columns.length === 0 && <Missing>Choose its columns, or remove it</Missing>}
             </td>
             <td className="px-3 py-1.5">
-              <RowButton
-                label="Remove new index"
-                icon={X}
-                onClick={() => pending.remove([idx.id])}
-              />
+              <RowButton label="Remove new index" icon={X} onClick={() => pending.discard(idx.id, "Index removed")} />
             </td>
           </tr>
         ))}
       </PanelTable>
-      <AddButton
-        label="Add index"
-        onClick={() => pending.add({ name: "", type: "INDEX", columns: [] })}
-      />
+      <AddButton label="Add index" onClick={add} />
     </div>
   );
 }
 
 // ── Foreign keys ────────────────────────────────────────────────────
 
-const FK_ACTIONS = ["NO ACTION", "RESTRICT", "CASCADE", "SET NULL"];
-
 function ForeignKeysPanel({
+  poolId,
+  database,
   tableName,
   foreignKeys,
   pending,
-  availableColumns,
+  columns,
+  checked,
   editable,
   onDrop,
 }: {
+  poolId: string;
+  database: string | undefined;
   tableName: string;
   foreignKeys: ForeignKeyInfo[];
   pending: PendingList<ForeignKeyDef>;
-  availableColumns: string[];
+  columns: { name: string; type?: string }[];
+  checked: boolean;
   /** SQLite can't add or drop foreign keys of an existing table */
   editable: boolean;
   onDrop: (name: string) => void;
 }) {
+  const add = () =>
+    pending.add({
+      name: "",
+      column: "",
+      refTable: "",
+      refColumn: "",
+      onDelete: "NO ACTION",
+      onUpdate: "NO ACTION",
+    });
+  if (foreignKeys.length === 0 && pending.items.length === 0) {
+    return (
+      <EmptyState
+        icon={Link2}
+        title="This table has no foreign keys"
+        description={editable ? undefined : "SQLite sets foreign keys only when a table is created."}
+        action={
+          editable && (
+            <Button size="sm" variant="secondary" onClick={add}>
+              <Plus />
+              Add foreign key
+            </Button>
+          )
+        }
+      />
+    );
+  }
   return (
-    <div>
+    <div className="overflow-x-auto">
       <PanelTable headers={["Name", "Column", "References", "On delete", "On update"]}>
-        {foreignKeys.length === 0 && pending.items.length === 0 && (
-          <EmptyRow span={6}>This table has no foreign keys.</EmptyRow>
-        )}
         {foreignKeys.map((fk, i) => (
           // A key over several columns has one row per column
           <tr key={i} className="border-b border-border hover:bg-well">
@@ -804,101 +773,79 @@ function ForeignKeysPanel({
             <td className="px-3 py-1.5 text-muted-foreground">
               {fk.ref_table}.{fk.ref_column}
             </td>
-            <td className="px-3 py-1.5 text-muted-foreground">{fk.on_delete}</td>
-            <td className="px-3 py-1.5 text-muted-foreground">{fk.on_update}</td>
+            <td className="px-3 py-1.5 text-muted-foreground">{actionLabel(fk.on_delete)}</td>
+            <td className="px-3 py-1.5 text-muted-foreground">{actionLabel(fk.on_update)}</td>
             <td className="px-3 py-1.5">
               {editable && (
-                <RowButton
-                  label={`Drop foreign key ${fk.name}`}
-                  icon={Trash2}
-                  onClick={() => onDrop(fk.name)}
-                />
+                <RowButton label={`Drop foreign key ${fk.name}`} icon={Trash2} onClick={() => onDrop(fk.name)} />
               )}
             </td>
           </tr>
         ))}
 
-        {pending.items.map((fk) => (
-          <tr key={fk.id} className="border-b border-border bg-almond-soft/50">
-            <td className="px-3 py-1.5">
-              <Input
-                aria-label="Foreign key name"
-                value={fk.name}
-                onChange={(e) => pending.update(fk.id, { name: e.target.value })}
-                placeholder={defaultForeignKeyName(tableName, fk.column || "column")}
-                className="h-8 min-w-28 text-[13px] md:text-[13px]"
-              />
-            </td>
-            <td className="px-3 py-1.5">
-              <OptionSelect
-                label="Column"
-                value={fk.column}
-                options={availableColumns}
-                onChange={(column) => pending.update(fk.id, { column })}
-              />
-            </td>
-            <td className="px-3 py-1.5">
-              <div className="flex gap-1">
+        {pending.items.map((fk) => {
+          const missing = checked && !keyIsComplete(fk);
+          return (
+            <tr key={fk.id} className={NEW_ROW}>
+              <td className="px-3 py-1.5">
                 <Input
-                  aria-label="Referenced table"
-                  value={fk.refTable}
-                  onChange={(e) => pending.update(fk.id, { refTable: e.target.value })}
-                  placeholder="table"
-                  className="h-8 min-w-24 flex-1 text-[13px] md:text-[13px]"
+                  aria-label="Foreign key name"
+                  value={fk.name}
+                  onChange={(e) => pending.update(fk.id, { name: e.target.value })}
+                  placeholder={defaultForeignKeyName(tableName, fk.column || "column")}
+                  className="h-8 min-w-28 text-[13px]"
                 />
-                <Input
-                  aria-label="Referenced column"
-                  value={fk.refColumn}
-                  onChange={(e) => pending.update(fk.id, { refColumn: e.target.value })}
-                  placeholder="column"
-                  className="h-8 min-w-24 flex-1 text-[13px] md:text-[13px]"
+                {missing && <Missing>Fill in the rest, or remove it</Missing>}
+              </td>
+              <td className="min-w-32 px-3 py-1.5">
+                <OwnColumnField
+                  value={fk.column}
+                  onChange={(column) => pending.update(fk.id, { column })}
+                  columns={columns}
+                  invalid={missing}
                 />
-              </div>
-            </td>
-            <td className="px-3 py-1.5">
-              <OptionSelect
-                label="On delete"
-                value={fk.onDelete}
-                options={FK_ACTIONS}
-                onChange={(onDelete) => pending.update(fk.id, { onDelete })}
-              />
-            </td>
-            <td className="px-3 py-1.5">
-              <OptionSelect
-                label="On update"
-                value={fk.onUpdate}
-                options={FK_ACTIONS}
-                onChange={(onUpdate) => pending.update(fk.id, { onUpdate })}
-              />
-            </td>
-            <td className="px-3 py-1.5">
-              <RowButton
-                label="Remove new foreign key"
-                icon={X}
-                onClick={() => pending.remove([fk.id])}
-              />
-            </td>
-          </tr>
-        ))}
+              </td>
+              <td className="px-3 py-1.5">
+                <div className="grid min-w-64 grid-cols-2 gap-1.5">
+                  <ReferenceFields
+                    poolId={poolId}
+                    database={database}
+                    fk={fk}
+                    onChange={(patch) => pending.update(fk.id, patch)}
+                    own={{ name: tableName, columns }}
+                    invalid={missing}
+                  />
+                </div>
+              </td>
+              <td className="px-3 py-1.5">
+                <KeyActionSelect
+                  label="On delete"
+                  value={fk.onDelete}
+                  onChange={(onDelete) => pending.update(fk.id, { onDelete })}
+                />
+              </td>
+              <td className="px-3 py-1.5">
+                <KeyActionSelect
+                  label="On update"
+                  value={fk.onUpdate}
+                  onChange={(onUpdate) => pending.update(fk.id, { onUpdate })}
+                />
+              </td>
+              <td className="px-3 py-1.5">
+                <RowButton
+                  label="Remove new foreign key"
+                  icon={X}
+                  onClick={() => pending.discard(fk.id, "Foreign key removed")}
+                />
+              </td>
+            </tr>
+          );
+        })}
       </PanelTable>
       {editable ? (
-        <AddButton
-          label="Add foreign key"
-          onClick={() =>
-            pending.add({
-              name: "",
-              column: "",
-              refTable: "",
-              refColumn: "",
-              onDelete: "NO ACTION",
-              onUpdate: "NO ACTION",
-            })
-          }
-        />
+        <AddButton label="Add foreign key" onClick={add} />
       ) : (
-        <p className="p-3 text-[13px] text-muted-foreground">
-          SQLite sets foreign keys only when a table is created.
-        </p>
+        <p className="p-3 text-[13px] text-muted-foreground">SQLite sets foreign keys only when a table is created.</p>
       )}
     </div>
   );

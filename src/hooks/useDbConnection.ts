@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { toast } from "sonner";
 import { useTabActive } from "@/components/layout/TabActive";
 import { useDbStore } from "@/stores/dbStore";
 import { confirmAction } from "@/lib/confirm";
@@ -9,7 +8,7 @@ import {
   closeConnection,
   ConnectionStopped,
   deleteConnection,
-  describeDeletion,
+  deletionEffects,
   dismissFailure,
   openConnection,
   PasswordNeeded,
@@ -28,6 +27,45 @@ interface Opening {
   connection: DbConnectionRow;
   /** Start a query tab with this SQL */
   sql?: string;
+}
+
+/** Close a connection, asking first when work would be lost. */
+export async function disconnectDatabase(conn: DbConnectionRow) {
+  const { tabs, confirmLoss, poolActivity } = useDbStore.getState();
+  if (poolActivity[conn.id]) return;
+  const own = tabs.filter((t) => t.connectionId === conn.id).map((t) => t.id);
+  if (!(await confirmLoss(own, `Disconnect from ${conn.name}?`))) return;
+  try {
+    await closeConnection(conn.id);
+  } catch (err) {
+    toastError(`${conn.name} didn't disconnect cleanly`, err);
+  }
+}
+
+async function removeDatabase(conn: DbConnectionRow) {
+  if (useDbStore.getState().poolActivity[conn.id]) return;
+  let effects: Awaited<ReturnType<typeof deletionEffects>>;
+  try {
+    effects = await deletionEffects(conn);
+  } catch (err) {
+    toastError("Couldn't delete the connection", err);
+    return;
+  }
+  await confirmAction({
+    title: `Delete “${conn.name}”?`,
+    description: "Its settings and saved password go from Badami. The database itself is not touched.",
+    facts: effects.map(({ text, stays }) => ({ icon: stays ? ("stays" as const) : ("gone" as const), text })),
+    confirmLabel: "Delete connection",
+    destructive: true,
+    run: async () => {
+      const { passwordError } = await deleteConnection(conn.id);
+      if (passwordError !== null) {
+        toastError("Connection deleted, but its password is still in the keychain", passwordError);
+      }
+    },
+    runningLabel: "Deleting",
+    failedTitle: "Couldn't delete the connection",
+  });
 }
 
 /**
@@ -145,50 +183,10 @@ export function useDbConnection(onOpened?: () => void) {
     setOpening(null);
   }, [openingId]);
 
-  const disconnect = useCallback(async (conn: DbConnectionRow) => {
-    const { tabs, confirmLoss, poolActivity } = useDbStore.getState();
-    if (poolActivity[conn.id]) return;
-    const own = tabs.filter((t) => t.connectionId === conn.id).map((t) => t.id);
-    if (!(await confirmLoss(own, `Disconnect from ${conn.name}?`))) return;
-    try {
-      await closeConnection(conn.id);
-    } catch (err) {
-      toastError(`${conn.name} didn't disconnect cleanly`, err);
-    }
-  }, []);
-
-  const remove = useCallback(async (conn: DbConnectionRow) => {
-    if (useDbStore.getState().poolActivity[conn.id]) return;
-    let description: string;
-    try {
-      description = await describeDeletion(conn);
-    } catch (err) {
-      toastError("Couldn't delete the connection", err);
-      return;
-    }
-    const confirmed = await confirmAction({
-      title: `Delete connection "${conn.name}"?`,
-      description,
-      confirmLabel: "Delete connection",
-      destructive: true,
-    });
-    if (!confirmed) return;
-
-    try {
-      const { passwordError } = await deleteConnection(conn.id);
-      if (passwordError === null) toast.success("Connection deleted");
-      else {
-        toastError("Connection deleted, but its password is still in the keychain", passwordError);
-      }
-    } catch {
-      // The store told the user
-    }
-  }, []);
-
   return {
     open,
-    disconnect,
-    remove,
+    disconnect: disconnectDatabase,
+    remove: removeDatabase,
     /** The connection that is on its way or that failed, for `ConnectPanel` */
     opening: attempt && openingRow ? openingRow : null,
     closeOpening,

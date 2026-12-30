@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { toast } from "sonner";
 import { v4 as uuidv4 } from "uuid";
 import { useUnsavedInTab } from "@/components/layout/TabActive";
 import { cancelOperation, type TransferProgress } from "@/lib/dbApi";
-import { toastError } from "@/lib/errors";
+import { errorText } from "@/lib/errors";
 
 /**
  * Runs one export or import at a time, with its progress and Cancel. `name`
@@ -14,6 +13,8 @@ export function useDbTransfer(name: string) {
   const [running, setRunning] = useState(false);
   useUnsavedInTab(running ? name : null);
   const [cancelling, setCancelling] = useState(false);
+  /** Why Stop didn't work */
+  const [cancelError, setCancelError] = useState<string | null>(null);
   const [progress, setProgress] = useState<TransferProgress | null>(null);
   const current = useRef<string | null>(null);
 
@@ -22,6 +23,7 @@ export function useDbTransfer(name: string) {
     current.current = operationId;
     setRunning(true);
     setCancelling(false);
+    setCancelError(null);
     setProgress(null);
     let unlisten: (() => void) | undefined;
     try {
@@ -40,11 +42,13 @@ export function useDbTransfer(name: string) {
   const cancel = useCallback(async () => {
     if (!current.current) return;
     setCancelling(true);
+    setCancelError(null);
     try {
       await cancelOperation(current.current);
     } catch (err) {
       setCancelling(false);
-      toastError("Couldn't cancel", err);
+      console.error("Couldn't stop the transfer", err);
+      setCancelError(errorText(err));
     }
   }, []);
 
@@ -53,10 +57,9 @@ export function useDbTransfer(name: string) {
     () => () => {
       if (!current.current) return;
       cancelOperation(current.current).catch(console.error);
-      toast.info("The transfer was stopped because its tab was closed");
     },
     [],
   );
 
-  return { running, cancelling, progress, run, cancel };
+  return { running, cancelling, cancelError, progress, run, cancel };
 }

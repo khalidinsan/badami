@@ -1,9 +1,11 @@
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Rows3 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -43,14 +45,19 @@ export function GridFooter({
             aria-label="Rows per page"
             className="border-transparent bg-transparent text-xs text-ink-2 hover:bg-track dark:bg-transparent @max-md:hidden"
           >
-            <SelectValue />
+            <span>
+              <SelectValue /> per page
+            </span>
           </SelectTrigger>
           <SelectContent>
-            {[50, 100, 500, 1000].map((size) => (
-              <SelectItem key={size} value={String(size)}>
-                {size} per page
-              </SelectItem>
-            ))}
+            <SelectGroup>
+              <SelectLabel>Rows per page</SelectLabel>
+              {[50, 100, 500, 1000].map((size) => (
+                <SelectItem key={size} value={String(size)} icon={Rows3}>
+                  {size.toLocaleString()}
+                </SelectItem>
+              ))}
+            </SelectGroup>
           </SelectContent>
         </Select>
         <div className="flex-1" />
@@ -64,7 +71,6 @@ export function GridFooter({
             variant="ghost"
             size="icon-sm"
             aria-label="Previous page"
-            title="Previous page"
             disabled={page <= 1}
             onClick={() => onPage(page - 1)}
           >
@@ -78,7 +84,6 @@ export function GridFooter({
             variant="ghost"
             size="icon-sm"
             aria-label="Next page"
-            title="Next page"
             disabled={!hasNextPage}
             onClick={() => onPage(page + 1)}
           >

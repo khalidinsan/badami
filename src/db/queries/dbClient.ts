@@ -332,6 +332,10 @@ export async function createSavedQueryFolder(
     .executeTakeFirst())!;
 }
 
+export async function renameSavedQueryFolder(id: string, name: string): Promise<void> {
+  await db.updateTable("db_saved_query_folders").set({ name }).where("id", "=", id).execute();
+}
+
 /** Delete a folder. Its queries stay, outside any folder. */
 export async function deleteSavedQueryFolder(id: string): Promise<void> {
   await db

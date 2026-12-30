@@ -6,6 +6,7 @@ import {
   type ConnectionStep,
   type StepState,
 } from "@/components/ui/connection-panel";
+import { Tip } from "@/components/ui/tooltip";
 import { PageHeader } from "@/components/ui/page-header";
 import { placeOf, tunnelServer, useServersById } from "@/components/database/connectionMeta";
 import { formatClock, formatTook, useNow } from "@/components/database/elapsed";
@@ -100,9 +101,11 @@ export function ConnectPanel({
   return (
     <div className="flex h-full flex-col">
       <div className="flex shrink-0 items-center pl-4">
-        <Button variant="ghost" size="icon-sm" onClick={onBack} aria-label="Back to connections" title="Back to connections">
-          <ArrowLeft />
-        </Button>
+        <Tip label="Back to connections" side="bottom">
+          <Button variant="ghost" size="icon-sm" onClick={onBack} aria-label="Back to connections">
+            <ArrowLeft />
+          </Button>
+        </Tip>
         <PageHeader
           title={conn.name}
           subtitle={`${ENGINE_LABELS[conn.engine] ?? conn.engine}, ${placeOf(conn)}`}

@@ -1,6 +1,6 @@
-import { Download, LayoutGrid, Maximize, RefreshCw } from "lucide-react";
+import { Download, LayoutGrid, Maximize } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Spinner } from "@/components/ui/spinner";
+import { RefreshIcon } from "@/components/ui/motion";
 
 interface ErToolbarProps {
   onAutoLayout: () => void;
@@ -26,33 +26,28 @@ export function ErToolbar({
       <h2 className="mr-3 font-display text-[17px] font-semibold">
         {tableCount.toLocaleString()} {tableCount === 1 ? "table" : "tables"}
       </h2>
-      <Button variant="ghost" size="sm" onClick={onAutoLayout}>
-        <LayoutGrid />
-        Auto layout
-      </Button>
-      <Button variant="ghost" size="sm" onClick={onFitView}>
-        <Maximize />
-        Fit
-      </Button>
-      <Button
-        variant="ghost"
-        size="sm"
-        onClick={onRefresh}
-        disabled={refreshing}
-      >
-        {refreshing ? <Spinner /> : <RefreshCw />}
+      {tableCount > 0 && (
+        <>
+          <Button variant="ghost" size="sm" onClick={onAutoLayout}>
+            <LayoutGrid />
+            Auto layout
+          </Button>
+          <Button variant="ghost" size="sm" onClick={onFitView}>
+            <Maximize />
+            Fit
+          </Button>
+        </>
+      )}
+      <Button variant="ghost" size="sm" onClick={() => !refreshing && onRefresh()}>
+        <RefreshIcon busy={refreshing} />
         {refreshing ? "Refreshing" : "Refresh"}
       </Button>
-      <Button
-        variant="ghost"
-        size="sm"
-        className="ml-auto"
-        onClick={onExport}
-        disabled={exporting}
-      >
-        <Download />
-        Export SVG...
-      </Button>
+      {tableCount > 0 && (
+        <Button variant="ghost" size="sm" className="ml-auto" onClick={onExport} loading={exporting}>
+          <Download />
+          {exporting ? "Exporting" : "Export SVG"}
+        </Button>
+      )}
     </div>
   );
 }

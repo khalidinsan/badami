@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
+import { Plate, type Tone } from "@/components/ui/plate";
 import { getAllServers } from "@/db/queries/servers";
 import { useDataChanged } from "@/lib/dataEvents";
 import { DEFAULT_PORTS } from "@/lib/dbConnections";
@@ -33,19 +34,38 @@ export function placeOf(conn: DbConnectionRow): string {
   return `${conn.host || "localhost"}:${conn.port ?? DEFAULT_PORTS[conn.engine] ?? ""}`;
 }
 
+const ENGINE_MARKS: Record<string, { mark: string; tone: Tone }> = {
+  mysql: { mark: "My", tone: "blue" },
+  mariadb: { mark: "Ma", tone: "warning" },
+  postgresql: { mark: "Pg", tone: "success" },
+  sqlite: { mark: "Lt", tone: "neutral" },
+};
+
+/** The two letters of an engine on their colour */
+export function EnginePlate({ engine, size = "sm" }: { engine: string; size?: "sm" | "md" }) {
+  const { mark, tone } = ENGINE_MARKS[engine] ?? { mark: "Db", tone: "neutral" };
+  return (
+    <Plate
+      size={size}
+      tone={tone}
+      icon={<span className={size === "sm" ? "text-[11px] font-bold" : "text-[13px] font-bold"}>{mark}</span>}
+    />
+  );
+}
+
 const ENVIRONMENTS: Record<string, { label: string; variant: "destructive" | "warning" | "success" }> = {
   production: { label: "Production", variant: "destructive" },
   staging: { label: "Staging", variant: "warning" },
   development: { label: "Development", variant: "success" },
 };
 
-/** The environment of the server that a connection goes through. Databases have none of their own. */
-export function EnvironmentBadge({ server }: { server: ServerCredentialRow | undefined }) {
-  const environment = server && ENVIRONMENTS[server.environment];
-  if (!environment) return null;
+/** Shows nothing when there is no environment. */
+export function EnvironmentBadge({ environment, title }: { environment: string | null | undefined; title?: string }) {
+  const known = environment ? ENVIRONMENTS[environment] : undefined;
+  if (!known) return null;
   return (
-    <Badge variant={environment.variant} title={`Environment of ${server.name}`}>
-      {environment.label}
+    <Badge variant={known.variant} title={title}>
+      {known.label}
     </Badge>
   );
 }
