@@ -1,13 +1,14 @@
 import { useState, type DragEvent } from "react";
-import { toast } from "sonner";
 import type { ApiRequestRow } from "@/types/db";
 
 const REQUEST_TYPE = "application/x-api-request-id";
-const COLLECTION_TYPE = "application/x-api-collection-id";
+
+/** The collection of the request that is dragged. The browser keeps the data secret until the drop. */
+let draggedFrom: string | null = null;
 
 export function startRequestDrag(e: DragEvent, request: ApiRequestRow) {
   e.dataTransfer.setData(REQUEST_TYPE, request.id);
-  e.dataTransfer.setData(COLLECTION_TYPE, request.collection_id);
+  draggedFrom = request.collection_id;
   e.dataTransfer.effectAllowed = "move";
 }
 
@@ -19,6 +20,8 @@ export function useRequestDrop(collectionId: string, onDrop: (requestId: string)
     dropProps: {
       onDragOver: (e: DragEvent) => {
         if (!e.dataTransfer.types.includes(REQUEST_TYPE)) return;
+        // Without this the pointer says that it can't go here
+        if (draggedFrom !== collectionId) return;
         e.preventDefault();
         e.dataTransfer.dropEffect = "move";
         setIsOver(true);
@@ -28,12 +31,7 @@ export function useRequestDrop(collectionId: string, onDrop: (requestId: string)
         e.preventDefault();
         setIsOver(false);
         const requestId = e.dataTransfer.getData(REQUEST_TYPE);
-        if (!requestId) return;
-        if (e.dataTransfer.getData(COLLECTION_TYPE) !== collectionId) {
-          toast.info("Requests can only be moved within their collection");
-          return;
-        }
-        onDrop(requestId);
+        if (requestId && draggedFrom === collectionId) onDrop(requestId);
       },
     },
   };

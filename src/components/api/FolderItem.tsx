@@ -1,10 +1,12 @@
-import { AnimatePresence, motion } from "framer-motion";
-import { ChevronRight, Pencil, Plus, Trash2 } from "lucide-react";
+import { useContext } from "react";
+import { AnimatePresence } from "framer-motion";
+import { ChevronRight, Folder, Pencil, Plus, Trash2 } from "lucide-react";
+import { Collapse, ListRow } from "@/components/ui/motion";
 import { cn } from "@/lib/utils";
 import { useApiStore } from "@/stores/apiStore";
 import type { ApiFolderRow, ApiRequestRow } from "@/types/db";
 import { RequestItem } from "./RequestItem";
-import { TreeRow } from "./TreeRow";
+import { RenamingContext, TreeRow } from "./TreeRow";
 import type { ApiTreeActions } from "./useApiTreeActions";
 import { useRequestDrop } from "./useRequestDrop";
 
@@ -19,6 +21,7 @@ interface FolderItemProps {
 export function FolderItem({ folder, requests, searching, actions }: FolderItemProps) {
   const collapsed = useApiStore((s) => s.collapsed[folder.id] ?? false);
   const toggleCollapsed = useApiStore((s) => s.toggleCollapsed);
+  const { rename } = useContext(RenamingContext);
   const expanded = searching || !collapsed;
   const { isOver, dropProps } = useRequestDrop(folder.collection_id, (id) =>
     actions.moveRequest(id, folder.id),
@@ -27,21 +30,31 @@ export function FolderItem({ folder, requests, searching, actions }: FolderItemP
   return (
     <div {...dropProps}>
       <TreeRow
+        id={folder.id}
         name={folder.name}
-        menu={[
-          {
-            label: "New request",
-            icon: Plus,
-            onSelect: () => actions.addRequest(folder.collection_id, folder.id),
+        nameLabel="Folder name"
+        onRename={(name) => actions.renameFolder(folder, name)}
+        lead={<Folder className="size-4 shrink-0 text-ink-2" />}
+        menu={() => ({
+          header: {
+            lead: Folder,
+            title: folder.name,
+            subtitle: `${requests.length} ${requests.length === 1 ? "request" : "requests"}`,
           },
-          { label: "Rename", icon: Pencil, onSelect: () => actions.renameFolder(folder) },
-          {
-            label: "Delete",
-            icon: Trash2,
-            onSelect: () => actions.deleteFolder(folder),
-            destructive: true,
-          },
-        ]}
+          groups: [
+            {
+              items: [
+                {
+                  label: "New request",
+                  icon: Plus,
+                  onSelect: () => void actions.addRequest(folder.collection_id, folder.id),
+                },
+                { label: "Rename", icon: Pencil, takesFocus: true, onSelect: () => rename(folder.id) },
+              ],
+            },
+          ],
+          danger: [{ label: "Delete", icon: Trash2, onSelect: () => void actions.deleteFolder(folder) }],
+        })}
       >
         <button
           type="button"
@@ -54,7 +67,7 @@ export function FolderItem({ folder, requests, searching, actions }: FolderItemP
         >
           <ChevronRight
             className={cn(
-              "size-3.5 shrink-0 text-muted-foreground transition-transform duration-150",
+              "size-3.5 shrink-0 text-muted-foreground transition-transform duration-200 ease-out-quint",
               expanded && "rotate-90",
             )}
           />
@@ -67,25 +80,22 @@ export function FolderItem({ folder, requests, searching, actions }: FolderItemP
         </button>
       </TreeRow>
 
-      <AnimatePresence initial={false}>
-        {expanded && (
-          <motion.div
-            initial={{ opacity: 0, y: -4 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.16, ease: "easeOut" }}
-            className="space-y-0.5 pb-1 pl-2"
-          >
+      <Collapse open={expanded}>
+        <div className="space-y-0.5 pb-1 pl-2">
+          <AnimatePresence initial={false}>
             {requests.map((request) => (
-              <RequestItem key={request.id} request={request} actions={actions} />
+              <ListRow key={request.id}>
+                <RequestItem request={request} actions={actions} />
+              </ListRow>
             ))}
-            {requests.length === 0 && (
-              <p className="px-2 py-1.5 text-xs text-muted-foreground">
-                No requests. Drag one here, or add one from the menu.
-              </p>
-            )}
-          </motion.div>
-        )}
-      </AnimatePresence>
+          </AnimatePresence>
+          {requests.length === 0 && (
+            <p className="px-2 py-1.5 text-xs text-muted-foreground">
+              No requests. Drag one here, or add one from the menu.
+            </p>
+          )}
+        </div>
+      </Collapse>
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { CodeEditor } from "../CodeEditor";
 import { KeyValueTable } from "../KeyValueTable";
 import { isFormBody, parseRows } from "@/lib/apiRequest";
+import { Ban, Braces, CaseSensitive, Link2, List } from "lucide-react";
 import type { BodyType } from "@/types/api";
 import {
   Select,
@@ -26,11 +27,11 @@ export function BodyTab({ bodyType, bodyContent, onTypeChange, onContentChange }
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="none">None</SelectItem>
-            <SelectItem value="json">JSON</SelectItem>
-            <SelectItem value="form_data">Form data</SelectItem>
-            <SelectItem value="urlencoded">URL encoded</SelectItem>
-            <SelectItem value="raw">Raw</SelectItem>
+            <SelectItem value="none" icon={Ban}>None</SelectItem>
+            <SelectItem value="json" icon={Braces}>JSON</SelectItem>
+            <SelectItem value="form_data" icon={List}>Form data</SelectItem>
+            <SelectItem value="urlencoded" icon={Link2}>URL encoded</SelectItem>
+            <SelectItem value="raw" icon={CaseSensitive}>Raw</SelectItem>
           </SelectContent>
         </Select>
       </div>

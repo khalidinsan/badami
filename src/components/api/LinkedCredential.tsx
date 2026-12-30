@@ -33,42 +33,46 @@ export function LinkedCredential({ credentialId, field, onUnlink }: LinkedCreden
   const fieldLabel = schema?.find((f) => f.key === field)?.label ?? field;
 
   return (
-    <div className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-xl bg-track pr-1 pl-3">
-      <Lock
-        className={cn("size-3.5 shrink-0", missing ? "text-danger-ink" : "text-blue-ink")}
-        aria-hidden
-      />
-      <span className={cn("truncate text-xs", missing && "text-danger-ink")}>
+    <div
+      className={cn(
+        "flex h-9 min-w-0 flex-1 items-center gap-2 rounded-xl pr-1 pl-3 text-[13px]",
+        missing ? "bg-danger-soft" : "bg-blue-soft",
+      )}
+    >
+      <Lock className={cn("size-4 shrink-0", missing ? "text-danger-ink" : "text-blue-ink")} aria-hidden />
+      <span className={cn("min-w-0 flex-1 truncate text-ink-2", missing && "text-danger-ink")}>
         {missing ? (
           "Linked credential not found"
         ) : locked ? (
           "Linked to a credential in the locked vault"
         ) : (
           <>
-            Linked: <strong className="font-semibold">{credential?.name ?? "credential"}</strong>,{" "}
-            {fieldLabel}
-            {credential?.deleted_at && ", in the trash"}
+            <strong className="font-semibold text-blue-ink">{credential?.name ?? "Credential"}</strong>
+            <span className="pl-2">
+              {fieldLabel}, from Credentials{credential?.deleted_at && ", in the trash"}
+            </span>
           </>
         )}
       </span>
       {locked && !missing && (
         <button
           type="button"
-          className="ml-auto shrink-0 rounded px-1 text-xs font-semibold text-blue-ink outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+          className="shrink-0 rounded-md px-1.5 text-xs font-semibold text-blue-ink outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
           onClick={() => void askUnlock("Unlock the vault to see which credential is linked.")}
         >
           Unlock
         </button>
       )}
       <Button
+        type="button"
         variant="ghost"
-        size="icon-xs"
-        className="ml-auto text-muted-foreground"
-        title="Unlink"
+        size="sm"
+        className="h-7 rounded-lg text-xs"
         aria-label="Unlink credential"
         onClick={onUnlink}
       >
         <Unlink />
+        Unlink
       </Button>
     </div>
   );

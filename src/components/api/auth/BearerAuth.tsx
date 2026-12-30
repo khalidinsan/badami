@@ -12,7 +12,7 @@ export function BearerAuth({ config, onChange }: BearerAuthProps) {
       label="Token"
       value={config.token}
       onChange={(token) => onChange({ ...config, token })}
-      placeholder="Enter token or {{VARIABLE}}"
+      placeholder="Enter token or {{variable}}"
     />
   );
 }

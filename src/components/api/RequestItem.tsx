@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef } from "react";
+import { memo, useContext, useEffect, useRef } from "react";
 import { Copy, Pencil, Trash2 } from "lucide-react";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
@@ -6,7 +6,7 @@ import { useApiStore } from "@/stores/apiStore";
 import type { ApiRequestRow } from "@/types/db";
 import { MethodBadge } from "./badges";
 import type { ApiTreeActions } from "./useApiTreeActions";
-import { TreeRow } from "./TreeRow";
+import { RenamingContext, TreeRow } from "./TreeRow";
 import { startRequestDrag } from "./useRequestDrop";
 
 interface RequestItemProps {
@@ -19,6 +19,7 @@ export const RequestItem = memo(function RequestItem({ request, actions }: Reque
   const method = useApiStore((s) => s.drafts[request.id]?.method) ?? request.method;
   const sending = useApiStore((s) => s.runs[request.id]?.sending ?? false);
   const selectRequest = useApiStore((s) => s.selectRequest);
+  const { rename } = useContext(RenamingContext);
   const buttonRef = useRef<HTMLButtonElement>(null);
 
   // It can be selected from Quick Search or History.
@@ -28,18 +29,32 @@ export const RequestItem = memo(function RequestItem({ request, actions }: Reque
 
   return (
     <TreeRow
+      id={request.id}
       name={request.name}
+      nameLabel="Request name"
       selected={isSelected}
-      menu={[
-        { label: "Rename", icon: Pencil, onSelect: () => actions.renameRequest(request) },
-        { label: "Duplicate", icon: Copy, onSelect: () => actions.duplicateRequest(request) },
-        {
-          label: "Delete",
-          icon: Trash2,
-          onSelect: () => actions.deleteRequest(request),
-          destructive: true,
+      onRename={(name) => actions.renameRequest(request, name)}
+      lead={
+        <span className="flex w-[50px] shrink-0">
+          <MethodBadge method={method} short />
+        </span>
+      }
+      menu={() => ({
+        header: {
+          lead: <MethodBadge method={method} short />,
+          title: request.name,
+          subtitle: useApiStore.getState().drafts[request.id]?.url ?? (request.url || "No address yet"),
         },
-      ]}
+        groups: [
+          {
+            items: [
+              { label: "Rename", icon: Pencil, takesFocus: true, onSelect: () => rename(request.id) },
+              { label: "Duplicate", icon: Copy, onSelect: () => void actions.duplicateRequest(request) },
+            ],
+          },
+        ],
+        danger: [{ label: "Delete", icon: Trash2, onSelect: () => void actions.deleteRequest(request) }],
+      })}
     >
       <button
         ref={buttonRef}

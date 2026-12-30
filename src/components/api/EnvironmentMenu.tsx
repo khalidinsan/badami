@@ -1,14 +1,6 @@
-import { ChevronDown, Globe, Settings2, Variable } from "lucide-react";
+import { Braces, ChevronDown, Globe, SlidersHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { toastError } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 import { useApiStore } from "@/stores/apiStore";
@@ -33,8 +25,12 @@ export function EnvironmentDot({ name }: { name: string }) {
   );
 }
 
-/** Radix needs a value for "no environment". */
-const NONE = "none";
+/** The dot in the place of an icon */
+const MenuDot = ({ name }: { name: string }) => (
+  <span className="grid size-4 shrink-0 place-items-center">
+    <EnvironmentDot name={name} />
+  </span>
+);
 
 /** Which variables the requests of a collection use, and where to edit them. */
 export function EnvironmentMenu({
@@ -49,9 +45,9 @@ export function EnvironmentMenu({
   const active = environments.find((e) => e.is_active === 1);
   const name = active?.name ?? "No environment";
 
-  const select = async (id: string) => {
+  const select = async (id: string | null) => {
     try {
-      await setActiveEnvironment(collectionId, id === NONE ? null : id);
+      await setActiveEnvironment(collectionId, id);
     } catch (err) {
       toastError("Couldn't switch the environment", err);
     }
@@ -62,37 +58,47 @@ export function EnvironmentMenu({
       <DropdownMenuTrigger asChild>
         <Button variant="outline" aria-label={`Environment: ${name}`}>
           <Globe />
-          <span className="max-w-40 truncate">{name}</span>
+          <span key={name} className="motion-page max-w-40 truncate">
+            {name}
+          </span>
           <ChevronDown className="size-3.5 text-muted-foreground" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="max-w-72 min-w-52">
-        {environments.length > 0 && (
-          <>
-            <DropdownMenuRadioGroup
-              value={active?.id ?? NONE}
-              onValueChange={(id) => void select(id)}
-            >
-              <DropdownMenuRadioItem value={NONE}>No environment</DropdownMenuRadioItem>
-              {environments.map((env) => (
-                <DropdownMenuRadioItem key={env.id} value={env.id}>
-                  <span className="min-w-0 flex-1 truncate">{env.name}</span>
-                  <EnvironmentDot name={env.name} />
-                </DropdownMenuRadioItem>
-              ))}
-            </DropdownMenuRadioGroup>
-            <DropdownMenuSeparator />
-          </>
-        )}
-        <DropdownMenuItem onSelect={() => onEditVariables("environment")}>
-          <Settings2 />
-          Manage environments
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => onEditVariables("collection")}>
-          <Variable />
-          Collection variables
-        </DropdownMenuItem>
-      </DropdownMenuContent>
+      <DropdownMenuContent
+        align="end"
+        className="min-w-52"
+        menu={{
+          groups: [
+            {
+              label: "Environment",
+              items: [
+                environments.length > 0 && {
+                  label: "No environment",
+                  icon: <MenuDot name="" />,
+                  checked: !active,
+                  onSelect: () => void select(null),
+                },
+                ...environments.map((env) => ({
+                  label: env.name,
+                  icon: <MenuDot name={env.name} />,
+                  checked: env === active,
+                  onSelect: () => void select(env.id),
+                })),
+              ],
+            },
+            {
+              items: [
+                {
+                  label: "Manage environments",
+                  icon: SlidersHorizontal,
+                  onSelect: () => onEditVariables("environment"),
+                },
+                { label: "Collection variables", icon: Braces, onSelect: () => onEditVariables("collection") },
+              ],
+            },
+          ],
+        }}
+      />
     </DropdownMenu>
   );
 }

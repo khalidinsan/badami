@@ -13,14 +13,14 @@ export function BasicAuth({ config, onChange }: BasicAuthProps) {
         label="Username"
         value={config.username}
         onChange={(username) => onChange({ ...config, username })}
-        placeholder="Username or {{VARIABLE}}"
+        placeholder="Username or {{variable}}"
       />
       <LinkableInput
         label="Password"
         type="password"
         value={config.password}
         onChange={(password) => onChange({ ...config, password })}
-        placeholder="Password or {{VARIABLE}}"
+        placeholder="Password or {{variable}}"
       />
     </div>
   );

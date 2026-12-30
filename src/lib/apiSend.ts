@@ -24,6 +24,7 @@ import { readCredential } from "@/lib/vaultItems";
 import { useActivityStore, type Activity } from "@/stores/activityStore";
 import {
   currentRequest,
+  findRequest,
   isRequestShown,
   requestActivityId,
   requestSaveKey,
@@ -415,7 +416,7 @@ export async function sendUnsaved(
   lastUnsavedRun = runId;
   const cancel = () => {
     invoke("api_cancel_request", { runId }).catch((err) =>
-      toastError("Couldn't stop the request", err),
+      reportStopFailure(requestActivityId(request.id || runId), request.name, err),
     );
   };
   signal.addEventListener("abort", cancel, { once: true });
@@ -485,6 +486,13 @@ async function requestToken(request: ApiRequestRow, config: OAuth2AuthConfig) {
   };
 }
 
+/** Nobody waits for the answer any more, but the server may still work on it. */
+function reportStopFailure(activityId: string, name: string, err: unknown) {
+  const { startActivity, failActivity } = useActivityStore.getState();
+  startActivity({ id: activityId, title: `Stopping ${name || "the request"}` });
+  failActivity(activityId, { title: "Couldn't stop the request", detail: errorText(err) });
+}
+
 export function cancelRequest(id: string) {
   const run = useApiStore.getState().runs[id];
   if (!run?.sending) return;
@@ -493,11 +501,12 @@ export function cancelRequest(id: string) {
     sending: false,
     problem: {
       kind: "cancelled",
-      message: "The server may already have processed the request.",
+      message: "The server may already have worked on it.",
     },
   });
   useActivityStore.getState().dismissActivity(requestActivityId(id));
+  const name = findRequest(useApiStore.getState().requests, id)?.name ?? "";
   invoke("api_cancel_request", { runId: run.runId }).catch((err) =>
-    toastError("Couldn't stop the request", err),
+    reportStopFailure(requestActivityId(id), name, err),
   );
 }

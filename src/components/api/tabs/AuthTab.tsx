@@ -1,12 +1,7 @@
 import type { AuthType, AuthConfig } from "@/types/api";
+import { KeyRound, LockOpen, RefreshCw, Ticket, UserRound } from "lucide-react";
 import type { ApiRequestRow } from "@/types/db";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { BearerAuth } from "../auth/BearerAuth";
 import { BasicAuth } from "../auth/BasicAuth";
 import { ApiKeyAuth } from "../auth/ApiKeyAuth";
@@ -28,11 +23,21 @@ export function AuthTab({ request, config, onTypeChange, onConfigChange }: AuthT
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="none">No auth</SelectItem>
-            <SelectItem value="bearer">Bearer token</SelectItem>
-            <SelectItem value="basic">Basic auth</SelectItem>
-            <SelectItem value="api_key">API key</SelectItem>
-            <SelectItem value="oauth2">OAuth 2.0</SelectItem>
+            <SelectItem value="none" icon={LockOpen} sub="Sent as it is">
+              No auth
+            </SelectItem>
+            <SelectItem value="bearer" icon={Ticket} sub="One token in a header">
+              Bearer token
+            </SelectItem>
+            <SelectItem value="basic" icon={UserRound} sub="Name and password">
+              Basic auth
+            </SelectItem>
+            <SelectItem value="api_key" icon={KeyRound} sub="In a header or the address">
+              API key
+            </SelectItem>
+            <SelectItem value="oauth2" icon={RefreshCw} sub="Badami gets the token">
+              OAuth 2.0
+            </SelectItem>
           </SelectContent>
         </Select>
       </div>
@@ -42,12 +47,12 @@ export function AuthTab({ request, config, onTypeChange, onConfigChange }: AuthT
           This request is sent without auth. Choose a type to add it.
         </p>
       )}
-      {config?.type === "bearer" && <BearerAuth config={config} onChange={onConfigChange} />}
-      {config?.type === "basic" && <BasicAuth config={config} onChange={onConfigChange} />}
-      {config?.type === "api_key" && <ApiKeyAuth config={config} onChange={onConfigChange} />}
-      {config?.type === "oauth2" && (
-        <OAuth2Auth request={request} config={config} onChange={onConfigChange} />
-      )}
+      <div key={config?.type} className="motion-page max-w-xl">
+        {config?.type === "bearer" && <BearerAuth config={config} onChange={onConfigChange} />}
+        {config?.type === "basic" && <BasicAuth config={config} onChange={onConfigChange} />}
+        {config?.type === "api_key" && <ApiKeyAuth config={config} onChange={onConfigChange} />}
+        {config?.type === "oauth2" && <OAuth2Auth request={request} config={config} onChange={onConfigChange} />}
+      </div>
     </div>
   );
 }

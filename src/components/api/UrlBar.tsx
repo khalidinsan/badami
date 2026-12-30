@@ -1,5 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { Send, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -10,15 +9,19 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { splitVariables } from "@/lib/apiVariables";
+import { cn } from "@/lib/utils";
 import type { HttpMethod } from "@/types/api";
 import { HTTP_METHODS } from "@/types/api";
-import { MethodBadge } from "./badges";
+import { BadgeSlot, METHOD_WORDS, MethodBadge } from "./badges";
 
 export interface VariableInfo {
   source: "environment" | "collection";
-  /** What to show for it, never the value of a secret */
-  label: string;
+  /** Where it comes from: "from Local" */
+  from: string;
+  /** What to show for it, never the value of a secret. Null when it is empty. */
+  value: string | null;
 }
 
 interface UrlBarProps {
@@ -27,6 +30,7 @@ interface UrlBarProps {
   sending: boolean;
   /** Variables the request can use. Null while they are loading. */
   variables: Map<string, VariableInfo> | null;
+  environmentName: string | undefined;
   onMethodChange: (method: HttpMethod) => void;
   onUrlChange: (url: string) => void;
   onSend: () => void;
@@ -42,13 +46,27 @@ const TOKEN_COLORS = {
   loading: "bg-foreground/5 text-muted-foreground",
 };
 
-function describeVariable(name: string, variables: UrlBarProps["variables"]) {
-  if (name.startsWith("CRED:")) return { kind: "credential", label: "Linked credential" } as const;
-  if (!variables) return { kind: "loading", label: "Loading variables" } as const;
+interface VariableTip {
+  kind: keyof typeof TOKEN_COLORS;
+  name: string;
+  from: string;
+  value: string | null;
+}
+
+function describeVariable(name: string, { variables, environmentName }: Pick<UrlBarProps, "variables" | "environmentName">): VariableTip {
+  if (name.startsWith("CRED:")) {
+    return { kind: "credential", name: "Linked credential", from: "from Credentials", value: "Hidden" };
+  }
+  if (!variables) return { kind: "loading", name, from: "", value: "Loading" };
   const info = variables.get(name);
   return info
-    ? ({ kind: info.source, label: info.label } as const)
-    : ({ kind: "unresolved", label: `${name} has no value` } as const);
+    ? { kind: info.source, name, from: info.from, value: info.value }
+    : {
+        kind: "unresolved",
+        name,
+        from: environmentName ? `not in ${environmentName}, not in the collection` : "in no environment",
+        value: null,
+      };
 }
 
 export function UrlBar({
@@ -56,6 +74,7 @@ export function UrlBar({
   url,
   sending,
   variables,
+  environmentName,
   onMethodChange,
   onUrlChange,
   onSend,
@@ -63,25 +82,37 @@ export function UrlBar({
 }: UrlBarProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
-  const [tooltip, setTooltip] = useState<{ label: string; top: number; left: number } | null>(null);
+  /** The variable under the pointer, or else the one the caret is in */
+  const [pointed, setPointed] = useState<number | null>(null);
+  const [caret, setCaret] = useState<number | null>(null);
+  const [place, setPlace] = useState({ left: 0, width: 0 });
 
-  const segments = useMemo(() => {
-    const parts = splitVariables(url);
-    if (!parts.some((part) => part.name)) return null;
-    return parts.map(({ text, name }, i) => {
-      if (!name) return <span key={i}>{text}</span>;
-      const { kind, label } = describeVariable(name, variables);
-      return (
-        <span
-          key={i}
-          data-label={label}
-          className={`-mx-0.5 rounded-sm px-0.5 ${TOKEN_COLORS[kind]}`}
-        >
-          {text}
-        </span>
-      );
+  const tokens = useMemo(() => {
+    let at = 0;
+    return splitVariables(url).map(({ text, name }) => {
+      const start = at;
+      at += text.length;
+      return { text, start, end: at, tip: name ? describeVariable(name, { variables, environmentName }) : null };
     });
-  }, [url, variables]);
+  }, [url, variables, environmentName]);
+  const hasTokens = tokens.some((t) => t.tip);
+  const segments = useMemo(
+    () =>
+      hasTokens
+        ? tokens.map(({ text, tip }, i) =>
+            tip ? (
+              <span key={i} data-token={i} className={`-mx-0.5 rounded-sm px-0.5 ${TOKEN_COLORS[tip.kind]}`}>
+                {text}
+              </span>
+            ) : (
+              <span key={i}>{text}</span>
+            ),
+          )
+        : null,
+    [tokens, hasTokens],
+  );
+  const shown = pointed ?? caret;
+  const tip = shown === null ? null : (tokens[shown]?.tip ?? null);
 
   /** Keep the highlights under the text of a long URL. */
   const syncScroll = () => {
@@ -92,20 +123,28 @@ export function UrlBar({
   useLayoutEffect(syncScroll, [segments]);
 
   // The highlights let the mouse through, so that clicks reach the text field.
-  const showTooltip = (e: React.MouseEvent) => {
-    const tokens = overlayRef.current?.querySelectorAll<HTMLElement>("[data-label]") ?? [];
-    for (const token of tokens) {
+  const tokenAt = (e: React.MouseEvent) => {
+    for (const token of overlayRef.current?.querySelectorAll<HTMLElement>("[data-token]") ?? []) {
       const rect = token.getBoundingClientRect();
-      if (e.clientX >= rect.left && e.clientX <= rect.right) {
-        const label = token.dataset.label ?? "";
-        if (tooltip?.label !== label || tooltip.left !== rect.left) {
-          setTooltip({ label, top: rect.top - 4, left: rect.left });
-        }
-        return;
-      }
+      if (e.clientX >= rect.left && e.clientX <= rect.right) return Number(token.dataset.token);
     }
-    if (tooltip) setTooltip(null);
+    return null;
   };
+  const followCaret = () => {
+    const input = inputRef.current;
+    const at = document.activeElement === input ? input?.selectionStart : null;
+    const inside =
+      at === null || at === undefined || input?.selectionEnd !== at
+        ? -1
+        : tokens.findIndex((t) => t.tip && at > t.start && at < t.end);
+    setCaret(inside < 0 ? null : inside);
+  };
+  useEffect(followCaret, [tokens]); // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => {
+    const token = overlayRef.current?.querySelector(`[data-token="${shown}"]`)?.getBoundingClientRect();
+    const field = inputRef.current?.getBoundingClientRect();
+    if (token && field) setPlace({ left: token.left - field.left, width: token.width });
+  }, [shown, segments]);
 
   return (
     <div className="elev-card flex h-14 shrink-0 items-center gap-1 rounded-full bg-card px-2.5 transition-shadow focus-within:ring-2 focus-within:ring-ring/40">
@@ -114,12 +153,22 @@ export function UrlBar({
           className="shrink-0 gap-1 rounded-full border-transparent bg-transparent pr-2 pl-1.5 hover:bg-well dark:bg-transparent"
           aria-label="HTTP method"
         >
-          <SelectValue />
+          <SelectValue>
+            <MethodBadge method={method} />
+          </SelectValue>
         </SelectTrigger>
         <SelectContent>
           {HTTP_METHODS.map((m) => (
-            <SelectItem key={m} value={m}>
-              <MethodBadge method={m} />
+            <SelectItem
+              key={m}
+              value={m}
+              icon={
+                <BadgeSlot>
+                  <MethodBadge method={m} />
+                </BadgeSlot>
+              }
+            >
+              {METHOD_WORDS[m]}
             </SelectItem>
           ))}
         </SelectContent>
@@ -145,8 +194,11 @@ export function UrlBar({
           }}
           onScroll={syncScroll}
           onKeyUp={syncScroll}
-          onMouseMove={showTooltip}
-          onMouseLeave={() => setTooltip(null)}
+          onSelect={followCaret}
+          onBlur={() => setCaret(null)}
+          onMouseMove={(e) => setPointed(tokenAt(e))}
+          onMouseLeave={() => setPointed(null)}
+          aria-describedby={caret !== null ? "url-variable" : undefined}
           placeholder="https://api.example.com/endpoint"
           aria-label="Request URL"
           spellCheck={false}
@@ -154,16 +206,32 @@ export function UrlBar({
           autoCorrect="off"
           className="h-9 w-full bg-transparent px-2 font-mono text-[13px] outline-none placeholder:text-muted-foreground"
         />
-        {tooltip &&
-          createPortal(
+        <Tooltip open={tip !== null}>
+          <TooltipTrigger asChild>
             <span
-              className="elev-pop pointer-events-none fixed z-[9999] max-w-[260px] -translate-y-full truncate rounded-lg bg-popover px-2.5 py-1 text-xs text-popover-foreground"
-              style={{ top: tooltip.top, left: tooltip.left }}
-            >
-              {tooltip.label}
-            </span>,
-            document.body,
+              aria-hidden
+              tabIndex={-1}
+              className="pointer-events-none absolute inset-y-1"
+              style={{ left: place.left, width: place.width }}
+            />
+          </TooltipTrigger>
+          {tip && (
+            <TooltipContent key={shown} side="bottom" align="start" className="block">
+              <span id={caret !== null ? "url-variable" : undefined}>
+                <span className="font-mono">{tip.name}</span>{" "}
+                <span className="font-normal text-on-night-2">{tip.from}</span>
+                <span
+                  className={cn(
+                    "mt-0.5 block font-mono font-normal [overflow-wrap:anywhere]",
+                    tip.value === null && "text-[#ffc98f]",
+                  )}
+                >
+                  {tip.value ?? "No value"}
+                </span>
+              </span>
+            </TooltipContent>
           )}
+        </Tooltip>
       </div>
 
       {sending && (

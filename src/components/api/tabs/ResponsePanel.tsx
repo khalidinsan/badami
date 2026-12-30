@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { motion } from "framer-motion";
 import { RotateCcw, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Tip } from "@/components/ui/tooltip";
 import { sendRequest } from "@/lib/apiSend";
 import { cn } from "@/lib/utils";
 import { useApiStore, type ApiRun, type RunProblem } from "@/stores/apiStore";
@@ -70,9 +71,9 @@ function Appear({
 }) {
   return (
     <motion.div
-      initial={{ opacity: 0, y: 6 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.16, ease: "easeOut" }}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.2, ease: "easeOut" }}
       className="h-full"
     >
       <div inert={inert} className={cn("h-full", className)}>
@@ -110,7 +111,7 @@ function Outcome({
     if (kind === "cancelled") {
       return (
         <ResponseNotice art="api" role="status" title="Stopped" description={message}>
-          <Button variant="outline" onClick={() => void sendRequest(requestId)}>
+          <Button variant="secondary" onClick={() => void sendRequest(requestId)}>
             <Send />
             Send again
           </Button>
@@ -125,13 +126,11 @@ function Outcome({
               {fix === "variables" ? "Edit variables" : "Open auth"}
             </Button>
             {fix === "variables" && (
-              <Button
-                variant="outline"
-                title="Send the names in braces as they are"
-                onClick={() => void sendRequest(requestId, true)}
-              >
-                Send anyway
-              </Button>
+              <Tip label="Sends the names in braces as they are" side="bottom">
+                <Button variant="secondary" onClick={() => void sendRequest(requestId, true)}>
+                  Send anyway
+                </Button>
+              </Tip>
             )}
           </div>
         )}
@@ -141,16 +140,11 @@ function Outcome({
 
   if (!run?.response) {
     return (
-      <section
-        aria-label="Response"
-        className="surface-card flex h-full flex-col items-center justify-center gap-1 px-6 text-center"
-      >
-        <Send className="mb-2 size-6 text-muted-foreground" />
-        <p className="font-display text-[17px] font-semibold">The answer shows up here</p>
-        <p className="text-[13px] text-muted-foreground">
-          Press Send, or Enter in the address.
-        </p>
-      </section>
+      <ResponseNotice
+        art="api"
+        title="The answer shows up here"
+        description="Press Send, or Enter in the address."
+      />
     );
   }
 

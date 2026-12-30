@@ -1,15 +1,23 @@
-import { useEffect, useRef, useState } from "react";
-import { Pencil, Plus, Trash2 } from "lucide-react";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useEffect, useState } from "react";
+import { AnimatePresence } from "framer-motion";
+import { Globe, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
+import { toast } from "sonner";
+import { InlineNameForm } from "@/components/database/InlineNameForm";
 import { Button } from "@/components/ui/button";
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import type { MenuDef } from "@/components/ui/menu";
+import { ListRow } from "@/components/ui/motion";
+import { Notice, NoticeSlot } from "@/components/ui/notice";
 import { EmptyState } from "@/components/ui/view-state";
 import { useVariableDraft } from "@/hooks/useVariableDraft";
 import { confirmAction } from "@/lib/confirm";
-import { toastError } from "@/lib/errors";
+import { errorText } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 import { useApiStore } from "@/stores/apiStore";
 import type { ApiEnvironmentRow } from "@/types/db";
 import { EnvironmentDot, NO_ENVIRONMENTS } from "./EnvironmentMenu";
+import { VariableDialog } from "./VariableDialog";
 import { VariableTable } from "./VariableTable";
 
 interface EnvironmentEditorProps {
@@ -24,16 +32,18 @@ export function EnvironmentEditor({ open, onClose, collectionId }: EnvironmentEd
   const environments = useApiStore((s) => s.environments[collectionId] ?? NO_ENVIRONMENTS);
   const { createEnvironment, renameEnvironment, deleteEnvironment } = useApiStore.getState();
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const cancelRename = useRef(false);
+  const [failure, setFailure] = useState<{ title: string; reason: string } | null>(null);
+  const collection = useApiStore((s) => s.collections.find((c) => c.id === collectionId)?.name ?? "this collection");
 
   // Start with the environment in use.
   useEffect(() => {
     if (!open) return;
     const list = useApiStore.getState().environments[collectionId] ?? NO_ENVIRONMENTS;
     setSelectedId((list.find((e) => e.is_active === 1) ?? list[0])?.id ?? null);
-    setRenaming(null);
+    setRenamingId(null);
+    setFailure(null);
   }, [open, collectionId]);
 
   const selected = environments.find((e) => e.id === selectedId) ?? null;
@@ -44,186 +54,168 @@ export function EnvironmentEditor({ open, onClose, collectionId }: EnvironmentEd
     if (id !== selectedId && (await confirmLeave())) setSelectedId(id);
   };
 
-  const handleCreate = async () => {
-    if (busy || !(await confirmLeave())) return;
+  const attempt = async (title: string, action: () => Promise<void>) => {
+    if (busy) return;
     setBusy(true);
+    setFailure(null);
     try {
-      const taken = environments.map((e) => e.name);
-      const name = SUGGESTED_NAMES.find((n) => !taken.includes(n)) ?? "New environment";
-      const id = await createEnvironment(collectionId, name);
-      setSelectedId(id);
-      setRenaming({ id, name });
+      await action();
     } catch (err) {
-      toastError("Couldn't create the environment", err);
+      console.error(title, err);
+      setFailure({ title, reason: errorText(err) });
     } finally {
       setBusy(false);
     }
   };
 
-  const handleRename = async (environment: ApiEnvironmentRow) => {
-    const name = renaming?.name.trim();
-    setRenaming(null);
-    if (cancelRename.current || !name || name === environment.name) return;
-    try {
-      await renameEnvironment(environment, name);
-    } catch (err) {
-      toastError("Couldn't rename the environment", err);
-    }
+  const handleCreate = async () => {
+    if (busy || !(await confirmLeave())) return;
+    await attempt("Couldn't create the environment", async () => {
+      const taken = environments.map((e) => e.name);
+      const name = SUGGESTED_NAMES.find((n) => !taken.includes(n)) ?? "New environment";
+      const id = await createEnvironment(collectionId, name);
+      setSelectedId(id);
+      setRenamingId(id);
+    });
   };
+
+  const handleRename = (environment: ApiEnvironmentRow, name: string) =>
+    attempt("Couldn't rename the environment", async () => {
+      await renameEnvironment(environment, name);
+      setRenamingId(null);
+    });
 
   const handleDelete = async (environment: ApiEnvironmentRow) => {
-    const confirmed = await confirmAction({
-      title: `Delete "${environment.name}"?`,
-      description:
-        "All variables in this environment are lost. Requests that use them stop working until you add the variables elsewhere.",
+    const deleted = await confirmAction({
+      title: `Delete “${environment.name}”?`,
+      description: "Its variables go too. Requests that use them stop working until you add them elsewhere.",
       confirmLabel: "Delete environment",
       destructive: true,
+      run: () => deleteEnvironment(environment),
+      runningLabel: "Deleting",
+      failedTitle: "Couldn't delete the environment",
     });
-    if (!confirmed) return;
-    try {
-      await deleteEnvironment(environment);
-      if (environment.id === selectedId) {
-        setSelectedId(environments.find((e) => e.id !== environment.id)?.id ?? null);
-      }
-    } catch (err) {
-      toastError("Couldn't delete the environment", err);
-    }
+    if (!deleted) return;
+    toast.success(`“${environment.name}” deleted`);
+    setSelectedId((current) =>
+      current === environment.id ? (environments.find((e) => e.id !== environment.id)?.id ?? null) : current,
+    );
   };
 
-  const startRename = (environment: ApiEnvironmentRow) => {
-    cancelRename.current = false;
-    setRenaming({ id: environment.id, name: environment.name });
-  };
+  const menu = (environment: ApiEnvironmentRow) => (): MenuDef => ({
+    groups: [
+      { items: [{ label: "Rename", icon: Pencil, takesFocus: true, onSelect: () => setRenamingId(environment.id) }] },
+    ],
+    danger: [{ label: "Delete", icon: Trash2, onSelect: () => void handleDelete(environment) }],
+  });
 
   return (
-    <Dialog
+    <VariableDialog
       open={open}
-      onOpenChange={async (next) => {
-        if (!next && (await confirmLeave())) onClose();
+      onClose={onClose}
+      draft={draft}
+      name={selected?.name ?? "the variables"}
+      icon={Globe}
+      title="Environments"
+      description={`For ${collection}. Switch one, and every request uses its values.`}
+      onEscape={() => {
+        setRenamingId(null);
+        return renamingId !== null;
       }}
     >
-      <DialogContent
-        className="gap-0 overflow-hidden p-0 sm:max-w-3xl"
-        aria-describedby={undefined}
-        onEscapeKeyDown={(e) => {
-          // Escape only ends the renaming.
-          if (renaming) e.preventDefault();
-        }}
-      >
-        <DialogHeader className="px-5 pt-5 pb-4">
-          <DialogTitle>Environments</DialogTitle>
-        </DialogHeader>
-
-        <div className="flex min-h-[min(400px,60dvh)]">
-          <div className="w-52 shrink-0 px-3 pb-3">
-            <div className="mb-2 flex items-center justify-between px-1">
+      {(link) =>
+        selected ? (
+          <div className="grid min-h-full grid-cols-[184px_minmax(0,1fr)] gap-5 max-[620px]:grid-cols-1">
+            <div className="border-border pr-3 min-[621px]:border-r">
+              <NoticeSlot className="pb-2">
+                {failure && <Notice title={failure.title}>{failure.reason}</Notice>}
+              </NoticeSlot>
+              <AnimatePresence initial={false}>
+                {environments.map((e) => (
+                  <ListRow key={e.id} className="pb-0.5">
+                    {renamingId === e.id ? (
+                      <InlineNameForm
+                        label="Environment name"
+                        submitLabel="Rename"
+                        initial={e.name}
+                        busy={busy}
+                        onSubmit={(name) => void handleRename(e, name)}
+                        onCancel={() => setRenamingId(null)}
+                      />
+                    ) : (
+                      <ContextMenu>
+                        <ContextMenuTrigger asChild>
+                          <div
+                            className={cn(
+                              "flex items-center rounded-xl pr-1 transition-colors",
+                              selectedId === e.id ? "bg-blue-soft" : "hover:bg-well",
+                            )}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => void handleSelect(e.id)}
+                              onDoubleClick={() => setRenamingId(e.id)}
+                              aria-current={selectedId === e.id}
+                              className={cn(
+                                "flex h-[34px] min-w-0 flex-1 items-center gap-2.5 rounded-xl px-3 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                selectedId === e.id && "font-semibold text-blue-ink",
+                              )}
+                            >
+                              <EnvironmentDot name={e.name} />
+                              <span className="truncate">{e.name}</span>
+                            </button>
+                            <DropdownMenu>
+                              <DropdownMenuTrigger asChild>
+                                <button
+                                  type="button"
+                                  aria-label={`More actions for ${e.name}`}
+                                  className="press grid size-7 shrink-0 place-items-center rounded-full text-muted-foreground outline-none hover:bg-track hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-track"
+                                >
+                                  <MoreHorizontal className="size-4" />
+                                </button>
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent align="end" menu={menu(e)} />
+                            </DropdownMenu>
+                          </div>
+                        </ContextMenuTrigger>
+                        <ContextMenuContent menu={menu(e)} />
+                      </ContextMenu>
+                    )}
+                  </ListRow>
+                ))}
+              </AnimatePresence>
               <Button
-                variant="secondary"
+                type="button"
+                variant="ghost"
                 size="sm"
-                className="w-full"
-                loading={busy}
-                onClick={handleCreate}
+                className="mt-1 text-blue-ink hover:text-blue-ink"
+                onClick={() => void handleCreate()}
               >
                 <Plus />
-                {busy ? "Creating" : "New environment"}
+                New environment
               </Button>
             </div>
-            <div className="space-y-0.5">
-              {environments.map((e) =>
-                renaming?.id === e.id ? (
-                  <input
-                    key={e.id}
-                    autoFocus
-                    onFocus={(ev) => ev.target.select()}
-                    value={renaming.name}
-                    aria-label="Environment name"
-                    onChange={(ev) => setRenaming({ id: e.id, name: ev.target.value })}
-                    onBlur={() => void handleRename(e)}
-                    onKeyDown={(ev) => {
-                      if (ev.key !== "Enter" && ev.key !== "Escape") return;
-                      cancelRename.current = ev.key === "Escape";
-                      ev.currentTarget.blur();
-                    }}
-                    className="h-8 w-full rounded-xl bg-well px-3 text-[13px] outline-none focus:ring-2 focus:ring-ring"
-                  />
-                ) : (
-                  <div
-                    key={e.id}
-                    className={cn(
-                      "group flex items-center rounded-xl pr-1 transition-colors",
-                      selectedId === e.id ? "bg-blue-soft" : "hover:bg-well",
-                    )}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => void handleSelect(e.id)}
-                      onDoubleClick={() => startRename(e)}
-                      aria-current={selectedId === e.id}
-                      className={cn(
-                        "flex h-8 min-w-0 flex-1 items-center gap-2 rounded-xl px-3 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                        selectedId === e.id && "font-semibold text-blue-ink",
-                      )}
-                    >
-                      <EnvironmentDot name={e.name} />
-                      <span className="truncate">{e.name}</span>
-                    </button>
-                    <div className="flex shrink-0 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
-                      <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        className="text-muted-foreground"
-                        title="Rename"
-                        aria-label={`Rename ${e.name}`}
-                        onClick={() => startRename(e)}
-                      >
-                        <Pencil className="size-3" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        className="text-muted-foreground hover:bg-danger-soft hover:text-danger-ink"
-                        title="Delete"
-                        aria-label={`Delete ${e.name}`}
-                        onClick={() => void handleDelete(e)}
-                      >
-                        <Trash2 className="size-3" />
-                      </Button>
-                    </div>
-                  </div>
-                ),
-              )}
-              {environments.length === 0 && (
-                <p className="px-2 py-3 text-center text-xs text-muted-foreground">
-                  No environments yet
-                </p>
-              )}
+            <div key={selected.id} className="motion-page min-w-0">
+              <VariableTable title={`Variables of ${selected.name}`} draft={draft} onLink={link} />
             </div>
           </div>
-
-          <div className="flex min-w-0 flex-1 flex-col">
-            {selected ? (
-              <VariableTable
-                title={`Variables of ${selected.name}`}
-                draft={draft}
-                onClose={onClose}
-              />
-            ) : (
-              <EmptyState
-                art="api"
-                title="One request, many places"
-                description="An environment is a set of variables, such as Development or Production. Switch it, and every request uses the other values."
-                className="flex-1"
-                action={
-                  <Button loading={busy} onClick={handleCreate}>
-                    <Plus />
-                    {busy ? "Creating" : "Create environment"}
-                  </Button>
-                }
-              />
-            )}
-          </div>
-        </div>
-      </DialogContent>
-    </Dialog>
+        ) : (
+          <>
+            <NoticeSlot>{failure && <Notice title={failure.title}>{failure.reason}</Notice>}</NoticeSlot>
+            <EmptyState
+              art="api"
+              title="One request, many places"
+              description="Development, Production: each keeps its own values. Switch it, and every request follows."
+              action={
+                <Button loading={busy} onClick={() => void handleCreate()}>
+                  <Plus />
+                  {busy ? "Creating" : "Create environment"}
+                </Button>
+              }
+            />
+          </>
+        )
+      }
+    </VariableDialog>
   );
 }

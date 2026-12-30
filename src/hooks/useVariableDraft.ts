@@ -3,7 +3,6 @@ import { toast } from "sonner";
 import { v4 as uuidv4 } from "uuid";
 import { getVariables, type ApiVariable, type VariableOwner } from "@/db/queries/api";
 import { askUnsaved } from "@/lib/confirm";
-import { toastError } from "@/lib/errors";
 import { useApiStore } from "@/stores/apiStore";
 
 const isBlank = (row: ApiVariable) =>
@@ -30,6 +29,10 @@ export function useVariableDraft(owner: VariableOwner | null, open: boolean) {
   const [saved, setSaved] = useState<ApiVariable[]>([]);
   const [loadError, setLoadError] = useState<unknown>(null);
   const [saving, setSaving] = useState(false);
+  /** Why it could not be saved */
+  const [saveError, setSaveError] = useState<unknown>(null);
+  /** Save was pressed while a variable had no name */
+  const [checked, setChecked] = useState(false);
   const savingRef = useRef(false);
   const latestLoad = useRef(0);
 
@@ -38,6 +41,8 @@ export function useVariableDraft(owner: VariableOwner | null, open: boolean) {
     setRows(null);
     setSaved([]);
     setLoadError(null);
+    setSaveError(null);
+    setChecked(false);
     if (!open || !kind || !id) return;
     try {
       const loaded = await getVariables({ kind, id });
@@ -80,21 +85,36 @@ export function useVariableDraft(owner: VariableOwner | null, open: boolean) {
       (current) =>
         current?.map((row) => (row.id === rowId ? { ...row, ...patch } : row)) ?? current,
     );
-  const remove = (rowId: string) =>
-    setRows((current) => current?.filter((row) => row.id !== rowId) ?? current);
+  const remove = (rowId: string) => {
+    const index = rows?.findIndex((row) => row.id === rowId) ?? -1;
+    const row = rows?.[index];
+    if (!row) return;
+    setRows((current) => current?.filter((r) => r.id !== rowId) ?? current);
+    if (isBlank(row)) return;
+    const load = latestLoad.current;
+    toast(row.var_key ? `“${row.var_key}” removed` : "Variable removed", {
+      action: {
+        label: "Undo",
+        onClick: () => {
+          // Another environment is open by now, or the editor is closed
+          if (load !== latestLoad.current) return;
+          setRows((current) => current && [...current.slice(0, index), row, ...current.slice(index)]);
+        },
+      },
+    });
+  };
 
   /** Resolves to false when the draft could not be saved. It stays as it is then. */
   const save = async (): Promise<boolean> => {
     if (!kind || !id || savingRef.current) return false;
     if (changed.some((row) => !row.var_key.trim())) {
-      toast.error("Every variable needs a name", {
-        description: "Name it, or remove the row.",
-      });
+      setChecked(true);
       return false;
     }
     if (!dirty) return true;
     savingRef.current = true;
     setSaving(true);
+    setSaveError(null);
     try {
       await useApiStore.getState().saveVariables(
         { kind, id },
@@ -105,7 +125,8 @@ export function useVariableDraft(owner: VariableOwner | null, open: boolean) {
       toast.success("Variables saved");
       return true;
     } catch (err) {
-      toastError("Couldn't save the variables", err);
+      console.error("Couldn't save the variables", err);
+      setSaveError(err);
       return false;
     } finally {
       savingRef.current = false;
@@ -121,5 +142,5 @@ export function useVariableDraft(owner: VariableOwner | null, open: boolean) {
     return answer === "save" ? save() : answer === "discard";
   };
 
-  return { rows, loadError, dirty, saving, reload: load, add, update, remove, save, confirmLeave };
+  return { rows, loadError, dirty, saving, saveError, checked, reload: load, add, update, remove, save, confirmLeave };
 }

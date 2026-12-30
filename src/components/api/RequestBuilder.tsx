@@ -1,21 +1,22 @@
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
-import { AlertCircle, Check, Copy, ShieldOff, SlidersHorizontal } from "lucide-react";
-import { toast } from "sonner";
+import { Check, CircleAlert, Info, ShieldOff, SlidersHorizontal } from "lucide-react";
 import { useTabActive } from "@/components/layout/TabActive";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { CopyButton } from "@/components/ui/copy-button";
+import { NumberField } from "@/components/ui/number-field";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Segmented } from "@/components/ui/segmented";
+import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
+import { Tip } from "@/components/ui/tooltip";
 import { getCollectionVariables, getEnvVariablesByEnvironment } from "@/db/queries/api";
 import { MAX_TIMEOUT, parseAuth, parseBodyType, parseRows } from "@/lib/apiRequest";
 import { cancelRequest, sendRequest } from "@/lib/apiSend";
 import { useAutosave } from "@/lib/autosave";
 import { generateCurl } from "@/lib/curlExporter";
 import { useShowing } from "@/lib/currentView";
-import { errorText, toastError } from "@/lib/errors";
+import { errorText } from "@/lib/errors";
 import {
   markRequestShown,
   requestSaveKey,
@@ -35,7 +36,11 @@ import { ResponsePanel } from "./tabs/ResponsePanel";
 import { UrlBar, type VariableInfo } from "./UrlBar";
 
 /** Variables a request can use, for the highlights in the URL. */
-function useVariableInfo(collectionId: string, environmentId: string | null) {
+function useVariableInfo(
+  collectionId: string,
+  environmentId: string | null,
+  environmentName: string | undefined,
+) {
   const version = useApiStore((s) => s.variablesVersion);
   const [variables, setVariables] = useState<Map<string, VariableInfo> | null>(null);
 
@@ -54,12 +59,13 @@ function useVariableInfo(collectionId: string, environmentId: string | null) {
         ] as const) {
           for (const v of rows) {
             if (!v.enabled || !v.var_key || next.has(v.var_key)) continue;
-            const label = v.credential_field
-              ? "Linked credential"
-              : v.is_secret
-                ? "Secret value"
-                : v.plain_value || "Empty";
-            next.set(v.var_key, { source, label });
+            const isHidden = !!v.credential_field || v.is_secret === 1;
+            const owner = source === "collection" ? "the collection" : environmentName;
+            next.set(v.var_key, {
+              source,
+              from: `${v.credential_field ? "linked credential, " : v.is_secret ? "secret, " : ""}from ${owner}`,
+              value: isHidden ? "••••••" : v.plain_value || null,
+            });
           }
         }
         setVariables(next);
@@ -72,7 +78,7 @@ function useVariableInfo(collectionId: string, environmentId: string | null) {
     return () => {
       stale = true;
     };
-  }, [collectionId, environmentId, version]);
+  }, [collectionId, environmentId, environmentName, version]);
 
   return variables;
 }
@@ -99,7 +105,7 @@ export function RequestBuilder({ row, onEditVariables }: RequestBuilderProps) {
   const sending = useApiStore((s) => s.runs[id]?.sending ?? false);
   const environments = useApiStore((s) => s.environments[collectionId] ?? NO_ENVIRONMENTS);
   const environment = environments.find((e) => e.is_active === 1);
-  const variables = useVariableInfo(collectionId, environment?.id ?? null);
+  const variables = useVariableInfo(collectionId, environment?.id ?? null, environment?.name);
 
   const headers = useMemo(() => parseRows(request.headers), [request.headers]);
   const params = useMemo(() => parseRows(request.params), [request.params]);
@@ -117,16 +123,6 @@ export function RequestBuilder({ row, onEditVariables }: RequestBuilderProps) {
     },
     [setActiveTab, hasEnvironments, onEditVariables],
   );
-
-  const handleCopyCurl = async () => {
-    try {
-      const options = sendOptionsOf(useApiStore.getState(), id);
-      await navigator.clipboard.writeText(generateCurl(request, options.disableSslVerify));
-      toast.success("cURL copied to clipboard");
-    } catch (err) {
-      toastError("Couldn't copy the cURL command", err);
-    }
-  };
 
   const used = (rows: KeyValueEntry[]) => rows.filter((r) => r.enabled && r.key).length;
   const tab = (value: typeof activeTab, label: string, badge: string | number | null) => ({
@@ -166,6 +162,7 @@ export function RequestBuilder({ row, onEditVariables }: RequestBuilderProps) {
         url={request.url}
         sending={sending}
         variables={variables}
+        environmentName={environment?.name}
         onMethodChange={(method) => editRequest(id, { method })}
         onUrlChange={(url) => editRequest(id, { url })}
         onSend={() => void sendRequest(id)}
@@ -188,21 +185,17 @@ export function RequestBuilder({ row, onEditVariables }: RequestBuilderProps) {
             <span className="hidden px-2 text-xs text-muted-foreground @2xl:inline">
               {environment ? `Variables from ${environment.name}` : "No environment"}
             </span>
-            <Button
-              variant="ghost"
-              size="sm"
-              title="Copy as cURL"
-              aria-label="Copy as cURL"
-              onClick={handleCopyCurl}
+            <CopyButton
+              text={() => generateCurl(request, sendOptionsOf(useApiStore.getState(), id).disableSslVerify)}
+              label="Copy as cURL"
             >
-              <Copy />
-              <span className="hidden @lg:inline">cURL</span>
-            </Button>
+              cURL
+            </CopyButton>
             <SendOptionsMenu requestId={id} />
           </div>
         </div>
 
-        <div className="min-h-0 overflow-auto px-4 pb-4">
+        <div key={activeTab} className="motion-page min-h-0 overflow-auto px-4 pb-4">
           {activeTab === "params" && (
             <ParamsTab
               params={params}
@@ -248,26 +241,28 @@ function SaveStatus({ requestId }: { requestId: string }) {
   const { status, error, retry } = useAutosave(requestSaveKey(requestId), savedByStore);
   if (status === "error") {
     return (
-      <Button
-        variant="destructive"
-        size="sm"
-        title={errorText(error)}
-        onClick={() => void retry()}
-      >
-        <AlertCircle />
-        Not saved. Try again
-      </Button>
+      <Tip label={errorText(error)} side="bottom">
+        <Button variant="destructive" size="sm" onClick={() => void retry()}>
+          <CircleAlert />
+          Not saved. Try again
+        </Button>
+      </Tip>
     );
   }
   return (
     <span role="status" className="relative flex items-center gap-1 text-xs text-muted-foreground">
       {status === "saved" && (
         <>
-          <Check className="size-3.5 text-success-ink" />
+          <Check className="motion-mark size-3.5 text-success-ink" />
           <span className="sr-only @lg:not-sr-only">Saved</span>
         </>
       )}
-      {(status === "pending" || status === "saving") && "Saving"}
+      {(status === "pending" || status === "saving") && (
+        <>
+          <Spinner className="size-3.5" />
+          Saving
+        </>
+      )}
     </span>
   );
 }
@@ -276,19 +271,6 @@ function SendOptionsMenu({ requestId }: { requestId: string }) {
   const { disableSslVerify, timeoutSeconds } = useApiStore((s) => sendOptionsOf(s, requestId));
   const setSendOptions = useApiStore((s) => s.setSendOptions);
   const id = useId();
-  /** What is typed, until it is a valid number of seconds */
-  const [timeoutText, setTimeoutText] = useState<string | null>(null);
-
-  const commitTimeout = () => {
-    if (timeoutText === null) return;
-    const seconds = parseInt(timeoutText, 10);
-    if (seconds) {
-      setSendOptions(requestId, {
-        timeoutSeconds: Math.max(1, Math.min(MAX_TIMEOUT, seconds)),
-      });
-    }
-    setTimeoutText(null);
-  };
 
   return (
     <>
@@ -298,43 +280,38 @@ function SendOptionsMenu({ requestId }: { requestId: string }) {
           Certificates not checked
         </Badge>
       )}
-      <Popover onOpenChange={(open) => !open && commitTimeout()}>
+      <Popover>
         <PopoverTrigger asChild>
-          <Button variant="ghost" size="sm" title="Options" aria-label="Options">
+          <Button variant="ghost" size="sm" aria-label="Options">
             <SlidersHorizontal />
             <span className="hidden @lg:inline">Options</span>
           </Button>
         </PopoverTrigger>
         <PopoverContent align="end" className="w-80 space-y-4">
-          <div className="flex items-center gap-3">
-            <Label htmlFor={`${id}-timeout`} className="flex-1 flex-col items-start gap-1">
+          <div className="flex items-center justify-between gap-3">
+            <label htmlFor={`${id}-timeout`} className="text-[13px] font-medium">
               Time limit
-              <span className="text-xs leading-4 font-normal text-muted-foreground">
+              <span className="block text-xs font-normal text-muted-foreground">
                 Stop waiting after this many seconds
               </span>
-            </Label>
-            <Input
+            </label>
+            <NumberField
               id={`${id}-timeout`}
-              type="number"
+              aria-label="Time limit in seconds"
+              value={timeoutSeconds}
               min={1}
               max={MAX_TIMEOUT}
-              value={timeoutText ?? timeoutSeconds}
-              onChange={(e) => setTimeoutText(e.target.value)}
-              onBlur={commitTimeout}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") commitTimeout();
-              }}
-              aria-label="Time limit in seconds"
-              className="w-20 text-center tabular-nums"
+              onChange={(seconds) => setSendOptions(requestId, { timeoutSeconds: seconds })}
+              className="w-[112px]"
             />
           </div>
-          <div className="flex items-center gap-3">
-            <Label htmlFor={`${id}-certificates`} className="flex-1 flex-col items-start gap-1">
+          <div className="flex items-center justify-between gap-3">
+            <label htmlFor={`${id}-certificates`} className="text-[13px] font-medium">
               Skip certificate checks
-              <span className="text-xs leading-4 font-normal text-muted-foreground">
+              <span className="block text-xs font-normal text-muted-foreground">
                 Only for servers you know, such as a local one
               </span>
-            </Label>
+            </label>
             <Switch
               id={`${id}-certificates`}
               checked={disableSslVerify}
@@ -342,8 +319,9 @@ function SendOptionsMenu({ requestId }: { requestId: string }) {
               aria-label="Skip certificate checks"
             />
           </div>
-          <p className="text-xs text-muted-foreground">
-            For this request, until you close Badami.
+          <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <Info className="size-3.5 shrink-0" />
+            For this request, until you close Badami
           </p>
         </PopoverContent>
       </Popover>

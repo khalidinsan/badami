@@ -1,31 +1,79 @@
-import { useState } from "react";
-import { Eye, EyeOff, Link2, Lock, Plus, Trash2, Variable } from "lucide-react";
+import { useEffect, useRef } from "react";
+import { AnimatePresence } from "framer-motion";
+import { Braces, Check, Eye, KeyRound, Lock, MoreHorizontal, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { DialogFoot } from "@/components/ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { PasswordInput } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { ScrollArea } from "@/components/ui/scroll-area";
+import type { MenuDef } from "@/components/ui/menu";
+import { ListRow, showFirstError } from "@/components/ui/motion";
+import { Notice, NoticeSlot } from "@/components/ui/notice";
 import { Switch } from "@/components/ui/switch";
-import { EmptyState, ErrorState, LoadingState } from "@/components/ui/view-state";
+import { EmptyState, LoadingState } from "@/components/ui/view-state";
+import type { ApiVariable } from "@/db/queries/api";
 import type { useVariableDraft } from "@/hooks/useVariableDraft";
-import { CredentialPicker } from "./CredentialPicker";
+import { errorText } from "@/lib/errors";
+import { cn } from "@/lib/utils";
 import { LinkedCredential } from "./LinkedCredential";
 
-interface VariableTableProps {
-  title: string;
-  draft: ReturnType<typeof useVariableDraft>;
-  onClose: () => void;
-}
+type Draft = ReturnType<typeof useVariableDraft>;
 
-/** The variables of an environment or collection, with Add, Save, and Cancel. */
-export function VariableTable({ title, draft, onClose }: VariableTableProps) {
-  const { rows, loadError, saving, dirty } = draft;
-  const [revealed, setRevealed] = useState<Record<string, boolean>>({});
-  /** The variable that gets a credential */
-  const [linkingId, setLinkingId] = useState<string | null>(null);
+const GRID = "grid grid-cols-[44px_minmax(0,1fr)_minmax(0,1.6fr)_32px] items-center gap-2";
+
+/** The variables of an environment or collection. */
+export function VariableTable({
+  title,
+  draft,
+  onLink,
+}: {
+  title: string;
+  draft: Draft;
+  /** Choose a credential for this variable */
+  onLink: (variable: ApiVariable) => void;
+}) {
+  const { rows, loadError, saving } = draft;
+  const root = useRef<HTMLDivElement>(null);
+  const unnamed = draft.checked && !!rows?.some((row) => !row.var_key.trim());
+  useEffect(() => {
+    if (unnamed) showFirstError(root.current);
+  }, [draft.checked]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const menu = (v: ApiVariable) => (): MenuDef => ({
+    groups: [
+      {
+        items: [
+          v.is_secret
+            ? {
+                label: "Mark as plain",
+                icon: Eye,
+                sub: "Shows the value on screen",
+                onSelect: () => draft.update(v.id, { is_secret: 0 }),
+              }
+            : {
+                label: "Mark as secret",
+                icon: Lock,
+                sub: "Hides the value on screen",
+                onSelect: () => draft.update(v.id, { is_secret: 1 }),
+              },
+          {
+            label: "Use a credential",
+            icon: KeyRound,
+            sub: "Reads it from Credentials",
+            onSelect: () => onLink(v),
+          },
+        ],
+      },
+    ],
+    danger: [{ label: "Remove", icon: Trash2, onSelect: () => draft.remove(v.id) }],
+  });
 
   const addButton = (
     <Button
-      variant="secondary"
+      type="button"
+      variant="ghost"
       size="sm"
+      className="text-blue-ink hover:text-blue-ink"
       onClick={draft.add}
       disabled={!rows || saving}
     >
@@ -35,40 +83,52 @@ export function VariableTable({ title, draft, onClose }: VariableTableProps) {
   );
 
   return (
-    <>
-      <div className="flex items-center justify-between gap-3 px-5 pt-1 pb-3">
-        <p className="truncate text-sm font-semibold">{title}</p>
+    <div ref={root} className="min-w-0">
+      <div className="flex h-8 items-center justify-between gap-3">
+        <p className="truncate text-[13px] font-semibold">{title}</p>
         {addButton}
       </div>
-
-      <ScrollArea className="h-[320px] flex-1 border-y border-border">
-        {loadError ? (
-          <ErrorState
-            compact
-            title="Couldn't load the variables"
-            error={loadError}
-            onRetry={() => void draft.reload()}
-          />
-        ) : !rows ? (
-          <LoadingState compact label="Loading variables" />
-        ) : rows.length === 0 ? (
-          <EmptyState compact icon={Variable} title="No variables yet" action={addButton} />
-        ) : (
-          <fieldset disabled={saving} className="px-3 py-3">
-            <div className="mb-1 grid grid-cols-[32px_1fr_1.5fr_auto] items-center gap-2 px-2 text-xs font-medium text-muted-foreground">
+      <NoticeSlot className="pb-2">
+        {draft.saveError !== null && (
+          <Notice title="Couldn't save the variables">{errorText(draft.saveError)}</Notice>
+        )}
+      </NoticeSlot>
+      {loadError ? (
+        <Notice
+          title="Couldn't load the variables"
+          action={
+            <Button size="sm" variant="outline" onClick={() => void draft.reload()}>
+              Try again
+            </Button>
+          }
+        >
+          {errorText(loadError)}
+        </Notice>
+      ) : !rows ? (
+        <LoadingState compact label="Loading variables" />
+      ) : (
+        <fieldset disabled={saving}>
+          {rows.length > 0 && (
+            <div className={cn(GRID, "pt-1 pb-1.5 text-xs font-medium text-muted-foreground")}>
               <span>Use</span>
-              <span className="px-1">Name</span>
-              <span className="px-1">Value</span>
-              <span className="w-[100px]" />
+              <span>Name</span>
+              <span>Value</span>
             </div>
-            <div className="space-y-1">
-              {rows.map((v, index) => {
-                const name = v.var_key || `variable ${index + 1}`;
-                return (
-                  <div
-                    key={v.id}
-                    className="grid grid-cols-[32px_1fr_1.5fr_auto] items-center gap-2 rounded-xl px-2 py-1 transition-colors hover:bg-well"
-                  >
+          )}
+          <AnimatePresence initial={false}>
+            {rows.map((v, index) => {
+              const name = v.var_key || `variable ${index + 1}`;
+              const missing = draft.checked && !v.var_key.trim();
+              const value = {
+                value: v.plain_value ?? "",
+                onChange: (e: { target: { value: string } }) => draft.update(v.id, { plain_value: e.target.value }),
+                placeholder: "Value",
+                "aria-label": `Value of ${name}`,
+                spellCheck: false,
+              };
+              return (
+                <ListRow key={v.id}>
+                  <div className={cn(GRID, "py-1")}>
                     <Switch
                       checked={v.enabled === 1}
                       onCheckedChange={(c) => draft.update(v.id, { enabled: c ? 1 : 0 })}
@@ -77,115 +137,92 @@ export function VariableTable({ title, draft, onClose }: VariableTableProps) {
                     <Input
                       value={v.var_key}
                       onChange={(e) => draft.update(v.id, { var_key: e.target.value })}
-                      placeholder="VARIABLE_NAME"
+                      placeholder={missing ? "Name it, or remove it" : "name"}
                       aria-label={`Name of ${name}`}
-                      className="h-8 font-mono md:text-xs"
+                      aria-invalid={missing || undefined}
+                      spellCheck={false}
+                      autoComplete="off"
+                      className="font-mono text-xs"
                     />
                     {v.credential_field ? (
                       <LinkedCredential
                         credentialId={v.credential_id}
                         field={v.credential_field}
-                        onUnlink={() =>
-                          draft.update(v.id, { credential_id: null, credential_field: null })
-                        }
+                        onUnlink={() => draft.update(v.id, { credential_id: null, credential_field: null })}
                       />
+                    ) : v.is_secret ? (
+                      <PasswordInput {...value} className="font-mono text-xs" />
                     ) : (
-                      <div className="flex min-w-0 gap-1">
-                        <Input
-                          type={v.is_secret && !revealed[v.id] ? "password" : "text"}
-                          value={v.plain_value ?? ""}
-                          onChange={(e) => draft.update(v.id, { plain_value: e.target.value })}
-                          placeholder="Value"
-                          aria-label={`Value of ${name}`}
-                          className="h-8 flex-1 md:text-xs"
-                        />
-                        {v.is_secret === 1 && (
-                          <Button
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label={`${revealed[v.id] ? "Hide" : "Show"} value of ${name}`}
-                            onClick={() =>
-                              setRevealed((r) => ({ ...r, [v.id]: !r[v.id] }))
-                            }
-                          >
-                            {revealed[v.id] ? (
-                              <EyeOff className="size-3.5" />
-                            ) : (
-                              <Eye className="size-3.5" />
-                            )}
-                          </Button>
-                        )}
-                      </div>
+                      <Input {...value} autoComplete="off" className="font-mono text-xs" />
                     )}
-                    <div className="flex items-center gap-0.5">
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        title={v.is_secret ? "Mark as plain" : "Mark as secret"}
-                        aria-label={`Mark ${name} as ${v.is_secret ? "plain" : "secret"}`}
-                        onClick={() => draft.update(v.id, { is_secret: v.is_secret ? 0 : 1 })}
-                      >
-                        {v.is_secret ? (
-                          <Lock className="size-3.5 text-almond-ink" />
-                        ) : (
-                          <Eye className="size-3.5 text-muted-foreground" />
-                        )}
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        title="Use a saved credential"
-                        aria-label={`Link ${name} to a credential`}
-                        onClick={() => setLinkingId(v.id)}
-                      >
-                        <Link2 className="size-3.5 text-muted-foreground" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        className="text-muted-foreground hover:bg-danger-soft hover:text-danger-ink"
-                        title="Remove"
-                        aria-label={`Remove ${name}`}
-                        onClick={() => draft.remove(v.id)}
-                      >
-                        <Trash2 className="size-3.5" />
-                      </Button>
-                    </div>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          className="text-muted-foreground data-[state=open]:bg-track"
+                          aria-label={`More actions for ${name}`}
+                        >
+                          <MoreHorizontal />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" menu={menu(v)} />
+                    </DropdownMenu>
                   </div>
-                );
-              })}
-            </div>
-          </fieldset>
-        )}
-      </ScrollArea>
+                </ListRow>
+              );
+            })}
+          </AnimatePresence>
+          {rows.length === 0 && <EmptyState compact icon={Braces} title="No variables yet" action={addButton} />}
+        </fieldset>
+      )}
+    </div>
+  );
+}
 
-      <div className="flex justify-end gap-2 px-5 py-3.5">
-        <Button variant="ghost" onClick={onClose} disabled={saving}>
-          {dirty ? "Discard" : "Close"}
+/** Only Close while nothing changed. */
+export function VariableFoot({ draft, onLeave, onSaved }: { draft: Draft; onLeave: () => void; onSaved: () => void }) {
+  return (
+    <DialogFoot
+      left={
+        <span role="status" className="flex items-center gap-1.5 pl-2 text-xs text-ink-2">
+          {draft.dirty ? (
+            <>
+              <span className="size-2 rounded-full bg-almond" />
+              Not saved yet
+            </>
+          ) : (
+            draft.rows && (
+              <>
+                <Check className="size-3.5 text-success-ink" />
+                All saved
+              </>
+            )
+          )}
+        </span>
+      }
+    >
+      {draft.dirty ? (
+        <>
+          <Button type="button" variant="ghost" onClick={onLeave} disabled={draft.saving}>
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            loading={draft.saving}
+            onClick={async () => {
+              if (await draft.save()) onSaved();
+            }}
+          >
+            {draft.saving ? "Saving" : "Save changes"}
+          </Button>
+        </>
+      ) : (
+        <Button type="button" variant="secondary" onClick={onLeave}>
+          Close
         </Button>
-        <Button
-          loading={saving}
-          disabled={!dirty}
-          onClick={async () => {
-            if (await draft.save()) onClose();
-          }}
-        >
-          {saving ? "Saving" : dirty ? "Save changes" : "Nothing to save"}
-        </Button>
-      </div>
-
-      <CredentialPicker
-        open={linkingId !== null}
-        onClose={() => setLinkingId(null)}
-        onSelect={(credential, fieldKey) => {
-          if (!linkingId) return;
-          draft.update(linkingId, {
-            credential_id: credential.id,
-            credential_field: fieldKey,
-            plain_value: null,
-          });
-        }}
-      />
-    </>
+      )}
+    </DialogFoot>
   );
 }

@@ -1,19 +1,21 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Copy, RotateCcw, SquareArrowOutUpRight } from "lucide-react";
-import { toast } from "sonner";
+import { ArrowLeft, ExternalLink, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { ErrorState, LoadingState } from "@/components/ui/view-state";
+import { CopyButton } from "@/components/ui/copy-button";
+import { Notice } from "@/components/ui/notice";
+import { LoadingState } from "@/components/ui/view-state";
 import { getHistoryEntry, HISTORY_BODY_LIMIT } from "@/db/queries/api";
-import { requestOfEntry, restoreFromHistory } from "@/hooks/useApiHistory";
+import { requestOfEntry } from "@/hooks/useApiHistory";
 import { isFormBody, parseBodyType, parseRows } from "@/lib/apiRequest";
 import { generateCurl } from "@/lib/curlExporter";
 import { formatDateTime } from "@/lib/dateUtils";
-import { toastError } from "@/lib/errors";
+import { errorText, toastError } from "@/lib/errors";
 import { cn } from "@/lib/utils";
 import { findRequest, useApiStore } from "@/stores/apiStore";
 import type { KeyValueEntry, SendRequestResponse } from "@/types/api";
 import type { ApiHistoryRow } from "@/types/db";
 import { MethodBadge } from "./badges";
+import { restoreEntry } from "./HistoryPanel";
 import { ResponseDetails, type ResponseTab } from "./tabs/ResponseDetails";
 import { RequestFailure } from "./tabs/ResponseStates";
 
@@ -77,30 +79,10 @@ export function HistoryDetail({ entryId, onBack }: HistoryDetailProps) {
     if (!entry) return;
     setRestoring(true);
     try {
-      const hasAuth = await restoreFromHistory(entry);
-      toast.success("Restored as a new request", {
-        description: hasAuth
-          ? undefined
-          : "History doesn't keep auth settings. Enter them again in the Auth tab.",
-      });
+      await restoreEntry(entry);
     } catch (err) {
       toastError("Couldn't restore the request", err);
       setRestoring(false);
-    }
-  };
-
-  const handleCopyCurl = async () => {
-    if (!entry) return;
-    try {
-      await navigator.clipboard.writeText(generateCurl(requestOfEntry(entry)));
-      toast.success("cURL copied to clipboard", {
-        description:
-          (entry.auth_type ?? "none") === "none"
-            ? undefined
-            : "Without auth, because history doesn't keep auth settings.",
-      });
-    } catch (err) {
-      toastError("Couldn't copy the cURL command", err);
     }
   };
 
@@ -111,24 +93,19 @@ export function HistoryDetail({ entryId, onBack }: HistoryDetailProps) {
         className="surface-card flex max-h-[45%] shrink-0 flex-col overflow-hidden"
       >
         <div className="flex shrink-0 flex-wrap items-center gap-1.5 px-3 pt-3 pb-2">
-          <Button variant="ghost" size="sm" onClick={onBack} autoFocus>
+          <Button variant="ghost" size="sm" className="text-blue-ink hover:text-blue-ink" onClick={onBack} autoFocus>
             <ArrowLeft />
             History
           </Button>
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
-            <Button
-              variant="ghost"
-              size="sm"
-              title="Copy as cURL"
-              disabled={!entry}
-              onClick={handleCopyCurl}
-            >
-              <Copy />
-              cURL
-            </Button>
+            {entry && (
+              <CopyButton text={() => generateCurl(requestOfEntry(entry))} label="Copy as cURL">
+                cURL
+              </CopyButton>
+            )}
             {original && (
               <Button variant="secondary" size="sm" onClick={() => selectRequest(original.id)}>
-                <SquareArrowOutUpRight />
+                <ExternalLink />
                 Open request
               </Button>
             )}
@@ -145,11 +122,17 @@ export function HistoryDetail({ entryId, onBack }: HistoryDetailProps) {
           </div>
         </div>
         {error ? (
-          <ErrorState
-            title="Couldn't open the history entry"
-            error={error}
-            onRetry={() => void load()}
-          />
+          <Notice
+            title="Couldn't open the entry"
+            className="mx-4 mb-4"
+            action={
+              <Button size="sm" variant="outline" onClick={() => void load()}>
+                Try again
+              </Button>
+            }
+          >
+            {errorText(error)}
+          </Notice>
         ) : !entry ? (
           <LoadingState compact label="Loading entry" />
         ) : (
@@ -193,6 +176,11 @@ function SentRequest({ entry }: { entry: ApiHistoryRow }) {
           {formatDateTime(entry.sent_at)}
         </span>
       </div>
+      {(entry.auth_type ?? "none") !== "none" && (
+        <p className="text-xs text-muted-foreground">
+          Sent with auth. History doesn't keep its settings, so they aren't in the cURL command either.
+        </p>
+      )}
       <Rows title="Params" rows={parseRows(entry.params)} />
       <Rows title="Headers" rows={parseRows(entry.request_headers)} />
       {isForm && <Rows title="Form fields" rows={parseRows(entry.request_body)} />}

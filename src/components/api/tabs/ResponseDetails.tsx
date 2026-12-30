@@ -1,9 +1,11 @@
-import { memo, useMemo } from "react";
+import { memo, useMemo, useState } from "react";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
 import { save } from "@tauri-apps/plugin-dialog";
-import { Copy, Download, FileQuestion } from "lucide-react";
+import { CircleAlert, Cookie, Download, File, FileX2, List } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { CopyButton } from "@/components/ui/copy-button";
+import { Tip } from "@/components/ui/tooltip";
 import { EmptyState } from "@/components/ui/view-state";
 import { toastError } from "@/lib/errors";
 import { formatJson } from "@/lib/formatJson";
@@ -62,29 +64,22 @@ export const ResponseDetails = memo(function ResponseDetails({
   const partial = response.truncated || response.is_binary;
   const notes = [
     response.truncated && partialNote,
-    large && "Large response. Formatting is off.",
-  ].filter(Boolean);
+    large && "Large answer. Formatting is off.",
+  ].filter((note) => note !== false);
 
-  const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-      toast.success(
-        response.truncated ? "Copied the part that is shown" : "Response copied to clipboard",
-      );
-    } catch (err) {
-      toastError("Couldn't copy the response", err);
-    }
-  };
-
+  const [saving, setSaving] = useState(false);
   const handleSave = async () => {
     try {
       const path = await save({ defaultPath: `response.${fileExtension(response, language)}` });
       if (!path) return;
+      setSaving(true);
       if (partial && saveFull) await saveFull(path);
       else await writeTextFile(path, response.body);
-      toast.success("Response saved");
+      toast.success("Answer saved", { description: path.split(/[\\/]/).pop() });
     } catch (err) {
-      toastError("Couldn't save the response", err);
+      toastError("Couldn't save the answer", err, () => void handleSave());
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -131,45 +126,43 @@ export const ResponseDetails = memo(function ResponseDetails({
             </button>
           ))}
           <div className="mx-1 h-4 w-px bg-white/15" />
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            onClick={handleCopy}
-            disabled={!response.body}
-            title={response.body ? "Copy response body" : "There is no text to copy"}
-            aria-label="Copy response body"
-          >
-            <Copy className="size-3.5" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            onClick={handleSave}
-            disabled={response.body_size === 0 || (partial && !saveFull)}
-            title="Save response as file"
-            aria-label="Save response as file"
-          >
-            <Download className="size-3.5" />
-          </Button>
+          {response.body && (
+            <Tip label={response.truncated ? "Copy the part that is shown" : "Copy the body"} side="bottom">
+              <CopyButton text={text} label="Copy response body" />
+            </Tip>
+          )}
+          {response.body_size > 0 && (!partial || saveFull) && (
+            <Tip label="Save as a file" side="bottom">
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                loading={saving}
+                onClick={() => void handleSave()}
+                aria-label={saving ? "Saving" : "Save response as file"}
+              >
+                <Download />
+              </Button>
+            </Tip>
+          )}
         </div>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-auto">
+      <div key={activeTab} className="motion-page flex min-h-0 flex-1 flex-col overflow-auto">
         {activeTab === "body" &&
           (response.body_size === 0 ? (
-            <EmptyState compact title="The response has no body" className="m-auto" />
+            <EmptyState compact icon={FileX2} title="The answer has no body" className="m-auto" />
           ) : response.is_binary ? (
             <EmptyState
               compact
-              icon={FileQuestion}
-              title="Binary response"
-              description={saveFull ? "It can't be shown as text. Save it as a file to open it." : partialNote}
+              icon={File}
+              title="This isn't text"
+              description={saveFull ? "Save it as a file to open it." : partialNote}
               className="m-auto"
               action={
                 saveFull && (
-                  <Button size="sm" variant="secondary" onClick={handleSave}>
+                  <Button size="sm" variant="secondary" loading={saving} onClick={() => void handleSave()}>
                     <Download />
-                    Save as file
+                    {saving ? "Saving" : "Save as a file"}
                   </Button>
                 )
               }
@@ -177,9 +170,14 @@ export const ResponseDetails = memo(function ResponseDetails({
           ) : (
             <>
               {notes.length > 0 && (
-                <p className="mx-5 mb-1 shrink-0 rounded-xl bg-warning-soft px-3 py-2 text-xs text-warning-ink">
-                  {notes.join(" ")}
-                </p>
+                <ul role="status" className="mx-5 mb-1 shrink-0 space-y-1 text-xs text-[#ffc98f]">
+                  {notes.map((note) => (
+                    <li key={note} className="flex items-center gap-2">
+                      <CircleAlert className="size-3.5 shrink-0" />
+                      {note}
+                    </li>
+                  ))}
+                </ul>
               )}
               <CodeEditor
                 value={text}
@@ -196,14 +194,16 @@ export const ResponseDetails = memo(function ResponseDetails({
 
         {activeTab === "headers" && (
           <Table
-            empty="No response headers"
+            empty="The answer has no headers"
+            icon={List}
             columns={["Header", "Value"]}
             rows={response.headers.map((h) => [h.key, h.value])}
           />
         )}
         {activeTab === "cookies" && (
           <Table
-            empty="No cookies received"
+            empty="The answer set no cookies"
+            icon={Cookie}
             columns={["Name", "Value", "Domain"]}
             rows={response.cookies.map((c) => [c.name, c.value, c.domain])}
           />
@@ -213,8 +213,18 @@ export const ResponseDetails = memo(function ResponseDetails({
   );
 });
 
-function Table({ empty, columns, rows }: { empty: string; columns: string[]; rows: string[][] }) {
-  if (rows.length === 0) return <EmptyState compact title={empty} className="m-auto" />;
+function Table({
+  empty,
+  icon,
+  columns,
+  rows,
+}: {
+  empty: string;
+  icon: typeof List;
+  columns: string[];
+  rows: string[][];
+}) {
+  if (rows.length === 0) return <EmptyState compact icon={icon} title={empty} className="m-auto" />;
   return (
     <div className="px-5 pt-1 pb-24">
       <table className="w-full text-xs">

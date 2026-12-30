@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
-import { ArrowLeft, Download, History, PanelLeft, Plus } from "lucide-react";
+import { ArrowLeft, Download, History, Layers, PanelLeft, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
+import { Tip } from "@/components/ui/tooltip";
 import { EmptyState } from "@/components/ui/view-state";
 import { useApiCollections } from "@/hooks/useApiCollections";
 import { findRequest, useApiStore } from "@/stores/apiStore";
@@ -64,7 +65,10 @@ export function ApiWorkspace({
   const handleNewCollection = () =>
     askName({
       title: "New collection",
-      confirmLabel: "Create",
+      description: "Keeps requests that belong together.",
+      icon: Layers,
+      placeholder: "Kopi Shop API",
+      confirmLabel: "Create collection",
       onSubmit: async (name) => {
         const { createCollection, reveal } = useApiStore.getState();
         reveal(await createCollection({ name, project_id: projectId ?? null }));
@@ -109,15 +113,16 @@ export function ApiWorkspace({
   const actions = (
     <>
       {onToggleSidebar && !narrow && (
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={onToggleSidebar}
-          title={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
-          aria-label={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
-        >
-          <PanelLeft />
-        </Button>
+        <Tip label={sidebarOpen ? "Hide sidebar" : "Show sidebar"} side="bottom">
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={onToggleSidebar}
+            aria-label={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
+          >
+            <PanelLeft />
+          </Button>
+        </Tip>
       )}
       <Button
         variant={showHistory ? "secondary" : "ghost"}
@@ -139,15 +144,16 @@ export function ApiWorkspace({
   else if (collection) subtitle = projectName ? `Collection in ${projectName}` : "Collection";
 
   const back = narrow && somethingOpen && (
-    <Button
-      variant="ghost"
-      size="icon-sm"
-      aria-label={showHistory ? "Close history" : "Back to all requests"}
-      title={showHistory ? "Close history" : "Back to all requests"}
-      onClick={goBack}
-    >
-      <ArrowLeft />
-    </Button>
+    <Tip label={showHistory ? "Close history" : "Back to all requests"} side="bottom">
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label={showHistory ? "Close history" : "Back to all requests"}
+        onClick={goBack}
+      >
+        <ArrowLeft />
+      </Button>
+    </Tip>
   );
 
   return (
@@ -202,7 +208,10 @@ export function ApiWorkspace({
           />
         </motion.div>
 
-        <div className={cn("min-w-0 flex-1", narrow && showList && "hidden")}>
+        <div
+          key={showHistory ? "history" : selected ? "request" : "none"}
+          className={cn("motion-page min-w-0 flex-1", narrow && showList && "hidden")}
+        >
           {showHistory ? (
             <HistoryPanel projectId={projectId} onClose={() => setShowHistory(false)} />
           ) : selected ? (
@@ -235,6 +244,18 @@ export function ApiWorkspace({
                     title="Pick a request"
                     description="Choose one in the list, or add a new one from the menu of a collection."
                     className="min-h-full"
+                    action={
+                      <div className="flex flex-wrap justify-center gap-2.5 pt-2">
+                        <Button onClick={handleNewCollection}>
+                          <Plus />
+                          New collection
+                        </Button>
+                        <Button variant="secondary" onClick={() => setImportOpen(true)}>
+                          <Download />
+                          Import
+                        </Button>
+                      </div>
+                    }
                   />
                 ))}
             </div>

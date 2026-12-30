@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
@@ -8,7 +9,22 @@ const METHOD_VARIANTS: Record<string, "success" | "default" | "warning" | "destr
   PATCH: "warning",
   DELETE: "destructive",
 };
+/** What a method does, in a word or two */
+export const METHOD_WORDS: Record<string, string> = {
+  GET: "Read",
+  POST: "Create",
+  PUT: "Replace",
+  PATCH: "Change a part",
+  DELETE: "Remove",
+  HEAD: "Only the headers",
+  OPTIONS: "What is allowed",
+};
 const SHORT_NAMES: Record<string, string> = { DELETE: "DEL", OPTIONS: "OPT" };
+
+/** The badges of a list, all as wide as the widest, so the words beside them line up */
+export function BadgeSlot({ children }: { children: ReactNode }) {
+  return <span className="flex w-[68px] shrink-0">{children}</span>;
+}
 
 export function MethodBadge({
   method,
