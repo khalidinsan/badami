@@ -11,7 +11,8 @@ export type DataKind =
   | "credentials"
   | "connections"
   | "api"
-  | "notifications";
+  | "notifications"
+  | "shelf";
 
 export interface DataChange {
   /** "all" after a sync brought in changes from another device */

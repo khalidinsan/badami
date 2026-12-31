@@ -11,9 +11,11 @@
 import { Route as rootRouteImport } from "./routes/__root"
 import { Route as TodayRouteImport } from "./routes/today"
 import { Route as SearchRouteImport } from "./routes/search"
+import { Route as QuickAddRouteImport } from "./routes/quick-add"
 import { Route as IndexRouteImport } from "./routes/index"
 import { Route as TasksIndexRouteImport } from "./routes/tasks/index"
 import { Route as StatsIndexRouteImport } from "./routes/stats/index"
+import { Route as ShelfIndexRouteImport } from "./routes/shelf/index"
 import { Route as SettingsIndexRouteImport } from "./routes/settings/index"
 import { Route as ServersIndexRouteImport } from "./routes/servers/index"
 import { Route as ProjectsIndexRouteImport } from "./routes/projects/index"
@@ -39,6 +41,11 @@ const SearchRoute = SearchRouteImport.update({
   path: "/search",
   getParentRoute: () => rootRouteImport,
 } as any)
+const QuickAddRoute = QuickAddRouteImport.update({
+  id: "/quick-add",
+  path: "/quick-add",
+  getParentRoute: () => rootRouteImport,
+} as any)
 const IndexRoute = IndexRouteImport.update({
   id: "/",
   path: "/",
@@ -52,6 +59,11 @@ const TasksIndexRoute = TasksIndexRouteImport.update({
 const StatsIndexRoute = StatsIndexRouteImport.update({
   id: "/stats/",
   path: "/stats/",
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ShelfIndexRoute = ShelfIndexRouteImport.update({
+  id: "/shelf/",
+  path: "/shelf/",
   getParentRoute: () => rootRouteImport,
 } as any)
 const SettingsIndexRoute = SettingsIndexRouteImport.update({
@@ -128,6 +140,7 @@ const ProjectsProjectIdPagesPageIdRoute =
 
 export interface FileRoutesByFullPath {
   "/": typeof IndexRoute
+  "/quick-add": typeof QuickAddRoute
   "/search": typeof SearchRoute
   "/today": typeof TodayRoute
   "/projects/$projectId": typeof ProjectsProjectIdRouteWithChildren
@@ -142,6 +155,7 @@ export interface FileRoutesByFullPath {
   "/projects/": typeof ProjectsIndexRoute
   "/servers/": typeof ServersIndexRoute
   "/settings/": typeof SettingsIndexRoute
+  "/shelf/": typeof ShelfIndexRoute
   "/stats/": typeof StatsIndexRoute
   "/tasks/": typeof TasksIndexRoute
   "/projects/$projectId/": typeof ProjectsProjectIdIndexRoute
@@ -149,6 +163,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   "/": typeof IndexRoute
+  "/quick-add": typeof QuickAddRoute
   "/search": typeof SearchRoute
   "/today": typeof TodayRoute
   "/about": typeof AboutIndexRoute
@@ -162,6 +177,7 @@ export interface FileRoutesByTo {
   "/projects": typeof ProjectsIndexRoute
   "/servers": typeof ServersIndexRoute
   "/settings": typeof SettingsIndexRoute
+  "/shelf": typeof ShelfIndexRoute
   "/stats": typeof StatsIndexRoute
   "/tasks": typeof TasksIndexRoute
   "/projects/$projectId": typeof ProjectsProjectIdIndexRoute
@@ -170,6 +186,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   "/": typeof IndexRoute
+  "/quick-add": typeof QuickAddRoute
   "/search": typeof SearchRoute
   "/today": typeof TodayRoute
   "/projects/$projectId": typeof ProjectsProjectIdRouteWithChildren
@@ -184,6 +201,7 @@ export interface FileRoutesById {
   "/projects/": typeof ProjectsIndexRoute
   "/servers/": typeof ServersIndexRoute
   "/settings/": typeof SettingsIndexRoute
+  "/shelf/": typeof ShelfIndexRoute
   "/stats/": typeof StatsIndexRoute
   "/tasks/": typeof TasksIndexRoute
   "/projects/$projectId/": typeof ProjectsProjectIdIndexRoute
@@ -193,6 +211,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | "/"
+    | "/quick-add"
     | "/search"
     | "/today"
     | "/projects/$projectId"
@@ -207,6 +226,7 @@ export interface FileRouteTypes {
     | "/projects/"
     | "/servers/"
     | "/settings/"
+    | "/shelf/"
     | "/stats/"
     | "/tasks/"
     | "/projects/$projectId/"
@@ -214,6 +234,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | "/"
+    | "/quick-add"
     | "/search"
     | "/today"
     | "/about"
@@ -227,6 +248,7 @@ export interface FileRouteTypes {
     | "/projects"
     | "/servers"
     | "/settings"
+    | "/shelf"
     | "/stats"
     | "/tasks"
     | "/projects/$projectId"
@@ -234,6 +256,7 @@ export interface FileRouteTypes {
   id:
     | "__root__"
     | "/"
+    | "/quick-add"
     | "/search"
     | "/today"
     | "/projects/$projectId"
@@ -248,6 +271,7 @@ export interface FileRouteTypes {
     | "/projects/"
     | "/servers/"
     | "/settings/"
+    | "/shelf/"
     | "/stats/"
     | "/tasks/"
     | "/projects/$projectId/"
@@ -256,6 +280,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  QuickAddRoute: typeof QuickAddRoute
   SearchRoute: typeof SearchRoute
   TodayRoute: typeof TodayRoute
   ProjectsProjectIdRoute: typeof ProjectsProjectIdRouteWithChildren
@@ -270,6 +295,7 @@ export interface RootRouteChildren {
   ProjectsIndexRoute: typeof ProjectsIndexRoute
   ServersIndexRoute: typeof ServersIndexRoute
   SettingsIndexRoute: typeof SettingsIndexRoute
+  ShelfIndexRoute: typeof ShelfIndexRoute
   StatsIndexRoute: typeof StatsIndexRoute
   TasksIndexRoute: typeof TasksIndexRoute
 }
@@ -288,6 +314,13 @@ declare module "@tanstack/react-router" {
       path: "/search"
       fullPath: "/search"
       preLoaderRoute: typeof SearchRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/quick-add": {
+      id: "/quick-add"
+      path: "/quick-add"
+      fullPath: "/quick-add"
+      preLoaderRoute: typeof QuickAddRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/": {
@@ -309,6 +342,13 @@ declare module "@tanstack/react-router" {
       path: "/stats"
       fullPath: "/stats/"
       preLoaderRoute: typeof StatsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    "/shelf/": {
+      id: "/shelf/"
+      path: "/shelf"
+      fullPath: "/shelf/"
+      preLoaderRoute: typeof ShelfIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     "/settings/": {
@@ -427,6 +467,7 @@ const ProjectsProjectIdRouteWithChildren =
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  QuickAddRoute: QuickAddRoute,
   SearchRoute: SearchRoute,
   TodayRoute: TodayRoute,
   ProjectsProjectIdRoute: ProjectsProjectIdRouteWithChildren,
@@ -441,6 +482,7 @@ const rootRouteChildren: RootRouteChildren = {
   ProjectsIndexRoute: ProjectsIndexRoute,
   ServersIndexRoute: ServersIndexRoute,
   SettingsIndexRoute: SettingsIndexRoute,
+  ShelfIndexRoute: ShelfIndexRoute,
   StatsIndexRoute: StatsIndexRoute,
   TasksIndexRoute: TasksIndexRoute,
 }

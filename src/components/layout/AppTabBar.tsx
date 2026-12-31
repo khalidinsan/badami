@@ -13,6 +13,7 @@ import {
   BarChart3,
   Settings,
   Info,
+  Package,
   Plus,
   Pin,
   ChevronLeft,
@@ -64,6 +65,7 @@ import { TOOLBAR_BUTTON } from "./toolbarButton";
 
 const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   House,
+  Package,
   CalendarDays,
   FolderKanban,
   CheckSquare,

@@ -29,6 +29,7 @@ import migration024 from "./migrations/024_api_history_request.sql?raw";
 import migration025 from "./migrations/025_device_settings.sql?raw";
 import migration026 from "./migrations/026_rebuild_pomodoro_sessions.sql?raw";
 import migration027 from "./migrations/027_vault_v2.sql?raw";
+import migration028 from "./migrations/028_shelf.sql?raw";
 
 /** How sync is doing. Also the payload of the "sync-status-changed" event. */
 export interface SyncStatusReport {
@@ -85,6 +86,7 @@ export async function initDatabase(): Promise<DbInitResult> {
     migration025,
     migration026,
     migration027,
+    migration028,
   ];
 
   return await invoke<DbInitResult>("db_init", { migrations });

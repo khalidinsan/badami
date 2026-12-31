@@ -5,6 +5,7 @@ import { v4 as uuidv4 } from "uuid";
 
 export type AppTabType =
   | "home"
+  | "shelf"
   | "planning"
   | "projects"
   | "project"
@@ -108,6 +109,7 @@ const DEFAULT_TAB: AppTab = {
 
 const PAGES: Record<string, Pick<AppTab, "type" | "title" | "icon">> = {
   home: { type: "home", title: "Home", icon: "House" },
+  shelf: { type: "shelf", title: "Shelf", icon: "Package" },
   planning: { type: "planning", title: "Planning", icon: "CalendarDays" },
   projects: { type: "projects", title: "Projects", icon: "FolderKanban" },
   tasks: { type: "tasks", title: "Tasks", icon: "CheckSquare" },

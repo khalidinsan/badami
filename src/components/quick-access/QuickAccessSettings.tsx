@@ -76,7 +76,10 @@ export function QuickAccessSettings() {
               failure={shortcutProblem ? { text: shortcutProblem } : null}
             >
               <ShortcutRecorder
+                name="Quick Access"
                 shortcut={status.shortcut}
+                setShortcut={quickAccess.setShortcut}
+                pauseShortcut={quickAccess.pauseShortcut}
                 onRecording={setRecording}
                 onError={setShortcutError}
                 onSaved={(next) => {

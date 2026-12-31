@@ -14,6 +14,7 @@ import { ITEM_KINDS, type ItemKind, type ToolModule, type ToolSpec } from "./typ
 const PAGES = [
   "today",
   "home",
+  "shelf",
   "planning",
   "projects",
   "tasks",
@@ -41,6 +42,7 @@ const SECTIONS: Record<SettingsSectionId, string> = {
   vault: "Credential Vault",
   browser: "Browser extension",
   quickaccess: "Quick Access",
+  quickadd: "Quick add",
   pem: "PEM Keys",
 };
 

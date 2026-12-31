@@ -14,6 +14,7 @@ export type SettingsSectionId =
   | "vault"
   | "browser"
   | "quickaccess"
+  | "quickadd"
   | "pem";
 
 export const useSettingsSection = create<{ section: SettingsSectionId }>(() => ({

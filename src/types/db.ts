@@ -35,6 +35,7 @@ export interface Database {
   ai_conversations: AiConversationTable;
   ai_messages: AiMessageTable;
   notifications: NotificationTable;
+  shelf_items: ShelfItemTable;
   local_dev_settings: LocalDevSettingTable;
   local_dev_binaries: LocalDevBinaryTable;
   local_dev_services: LocalDevServiceTable;
@@ -126,6 +127,21 @@ export type ProjectCategoryRow = Selectable<ProjectCategoryTable>;
 export type NewProject = Insertable<ProjectTable>;
 export type ProjectUpdate = Updateable<ProjectTable>;
 export type ProjectRow = Selectable<ProjectTable>;
+
+export interface ShelfItemTable {
+  id: string;
+  title: string;
+  /** Note under the title, as BlockNote JSON */
+  content: ColumnType<string | null, string | null, string | null>;
+  url: ColumnType<string | null, string | null, string | null>;
+  /** JSON of `StoredFile[]` */
+  files: ColumnType<string, string | undefined, string>;
+  /** typed | pasted | dropped */
+  source: ColumnType<string, string | undefined, string>;
+  created_at: string;
+  updated_at: string;
+}
+export type ShelfItemRow = Selectable<ShelfItemTable>;
 
 export type NewPage = Insertable<PageTable>;
 export type PageUpdate = Updateable<PageTable>;

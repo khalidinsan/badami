@@ -131,6 +131,11 @@ export function OnboardingDialog() {
                     </button>
                   ))}
               </div>
+              {page === 1 && (
+                <p className="mt-4 text-[13px] text-ink-2 [@media(max-height:620px)]:mt-1.5">
+                  Press {isMacOS() ? "⌘ ⇧ J" : "Ctrl+Shift+J"} in any app to write down a task, or keep something for later.
+                </p>
+              )}
             </StepSlide>
           </div>
 

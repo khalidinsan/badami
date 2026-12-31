@@ -6,6 +6,7 @@ import { TabActiveProvider } from "./TabActive";
 
 // Lazy-loaded page components from route files
 const HomePage = lazy(() => import("@/routes/home/index").then((m) => ({ default: m.HomePage })));
+const ShelfPage = lazy(() => import("@/routes/shelf/index").then((m) => ({ default: m.ShelfPage })));
 const PlanningPage = lazy(() => import("@/routes/planning/index").then((m) => ({ default: m.PlanningPage })));
 const ProjectsPage = lazy(() => import("@/routes/projects/index").then((m) => ({ default: m.ProjectsPage })));
 const TasksPage = lazy(() => import("@/routes/tasks/index").then((m) => ({ default: m.TasksPage })));
@@ -23,6 +24,7 @@ type SimplePageComponent = React.LazyExoticComponent<() => React.JSX.Element>;
 
 const TAB_COMPONENT_MAP: Partial<Record<AppTabType, SimplePageComponent>> = {
   home: HomePage,
+  shelf: ShelfPage,
   planning: PlanningPage,
   projects: ProjectsPage,
   tasks: TasksPage,
@@ -40,6 +42,7 @@ const TAB_COMPONENT_MAP: Partial<Record<AppTabType, SimplePageComponent>> = {
 
 const TAB_LABELS: Partial<Record<AppTabType, string>> = {
   home: "Home",
+  shelf: "Shelf",
   planning: "Planning",
   projects: "Projects",
   tasks: "Tasks",

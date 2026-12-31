@@ -2,16 +2,24 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Keys } from "@/components/ui/keys";
 import { errorText } from "@/lib/errors";
-import { quickAccess, shortcutFromKeys, shortcutKeys, type Status } from "./api";
+import { shortcutFromKeys, shortcutKeys } from "./api";
 
 /** Shows the shortcut, and records a new one. */
-export function ShortcutRecorder({
+export function ShortcutRecorder<Status>({
+  name,
   shortcut,
+  setShortcut,
+  pauseShortcut,
   onSaved,
   onRecording,
   onError,
 }: {
+  /** What it opens, such as "Quick Access" */
+  name: string;
   shortcut: string;
+  /** Rejects with the reason when it can't be used */
+  setShortcut: (shortcut: string) => Promise<Status>;
+  pauseShortcut: (paused: boolean) => Promise<void>;
   onSaved: (status: Status) => void;
   onRecording: (recording: boolean) => void;
   /** Why a combination can't be used, or empty when a new try starts */
@@ -28,7 +36,7 @@ export function ShortcutRecorder({
     if (!recording) return;
     let done = false;
     // Otherwise the present shortcut would open the window
-    const paused = quickAccess.pauseShortcut(true).catch(() => {});
+    const paused = pauseShortcut(true).catch(() => {});
 
     const onKeyDown = async (e: KeyboardEvent) => {
       e.preventDefault();
@@ -41,7 +49,7 @@ export function ShortcutRecorder({
       done = true;
       try {
         await paused;
-        onSaved(await quickAccess.setShortcut(text));
+        onSaved(await setShortcut(text));
       } catch (err) {
         onError(errorText(err));
       }
@@ -63,9 +71,9 @@ export function ShortcutRecorder({
       window.removeEventListener("keyup", onKeyUp, true);
       window.removeEventListener("blur", onBlur);
       setPressed("");
-      void paused.then(() => quickAccess.pauseShortcut(false)).catch(() => {});
+      void paused.then(() => pauseShortcut(false)).catch(() => {});
     };
-    // The callbacks only set state
+    // The callbacks only set state or call Rust
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [recording]);
 
@@ -84,7 +92,7 @@ export function ShortcutRecorder({
       <Button
         size="sm"
         variant={recording ? "ghost" : "secondary"}
-        aria-label={recording ? "Cancel recording" : "Change the Quick Access shortcut"}
+        aria-label={recording ? "Cancel recording" : `Change the ${name} shortcut`}
         onClick={() => {
           onError("");
           setRecording(!recording);

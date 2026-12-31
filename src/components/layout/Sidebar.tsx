@@ -20,6 +20,7 @@ import { useLocalDevStore } from "@/stores/localDevStore";
 import { useServerSessionStore } from "@/stores/serverSessionStore";
 import { useTaskStore } from "@/stores/taskStore";
 import { getExpiryBadgeCount } from "@/hooks/useExpiryCheck";
+import { useShelfCount } from "@/hooks/useShelf";
 import { useToday } from "@/hooks/useToday";
 import { SyncStatusIndicator } from "@/components/sync/SyncStatusIndicator";
 import { useAppTabStore } from "@/stores/appTabStore";
@@ -33,6 +34,8 @@ import { openPage, useHasLocalDev, usePageGroups, type NavItem } from "./pages";
 const ROW =
   "relative flex h-9 w-full items-center gap-2.5 rounded-xl text-left text-sm transition-[color,background-color,padding,scale] duration-200 ease-out outline-none focus-visible:ring-2 focus-visible:ring-ring/50 [@media(max-height:560px)]:h-8";
 const QUIET_ROW = "text-ink-2 hover:bg-card/50 hover:text-foreground";
+
+const BADGE_TONE = { almond: "bg-almond-soft text-almond-ink", blue: "bg-blue-soft text-blue-ink" };
 
 const TONE_DOT: Record<StatusTone, string> = {
   ok: "bg-success",
@@ -94,7 +97,7 @@ interface NavLinkProps {
   isActive: boolean;
   collapsed: boolean;
   onCollapsedChange: (collapsed: boolean) => void;
-  badge?: { count: number; label: string; attention?: boolean };
+  badge?: { count: number; label: string; tone?: "almond" | "blue" };
 }
 
 function NavLink({ item, isActive, collapsed, onCollapsedChange, badge }: NavLinkProps) {
@@ -164,7 +167,7 @@ function NavLink({ item, isActive, collapsed, onCollapsedChange, badge }: NavLin
                   aria-label={badge.label}
                   className={cn(
                     "relative grid h-[18px] min-w-[18px] place-items-center rounded-full px-1.5 text-[11px] font-semibold tabular-nums",
-                    badge.attention ? "bg-almond-soft text-almond-ink" : "bg-track text-ink-2",
+                    badge.tone ? BADGE_TONE[badge.tone] : "bg-track text-ink-2",
                     collapsed && "absolute top-0 right-0.5 h-4 min-w-4 px-1",
                   )}
                 >
@@ -324,11 +327,17 @@ export function Sidebar({ collapsed, onCollapsedChange }: SidebarProps) {
   const groups = usePageGroups();
   const openNow = useOpenNow();
   const dueCount = useDueCount();
+  const shelfCount = useShelfCount();
   const expiryCount = getExpiryBadgeCount(expiryDates);
   const sessionCount = useServerSessionStore((s) => s.tabs.length);
   const updateWaiting = useAppUpdater((s) => s.status === "available" || s.status === "ready");
 
   const badges: Record<string, NavLinkProps["badge"]> = {
+    "/shelf": {
+      count: shelfCount,
+      label: `${shelfCount} thing${shelfCount === 1 ? "" : "s"} to sort`,
+      tone: "blue",
+    },
     "/tasks": {
       count: dueCount,
       label: `${dueCount} task${dueCount === 1 ? "" : "s"} due today or overdue`,
@@ -336,7 +345,7 @@ export function Sidebar({ collapsed, onCollapsedChange }: SidebarProps) {
     "/credentials": {
       count: expiryCount,
       label: `${expiryCount} expired or expiring soon`,
-      attention: true,
+      tone: "almond",
     },
     "/servers": {
       count: sessionCount,
@@ -345,7 +354,7 @@ export function Sidebar({ collapsed, onCollapsedChange }: SidebarProps) {
     "/settings": {
       count: updateWaiting ? 1 : 0,
       label: "Update available",
-      attention: true,
+      tone: "almond",
     },
   };
 

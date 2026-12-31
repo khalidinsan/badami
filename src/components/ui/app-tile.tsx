@@ -9,13 +9,14 @@ import planning from "@/assets/tiles/planning.webp";
 import projects from "@/assets/tiles/projects.webp";
 import servers from "@/assets/tiles/servers.webp";
 import settings from "@/assets/tiles/settings.webp";
+import shelf from "@/assets/tiles/shelf.webp";
 import stats from "@/assets/tiles/stats.webp";
 import sync from "@/assets/tiles/sync.webp";
 import tasks from "@/assets/tiles/tasks.webp";
 import today from "@/assets/tiles/today.webp";
 import { cn } from "@/lib/utils";
 
-const TILES = { about, ai, api, credentials, database, home, localdev, planning, projects, servers, settings, stats, sync, tasks, today };
+const TILES = { about, ai, api, credentials, database, home, localdev, planning, projects, servers, settings, shelf, stats, sync, tasks, today };
 export type TileName = keyof typeof TILES;
 
 /** The glass icon of a module. Set the size with a class, such as `size-6`. */

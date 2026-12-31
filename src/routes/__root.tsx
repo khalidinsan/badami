@@ -28,6 +28,7 @@ import { useSettingsStore } from "@/stores/settingsStore";
 import { toastError } from "@/lib/errors";
 import { openTarget } from "@/lib/openTarget";
 import { isMacOS } from "@/lib/platform";
+import { quickAddWindow } from "@/lib/quickAdd/window";
 import { useFlushOnQuit, useQuitGuard } from "@/lib/quit";
 import { LOCAL_DEV_ENABLED_SETTING_KEY } from "@/types/localDev";
 
@@ -44,7 +45,7 @@ function RootComponent() {
   return isMainWindow ? <MainWindow /> : <SecondaryWindow />;
 }
 
-/** Today and Quick Search: one page, without tabs or background checks. */
+/** Today, Quick Search, and Quick add: one page, without tabs or background checks. */
 function SecondaryWindow() {
   useFlushOnQuit();
   return (
@@ -94,7 +95,7 @@ function MainWindow() {
     }
   }, [router, location.pathname]);
 
-  // Quick Search and Today open things here.
+  // The other windows open things here.
   useEffect(() => {
     const unlisten = listen<string>("navigate", (event) => openTarget(event.payload));
     return () => {
@@ -177,9 +178,10 @@ function MainWindow() {
     return () => document.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  // Quick Search opens over any app. Made now, so that it opens at once.
+  // Quick Search and Quick add open over any app. Made now, so that they open at once.
   useEffect(() => {
     invoke("search_window_start").catch((err) => console.error("Couldn't prepare Quick Search:", err));
+    quickAddWindow.start().catch((err) => console.error("Couldn't prepare Quick add:", err));
   }, []);
 
   // Is the active tab router-rendered (project detail)?

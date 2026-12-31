@@ -22,6 +22,7 @@ import {
   RefreshCw,
   Repeat,
   Rocket,
+  SquarePlus,
   Terminal,
   Timer,
   Type,
@@ -40,6 +41,7 @@ import { SyncSettingsPanel } from "@/components/sync/SyncSettingsPanel";
 import { AiModels } from "@/components/ai/AiModels";
 import { AiProviders } from "@/components/ai/AiProviders";
 import { BrowserSettings } from "@/components/settings/BrowserSettings";
+import { QuickAddSettings } from "@/components/settings/QuickAddSettings";
 import { NumberSetting, SwitchSetting, TextSetting } from "@/components/settings/SettingFields";
 import { type SettingsSectionId, useSettingsSection } from "@/components/settings/openSettings";
 import { SettingsRow as Row, SettingsSection as Section } from "@/components/settings/SettingsSection";
@@ -68,6 +70,7 @@ const SECTIONS: { id: SettingsSectionId; label: string; icon: LucideIcon }[] = [
   { id: "sync", label: "Cloud sync", icon: RefreshCw },
   { id: "vault", label: "Credential vault", icon: Lock },
   { id: "quickaccess", label: "Quick Access", icon: Keyboard },
+  { id: "quickadd", label: "Quick add", icon: SquarePlus },
   { id: "browser", label: "Browser extension", icon: Puzzle },
   { id: "pem", label: "Keys", icon: KeyRound },
 ];
@@ -206,6 +209,8 @@ function SectionContent({ section }: { section: SettingsSectionId }) {
       return <BrowserSettings />;
     case "quickaccess":
       return <QuickAccessSettings />;
+    case "quickadd":
+      return <QuickAddSettings />;
     case "pem":
       return (
         <Section title="Keys">

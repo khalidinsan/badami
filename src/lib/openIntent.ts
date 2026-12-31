@@ -10,7 +10,8 @@ export type IntentPage =
   | "credentials"
   | "api"
   | "database"
-  | "local-dev";
+  | "local-dev"
+  | "shelf";
 
 /** What a page is asked to do once it is on screen. */
 export type OpenIntent = { type: "open"; id: string } | { type: "create" };

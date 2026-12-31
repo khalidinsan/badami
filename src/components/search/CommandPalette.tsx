@@ -14,9 +14,11 @@ import {
   CheckSquare,
   FileText,
   Layers,
+  Package,
   Plus,
   Search,
   Sparkles,
+  SquarePlus,
   SquareTerminal,
   KeyRound,
   Server,
@@ -55,9 +57,12 @@ import * as taskQueries from "@/db/queries/tasks";
 import * as serverQueries from "@/db/queries/servers";
 import * as apiQueries from "@/db/queries/api";
 import * as dbClientQueries from "@/db/queries/dbClient";
+import { getShelfItems, type ShelfItem } from "@/db/queries/shelf";
 import { db } from "@/db/client";
 import { invoke } from "@tauri-apps/api/core";
+import { showQuickAdd } from "@/lib/openTarget";
 import { isMacOS } from "@/lib/platform";
+import { isPicture } from "@/lib/storedFiles";
 import { isVaultLocked, listItems } from "@/lib/vaultItems";
 import { useSettingsStore } from "@/stores/settingsStore";
 import type { CredentialType } from "@/types/credential";
@@ -69,7 +74,7 @@ dayjs.extend(relativeTime);
 
 interface SearchItem {
   id: string;
-  type: "project" | "task" | "page" | "credential" | "server" | "api_collection" | "api_request" | "db_connection" | "command";
+  type: "project" | "task" | "page" | "shelf" | "credential" | "server" | "api_collection" | "api_request" | "db_connection" | "command";
   title: string;
   subtitle?: string;
   /** Opened with `openTarget` in the main window */
@@ -108,6 +113,8 @@ function addRecentItem(id: string) {
 
 // ── Commands (quick actions) ────────────────────────────────────────
 
+const QUICK_ADD = "/quick-add";
+
 const QUICK_ACCESS: SearchItem = {
   id: "cmd-quick-access",
   type: "command",
@@ -119,7 +126,9 @@ const QUICK_ACCESS: SearchItem = {
 const COMMANDS: SearchItem[] = [
   { id: "cmd-new-project", type: "command", title: "New project", subtitle: "Create a new project", route: "/projects?create=1" },
   { id: "cmd-new-task", type: "command", title: "New task", subtitle: "Create a new task", route: "/tasks?create=1" },
+  { id: "cmd-quick-add", type: "command", title: "Quick add", subtitle: "Write down a task, or keep something for later", route: QUICK_ADD },
   { id: "cmd-home", type: "command", title: "Go to Home", subtitle: "Today, what is open, and what you did last", route: "/home" },
+  { id: "cmd-shelf", type: "command", title: "Go to Shelf", subtitle: "Things to sort", route: "/shelf" },
   { id: "cmd-planning", type: "command", title: "Go to Planning", subtitle: "Daily planning and calendar", route: "/planning" },
   { id: "cmd-projects", type: "command", title: "Go to Projects", subtitle: "All projects", route: "/projects" },
   { id: "cmd-tasks", type: "command", title: "Go to Tasks", subtitle: "Task management", route: "/tasks" },
@@ -152,6 +161,13 @@ const ENGINE_NAMES: Record<string, string> = { mysql: "MySQL", mariadb: "MariaDB
 
 const statusText = (status: string) =>
   status.charAt(0).toUpperCase() + status.slice(1).replace(/_/g, " ");
+
+function shelfText({ title, url, files, content }: ShelfItem): string {
+  if (url) return url;
+  if (files.length === 0) return content ? "Note" : "Text";
+  // The name of a dropped file is already the title
+  return files.map((f) => f.name).filter((name) => name !== title).join(", ") || (isPicture(files[0]) ? "Picture" : "File");
+}
 
 /** Loaded separately, so that one failure doesn't hide the rest. */
 const SOURCES: { label: string; load: () => Promise<SearchItem[]> }[] = [
@@ -200,6 +216,25 @@ const SOURCES: { label: string; load: () => Promise<SearchItem[]> }[] = [
         route: project(`/projects/${p.project_id}/pages/${p.id}`, p.project_name ?? undefined),
       }));
     },
+  },
+  {
+    label: "things on the Shelf",
+    load: async () =>
+      (await getShelfItems()).map((item) => ({
+        id: item.id,
+        type: "shelf",
+        title: item.title,
+        subtitle: shelfText(item),
+        route: selected("shelf", item.id),
+        actions: (open) => [
+          {
+            items: [
+              { label: "Show on the Shelf", icon: ArrowRight, onSelect: () => open(selected("shelf", item.id)) },
+              !!item.url && { label: "Copy link", icon: Copy, onSelect: () => void copy(item.url!, "Link") },
+            ],
+          },
+        ],
+      })),
   },
   {
     label: "credentials",
@@ -350,6 +385,7 @@ const TYPES: Record<SearchItem["type"], { group: string; icon: LucideIcon; tone:
   project: { group: "Projects", icon: FolderKanban, tone: "success" },
   task: { group: "Tasks", icon: CheckSquare, tone: "blue" },
   page: { group: "Pages", icon: FileText, tone: "neutral" },
+  shelf: { group: "Shelf", icon: Package, tone: "success" },
   credential: { group: "Credentials", icon: KeyRound, tone: "almond" },
   server: { group: "Servers", icon: Server, tone: "blue" },
   api_collection: { group: "API collections", icon: Layers, tone: "success" },
@@ -362,7 +398,9 @@ const TYPES: Record<SearchItem["type"], { group: string; icon: LucideIcon; tone:
 const COMMAND_ICONS: Record<string, LucideIcon | TileName> = {
   "cmd-new-project": Plus,
   "cmd-new-task": Plus,
+  "cmd-quick-add": SquarePlus,
   "cmd-home": "home",
+  "cmd-shelf": "shelf",
   "cmd-planning": "planning",
   "cmd-projects": "projects",
   "cmd-tasks": "tasks",
@@ -402,7 +440,9 @@ export function CommandPalette(props: CommandPaletteProps) {
           isWindow
           shown={props.shown}
           onOpen={async (route) => {
-            await invoke("navigate_main_window", { path: route });
+            // Straight over the app in use, without the main window
+            const isDone = route === QUICK_ADD && (await showQuickAdd());
+            if (!isDone) await invoke("navigate_main_window", { path: route });
             props.onClose();
           }}
           onClose={props.onClose}

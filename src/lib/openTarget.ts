@@ -3,6 +3,7 @@ import { openSettings } from "@/components/settings/openSettings";
 import { getServerById } from "@/db/queries/servers";
 import { toastError } from "@/lib/errors";
 import { requestIntent, type IntentPage } from "@/lib/openIntent";
+import { quickAddWindow } from "@/lib/quickAdd/window";
 import { useAppTabStore } from "@/stores/appTabStore";
 import { openDoctorEmitter, useLocalDevStore } from "@/stores/localDevStore";
 import { useServerSessionStore, type SessionType } from "@/stores/serverSessionStore";
@@ -17,6 +18,7 @@ const INTENT_PAGES: string[] = [
   "api",
   "database",
   "local-dev",
+  "shelf",
 ] satisfies IntentPage[];
 
 /**
@@ -28,6 +30,7 @@ const INTENT_PAGES: string[] = [
  * - `/credentials?import=1`
  * - `/projects/<id>?title=<name>`, the title of a new tab
  * - `/quick-access`, the small window, or its settings when it is off
+ * - `/quick-add`, the small window, or its settings when it is off
  * - `/local-dev?selected=<site name>` or `/local-dev?run=start|stop|doctor`
  */
 export function openTarget(path: string) {
@@ -41,6 +44,13 @@ export function openTarget(path: string) {
     invoke<boolean>("quick_access_open").then(
       (opened) => !opened && openSettings("quickaccess"),
       (err) => toastError("Couldn't open Quick Access", err),
+    );
+    return;
+  }
+  if (page === "quick-add") {
+    showQuickAdd().then(
+      (shown) => !shown && openSettings("quickadd"),
+      (err) => toastError("Couldn't open Quick add", err),
     );
     return;
   }
@@ -64,6 +74,13 @@ export function openTarget(path: string) {
   if (page === "local-dev" && selected) useLocalDevStore.getState().setTab("sites");
   if (page === "projects" && projectPart === "pages") showProjectSection(projectId, "content");
   useAppTabStore.getState().openPath(pathname, searchParams.get("title") ?? undefined);
+}
+
+/** False when it is turned off */
+export async function showQuickAdd(): Promise<boolean> {
+  const { enabled } = await quickAddWindow.status();
+  if (enabled) await quickAddWindow.show();
+  return enabled;
 }
 
 async function openServer(id: string, session: SessionType) {

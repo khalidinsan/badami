@@ -21,6 +21,7 @@ const GROUPS: { label: string; items: NavItem[] }[] = [
     label: "Work",
     items: [
       { to: "/home", label: "Home", iconName: "House", tabType: "home", tile: "home" },
+      { to: "/shelf", label: "Shelf", iconName: "Package", tabType: "shelf", tile: "shelf" },
       { to: "/planning", label: "Planning", iconName: "CalendarDays", tabType: "planning", tile: "planning" },
       { to: "/tasks", label: "Tasks", iconName: "CheckSquare", tabType: "tasks", tile: "tasks" },
       { to: "/projects", label: "Projects", iconName: "FolderKanban", tabType: "projects", tile: "projects" },
