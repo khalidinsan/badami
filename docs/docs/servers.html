@@ -4,35 +4,9 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Servers · Badami</title>
-    <meta name="description" content="How the Badami server manager works: SSH terminals, SFTP file manager, saved commands, and connection settings." />
+    <meta name="description" content="How servers work in Badami: SSH terminals, files over SFTP and FTP, a code editor, saved commands, and keys." />
     <link rel="icon" href="../assets/icon.png" />
     <link rel="stylesheet" href="../assets/site.css" />
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     
     
     <!-- seo:start -->
@@ -45,17 +19,17 @@
     <meta property="og:locale" content="en_US" />
     <meta property="og:locale:alternate" content="id_ID" />
     <meta property="og:title" content="Servers · Badami" />
-    <meta property="og:description" content="How the Badami server manager works: SSH terminals, SFTP file manager, saved commands, and connection settings." />
+    <meta property="og:description" content="How servers work in Badami: SSH terminals, files over SFTP and FTP, a code editor, saved commands, and keys." />
     <meta property="og:url" content="https://khalidinsan.github.io/badami/docs/servers.html" />
-    <meta property="og:image" content="https://khalidinsan.github.io/badami/assets/logo.png" />
+    <meta property="og:image" content="https://khalidinsan.github.io/badami/assets/social.png" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Servers · Badami" />
-    <meta name="twitter:description" content="How the Badami server manager works: SSH terminals, SFTP file manager, saved commands, and connection settings." />
-    <meta name="twitter:image" content="https://khalidinsan.github.io/badami/assets/logo.png" />
-    <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+    <meta name="twitter:description" content="How servers work in Badami: SSH terminals, files over SFTP and FTP, a code editor, saved commands, and keys." />
+    <meta name="twitter:image" content="https://khalidinsan.github.io/badami/assets/social.png" />
+    <meta name="theme-color" content="#e8effc" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#070d1c" media="(prefers-color-scheme: dark)" />
     <script type="application/ld+json">
-      {"@context": "https://schema.org", "@type": "TechArticle", "name": "Badami", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux", "url": "https://khalidinsan.github.io/badami/docs/servers.html", "description": "How the Badami server manager works: SSH terminals, SFTP file manager, saved commands, and connection settings.", "license": "https://github.com/khalidinsan/badami/blob/main/LICENSE", "codeRepository": "https://github.com/khalidinsan/badami", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "headline": "Servers · Badami", "inLanguage": "en"}
+      {"@context": "https://schema.org", "@type": "TechArticle", "name": "Badami", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux", "url": "https://khalidinsan.github.io/badami/docs/servers.html", "description": "How servers work in Badami: SSH terminals, files over SFTP and FTP, a code editor, saved commands, and keys.", "license": "https://github.com/khalidinsan/badami/blob/main/LICENSE", "codeRepository": "https://github.com/khalidinsan/badami", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "headline": "Servers · Badami", "inLanguage": "en"}
     </script>
     <script>
       // Applies the stored theme before first paint, so there is no flash of the
@@ -92,29 +66,36 @@
         <nav class="docs-nav" aria-label="Docs">
           <p>Start here</p>
           <ul>
-            <li><a href="index.html">Overview</a></li>
-            <li><a href="install.html">Install</a></li>
+            <li><a href="index.html"><img src="../assets/tiles/home.webp" alt="" />Overview</a></li>
+            <li><a href="install.html"><img src="../assets/tiles/about.webp" alt="" />Install</a></li>
           </ul>
-          <p>Modules</p>
+          <p>Work</p>
           <ul>
-            <li><a href="projects.html">Projects and pages</a></li>
-            <li><a href="tasks.html">Tasks</a></li>
-            <li><a href="planning.html">Planning and Today</a></li>
-            <li><a href="servers.html" aria-current="page">Servers</a></li>
-            <li><a href="credentials.html">Credential vault</a></li>
-            <li><a href="api.html">REST API tool</a></li>
-            <li><a href="database.html">Database client</a></li>
-            <li><a href="ai.html">AI assistant</a></li>
-            <li><a href="insights.html">Stats and search</a></li>
-            <li><a href="sync.html">Sync</a></li>
-            <li><a href="local-dev.html">Local Dev</a></li>
+            <li><a href="quick-add.html"><img src="../assets/tiles/shelf.webp" alt="" />Quick add and Shelf</a></li>
+            <li><a href="tasks.html"><img src="../assets/tiles/tasks.webp" alt="" />Tasks</a></li>
+            <li><a href="planning.html"><img src="../assets/tiles/planning.webp" alt="" />Planning and Today</a></li>
+            <li><a href="projects.html"><img src="../assets/tiles/projects.webp" alt="" />Projects and pages</a></li>
+            <li><a href="insights.html"><img src="../assets/tiles/stats.webp" alt="" />Statistics and search</a></li>
+          </ul>
+          <p>Build</p>
+          <ul>
+            <li><a href="servers.html" aria-current="page"><img src="../assets/tiles/servers.webp" alt="" />Servers</a></li>
+            <li><a href="database.html"><img src="../assets/tiles/database.webp" alt="" />Database</a></li>
+            <li><a href="api.html"><img src="../assets/tiles/api.webp" alt="" />API</a></li>
+            <li><a href="local-dev.html"><img src="../assets/tiles/localdev.webp" alt="" />Local Dev</a></li>
+          </ul>
+          <p>Vault and AI</p>
+          <ul>
+            <li><a href="credentials.html"><img src="../assets/tiles/credentials.webp" alt="" />Credentials</a></li>
+            <li><a href="ai.html"><img src="../assets/tiles/ai.webp" alt="" />Badami AI</a></li>
           </ul>
           <p>Reference</p>
           <ul>
-            <li><a href="settings.html">Settings</a></li>
+            <li><a href="settings.html"><img src="../assets/tiles/settings.webp" alt="" />Settings</a></li>
+            <li><a href="sync.html"><img src="../assets/tiles/sync.webp" alt="" />Sync</a></li>
             <li><a href="shortcuts.html">Keyboard shortcuts</a></li>
           </ul>
-          <p>Building</p>
+          <p>Working on Badami</p>
           <ul>
             <li><a href="development.html">Development</a></li>
             <li><a href="architecture.html">Architecture</a></li>
@@ -122,17 +103,21 @@
         </nav>
 
         <div class="docs-body">
-          <h1>Servers</h1>
+          <h1><img src="../assets/tiles/servers.webp" alt="" />Servers</h1>
           <p class="sub">
-            Keep your machines in one list, open a terminal or a file manager on any of
-            them, and let the passwords live in the operating system keychain.
+            Keep your servers in one list, and open a terminal, the files, or a code
+            editor on any of them. Passwords stay in the keychain of your system.
           </p>
+          <figure class="shot">
+            <img class="on-light" src="../assets/screenshots/servers.webp" width="2160" height="1350" loading="lazy" alt="The Servers page with cards grouped by project, each with Terminal, Files, and Code buttons" />
+            <img class="on-dark" src="../assets/screenshots/servers-dark.webp" width="2160" height="1350" loading="lazy" alt="The Servers page with cards grouped by project, each with Terminal, Files, and Code buttons" />
+          </figure>
 
           <h2 id="the-server-list">The server list</h2>
           <p>
-            The Servers page shows a count of your servers and an <strong>Add
-            Server</strong> button. Each server is a card, with buttons that open a
-            session.
+            Each server is a card with its address, environment, protocol, sign-in way,
+            and the state of its connection. Press <strong>Add server</strong> to add one.
+            Start typing anywhere on the page to search.
           </p>
           <div class="table-scroll">
             <table>
@@ -144,28 +129,36 @@
               </thead>
               <tbody>
                 <tr>
-                  <td>Search</td>
-                  <td>Free-text filter over name, host, and username.</td>
+                  <td>Search field</td>
+                  <td>Finds servers by name, host, or user name.</td>
                 </tr>
                 <tr>
-                  <td>Filter</td>
+                  <td>Environment</td>
                   <td>
-                    A popover with Environment, Protocol (<strong>All</strong>,
-                    <strong>SSH</strong>, <strong>FTP</strong>, <strong>FTPS</strong>), and
-                    Project selects.
+                    Shows the servers of one kind, such as <strong>Production</strong> or
+                    <strong>Staging</strong>.
                   </td>
                 </tr>
                 <tr>
-                  <td>Clear filters</td>
-                  <td>Appears once any filter is active.</td>
+                  <td><strong>Filter</strong></td>
+                  <td>
+                    By protocol and by project. <strong>Clear filters</strong> in the same
+                    menu turns both off.
+                  </td>
                 </tr>
                 <tr>
-                  <td>Sort</td>
-                  <td>Last connected (default), Name, Created, Updated.</td>
+                  <td>Sort by</td>
+                  <td>
+                    <strong>Last used</strong> (default), <strong>Name</strong>,
+                    <strong>Created</strong>, or <strong>Updated</strong>.
+                  </td>
                 </tr>
                 <tr>
-                  <td>Group</td>
-                  <td>No grouping, By project (default), By protocol.</td>
+                  <td>Group by</td>
+                  <td>
+                    <strong>By project</strong> (default), <strong>By protocol</strong>,
+                    or <strong>Not grouped</strong>.
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -182,27 +175,33 @@
               </thead>
               <tbody>
                 <tr>
-                  <td>Terminal</td>
-                  <td>SSH only. Disabled for FTP and FTPS.</td>
+                  <td><strong>Terminal</strong></td>
+                  <td>Opens a shell. SSH only.</td>
                 </tr>
                 <tr>
-                  <td>Editor</td>
-                  <td>SSH only. Disabled for FTP and FTPS.</td>
+                  <td><strong>Files</strong></td>
+                  <td>Opens the file manager. Works with every protocol.</td>
                 </tr>
                 <tr>
-                  <td>Files</td>
-                  <td>Always available.</td>
+                  <td><strong>Code</strong></td>
+                  <td>Opens a folder of the server in a code editor. SSH only.</td>
                 </tr>
                 <tr>
-                  <td>Right-click</td>
-                  <td>Edit and Delete.</td>
+                  <td>Right-click, or the three dots</td>
+                  <td>
+                    <strong>Edit</strong>, <strong>Copy address</strong>, <strong>Test
+                    connection</strong>, and <strong>Delete</strong>. With open sessions,
+                    you can also close them all here.
+                  </td>
                 </tr>
               </tbody>
             </table>
           </div>
           <p style="margin-top: 14px">
-            Delete asks for confirmation. It also removes the stored password and
-            passphrase from the operating system keychain.
+            The buttons go to the session that is already open, or start one.
+            <strong>Delete</strong> asks first. It also removes the saved password, the
+            favorites, and the transfer history of the server. Nothing on the server
+            itself changes.
           </p>
 
           <h2 id="adding-a-server">Adding a server</h2>
@@ -211,173 +210,244 @@
               <thead>
                 <tr>
                   <th>Field</th>
-                  <th>Values</th>
+                  <th>What to enter</th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
-                  <td>Name</td>
-                  <td>Free text.</td>
+                  <td><strong>Name</strong></td>
+                  <td>How the server is called in your list.</td>
                 </tr>
                 <tr>
-                  <td>Project</td>
-                  <td>Shown only on the global Servers page.</td>
-                </tr>
-                <tr>
-                  <td>Environment</td>
-                  <td>Production, Staging, Development, Other.</td>
-                </tr>
-                <tr>
-                  <td>Color</td>
-                  <td>Nine swatches.</td>
-                </tr>
-                <tr>
-                  <td>Protocol</td>
-                  <td>SSH, FTP, FTPS.</td>
-                </tr>
-                <tr>
-                  <td>Host, Port, Username</td>
-                  <td>Connection target.</td>
-                </tr>
-                <tr>
-                  <td>Authentication</td>
+                  <td><strong>Protocol</strong></td>
                   <td>
-                    Password, PEM Key File, Saved PEM Key, PEM Key + Passphrase, or From
-                    Credential Manager. The PEM options appear only for SSH.
+                    <strong>SSH</strong> for terminal, files, and code.
+                    <strong>FTP</strong> and <strong>FTPS</strong> for files only.
                   </td>
                 </tr>
                 <tr>
-                  <td>Initial Directory</td>
-                  <td>Where the file manager and terminal start.</td>
+                  <td><strong>Host</strong>, <strong>Port</strong></td>
+                  <td>
+                    The address. The port follows the protocol (SSH 22, FTP and FTPS 21)
+                    until you enter your own.
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>User name</strong></td>
+                  <td>The account on the server.</td>
+                </tr>
+                <tr>
+                  <td><strong>Sign in with</strong></td>
+                  <td>
+                    See the ways to sign in below. FTP and FTPS always use a password.
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    <strong>Project</strong>, <strong>Environment</strong>,
+                    <strong>Color</strong>
+                  </td>
+                  <td>
+                    Where and how the server shows in your list. The servers of a project
+                    also show inside that project.
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>Start folder</strong></td>
+                  <td>The folder where Files opens.</td>
                 </tr>
               </tbody>
             </table>
           </div>
           <p style="margin-top: 14px">
-            Changing the protocol sets the port to that protocol's default, unless you
-            entered a port of your own, and forces password authentication for non-SSH
-            protocols. Defaults: SSH 22, FTP 21, FTPS 21.
+            <strong>Test connection</strong> signs in with what you entered, before you
+            save. When something is wrong, Badami says what it was and what you can check.
           </p>
+
+          <h3 id="how-authentication-is-resolved">Ways to sign in</h3>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Way</th>
+                  <th>What Badami uses</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Password</strong></td>
+                  <td>A password from the keychain of your system.</td>
+                </tr>
+                <tr>
+                  <td><strong>Key from a file</strong></td>
+                  <td>
+                    A private key file. Badami reads it from its place each time you
+                    connect.
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>Saved key</strong></td>
+                  <td>
+                    A key that you imported into Badami. It has to be a key without a
+                    passphrase.
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>Key with a passphrase</strong></td>
+                  <td>A key file, and its passphrase from the keychain.</td>
+                </tr>
+                <tr>
+                  <td><strong>Credential</strong></td>
+                  <td>
+                    The password of a server credential in your vault. The vault has to be
+                    unlocked.
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
 
           <div class="note">
             <div>
               <strong>Secrets stay out of the database</strong>
               <p>
-                Passwords and passphrases are written to the operating system keychain,
-                never to the Badami database. Only the reference is stored alongside the
-                server.
+                Passwords and passphrases go to the keychain of your system, never into
+                the Badami database. When you edit a server, leave the field empty to keep
+                the saved one.
               </p>
+              <p>On Linux Badami can't use a keychain yet, so they are kept only until you quit.</p>
             </div>
           </div>
 
-          <h3 id="how-authentication-is-resolved">How authentication is resolved</h3>
-          <p>When a session connects, the credential is resolved in one of these ways:</p>
-          <ul>
-            <li>A password read from the keychain.</li>
-            <li>A PEM file path used directly.</li>
-            <li>A saved PEM key decrypted from storage.</li>
-            <li>A PEM file plus a passphrase read from the keychain.</li>
-            <li>
-              A linked credential whose password field is decrypted from the vault, which
-              has to be unlocked.
-            </li>
-          </ul>
+          <h3 id="keys">Saved keys</h3>
+          <p>
+            Import a private key once and use it for many servers. Choose <strong>Import a
+            key</strong> in the server form, or go to <strong>Settings, Keys</strong>.
+            Badami takes PEM and OpenSSH keys. Convert a <code>.ppk</code> file with
+            PuTTYgen first. The key is encrypted with a key that only this computer has.
+          </p>
+          <p>
+            If you delete a saved key, the servers that use it can't connect until you
+            give them another one.
+          </p>
 
           <h3 id="host-key-verification">Host key verification</h3>
           <p>
-            The first time you connect to an SSH server, Badami shows its host key
-            fingerprint and asks whether to trust it. If the key later changes, Badami
+            The first time you connect to an SSH server, Badami shows the fingerprint of
+            its host key and asks whether to trust it. If the key later changes, Badami
             warns you before any password or key is used. This covers terminals, files,
-            the IDE, connection tests, and database SSH tunnels.
+            the code editor, connection tests, and the SSH tunnels of databases.
           </p>
 
           <h2 id="sessions">Sessions</h2>
           <p>
-            Sessions open in a full-page view with one tab per session, and each tab shows
-            a status dot. The <strong>+</strong> menu lists every server with
-            <strong>SSH</strong>, <strong>Files</strong>, and <strong>IDE</strong>
-            buttons. Closing the last tab returns you to the list.
+            A session is one terminal, file manager, or code editor on a server. Each has
+            a tab with the state of its connection. Switch between
+            <strong>Terminal</strong>, <strong>Files</strong>, and <strong>Code</strong>
+            at the top right. The <strong>+</strong> button starts another session on any
+            server.
           </p>
           <p>
-            Sessions stay connected when you go back to the server list or open another
-            page. The number next to Servers in the sidebar shows how many are open. A
-            session ends when you close its tab or quit Badami. Closing it asks first if a
-            file is not saved or a transfer is still running.
+            Sessions stay connected when you go back to the list or open another page. A
+            session ends when you press <strong>Close session</strong> or quit Badami.
+            Badami asks first if a file is not saved or a transfer still runs.
           </p>
           <p>
-            After a restart, the server list and the + menu offer to reopen your last
-            sessions, each in the folder it was in. Nothing connects before you ask for it.
+            After a restart, the server list and the <strong>+</strong> menu offer to
+            reopen your last sessions, with terminals and files in the folder they were
+            in. Nothing connects before you ask for it.
           </p>
 
           <h3 id="ssh-terminal">SSH terminal</h3>
+
+          <figure class="shot">
+            <img class="on-light" src="../assets/screenshots/terminal.webp" width="2160" height="1350" loading="lazy" alt="A connected terminal on Shop web, with buttons to split, open files, show saved commands, and search" />
+            <img class="on-dark" src="../assets/screenshots/terminal-dark.webp" width="2160" height="1350" loading="lazy" alt="A connected terminal on Shop web, with buttons to split, open files, show saved commands, and search" />
+          </figure>
+
           <p>
             The terminal connects on its own and always shows the state of its connection.
-            When the server stops answering, it says so. When the connection is lost, it
-            tries again by itself, and at once when your network is back. You get a new
-            shell below the old output. It opens in the same folder if your shell reports
-            its folder (OSC 7), otherwise in your home folder.
+            When the connection is lost, it tries again by itself, 5 times by default, and
+            at once when your network is back. You get a new shell below the old output.
+            It opens in the same folder if your shell reports its folder (OSC 7),
+            otherwise in your home folder.
           </p>
+          <ul>
+            <li>
+              Split a terminal to the right (<code>⌘D</code>) or down (<code>⇧⌘D</code>)
+              for up to four shells on one server. Drag the line between them to resize.
+            </li>
+            <li>
+              With several panes, <strong>Type in all panes</strong> sends what you type,
+              paste, or run to every one. A yellow bar stays while that is on.
+            </li>
+            <li>
+              Right-click to copy, paste, find, clear, split, or save the output to a
+              file.
+            </li>
+            <li>
+              Badami asks before it pastes several lines into a program that would run
+              each of them at once.
+            </li>
+            <li>
+              Find (<code>⌘F</code>) counts the matches, and can match case or use a
+              regular expression.
+            </li>
+          </ul>
           <p>
-            Split a terminal to the right or down for up to four shells on one server, and
-            drag the line between them to resize. With several panes you can also type in
-            all of them at once. A yellow bar stays visible while that is on.
+            On Windows and Linux, read ⌘ as Ctrl, but the terminal has its own keys there:
+            <code>Ctrl+Shift+D</code> splits right, <code>Ctrl+Shift+E</code> splits down,
+            and <code>Ctrl+Shift+F</code> finds. All keys are under <a
+            href="shortcuts.html#servers">Keyboard shortcuts</a>. The font, theme, and
+            reconnecting are in <strong>Settings, SSH terminal</strong>.
           </p>
-          <p>
-            Right-click the terminal to copy, paste, search, clear it, split it, or save its
-            output to a file. Badami asks before it pastes several lines into a program that
-            would run each of them at once.
-          </p>
-          <p>
-            Search shows the number of matches, and can match case or use a regular
-            expression. All keys are under
-            <a href="shortcuts.html#servers">Keyboard shortcuts</a>.
-          </p>
-
-          <div class="note">
-            <div>
-              <strong>Opening a terminal from a breadcrumb</strong>
-              <p>
-                When you start a terminal from a file manager breadcrumb, it runs
-                <code>cd &lt;path&gt;</code> once the shell is ready, so you land in the
-                directory you were browsing.
-              </p>
-            </div>
-          </div>
 
           <h3 id="saved-commands">Saved commands</h3>
           <p>
-            The Saved Commands panel has a search box, an add form, and edit and delete on
-            each entry. A <strong>Run</strong> versus <strong>Insert</strong> toggle
-            decides what happens when you pick a command: Run is the default and presses
-            Enter for you, Insert only types the text. A <strong>Global</strong> checkbox makes a
-            command server-independent so it shows up everywhere.
+            The bookmark button in the terminal opens your saved commands. A click runs
+            the command with <strong>Run at once</strong>, or only types it with
+            <strong>Only type it</strong>. A new command belongs to this server, unless
+            you turn on <strong>Use it on all servers</strong>.
           </p>
 
           <h2 id="file-manager">File manager</h2>
-          <p>The file manager also connects on its own. Its toolbar has:</p>
+
+          <figure class="shot">
+            <img class="on-light" src="../assets/screenshots/files.webp" width="2160" height="1350" loading="lazy" alt="The file manager on Shop web in the folder /var/www, with New and Upload at the top right" />
+            <img class="on-dark" src="../assets/screenshots/files-dark.webp" width="2160" height="1350" loading="lazy" alt="The file manager on Shop web in the folder /var/www, with New and Upload at the top right" />
+          </figure>
+
+          <p>
+            Click a part of the path to go there, or beside it to type a path. The toolbar
+            also has:
+          </p>
           <ul>
-            <li>Up, home, and refresh.</li>
+            <li>Back, forward, parent folder, and refresh.</li>
+            <li>A star for your favorite folders on this server.</li>
             <li>
-              An editable breadcrumb: click the path to type, <code>Enter</code> navigates,
-              <code>Escape</code> cancels.
+              <strong>Search files</strong>, by <strong>Names</strong> or by
+              <strong>Contents</strong>. SSH only.
             </li>
-            <li>Open in Terminal.</li>
-            <li>A "Search files" box.</li>
-            <li>Transfer history.</li>
-            <li>A hidden-files toggle.</li>
-            <li>New folder and Upload file.</li>
+            <li>
+              The three dots, with <strong>Hidden files</strong>, <strong>Transfer
+              history</strong>, and <strong>Open in terminal</strong>.
+            </li>
+            <li><strong>New</strong>, for a file, a folder, or a symbolic link.</li>
+            <li>
+              <strong>Upload</strong>, for files, for a folder, or with <strong>Download
+              from a link</strong>, where the server itself downloads a file.
+            </li>
           </ul>
           <p>
-            You can also drop files onto the window. A confirmation dialog lists the
-            dropped files before the upload starts. Folders can't be uploaded.
-          </p>
-          <p>
-            If a file with the same name is already on the server, Badami asks whether to
-            replace it or skip it. A running transfer can be cancelled, and a failed one
-            can be tried again.
+            The line at the bottom counts what is in the folder.
+            <strong>Calculate</strong> also counts what is inside its folders.
           </p>
 
-          <h3 id="per-file-actions">Per-file actions</h3>
+          <h3 id="per-file-actions">Working with files</h3>
+          <p>
+            Right-click one or more files, or use the bar that appears when you select
+            them. What you see depends on the kind of file.
+          </p>
           <div class="table-scroll">
             <table>
               <thead>
@@ -388,43 +458,88 @@
               </thead>
               <tbody>
                 <tr>
-                  <td>Preview</td>
-                  <td>Text files up to 1 MB. SSH only.</td>
-                </tr>
-                <tr>
-                  <td>Download</td>
-                  <td>Saves a copy locally.</td>
-                </tr>
-                <tr>
-                  <td>Edit</td>
-                  <td>Text files up to 10 MB. SSH only.</td>
-                </tr>
-                <tr>
-                  <td>Open in Code Editor</td>
+                  <td><strong>Edit</strong></td>
                   <td>
-                    Downloads the file to a temp folder, opens it in your editor, then
-                    watches it and uploads changes automatically after a short delay,
-                    until you close the Files session.
+                    Text files up to 10 MB, in tabs inside Badami. Save with
+                    <code>⌘S</code>.
                   </td>
                 </tr>
                 <tr>
-                  <td>Rename</td>
-                  <td>Renames in place.</td>
+                  <td><strong>Preview</strong></td>
+                  <td>Text files up to 1 MB and images up to 15 MB.</td>
                 </tr>
                 <tr>
-                  <td>Delete</td>
-                  <td>Asks first, then removes the remote file or the empty folder.</td>
+                  <td><strong>Open in code editor</strong></td>
+                  <td>
+                    Opens the file in the code editor of your computer. Each save goes to
+                    the server until you close the Files session.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Download to your computer</td>
+                  <td>Files, and over SSH also whole folders.</td>
+                </tr>
+                <tr>
+                  <td>
+                    <strong>Copy</strong>, <strong>Cut</strong>, <strong>Paste</strong>
+                  </td>
+                  <td>
+                    Inside one server. You can also drag files onto a folder to move them.
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>Compress</strong>, <strong>Extract</strong></td>
+                  <td>
+                    Makes <code>.zip</code>, <code>.tar.gz</code>, and <code>.tar</code>
+                    archives on the server, and unpacks them.
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>Permissions</strong></td>
+                  <td>
+                    Changes the permissions, owner, and group, also for everything in a
+                    folder.
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>Properties</strong></td>
+                  <td>Shows the size, path, times, and checksums.</td>
+                </tr>
+                <tr>
+                  <td><strong>Delete</strong></td>
+                  <td>
+                    Asks first and shows how much is in a folder. For a very large folder,
+                    or one at the top level, you type its name.
+                  </td>
                 </tr>
               </tbody>
             </table>
           </div>
+          <p style="margin-top: 14px">
+            Folders that the server needs, such as <code>/etc</code>, and your home folder
+            can't be deleted, moved, or renamed here.
+          </p>
+
+          <h3 id="transfers">Uploads and downloads</h3>
+          <p>
+            Drop files or folders on the list to upload them. Badami shows what goes where
+            before it starts. If a name is already taken, choose <strong>Replace</strong>
+            or <strong>Skip existing</strong>.
+          </p>
+          <p>
+            Transfers show their progress below the list. You can cancel one, or press
+            <strong>Try again</strong> when it failed. <strong>Transfer history</strong>
+            lists the last 100 of this server.
+          </p>
 
           <div class="note warn">
             <div>
-              <strong>Protocol limits</strong>
+              <strong>Limits of FTP and FTPS</strong>
               <p>
-                Terminal and Editor are SSH-only features. They are disabled for FTP and
-                FTPS servers, so plan on using Files for those protocols.
+                There is no terminal, code editor, search, edit, preview, copy, compress,
+                or permissions, and only files can be uploaded or downloaded, not folders.
+                You can only delete a folder when it is empty. <strong>Open in code
+                editor</strong> does work.
               </p>
             </div>
           </div>
@@ -436,26 +551,68 @@
             during the upload, the file on the server stays as it was.
           </p>
           <p>
-            If the file changed on the server after you opened it, Badami does not save
-            over it without asking. <strong>Overwrite</strong> keeps your version, and
-            <strong>Reload</strong> discards your changes and shows the version on the
-            server. For a file in your own code editor, you choose whether to overwrite
-            it.
+            If the file changed on the server after you opened it, Badami asks first.
+            <strong>Overwrite</strong> keeps your version, <strong>Reload</strong>
+            discards your changes and shows the version on the server, and <strong>Keep
+            editing</strong> does nothing yet. For a file in the code editor of your
+            computer, you choose <strong>Overwrite</strong> or <strong>Don't
+            upload</strong>.
           </p>
 
-          <h2 id="ai-agent-in-the-ide">AI agent in the IDE</h2>
+          <h2 id="code-editor">Code editor</h2>
           <p>
-            The IDE has an AI agent that can read and search files on the server. What it
-            reads is sent to your AI provider.
+            <strong>Code</strong> opens a folder of an SSH server with a file tree, tabs,
+            and an editor. Choose the folder the first time. Badami opens the same one
+            next time, and <strong>Change folder</strong> takes you to another.
+          </p>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Key</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>⌘S</code></td>
+                  <td>Save the file.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘P</code></td>
+                  <td>Go to a file by its name.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘B</code></td>
+                  <td>Show or hide the file tree.</td>
+                </tr>
+                <tr>
+                  <td><code>⇧⌘B</code></td>
+                  <td>Show or hide the AI agent.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h2 id="ai-agent-in-the-ide">AI agent in the code editor</h2>
+          <p>
+            The code editor has an AI agent that can read and search files on the server.
+            What it reads is sent to your AI provider.
           </p>
           <ul>
             <li>
-              It asks before it runs a command or creates a file. You can allow all
-              commands until the session closes, and turn that off again.
+              It asks before it runs a command or creates a file. <strong>Allow for this
+              session</strong> lets it run commands without asking, and <strong>Ask
+              again</strong> turns that off.
             </li>
             <li>
-              It shows an edit as a comparison with the current file. An edit that you
-              apply goes into the editor, and you save the file yourself.
+              It shows an edit as a comparison with the current file. When you press
+              <strong>Apply</strong>, the edit goes into the editor, and you save the file
+              yourself.
+            </li>
+            <li>
+              To give it a file, drag it from the tree, or right-click it and choose
+              <strong>Attach to AI</strong>.
             </li>
             <li>
               You can stop it at any time. A command that is already running may still

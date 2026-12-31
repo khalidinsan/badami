@@ -4,38 +4,9 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Local Dev · Badami</title>
-    <meta
-      name="description"
-      content="Jalankan situs *.test lokal dengan nginx, PHP-FPM, MariaDB, Redis, dan dnsmasq milik Badami."
-    />
+    <meta name="description" content="Jalankan situs PHP dengan alamat .test di Mac Anda, dengan nginx, PHP-FPM, MariaDB, Redis, dan dnsmasq yang dikelola Badami." />
     <link rel="icon" href="../../assets/icon.png" />
     <link rel="stylesheet" href="../../assets/site.css" />
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     
     
     <!-- seo:start -->
@@ -48,17 +19,17 @@
     <meta property="og:locale" content="id_ID" />
     <meta property="og:locale:alternate" content="en_US" />
     <meta property="og:title" content="Local Dev · Badami" />
-    <meta property="og:description" content="" />
+    <meta property="og:description" content="Jalankan situs PHP dengan alamat .test di Mac Anda, dengan nginx, PHP-FPM, MariaDB, Redis, dan dnsmasq yang dikelola Badami." />
     <meta property="og:url" content="https://khalidinsan.github.io/badami/id/docs/local-dev.html" />
-    <meta property="og:image" content="https://khalidinsan.github.io/badami/assets/logo.png" />
+    <meta property="og:image" content="https://khalidinsan.github.io/badami/assets/social.png" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Local Dev · Badami" />
-    <meta name="twitter:description" content="" />
-    <meta name="twitter:image" content="https://khalidinsan.github.io/badami/assets/logo.png" />
-    <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+    <meta name="twitter:description" content="Jalankan situs PHP dengan alamat .test di Mac Anda, dengan nginx, PHP-FPM, MariaDB, Redis, dan dnsmasq yang dikelola Badami." />
+    <meta name="twitter:image" content="https://khalidinsan.github.io/badami/assets/social.png" />
+    <meta name="theme-color" content="#e8effc" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#070d1c" media="(prefers-color-scheme: dark)" />
     <script type="application/ld+json">
-      {"@context": "https://schema.org", "@type": "TechArticle", "name": "Badami", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux", "url": "https://khalidinsan.github.io/badami/id/docs/local-dev.html", "description": "", "license": "https://github.com/khalidinsan/badami/blob/main/LICENSE", "codeRepository": "https://github.com/khalidinsan/badami", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "headline": "Local Dev · Badami", "inLanguage": "id"}
+      {"@context": "https://schema.org", "@type": "TechArticle", "name": "Badami", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux", "url": "https://khalidinsan.github.io/badami/id/docs/local-dev.html", "description": "Jalankan situs PHP dengan alamat .test di Mac Anda, dengan nginx, PHP-FPM, MariaDB, Redis, dan dnsmasq yang dikelola Badami.", "license": "https://github.com/khalidinsan/badami/blob/main/LICENSE", "codeRepository": "https://github.com/khalidinsan/badami", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "headline": "Local Dev · Badami", "inLanguage": "id"}
     </script>
     <script>
       // Applies the stored theme before first paint, so there is no flash of the
@@ -92,29 +63,36 @@
         <nav class="docs-nav" aria-label="Dokumentasi">
           <p>Mulai di sini</p>
           <ul>
-            <li><a href="index.html">Ringkasan</a></li>
-            <li><a href="install.html">Instalasi</a></li>
+            <li><a href="index.html"><img src="../../assets/tiles/home.webp" alt="" />Ringkasan</a></li>
+            <li><a href="install.html"><img src="../../assets/tiles/about.webp" alt="" />Instalasi</a></li>
           </ul>
-          <p>Modul</p>
+          <p>Pekerjaan</p>
           <ul>
-            <li><a href="projects.html">Proyek dan halaman</a></li>
-            <li><a href="tasks.html">Tugas</a></li>
-            <li><a href="planning.html">Perencanaan dan Hari Ini</a></li>
-            <li><a href="servers.html">Server</a></li>
-            <li><a href="credentials.html">Brankas kredensial</a></li>
-            <li><a href="api.html">Alat REST API</a></li>
-            <li><a href="database.html">Klien database</a></li>
-            <li><a href="ai.html">Asisten AI</a></li>
-            <li><a href="insights.html">Statistik dan pencarian</a></li>
-            <li><a href="sync.html">Sinkronisasi</a></li>
-            <li><a href="local-dev.html" aria-current="page">Local Dev</a></li>
+            <li><a href="quick-add.html"><img src="../../assets/tiles/shelf.webp" alt="" />Quick add dan Shelf</a></li>
+            <li><a href="tasks.html"><img src="../../assets/tiles/tasks.webp" alt="" />Tugas</a></li>
+            <li><a href="planning.html"><img src="../../assets/tiles/planning.webp" alt="" />Perencanaan dan Hari Ini</a></li>
+            <li><a href="projects.html"><img src="../../assets/tiles/projects.webp" alt="" />Proyek dan halaman</a></li>
+            <li><a href="insights.html"><img src="../../assets/tiles/stats.webp" alt="" />Statistik dan pencarian</a></li>
+          </ul>
+          <p>Server dan data</p>
+          <ul>
+            <li><a href="servers.html"><img src="../../assets/tiles/servers.webp" alt="" />Server</a></li>
+            <li><a href="database.html"><img src="../../assets/tiles/database.webp" alt="" />Database</a></li>
+            <li><a href="api.html"><img src="../../assets/tiles/api.webp" alt="" />API</a></li>
+            <li><a href="local-dev.html" aria-current="page"><img src="../../assets/tiles/localdev.webp" alt="" />Local Dev</a></li>
+          </ul>
+          <p>Brankas dan AI</p>
+          <ul>
+            <li><a href="credentials.html"><img src="../../assets/tiles/credentials.webp" alt="" />Kredensial</a></li>
+            <li><a href="ai.html"><img src="../../assets/tiles/ai.webp" alt="" />Badami AI</a></li>
           </ul>
           <p>Referensi</p>
           <ul>
-            <li><a href="settings.html">Pengaturan</a></li>
+            <li><a href="settings.html"><img src="../../assets/tiles/settings.webp" alt="" />Pengaturan</a></li>
+            <li><a href="sync.html"><img src="../../assets/tiles/sync.webp" alt="" />Sinkronisasi</a></li>
             <li><a href="shortcuts.html">Pintasan papan tik</a></li>
           </ul>
-          <p>Pengembangan</p>
+          <p>Mengembangkan Badami</p>
           <ul>
             <li><a href="development.html">Pengembangan</a></li>
             <li><a href="architecture.html">Arsitektur</a></li>
@@ -122,221 +100,363 @@
         </nav>
 
         <div class="docs-body">
-          <h1>Local Dev</h1>
-          <p class="sub">
-            Stack PHP lokal yang lengkap di macOS: nginx, PHP-FPM dalam beberapa versi, MariaDB, Redis, dan dnsmasq, semuanya dari biner yang dipasang dan dikelola Badami. Tidak ada lagi yang perlu ada di mesin.
-          </p>
+          <h1><img src="../../assets/tiles/localdev.webp" alt="" />Local Dev</h1>
+          <p class="sub">Jalankan situs PHP di Mac Anda dengan alamat seperti shop.test. Badami menjalankan dan memantau nginx, PHP-FPM dalam beberapa versi, MariaDB, Redis, dan dnsmasq untuk Anda.</p>
 
           <div class="note">
             <div>
               <strong>Hanya macOS</strong>
               <p>
-                Local Dev bergantung pada path macOS, launchd, dan APFS. Modul ini disembunyikan di Windows dan Linux.
+                Local Dev bergantung pada cara macOS menjalankan layanan dan mencari alamat. Di Windows dan Linux, Local Dev tidak ada di sidebar.
               </p>
             </div>
           </div>
 
-          <h2 id="how-it-is-put-together">Cara penyusunannya</h2>
-          <p>
-            Semua yang dihasilkan Badami berada dalam satu folder, sehingga stack mudah diperiksa dan mudah dihapus:
-          </p>
-          <pre><code>~/Library/Application Support/Badami/local-dev/
-├── runtime/          binaries, one folder per role and version
-│   ├── nginx/1.25.4/
-│   ├── php/7.4/      php and php-fpm side by side
-│   ├── mariadb/10.11.6/
-│   ├── redis/7.4.7/
-│   └── dnsmasq/2.89/
-├── data/mariadb/     the database files
-├── config/valet/     tld, parks, per-site certificates
-├── config/php/74/    php.ini per version
-├── nginx/            nginx.conf, sites/*.conf
-├── fpm/              one pool per PHP version
-├── socks/            unix sockets nginx connects to
-├── pids/  logs/      runtime state
-└── valet-server/     the PHP router that maps a host to a site folder</code></pre>
+          <figure class="shot">
+            <img class="on-light" src="../../assets/screenshots/local-dev.webp" width="2160" height="1350" loading="lazy" alt="Tab Services di Local Dev dengan semua layanan berjalan, dan daftar situs di sampingnya" />
+            <img class="on-dark" src="../../assets/screenshots/local-dev-dark.webp" width="2160" height="1350" loading="lazy" alt="Tab Services di Local Dev dengan semua layanan berjalan, dan daftar situs di sampingnya" />
+          </figure>
 
-          <h2 id="install-a-runtime">Memasang runtime</h2>
           <p>
-            Buka <strong>Local Dev → Pengaturan → Runtime</strong>. Kartu ini mencantumkan setiap role dan versi yang terpasang untuknya, serta menandai mana yang sedang dipakai.
+            Halaman ini punya empat tab: <strong>Services</strong>,
+            <strong>Sites</strong>, <strong>Doctor</strong>, dan
+            <strong>Settings.</strong>
           </p>
-          <ol class="steps">
-            <li>
-              Pilih <strong>Tambahkan versi</strong>. PHP 8.x berasal dari
-              <a href="https://static-php.dev/">static-php-cli</a> dan dnsmasq dari bottle Homebrew; keduanya diverifikasi terhadap checksum yang diterbitkan sebelum apa pun diekstrak.
-            </li>
-            <li>
-              Pilih versi yang Anda inginkan. Versi itu diunduh, diverifikasi, diekstrak, lalu dijalankan pemeriksaan versi terhadap biner baru sebelum dipasang.
-            </li>
-            <li>
-              Gunakan <strong>Gunakan</strong> pada sebuah baris untuk mengganti versi yang dijalankan sebuah role, dan ikon bin untuk menghapus versi yang tidak lagi dibutuhkan.
-            </li>
-          </ol>
-          <div class="note warn">
-            <div>
-              <strong>PHP 7.4 tidak punya build upstream</strong>
-              <p>
-                static-php-cli dimulai dari 8.0, dan tidak ada sumber netral lain yang menerbitkan build macOS arm64 di URL yang stabil. Karena itu Badami melaporkan 7.4 sebagai tidak tersedia untuk diunduh daripada menunjuk ke server orang lain. Jika Anda memerlukan 7.4, build sendiri dan letakkan di bawah
-                <code>runtime/php/7.4/</code>.
-              </p>
-            </div>
-          </div>
 
-          <h2 id="sites">Situs</h2>
+          <h2 id="services">Services</h2>
           <p>
-            Sebuah <strong>folder yang diparkir</strong> menyajikan setiap subfolder langsung sebagai situs, seperti cara kerja web root. Sebuah <strong>situs yang ditautkan</strong> menunjuk ke satu folder tertentu.
+            Kartu di bagian atas menunjukkan keadaan saat ini dan apa yang bisa Anda lakukan berikutnya.
+            <strong>Start everything</strong> menjalankan layanan satu per satu. Jika salah satunya gagal, yang lain tetap dijalankan, dan kartu menampilkan alasannya beserta tombol untuk memperbaikinya atau melihat log.
           </p>
           <div class="table-scroll">
             <table>
               <thead>
                 <tr>
-                  <th>Aksi</th>
+                  <th>Bagian halaman</th>
+                  <th>Kegunaannya</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Sakelar pada baris</td>
+                  <td>Menjalankan atau menghentikan layanan itu.</td>
+                </tr>
+                <tr>
+                  <td>Menu pada baris</td>
+                  <td>
+                    <strong>Restart</strong>, <strong>Stop</strong> atau
+                    <strong>Start</strong>, dan <strong>Show log</strong>
+                  </td>
+                </tr>
+                <tr>
+                  <td>Menu di atas kartu</td>
+                  <td>
+                    Menjalankan, memulai ulang, atau menghentikan hanya layanan web (nginx dan PHP) atau hanya layanan data (MariaDB dan Redis).
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>DNS</strong></td>
+                  <td>
+                    Menunjukkan apakah alamat seperti shop.test berfungsi. Jika tidak, di sini ada tombol untuk langkah berikutnya.
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>Web address</strong></td>
+                  <td>Menampilkan port situs Anda, dan beralih antara 8080 dan 80.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p>
+            Versi PHP yang tidak dipakai situs mana pun disembunyikan. Tekan <strong>Show 2 more</strong> untuk melihatnya (angkanya tergantung pada yang Anda punya).
+          </p>
+          <p>
+            Layanan tetap berjalan saat Anda keluar dari Badami. Selama Badami terbuka, layanan yang berhenti sendiri dijalankan lagi, paling banyak 5 kali dalam 5 menit. MariaDB adalah pengecualian: Anda mendapat pesan, lalu menjalankannya sendiri setelah memeriksa log-nya.
+          </p>
+          <p>
+            Anda juga bisa menekan <code>⌘K</code> di mana saja di Badami lalu memilih
+            <strong>Local Dev: Start stack</strong>, <strong>Local Dev: Stop stack</strong>, atau <strong>Local Dev: Open Doctor</strong>.
+          </p>
+
+          <h3 id="console">Konsol</h3>
+          <p>
+            Kartu gelap <strong>What's happening</strong> ada di bawah daftar layanan. Isinya tiga tampilan:
+          </p>
+          <ul>
+            <li>
+              <strong>Events</strong>: apa saja yang dijalankan, berhenti, atau gagal sejak Anda membuka Badami.
+            </li>
+            <li>
+              <strong>Log</strong>: log dari satu layanan. Anda bisa mencari di dalamnya, menampilkan hanya error dan peringatan, dan mengaktifkan atau mematikan
+              <strong>Follow</strong> untuk menerima baris baru saat ditulis.
+            </li>
+            <li><strong>Problems</strong>: error dan peringatan dari log semua layanan.</li>
+          </ul>
+
+          <h2 id="install-a-runtime">Memasang runtime</h2>
+          <p>
+            Badami menyimpan program di foldernya sendiri, satu folder untuk tiap versi. Anda mengelolanya di <strong>Local Dev → Settings → Versions</strong>.
+          </p>
+          <ol class="steps">
+            <li>
+              Tekan <strong>Add version</strong>. Daftarnya berisi PHP 8.0 sampai 8.5 dari <a href="https://static-php.dev/">static-php-cli</a>
+              dan dnsmasq dari Homebrew.
+            </li>
+            <li>
+              Tekan <strong>Install</strong> di samping versi yang Anda inginkan. Badami mengunduhnya, mengekstraknya, dan menjalankannya sekali untuk memastikan versi itu berfungsi. Jika gagal, tidak ada yang berubah.
+            </li>
+            <li>
+              Tekan <strong>Use</strong> untuk beralih ke versi lain, atau ikon tempat sampah untuk menghapusnya. Satu-satunya versi dari sebuah program tidak bisa dihapus.
+            </li>
+          </ol>
+          <p>
+            Versi PHP untuk situs Anda diatur di tempat lain: lewat
+            <strong>Default PHP</strong> di Settings, atau untuk tiap situs.
+          </p>
+          <div class="note warn">
+            <div>
+              <strong>Tidak semuanya bisa diunduh di aplikasi</strong>
+              <p>
+                nginx, Redis, dan MariaDB tidak ada di daftar versi 2.1.0. Jika Anda punya nginx atau Redis dari Homebrew, Badami menemukan dan memakainya. MariaDB hanya berjalan jika folder Badami sudah berisi versinya dan berkas database, misalnya dari penyiapan sebelumnya. PHP 7.4 ada di daftar, tetapi tidak ada unduhannya, jadi pemasangannya gagal.
+              </p>
+            </div>
+          </div>
+          <p>
+            dnsmasq dicocokkan dengan checksum yang diterbitkan sebelum diekstrak. Unduhan PHP tidak memilikinya, dan daftarnya menyebutkan itu:
+            <strong>No checksum published</strong>.
+          </p>
+
+          <h2 id="sites">Sites</h2>
+          <p>Tekan <strong>Add site</strong> lalu pilih apa yang ditambahkan:</p>
+          <ul>
+            <li>
+              <strong>One project</strong>: satu folder, dengan nama yang Anda berikan. Folder <code>shop</code> terbuka di
+              <code>shop.test</code>.
+            </li>
+            <li>
+              <strong>Folder of projects</strong>: setiap folder di dalamnya menjadi situs dengan namanya sendiri, termasuk yang Anda tambahkan nanti. Ini disebut parkir. Folder tersembunyi,
+              <code>node_modules</code>, dan <code>vendor</code> dilewati.
+            </li>
+          </ul>
+          <p>
+            Berkas Anda tetap di tempatnya dan tidak diubah. Di tab
+            <strong>Sites</strong>, setiap situs punya kontrol berikut:
+          </p>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Kontrol</th>
                   <th>Hasil</th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
-                  <td>Parkirkan direktori</td>
-                  <td>Setiap subfolder menjadi <code>&lt;folder&gt;.test</code>.</td>
+                  <td>Versi PHP</td>
+                  <td>Memberi situs ini versinya sendiri, atau <strong>Default PHP</strong>.</td>
                 </tr>
                 <tr>
-                  <td>Tautkan proyek</td>
-                  <td>Folder proyek disajikan dengan namanya sendiri.</td>
+                  <td><strong>HTTPS</strong></td>
+                  <td>Membuat sertifikat untuk situs dan menyajikannya lewat HTTPS.</td>
                 </tr>
                 <tr>
-                  <td>Isolasi PHP</td>
-                  <td>Mematok satu situs ke versi PHP tertentu melalui pool-nya sendiri.</td>
+                  <td><strong>Open</strong></td>
+                  <td>Membuka situs di browser Anda.</td>
                 </tr>
                 <tr>
-                  <td>Amankan</td>
+                  <td>Menu</td>
                   <td>
-                    Menerbitkan sertifikat dari CA lokal dan menyajikan situs melalui HTTPS.
+                    <strong>Open folder</strong>, <strong>Link to project</strong>, dan untuk situs yang ditambahkan lewat One project, <strong>Unlink site</strong>
                   </td>
                 </tr>
               </tbody>
             </table>
           </div>
+          <p>
+            Untuk berhenti menyajikan seluruh folder, tekan <strong>Unpark</strong> di daftar <strong>Parked folders</strong>. Situs yang Anda tautkan ke proyek juga muncul di <a href="projects.html">proyek</a> itu, di bagian <strong>Local sites</strong>.
+          </p>
 
           <h2 id="http-and-https">HTTP dan HTTPS</h2>
           <p>
-            Secara default nginx mengikat port tanpa hak istimewa, sehingga tidak ada yang berjalan sebagai root:
+            Situs Anda mulai di port 8080, yang tidak memerlukan kata sandi. Alamatnya jadi memuat port:
           </p>
           <div class="table-scroll">
             <table>
               <thead>
                 <tr>
-                  <th>Mode</th>
-                  <th>URL</th>
-                  <th>Memerlukan admin</th>
+                  <th>Jenis</th>
+                  <th>Alamat</th>
+                  <th>Kata sandi Mac</th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
-                  <td>HTTP, default</td>
-                  <td><code>http://mysite.test:8080</code></td>
-                  <td>No</td>
+                  <td>HTTP, saat awal</td>
+                  <td><code>http://shop.test:8080</code></td>
+                  <td>Tidak</td>
                 </tr>
                 <tr>
                   <td>HTTPS, per situs</td>
-                  <td><code>https://mysite.test:8443</code></td>
-                  <td>No</td>
+                  <td><code>https://shop.test:8443</code></td>
+                  <td>Sekali, untuk mempercayai sertifikat</td>
                 </tr>
                 <tr>
                   <td>HTTP di port 80</td>
-                  <td><code>http://mysite.test</code></td>
-                  <td>Ya, sekali, untuk memasang LaunchDaemon</td>
+                  <td><code>http://shop.test</code></td>
+                  <td>Setiap kali nginx dijalankan, atau sekali dengan helper</td>
                 </tr>
               </tbody>
             </table>
           </div>
-          <p style="margin-top: 14px">
-            Port 80 bersifat opsional. Memasangnya menulis LaunchDaemon milik Badami di balik satu prompt admin, dan setiap konfigurasi yang dibaca daemon itu dirender ke folder milik root dan diverifikasi dengan hash sebelum daemon dimuat.
+          <p>
+            Situs dengan HTTPS mengalihkan pengunjung dari alamat HTTP ke alamat HTTPS. Port HTTPS tetap 8443, juga saat HTTP memakai port 80.
+          </p>
+
+          <h3 id="port-80">Port 80</h3>
+          <ol class="steps">
+            <li>
+              Di <strong>Services</strong>, di samping <strong>Web address</strong>, tekan <strong>Use port 80</strong>.
+            </li>
+            <li>
+              Di <strong>Settings → DNS and port 80 setup</strong>, pilih
+              <strong>Port 80</strong> lalu tekan <strong>Set up</strong>. Ini memasang helper sistem kecil, sehingga macOS tidak meminta kata sandi setiap kali nginx dijalankan.
+            </li>
+          </ol>
+          <p>
+            Helper membaca salinan konfigurasinya sendiri, yang hanya bisa diubah admin. Setelah Anda mengubah versi PHP atau HTTPS sebuah situs, pilih <strong>Copy the configs again</strong> di tempat yang sama lalu tekan <strong>Copy configs</strong>.
           </p>
 
           <h3 id="trusting-the-local-ca">Mempercayai CA lokal</h3>
           <p>
-            HTTPS langsung berfungsi, tetapi browser akan memperingatkan sampai Certificate Authority lokal dipercaya. <strong>Pengaturan → TLS</strong> menampilkan perintah persis yang akan dijalankan sebelum prompt admin muncul, dan sertifikatnya diverifikasi terhadap hash yang dihitung di aplikasi sebelum keychain melihatnya.
+            Badami menandatangani sertifikat situs Anda dengan otoritas sertifikat (CA) miliknya sendiri. Browser menampilkan peringatan sampai Mac Anda mempercayainya. Tekan <strong>Trust certificates</strong> di
+            <strong>Settings → HTTPS</strong>. Anda melihat perintah persisnya lebih dulu, lalu macOS meminta kata sandi sekali. Kunci privatnya tetap di Mac Anda.
           </p>
           <p>
-            Menghapus kepercayaan itu dilakukan manual: gunakan Keychain Access, atau jalankan
-            <code>security remove-trusted-cert</code> terhadap berkas CA.
+            Sertifikat berlaku 398 hari. Untuk membuat yang baru, matikan HTTPS situs lalu aktifkan lagi.
+          </p>
+          <p>
+            Badami tidak mencabut kepercayaan itu. Gunakan Keychain Access untuk itu, lalu hapus <strong>Badami Local Dev CA</strong> dari keychain System.
           </p>
 
           <h2 id="dns-for-test">DNS untuk <code>*.test</code></h2>
           <p>
-            Berkas resolver saja bukan DNS yang berfungsi: harus ada yang menjawab di port yang ditunjuknya. Badami memeriksa dengan me-resolve label acak, bukan dengan mencari berkas, dan melaporkan apa yang ditemukannya:
+            Dua hal membuat <code>shop.test</code> berfungsi: berkas resolver yang memberi tahu macOS ke mana harus bertanya, dan dnsmasq yang menjawab. Badami mengujinya dengan mencari alamat acak. Jika program lain sudah menjawab, Badami memakainya dan tidak menjalankan apa pun.
+          </p>
+          <p>
+            Siapkan di <strong>Settings → DNS and port 80 setup</strong>, pada <strong>What to set up</strong>:
           </p>
           <div class="table-scroll">
             <table>
               <thead>
                 <tr>
-                  <th>Mode</th>
+                  <th>Pilihan</th>
                   <th>Yang terjadi</th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
-                  <td>Adopsi</td>
-                  <td>Listener yang sudah ada sudah menjawab untuk TLD tersebut, jadi tidak ada yang dijalankan.</td>
-                </tr>
-                <tr>
-                  <td>Badami dnsmasq</td>
-                  <td>Memasang LaunchDaemon dnsmasq yang mengikat port 53. Satu prompt admin.</td>
-                </tr>
-                <tr>
-                  <td>Port tinggi</td>
-                  <td>Menulis entri resolver yang menunjuk ke port tanpa hak istimewa, lalu menjalankan dnsmasq tanpa hak istimewa.</td>
-                </tr>
-                <tr>
-                  <td>Terdegradasi</td>
+                  <td><strong>DNS without a helper</strong></td>
                   <td>
-                    DNS tidak berfungsi. Stack tetap berjalan dan situs menjawab di
-                    <code>127.0.0.1:8080</code> dengan header Host, dan tab Doctor menjelaskan cara memperbaikinya.
+                    Menulis berkas resolver dan membuat dnsmasq menjawab di port tinggi. macOS meminta kata sandi sekali. Mulailah dengan pilihan ini di Mac baru, lalu tekan Start DNS di tab Services.
                   </td>
+                </tr>
+                <tr>
+                  <td><strong>DNS</strong></td>
+                  <td>
+                    Memasang helper sistem yang menjalankan dnsmasq sejak Mac Anda menyala. Pilihan ini tidak menulis berkas resolver, jadi berkas itu harus sudah ada.
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>DNS and port 80</strong></td>
+                  <td>Memasang helper DNS dan helper port 80 sekaligus.</td>
                 </tr>
               </tbody>
             </table>
           </div>
+          <p>
+            <strong>Only write the files</strong> membuat berkas penyiapan dan menampilkan perintahnya, tetapi tidak memasang apa pun.
+          </p>
+          <p>
+            Tanpa DNS, layanan tetap berjalan. Situs Anda lalu menjawab di
+            <code>http://127.0.0.1:8080</code> jika permintaannya membawa header
+            <code>Host</code> yang benar.
+          </p>
           <div class="note">
             <div>
               <strong>DNS aman di browser</strong>
               <p>
-                Chrome dan Firefox dapat memakai DNS-over-HTTPS, yang sepenuhnya melewati berkas resolver. Nonaktifkan untuk <code>*.test</code> jika probe sistem berwarna hijau tetapi browser tidak bisa me-resolve situs Anda.
+                Browser bisa bertanya ke server DNS di internet dan melewati Mac Anda. Jika Doctor menyatakan alamat situs berfungsi tetapi browser tidak menemukan situs Anda, matikan DNS aman di browser.
               </p>
             </div>
           </div>
 
-          <h2 id="your-database">Database Anda</h2>
+          <h2 id="doctor">Doctor</h2>
           <p>
-            MariaDB membaca berkasnya dari <code>data/mariadb</code>. Jika Anda sudah punya datadir di tempat lain, <strong>Pengaturan → Runtime → Database files</strong> bisa memindahkannya ke sini. Di APFS pemindahan itu adalah clone, yang berbagi blok dengan sumbernya alih-alih menyalinnya: datadir 11 GB berpindah dalam sekitar satu detik dan hampir tidak memakai disk tambahan.
+            <strong>Doctor</strong> memeriksa alamat situs, MariaDB, konfigurasi nginx, ukuran log, sertifikat, dan port yang sedang dipakai. Doctor hanya membaca, tidak pernah menjalankan layanan atau mengubah data Anda.
           </p>
           <p>
-            Pemindahan itu memverifikasi hasilnya dengan melakukan hash pada sampel berkas yang disalin, selalu termasuk <code>ibdata1</code>, dan membandingkan kedua sisi. Folder sumber tidak pernah diubah, jadi tetap tersedia sebagai cadangan sampai Anda menghapusnya sendiri.
+            Beberapa temuan punya tombol untuk memperbaikinya, seperti
+            <strong>Repair DNS</strong> atau <strong>Rebuild configs</strong>. Tekan <strong>Check again</strong> untuk menjalankan pemeriksaan sekali lagi.
+            <strong>Recent events</strong> di bagian bawah mencatat layanan yang dijalankan, berhenti, dan crash.
           </p>
 
-          <h2 id="safety-rules">Aturan keamanan</h2>
-          <ul>
-            <li>
-              <strong>Tidak ada yang dihapus secara otomatis.</strong> Memindahkan data membuat clone; menghapus versi runtime atau datadir selalu merupakan tindakan eksplisit yang Anda lakukan.
-            </li>
-            <li>
-              <strong>Sebuah biner hanya dipakai jika hash-nya cocok dengan</strong> manifes yang dicatat saat dipasang. Berkas yang tersalin sebagian atau diubah terbaca sebagai tidak ada, bukan sebagai berfungsi.
-            </li>
-            <li>
-              <strong>Menjalankan MariaDB dua kali pada satu datadir ditolak.</strong> Dua server yang menulis berkas InnoDB yang sama adalah cara database menjadi rusak, jadi pengaman ini adalah kegagalan keras dengan penjelasan.
-            </li>
-            <li>
-              <strong>Konfigurasi berhak istimewa diverifikasi dengan hash.</strong> Konfigurasi nginx dan dnsmasq milik root dirender ulang, ditokenkan, diperiksa terhadap allowlist, distaging, dan diverifikasi hash-nya sebelum launchd memuatnya.
-            </li>
-          </ul>
+          <h2 id="settings-tab">Tab Settings</h2>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Bagian</th>
+                  <th>Isinya</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Versions</strong></td>
+                  <td>
+                    Program yang terpasang, perintah untuk terminal, dan folder berkas database
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>Web address and PHP</strong></td>
+                  <td>
+                    <strong>HTTP port</strong>, <strong>Default PHP</strong>, <strong>Address ending</strong>
+                    (test, kecuali Anda mengubahnya), dan <strong>Local IP address</strong>
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>DNS and port 80 setup</strong></td>
+                  <td>Helper sistem dan berkas resolver, serta cara menghapusnya</td>
+                </tr>
+                <tr>
+                  <td><strong>HTTPS</strong></td>
+                  <td>Otoritas sertifikat dan situs yang memakai HTTPS</td>
+                </tr>
+                <tr>
+                  <td><strong>Folders</strong></td>
+                  <td>Letak semuanya di Mac Anda</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p>
+            <strong>Save and apply</strong> menulis ulang konfigurasi dan memulai ulang nginx jika sedang berjalan. Setelah mengubah akhiran alamat, jalankan lagi penyiapan DNS.
+          </p>
+
+          <h2 id="your-database">Database Anda</h2>
+          <p>
+            MariaDB berjalan di <code>127.0.0.1:3306</code> dan menyimpan berkasnya di <code>data/mariadb</code>. Badami tidak membuat database baru yang kosong di sana, dan versi ini tidak punya tombol untuk membawa masuk berkas database dari tempat lain.
+          </p>
+          <p>
+            Selama MariaDB berjalan, tekan <strong>Add to Database</strong> di barisnya untuk menjadikannya koneksi di <a
+            href="database.html">Database</a>. Badami mencoba <code>root</code>
+            tanpa kata sandi lebih dulu, dan bertanya jika tidak berhasil. Kata sandinya disimpan di keychain Anda.
+          </p>
 
           <h2 id="command-line">Baris perintah</h2>
           <p>
-            Badami menyimpan binernya di dalam folder aplikasi, jadi tidak ada yang ditambahkan ke sistem Anda dan tidak ada yang bentrok dengan Homebrew atau alat lain. Artinya juga
-            <code>php</code> dan <code>mysql</code> tidak ditemukan di terminal sampai Anda memintanya.
-          </p>
-          <p>
-            <strong>Settings → Runtime → Command line</strong> menulis launcher kecil untuk tiap perintah dan menambahkan satu blok bertanda ke profil shell Anda. Buka terminal baru setelahnya, atau jalankan <code>source ~/.zshrc</code>.
+            Badami tidak menambahkan apa pun ke terminal sampai Anda memintanya. Tekan
+            <strong>Add to PATH</strong> di <strong>Settings → Versions → In the terminal</strong>. Badami menulis launcher kecil untuk tiap perintah dan menambahkan satu blok bertanda ke <code>~/.zshrc</code>, atau ke
+            <code>~/.bash_profile</code> jika shell Anda bash. Setelah itu, buka terminal baru.
           </p>
           <div class="table-scroll">
             <table>
@@ -349,11 +469,11 @@
               <tbody>
                 <tr>
                   <td><code>php</code></td>
-                  <td>Versi PHP yang ditetapkan sebagai default di Pengaturan.</td>
+                  <td>Versi PHP yang sedang dipakai di Versions</td>
                 </tr>
                 <tr>
                   <td><code>php84</code>, <code>php74</code></td>
-                  <td>Satu launcher per versi terpasang, supaya versi tertentu selalu bisa dipanggil.</td>
+                  <td>Versi PHP tersebut</td>
                 </tr>
                 <tr>
                   <td><code>mysql</code>, <code>mariadb</code></td>
@@ -361,26 +481,85 @@
                 </tr>
                 <tr>
                   <td><code>redis-cli</code></td>
-                  <td>Klien Redis.</td>
+                  <td>Klien Redis</td>
                 </tr>
               </tbody>
             </table>
           </div>
           <p>
-            Launcher-nya memaku berkas ini PHP melalui <code>PHPRC</code>. PHP mengabaikan
-            <code>PHP_INI_SCAN_DIR</code> untuk CLI, jadi entri PATH biasa akan menjalankan PHP tanpa ini sama sekali dan tidak ada pengaturan Badami yang berlaku.
+            Anda hanya mendapat perintah untuk program yang ada di folder Badami sendiri. Unduhan PHP dari <strong>Add version</strong> dibuat untuk situs web dan tidak menyertakan perintah <code>php</code>, dan hanya PHP 8.4 dan 7.4 yang bisa punya launcher.
           </p>
           <p>
-            Blok di profil Anda dibatasi oleh penanda. <strong>Hapus dari PATH</strong> menghapus tepat blok itu beserta launcher-nya, dan tidak menyentuh apa pun yang Anda tulis di sana. Menghapus versi runtime nanti akan menyisakan launcher-nya sampai Anda menekan <strong>Perbarui launcher</strong>.
+            Launcher PHP memakai <code>php.ini</code> milik Badami, sehingga batasannya sama dengan di situs Anda. Setelah menambah atau menghapus versi, tekan <strong>Update commands</strong>. <strong>Remove from PATH</strong> menghapus launcher dan satu blok itu saja, tidak ada yang lain di profil Anda.
           </p>
-        <h2 id="uninstall">Menghapus instalasi</h2>
+
+          <h2 id="how-it-is-put-together">Cara penyusunannya</h2>
+          <p>Semuanya ada dalam satu folder:</p>
+          <pre><code>~/Library/Application Support/Badami/local-dev/
+├── runtime/          programs, one folder for each version
+│   ├── manifest.json what is installed, with checksums
+│   └── php/8.4/      also nginx, mariadb, redis, dnsmasq
+├── data/mariadb/     the database files
+├── bin/              launchers for the terminal
+├── config/valet/     sites, parked folders, certificates
+├── config/php/84/    php.ini for each version
+├── nginx/            nginx.conf, sites/*.conf
+├── fpm/              one pool for each PHP version
+├── mariadb/          my.cnf
+├── dnsmasq/          dnsmasq.conf
+├── launchd/          setup files of the helpers
+├── socks/            sockets of PHP and MariaDB
+├── pids/  logs/      running processes and their logs
+└── valet-server/     finds the folder that belongs to an address</code></pre>
           <p>
-            <strong>Local Dev → Pengaturan → LaunchDaemon</strong> membatalkan apa yang dipasang Badami: yang dihapus hanya unit milik Badami dan folder konfigurasi yang disiapkan. File resolver dihapus jika memuat penanda Badami. Jika ditulis oleh pihak lain, file itu dipertahankan kecuali Anda mengonfirmasi penghapusannya.
+            Helper punya salinannya sendiri di <code>/Library/Application
+            Support/Badami/local-dev-root/</code>, yang hanya bisa diubah admin.
           </p>
-          <p>
-            Untuk menghapus seluruh stack setelahnya, hapus folder yang ditunjukkan di bagian atas halaman ini dan folder milik root
-            <code>/Library/Application Support/Badami/local-dev-root/</code>. Sertifikat yang Anda percayai harus dihapus dari keychain secara manual, seperti dijelaskan di atas.
-          </p>
+
+          <h2 id="safety-rules">Aturan keamanan</h2>
+          <ul>
+            <li>
+              <strong>Badami tidak pernah menghapus berkas database Anda.</strong>
+              Menghapus versi atau situs tidak menyentuh berkas itu maupun folder proyek Anda.
+            </li>
+            <li>
+              <strong>Program yang berubah tidak dipakai.</strong> Badami menyimpan checksum tiap program di foldernya. Jika tidak lagi cocok, Anda diminta menghapus versi itu dan menambahkannya lagi.
+            </li>
+            <li>
+              <strong>Dua server MariaDB tidak pernah berbagi berkas yang sama.</strong> Itu akan merusak database Anda, jadi Badami memeriksanya setiap kali sebelum menjalankan.
+            </li>
+            <li>
+              <strong>Yang berjalan sebagai admin diperiksa lebih dulu.</strong> Badami menolak pengaturan yang tidak aman di konfigurasi helper, dan mencocokkan checksum-nya sebelum macOS memuatnya.
+            </li>
+          </ul>
+
+          <h2 id="uninstall">Menghapus instalasi</h2>
+          <div class="note warn">
+            <div>
+              <strong>Simpan dulu database Anda</strong>
+              <p>Berkas database ada di folder yang Anda hapus pada langkah 4.</p>
+            </div>
+          </div>
+          <ol class="steps">
+            <li>
+              Jika pernah dipakai, tekan <strong>Remove from PATH</strong> di
+              <strong>Settings → Versions → In the terminal</strong>.
+            </li>
+            <li>
+              Di <strong>Settings → DNS and port 80 setup → Remove the setup</strong>, hapus <strong>Both helpers</strong> lalu <strong>Resolver file</strong>. Jika berkas itu ditulis program lain, Badami bertanya sebelum menghapusnya.
+            </li>
+            <li>Tekan <strong>Stop everything</strong> di tab Services.</li>
+            <li>
+              Keluar dari Badami lalu hapus <code>~/Library/Application
+              Support/Badami/local-dev/</code> dan
+              <code>/Library/Application
+              Support/Badami/local-dev-root/</code>.
+            </li>
+            <li>
+              Jika Anda mempercayai sertifikatnya, <a
+              href="#trusting-the-local-ca">cabut kepercayaan itu di Keychain Access</a>.
+            </li>
+          </ol>
         </div>
       </div>
     </main>

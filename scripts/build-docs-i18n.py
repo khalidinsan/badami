@@ -37,9 +37,11 @@ CHROME: dict[str, str] = {
     "Download": "Unduh",
     # Nav sections
     "Start here": "Mulai di sini",
-    "Modules": "Modul",
+    "Work": "Pekerjaan",
+    "Build": "Server dan data",
+    "Vault and AI": "Brankas dan AI",
+    "Working on Badami": "Mengembangkan Badami",
     "Reference": "Referensi",
-    "Building": "Pengembangan",
     # Nav entries
     "Overview": "Ringkasan",
     "Install": "Instalasi",
@@ -47,11 +49,14 @@ CHROME: dict[str, str] = {
     "Tasks": "Tugas",
     "Planning and Today": "Perencanaan dan Hari Ini",
     "Servers": "Server",
-    "Credential vault": "Brankas kredensial",
-    "REST API tool": "Alat REST API",
-    "Database client": "Klien database",
-    "AI assistant": "Asisten AI",
-    "Stats and search": "Statistik dan pencarian",
+    "Quick add and Shelf": "Quick add dan Shelf",
+    "Credentials": "Kredensial",
+    "Database": "Database",
+    "Badami AI": "Badami AI",
+    "API": "API",
+    "badami": "badami",
+    "khalidinsan": "khalidinsan",
+    "Statistics and search": "Statistik dan pencarian",
     "Sync": "Sinkronisasi",
     "Local Dev": "Local Dev",
     "Settings": "Pengaturan",
@@ -159,14 +164,8 @@ def fix_asset_paths(html: str, rel: str) -> str:
     """
     depth = rel.count("/") + 1
     prefix = "../" * depth
-    for name in ("site.css", "search.js", "theme.js", "copy.js", "nav.js", "icon.png", "logo.png", "logo-white.png", "search-index.json"):
-        # Any existing relative reference to this asset, whatever its depth.
-        html = re.sub(
-            r'(?<=")(?:\.\./)*assets/' + re.escape(name),
-            prefix + "assets/" + name,
-            html,
-        )
-    return html
+    # Any relative reference to an asset, whatever its depth.
+    return re.sub(r'(?<=")(?:\.\./)*assets/', prefix + "assets/", html)
 
 
 def rewrite(html: str, table: dict[str, str]) -> str:
@@ -307,7 +306,10 @@ def main() -> None:
         html = set_lang_attr(html)
         html = fix_asset_paths(html, rel)
         html = translate_head(html, table)
-        html = rewrite(html, table)
+        # The header, menu, and footer read the same on every page, whatever the
+        # page itself says about a word such as "Settings".
+        parts = re.split(r'(<header.*?</header>|<nav class="docs-nav".*?</nav>|<footer.*?</footer>)', html, flags=re.S)
+        html = "".join(rewrite(part, {**content, **CHROME} if i % 2 else table) for i, part in enumerate(parts))
         html = add_language_switch(html, rel, "id")
         # The canonical and hreflang block is regenerated for /id/ afterwards.
         html = re.sub(r"<!-- seo:start -->.*?<!-- seo:end -->", "", html, flags=re.S)

@@ -4,35 +4,9 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Arsitektur · Badami</title>
-    <meta name="description" content="Bagaimana repositori Badami ditata dan library mana yang menangani setiap aspek." />
+    <meta name="description" content="Tata letak repositori Badami, dan cara kerja jendela, database, brankas, sinkronisasi, serta penghubung browsernya." />
     <link rel="icon" href="../../assets/icon.png" />
     <link rel="stylesheet" href="../../assets/site.css" />
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     
     
     <!-- seo:start -->
@@ -45,17 +19,17 @@
     <meta property="og:locale" content="id_ID" />
     <meta property="og:locale:alternate" content="en_US" />
     <meta property="og:title" content="Arsitektur · Badami" />
-    <meta property="og:description" content="Bagaimana repositori Badami ditata dan library mana yang menangani setiap aspek." />
+    <meta property="og:description" content="Tata letak repositori Badami, dan cara kerja jendela, database, brankas, sinkronisasi, serta penghubung browsernya." />
     <meta property="og:url" content="https://khalidinsan.github.io/badami/id/docs/architecture.html" />
-    <meta property="og:image" content="https://khalidinsan.github.io/badami/assets/logo.png" />
+    <meta property="og:image" content="https://khalidinsan.github.io/badami/assets/social.png" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Arsitektur · Badami" />
-    <meta name="twitter:description" content="Bagaimana repositori Badami ditata dan library mana yang menangani setiap aspek." />
-    <meta name="twitter:image" content="https://khalidinsan.github.io/badami/assets/logo.png" />
-    <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+    <meta name="twitter:description" content="Tata letak repositori Badami, dan cara kerja jendela, database, brankas, sinkronisasi, serta penghubung browsernya." />
+    <meta name="twitter:image" content="https://khalidinsan.github.io/badami/assets/social.png" />
+    <meta name="theme-color" content="#e8effc" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#070d1c" media="(prefers-color-scheme: dark)" />
     <script type="application/ld+json">
-      {"@context": "https://schema.org", "@type": "TechArticle", "name": "Badami", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux", "url": "https://khalidinsan.github.io/badami/id/docs/architecture.html", "description": "Bagaimana repositori Badami ditata dan library mana yang menangani setiap aspek.", "license": "https://github.com/khalidinsan/badami/blob/main/LICENSE", "codeRepository": "https://github.com/khalidinsan/badami", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "headline": "Arsitektur · Badami", "inLanguage": "id"}
+      {"@context": "https://schema.org", "@type": "TechArticle", "name": "Badami", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux", "url": "https://khalidinsan.github.io/badami/id/docs/architecture.html", "description": "Tata letak repositori Badami, dan cara kerja jendela, database, brankas, sinkronisasi, serta penghubung browsernya.", "license": "https://github.com/khalidinsan/badami/blob/main/LICENSE", "codeRepository": "https://github.com/khalidinsan/badami", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "headline": "Arsitektur · Badami", "inLanguage": "id"}
     </script>
     <script>
       // Applies the stored theme before first paint, so there is no flash of the
@@ -89,29 +63,36 @@
         <nav class="docs-nav" aria-label="Dokumentasi">
           <p>Mulai di sini</p>
           <ul>
-            <li><a href="index.html">Ringkasan</a></li>
-            <li><a href="install.html">Instalasi</a></li>
+            <li><a href="index.html"><img src="../../assets/tiles/home.webp" alt="" />Ringkasan</a></li>
+            <li><a href="install.html"><img src="../../assets/tiles/about.webp" alt="" />Instalasi</a></li>
           </ul>
-          <p>Modul</p>
+          <p>Pekerjaan</p>
           <ul>
-            <li><a href="projects.html">Proyek dan halaman</a></li>
-            <li><a href="tasks.html">Tugas</a></li>
-            <li><a href="planning.html">Perencanaan dan Hari Ini</a></li>
-            <li><a href="servers.html">Server</a></li>
-            <li><a href="credentials.html">Brankas kredensial</a></li>
-            <li><a href="api.html">Alat REST API</a></li>
-            <li><a href="database.html">Klien database</a></li>
-            <li><a href="ai.html">Asisten AI</a></li>
-            <li><a href="insights.html">Statistik dan pencarian</a></li>
-            <li><a href="sync.html">Sinkronisasi</a></li>
-            <li><a href="local-dev.html">Local Dev</a></li>
+            <li><a href="quick-add.html"><img src="../../assets/tiles/shelf.webp" alt="" />Quick add dan Shelf</a></li>
+            <li><a href="tasks.html"><img src="../../assets/tiles/tasks.webp" alt="" />Tugas</a></li>
+            <li><a href="planning.html"><img src="../../assets/tiles/planning.webp" alt="" />Perencanaan dan Hari Ini</a></li>
+            <li><a href="projects.html"><img src="../../assets/tiles/projects.webp" alt="" />Proyek dan halaman</a></li>
+            <li><a href="insights.html"><img src="../../assets/tiles/stats.webp" alt="" />Statistik dan pencarian</a></li>
+          </ul>
+          <p>Server dan data</p>
+          <ul>
+            <li><a href="servers.html"><img src="../../assets/tiles/servers.webp" alt="" />Server</a></li>
+            <li><a href="database.html"><img src="../../assets/tiles/database.webp" alt="" />Database</a></li>
+            <li><a href="api.html"><img src="../../assets/tiles/api.webp" alt="" />API</a></li>
+            <li><a href="local-dev.html"><img src="../../assets/tiles/localdev.webp" alt="" />Local Dev</a></li>
+          </ul>
+          <p>Brankas dan AI</p>
+          <ul>
+            <li><a href="credentials.html"><img src="../../assets/tiles/credentials.webp" alt="" />Kredensial</a></li>
+            <li><a href="ai.html"><img src="../../assets/tiles/ai.webp" alt="" />Badami AI</a></li>
           </ul>
           <p>Referensi</p>
           <ul>
-            <li><a href="settings.html">Pengaturan</a></li>
+            <li><a href="settings.html"><img src="../../assets/tiles/settings.webp" alt="" />Pengaturan</a></li>
+            <li><a href="sync.html"><img src="../../assets/tiles/sync.webp" alt="" />Sinkronisasi</a></li>
             <li><a href="shortcuts.html">Pintasan papan tik</a></li>
           </ul>
-          <p>Pengembangan</p>
+          <p>Mengembangkan Badami</p>
           <ul>
             <li><a href="development.html">Pengembangan</a></li>
             <li><a href="architecture.html" aria-current="page">Arsitektur</a></li>
@@ -120,92 +101,235 @@
 
         <div class="docs-body">
           <h1>Arsitektur</h1>
-          <p class="sub">
-            Di mana setiap hal berada di repositori, dan library mana yang menangani setiap aspek.
-          </p>
+          <p class="sub">Letak setiap bagian di repositori, library mana untuk apa, dan bagaimana bagian-bagiannya saling berkomunikasi.</p>
 
           <h2 id="repository-layout">Tata letak repositori</h2>
           <pre><code>badami/
-├── src/                          frontend
-│   ├── routes/                   TanStack Router pages, file based
-│   ├── components/
-│   │   ├── ui/                   shadcn/ui primitives
-│   │   ├── local-dev/            the local stack UI
-│   │   ├── server/               SSH, SFTP, remote editor
-│   │   └── updater/              update checks
-│   ├── stores/                   Zustand, one store per domain
+├── src/                      the pages, in React
+│   ├── routes/               one folder for each page of the app
+│   ├── components/           the parts of each page
+│   │   ├── ui/               buttons, dialogs, menus, fields
+│   │   └── layout/           sidebar, tabs, notifications
+│   ├── stores/               shared state, one store for each area
 │   ├── db/
-│   │   ├── client.ts             libsql connection
-│   │   ├── migrations/           numbered SQL files
-│   │   └── queries/              Kysely query functions
-│   ├── hooks/
-│   ├── lib/                      utilities
-│   └── types/
-├── src-tauri/                    backend
-│   ├── src/commands/
-│   │   ├── local_dev/            supervisor, sites, runtime, doctor
-│   │   ├── ssh.rs  sftp.rs  ftp.rs
-│   │   ├── db*.rs                database client
-│   │   └── …
-│   ├── resources/local-dev/      PHP router and config templates
-│   └── tauri.conf.json           version, updater key and endpoint
-├── docs/                         this site
-└── plan-local-dev.md             Local Dev design document</code></pre>
+│   │   ├── client.ts         opens the database, lists the migrations
+│   │   ├── migrations/       numbered SQL files
+│   │   └── queries/          reading and writing with Kysely
+│   ├── hooks/  types/
+│   ├── lib/                  logic without a page
+│   │   ├── aiTools/          what Badami AI can do in the app
+│   │   ├── quickAdd/         reads the day, project, and priority
+│   │   └── passwordImport/   files of other password managers
+│   ├── main.tsx              start of every window but one
+│   └── quick-access.tsx      start of Quick Access
+├── src-tauri/                the desktop side, in Rust
+│   ├── src/
+│   │   ├── lib.rs            all commands, state, and startup
+│   │   ├── app_shell.rs      main window, tray, quitting
+│   │   ├── panel.rs          small windows over other apps
+│   │   ├── quick_add.rs
+│   │   ├── search_window.rs
+│   │   ├── quick_access/     finding and typing a login
+│   │   ├── browser/          the link to the browser extension
+│   │   ├── stored_files.rs   files in notes and on the Shelf
+│   │   └── commands/
+│   │       ├── db.rs         database and sync
+│   │       ├── db_*.rs       the database client
+│   │       ├── vault*.rs     the encrypted vault
+│   │       ├── ssh*.rs  sftp*.rs  ftp.rs
+│   │       ├── api.rs  ai.rs
+│   │       └── local_dev/
+│   ├── capabilities/         what each window may do
+│   ├── resources/            Local Dev templates, built extension
+│   └── tauri.conf.json
+├── extension/                the browser extension
+├── docs/                     this website
+└── scripts/                  builds the parts of the website</code></pre>
 
           <h2 id="tech-stack">Tumpukan teknologi</h2>
           <div class="table-scroll">
             <table>
               <thead>
                 <tr>
-                  <th>Aspek</th>
+                  <th>Bagian</th>
                   <th>Library</th>
                 </tr>
               </thead>
               <tbody>
-                <tr><td>Shell desktop</td><td>Tauri v2</td></tr>
-                <tr><td>Frontend</td><td>React 19, TypeScript, Vite</td></tr>
-                <tr><td>Penataan gaya</td><td>Tailwind CSS v4, shadcn/ui</td></tr>
-                <tr><td>Routing</td><td>TanStack Router, file based</td></tr>
-                <tr><td>State</td><td>Zustand</td></tr>
-                <tr><td>Penyimpanan</td><td>SQLite melalui libsql, dikueri dengan Kysely</td></tr>
-                <tr><td>Teks berformat</td><td>BlockNote</td></tr>
-                <tr><td>Ikon</td><td>Lucide React</td></tr>
-                <tr><td>Terminal</td><td>xterm.js</td></tr>
-                <tr><td>SSH dan SFTP</td><td>Rust <code>ssh2</code></td></tr>
-                <tr><td>FTP</td><td>Rust <code>suppaftp</code></td></tr>
-                <tr><td>Kripto brankas</td><td><code>aes-gcm</code> dan <code>argon2</code></td></tr>
-                <tr><td>HTTP</td><td><code>reqwest</code></td></tr>
-                <tr><td>Klien database</td><td><code>sqlx</code> untuk MySQL dan PostgreSQL</td></tr>
-                <tr><td>Pembaruan</td><td><code>tauri-plugin-updater</code> melalui GitHub Releases</td></tr>
-                <tr><td>AI</td><td>API OpenAI, Anthropic, dan OpenRouter, atau server yang kompatibel</td></tr>
+                <tr>
+                  <td>Desktop</td>
+                  <td>Tauri 2</td>
+                </tr>
+                <tr>
+                  <td>Halaman</td>
+                  <td>React 19, TypeScript, Vite 7</td>
+                </tr>
+                <tr>
+                  <td>Penataan gaya</td>
+                  <td>Tailwind CSS 4, Radix UI, Framer Motion</td>
+                </tr>
+                <tr>
+                  <td>Halaman dan tautan</td>
+                  <td>TanStack Router</td>
+                </tr>
+                <tr>
+                  <td>State</td>
+                  <td>Zustand</td>
+                </tr>
+                <tr>
+                  <td>Data Anda</td>
+                  <td>SQLite melalui libsql, dengan Kysely</td>
+                </tr>
+                <tr>
+                  <td>Catatan dan halaman proyek</td>
+                  <td>BlockNote</td>
+                </tr>
+                <tr>
+                  <td>Editor kode</td>
+                  <td>Monaco untuk berkas di server, CodeMirror untuk SQL dan permintaan API</td>
+                </tr>
+                <tr>
+                  <td>Kalender, grafik, dan diagram</td>
+                  <td>FullCalendar, Recharts, React Flow</td>
+                </tr>
+                <tr>
+                  <td>Ikon</td>
+                  <td>Lucide</td>
+                </tr>
+                <tr>
+                  <td>Terminal</td>
+                  <td>xterm.js</td>
+                </tr>
+                <tr>
+                  <td>SSH dan SFTP</td>
+                  <td><code>ssh2</code></td>
+                </tr>
+                <tr>
+                  <td>FTP dan FTPS</td>
+                  <td><code>suppaftp</code></td>
+                </tr>
+                <tr>
+                  <td>Brankas</td>
+                  <td>
+                    <code>aes-gcm</code>, <code>argon2</code>, dan
+                    <code>keyring</code> untuk keychain sistem
+                  </td>
+                </tr>
+                <tr>
+                  <td>Permintaan API dan AI</td>
+                  <td><code>reqwest</code></td>
+                </tr>
+                <tr>
+                  <td>Klien database</td>
+                  <td>
+                    <code>sqlx</code> untuk MySQL, MariaDB, dan PostgreSQL, serta <code>rusqlite</code> untuk SQLite
+                  </td>
+                </tr>
+                <tr>
+                  <td>Pembaruan</td>
+                  <td><code>tauri-plugin-updater</code> dengan rilis GitHub</td>
+                </tr>
+                <tr>
+                  <td>Pengujian</td>
+                  <td>Vitest, dan pengujian Cargo</td>
+                </tr>
               </tbody>
             </table>
           </div>
 
+          <h2 id="windows-of-the-app">Jendela aplikasi</h2>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Jendela</th>
+                  <th>Nama di kode</th>
+                  <th>Penjelasan</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Utama</td>
+                  <td><code>main</code></td>
+                  <td>Aplikasi dengan sidebar dan tab-nya. Tab yang Anda tinggalkan tetap dimuat.</td>
+                </tr>
+                <tr>
+                  <td><strong>Today</strong></td>
+                  <td><code>today</code></td>
+                  <td>
+                    Jendela kecil dengan tugas hari ini dan timer fokus. Dibuat saat Anda membukanya.
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>Quick Search</strong></td>
+                  <td><code>search</code></td>
+                  <td>Pencarian Badami di atas aplikasi apa pun, dengan <code>⌘⇧K</code></td>
+                </tr>
+                <tr>
+                  <td><strong>Quick Access</strong></td>
+                  <td><code>quick-access</code></td>
+                  <td>Mencari login dan mengetikkannya ke aplikasi lain, dengan <code>⌘⇧Space</code></td>
+                </tr>
+                <tr>
+                  <td><strong>Quick add</strong></td>
+                  <td><code>quick-add</code></td>
+                  <td>Menyimpan tugas, catatan, atau berkas dari aplikasi apa pun, dengan <code>⌘⇧J</code></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p>
+            Di Windows dan Linux, baca ⌘ sebagai Ctrl. Jika macOS memakai ⌘⇧Space sendiri, Quick Access memakai ⌃⇧Space. Dua pintasan terakhir bisa Anda ubah di Settings.
+          </p>
+          <figure class="shot">
+            <img class="on-light" src="../../assets/screenshots/quick-add.webp" width="2160" height="661" loading="lazy" alt="Quick add dengan tugas dalam satu baris, dan dengan catatan berformat" />
+            <img class="on-dark" src="../../assets/screenshots/quick-add-dark.webp" width="2160" height="661" loading="lazy" alt="Quick add dengan tugas dalam satu baris, dan dengan catatan berformat" />
+            <figcaption>Quick add, jendela kecil yang dibuat panel.rs</figcaption>
+          </figure>
+          <p>
+            Tiga yang terakhir dibuat lebih dulu dan tetap tersembunyi, sehingga langsung terbuka. Di Mac, jendela ini menerima ketikan tanpa membawa Badami ke depan.
+          </p>
+          <p>
+            Quick Access adalah halaman tersendiri, tanpa store milik aplikasi. Halaman ini hanya menerima nama login Anda dan hanya boleh mendengarkan event. Rahasianya tetap di Rust.
+          </p>
+          <figure class="shot small">
+            <img class="on-light" src="../../assets/screenshots/today.webp" width="570" height="930" loading="lazy" alt="Jendela Today dengan tugas berikutnya dan daftar hari ini" />
+            <img class="on-dark" src="../../assets/screenshots/today-dark.webp" width="570" height="930" loading="lazy" alt="Jendela Today dengan tugas berikutnya dan daftar hari ini" />
+          </figure>
+
           <h2 id="how-data-flows">Bagaimana data mengalir</h2>
           <p>
-            Frontend tidak pernah membuka berkas database secara langsung. Ia memanggil perintah Tauri, yang dilayani sisi Rust dari koneksi libsql yang terbuka:
+            Halaman tidak pernah membuka berkas database. Halaman meminta ke Rust, yang memegang satu-satunya koneksi:
           </p>
           <ol class="steps">
+            <li>Halaman atau store memanggil fungsi di <code>src/db/queries/</code>.</li>
             <li>
-              Sebuah aksi store memanggil <code>invoke("db_query", …)</code> atau
-              <code>invoke("db_execute", …)</code>.
+              Kysely mengubahnya menjadi SQL dan mengirimnya dengan perintah
+              <code>db_query</code> atau <code>db_execute</code>.
             </li>
             <li>
-              Kysely membangun SQL melalui dialect khusus yang driver-nya adalah pemanggilan invoke itu, sehingga kueri tetap type safe di frontend.
-            </li>
-            <li>
-              Rust menjalankannya terhadap <code>badami.db</code>, atau terhadap replika sinkronisasi saat cloud sync aktif. Saat sinkronisasi aktif, penulisan masuk ke database Turso lebih dulu.
+              Rust menjalankannya di <code>badami.db</code>, atau di salinan database tersinkron Anda saat sinkronisasi aktif.
             </li>
           </ol>
           <p>
-            Layanan Local Dev adalah pengecualian: mereka proses nyata, bukan baris tabel. Supervisor memiliki siklus hidupnya, dan database hanya mencatat niat serta cuplikan status untuk UI. Kebenaran runtime berasal dari tabel proses dan pemeriksaan kesehatan.
+            Semua yang lebih dari sekadar data lewat perintahnya sendiri: SSH, klien database, permintaan API, penyedia AI, brankas, dan Local Dev. Rust mengirim event kembali saat ada yang berubah, seperti status sinkronisasi.
+          </p>
+          <p>
+            Berkas yang Anda tambahkan ke catatan dan Shelf tidak ada di database. Berkas itu ada di <code>files/</code> di folder data, dan tidak ikut disinkronkan.
+          </p>
+
+          <h2 id="migrations">Migrasi</h2>
+          <p>
+            Perubahan database berupa berkas SQL bernomor di
+            <code>src/db/migrations/</code>. Saat mulai, Rust menjalankan yang belum ada di tabel <code>__migrations</code>. Tiap migrasi diterapkan seluruhnya atau tidak sama sekali, dan kegagalan pertama menghentikan sisanya. Saat sinkronisasi aktif, migrasi berjalan di server sinkronisasi.
+          </p>
+          <p>
+            Untuk menambah satu, buat berkas berikutnya, tambahkan di akhir daftar di
+            <code>src/db/client.ts</code>, dan perbarui
+            <code>src/types/db.ts</code>. Jangan pernah mengubah atau mengurutkan ulang yang lama.
           </p>
 
           <h2 id="which-database-file-is-opened">Berkas database mana yang dibuka</h2>
-          <p>
-            Saat mulai, backend memilih strategi koneksi agar aplikasi bekerja offline:
-          </p>
           <div class="table-scroll">
             <table>
               <thead>
@@ -216,81 +340,19 @@
               </thead>
               <tbody>
                 <tr>
-                  <td>Sinkronisasi aktif, replika ada</td>
-                  <td>Replika, seketika, tanpa menunggu jaringan.</td>
-                </tr>
-                <tr>
-                  <td>Sinkronisasi aktif, replika belum ada</td>
-                  <td>Replika setelah selesai diunduh. Saat luring, <code>badami.db</code> dibuka dalam mode hanya baca.</td>
-                </tr>
-                <tr>
                   <td>Sinkronisasi nonaktif</td>
-                  <td><code>badami.db</code> sebagai berkas SQLite biasa.</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-
-          <h2 id="local-dev-internals">Seluk-beluk Local Dev</h2>
-          <p>
-            Modul ini dipecah agar setiap berkas punya satu tugas:
-          </p>
-          <div class="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>Berkas</th>
-                  <th>Tanggung jawab</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td><code>discovery.rs</code></td>
-                  <td>Melaporkan biner, datadir, port, dan entri resolver apa saja yang ada.</td>
+                  <td><code>badami.db</code></td>
                 </tr>
                 <tr>
-                  <td><code>runtime_manifest.rs</code></td>
-                  <td>Membaca dan menulis manifes yang mencatat versi terpasang dan hash-nya.</td>
+                  <td>Sinkronisasi aktif</td>
+                  <td><code>badami_sync.db</code>, tanpa menunggu jaringan</td>
                 </tr>
                 <tr>
-                  <td><code>runtime_updater.rs</code></td>
-                  <td>Mengunduh, memverifikasi, mengekstrak, dan memasang versi dari upstream.</td>
-                </tr>
-                <tr>
-                  <td><code>datadir_migration.rs</code></td>
-                  <td>Menilai dan menjalankan clone APFS untuk datadir MariaDB.</td>
-                </tr>
-                <tr>
-                  <td><code>config_gen.rs</code></td>
-                  <td>Menghasilkan konfigurasi nginx, FPM, dnsmasq, valet, dan MariaDB.</td>
-                </tr>
-                <tr>
-                  <td><code>service_specs.rs</code></td>
-                  <td>Mengubah hasil penemuan menjadi definisi layanan yang dapat dijalankan beserta pemeriksaan kesehatan.</td>
-                </tr>
-                <tr>
-                  <td><code>supervisor.rs</code></td>
-                  <td>Menjalankan, menghentikan, memulai ulang, dan memantau layanan; memiliki event stream.</td>
-                </tr>
-                <tr>
-                  <td><code>sites.rs</code></td>
-                  <td>Parkir, tautkan, isolasi, amankan, dan buka situs.</td>
-                </tr>
-                <tr>
-                  <td><code>tls.rs</code></td>
-                  <td>CA lokal dan sertifikat per situs.</td>
-                </tr>
-                <tr>
-                  <td><code>bootstrap.rs</code></td>
-                  <td>Pemasangan LaunchDaemon dan resolver milik root.</td>
-                </tr>
-                <tr>
-                  <td><code>doctor.rs</code></td>
-                  <td>Diagnostik hanya-baca dan perbaikan yang disarankannya.</td>
-                </tr>
-                <tr>
-                  <td><code>mariadb_guard.rs</code></td>
-                  <td>Pemeriksaan pra-mulai yang mencegah server kedua membuka satu datadir.</td>
+                  <td>Sinkronisasi aktif, dan berkas itu tidak ada</td>
+                  <td>
+                    Unduhan baru. Jika server tidak bisa dijangkau,
+                    <code>badami.db</code> dibuka dan hanya bisa dibaca.
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -298,9 +360,123 @@
 
           <h2 id="sync-and-machine-specific-data">Sinkronisasi dan data khusus mesin</h2>
           <p>
-            Cloud sync mereplikasi database, tetapi beberapa baris hanya mendeskripsikan mesin ini: path biner, socket, pengaturan Local Dev, dan kunci penyedia AI. Tabel yang namanya diawali <code>local_dev_</code> atau <code>device_</code> selalu berada di
-            <code>badami.db</code> dan dikecualikan dari sinkronisasi, sehingga mesin kedua tidak mewarisi path yang tidak ada di sana, dan kunci tidak pernah meninggalkan perangkat.
+            Saat sinkronisasi aktif, data dibaca dari berkas di komputer Anda. Perubahan ditulis ke database Turso Anda lebih dulu, lalu diunduh lagi. Jadi Anda bisa membaca saat offline, tetapi tidak bisa mengubah apa pun. Token aksesnya ada di keychain sistem.
           </p>
+          <p>
+            Tabel yang namanya diawali <code>local_dev_</code> atau
+            <code>device_</code> tetap di <code>badami.db</code> dan tidak pernah disinkronkan. Isinya hanya berlaku untuk satu komputer, seperti pengaturan Local Dev dan kunci penyedia AI. Lihat <a
+            href="sync.html">Sinkronisasi</a>.
+          </p>
+
+          <h2 id="vault">Brankas</h2>
+          <p>
+            Enkripsi dan dekripsi hanya terjadi di Rust. Nilai dienkripsi dengan AES-256-GCM. Kuncinya berasal dari salah satu dari dua tempat:
+          </p>
+          <ul>
+            <li>
+              Dengan master password: dari kata sandi itu, dengan Argon2id. Nama, username, dan alamat juga dienkripsi.
+            </li>
+            <li>
+              Tanpa master password: kunci acak di keychain macOS atau Windows. Di Linux kuncinya dibuat dari nama komputer, yang perlindungannya jauh lebih lemah, jadi pasang master password di sana.
+            </li>
+          </ul>
+          <p>
+            Rust juga mengunci brankas dengan sendirinya, karena Quick Access dan ekstensi browser memakainya saat tidak ada halaman yang terbuka. Sebelum perubahan pada seluruh brankas, seperti master password baru, Badami menyimpan salinan pemulihan. Lihat <a href="credentials.html">Kredensial</a>.
+          </p>
+
+          <h2 id="browser-link">Penghubung browser</h2>
+          <ol class="steps">
+            <li>
+              Ekstensi meminta browser menjalankan Badami sebagai program pembantu kecil tanpa jendela.
+            </li>
+            <li>
+              Program pembantu itu meneruskan pesan ke Badami yang sedang berjalan, lewat socket yang hanya bisa dibuka pengguna Anda. Di Windows ini berupa named pipe.
+            </li>
+            <li>
+              Badami hanya menjawab browser yang sudah Anda pasangkan. Badami sendiri yang memeriksa alamat halaman dan menentukan login mana yang cocok.
+            </li>
+          </ol>
+          <p>
+            Sisi Rust ada di <code>src-tauri/src/browser/</code>, ekstensinya di <code>extension/src/</code>. Ekstensi mengambil warnanya dari <code>src/index.css</code>.
+          </p>
+
+          <h2 id="local-dev-internals">Seluk-beluk Local Dev</h2>
+          <p>
+            Layanannya adalah proses nyata yang tetap berjalan setelah Anda keluar dari Badami. Keadaan sebenarnya diambil dari proses itu dan pemeriksaan kesehatan. Database hanya berisi pengaturan, situs, dan event. Berkas di <code>commands/local_dev/</code>:
+          </p>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Berkas</th>
+                  <th>Kegunaannya</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>discovery.rs</code></td>
+                  <td>Mencari program, folder database, port, dan berkas resolver</td>
+                </tr>
+                <tr>
+                  <td><code>runtime_updater.rs</code></td>
+                  <td>Mengunduh, memeriksa, dan memasang sebuah versi</td>
+                </tr>
+                <tr>
+                  <td><code>runtime_manifest.rs</code></td>
+                  <td>Mencatat versi terpasang dan checksum-nya</td>
+                </tr>
+                <tr>
+                  <td><code>provision.rs</code></td>
+                  <td>Memilih versi yang dipakai dan menulis php.ini</td>
+                </tr>
+                <tr>
+                  <td><code>resources.rs</code></td>
+                  <td>Menyalin berkas bawaan ke folder Local Dev</td>
+                </tr>
+                <tr>
+                  <td><code>config_gen.rs</code></td>
+                  <td>Menulis konfigurasi semua layanan</td>
+                </tr>
+                <tr>
+                  <td><code>service_specs.rs</code></td>
+                  <td>Menjelaskan cara menjalankan tiap layanan dan memeriksa kesehatannya</td>
+                </tr>
+                <tr>
+                  <td><code>supervisor.rs</code></td>
+                  <td>Menjalankan, menghentikan, dan memantau layanan, serta membaca log-nya</td>
+                </tr>
+                <tr>
+                  <td><code>sites.rs</code></td>
+                  <td>Menambah dan menghapus situs, serta mengatur versi PHP dan HTTPS-nya</td>
+                </tr>
+                <tr>
+                  <td><code>tls.rs</code></td>
+                  <td>Otoritas sertifikat dan sertifikat situs</td>
+                </tr>
+                <tr>
+                  <td><code>bootstrap.rs</code></td>
+                  <td>Helper sistem dan berkas resolver</td>
+                </tr>
+                <tr>
+                  <td><code>doctor.rs</code></td>
+                  <td>Pemeriksaan Doctor, yang hanya membaca</td>
+                </tr>
+                <tr>
+                  <td><code>mariadb_guard.rs</code></td>
+                  <td>Mencegah MariaDB kedua memakai berkas yang sama</td>
+                </tr>
+                <tr>
+                  <td><code>datadir_migration.rs</code></td>
+                  <td>Menyalin folder MariaDB ke Local Dev. Belum ada halaman yang memakai penyalinan ini.</td>
+                </tr>
+                <tr>
+                  <td><code>shell_integration.rs</code></td>
+                  <td>Launcher dan blok PATH</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p>Cara memakainya: <a href="local-dev.html">Local Dev</a>.</p>
         </div>
       </div>
     </main>

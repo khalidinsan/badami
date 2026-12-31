@@ -9,33 +9,6 @@
     <link rel="stylesheet" href="../assets/site.css" />
     
     
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     <!-- seo:start -->
     <link rel="canonical" href="https://khalidinsan.github.io/badami/docs/shortcuts.html" />
     <link rel="alternate" hreflang="en" href="https://khalidinsan.github.io/badami/docs/shortcuts.html" />
@@ -48,13 +21,13 @@
     <meta property="og:title" content="Keyboard shortcuts · Badami" />
     <meta property="og:description" content="Every keyboard shortcut in Badami, grouped by where it works." />
     <meta property="og:url" content="https://khalidinsan.github.io/badami/docs/shortcuts.html" />
-    <meta property="og:image" content="https://khalidinsan.github.io/badami/assets/logo.png" />
+    <meta property="og:image" content="https://khalidinsan.github.io/badami/assets/social.png" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Keyboard shortcuts · Badami" />
     <meta name="twitter:description" content="Every keyboard shortcut in Badami, grouped by where it works." />
-    <meta name="twitter:image" content="https://khalidinsan.github.io/badami/assets/logo.png" />
-    <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+    <meta name="twitter:image" content="https://khalidinsan.github.io/badami/assets/social.png" />
+    <meta name="theme-color" content="#e8effc" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#070d1c" media="(prefers-color-scheme: dark)" />
     <script type="application/ld+json">
       {"@context": "https://schema.org", "@type": "TechArticle", "name": "Badami", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux", "url": "https://khalidinsan.github.io/badami/docs/shortcuts.html", "description": "Every keyboard shortcut in Badami, grouped by where it works.", "license": "https://github.com/khalidinsan/badami/blob/main/LICENSE", "codeRepository": "https://github.com/khalidinsan/badami", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "headline": "Keyboard shortcuts · Badami", "inLanguage": "en"}
     </script>
@@ -93,29 +66,36 @@
         <nav class="docs-nav" aria-label="Docs">
           <p>Start here</p>
           <ul>
-            <li><a href="index.html">Overview</a></li>
-            <li><a href="install.html">Install</a></li>
+            <li><a href="index.html"><img src="../assets/tiles/home.webp" alt="" />Overview</a></li>
+            <li><a href="install.html"><img src="../assets/tiles/about.webp" alt="" />Install</a></li>
           </ul>
-          <p>Modules</p>
+          <p>Work</p>
           <ul>
-            <li><a href="projects.html">Projects and pages</a></li>
-            <li><a href="tasks.html">Tasks</a></li>
-            <li><a href="planning.html">Planning and Today</a></li>
-            <li><a href="servers.html">Servers</a></li>
-            <li><a href="credentials.html">Credential vault</a></li>
-            <li><a href="api.html">REST API tool</a></li>
-            <li><a href="database.html">Database client</a></li>
-            <li><a href="ai.html">AI assistant</a></li>
-            <li><a href="insights.html">Stats and search</a></li>
-            <li><a href="sync.html">Sync</a></li>
-            <li><a href="local-dev.html">Local Dev</a></li>
+            <li><a href="quick-add.html"><img src="../assets/tiles/shelf.webp" alt="" />Quick add and Shelf</a></li>
+            <li><a href="tasks.html"><img src="../assets/tiles/tasks.webp" alt="" />Tasks</a></li>
+            <li><a href="planning.html"><img src="../assets/tiles/planning.webp" alt="" />Planning and Today</a></li>
+            <li><a href="projects.html"><img src="../assets/tiles/projects.webp" alt="" />Projects and pages</a></li>
+            <li><a href="insights.html"><img src="../assets/tiles/stats.webp" alt="" />Statistics and search</a></li>
+          </ul>
+          <p>Build</p>
+          <ul>
+            <li><a href="servers.html"><img src="../assets/tiles/servers.webp" alt="" />Servers</a></li>
+            <li><a href="database.html"><img src="../assets/tiles/database.webp" alt="" />Database</a></li>
+            <li><a href="api.html"><img src="../assets/tiles/api.webp" alt="" />API</a></li>
+            <li><a href="local-dev.html"><img src="../assets/tiles/localdev.webp" alt="" />Local Dev</a></li>
+          </ul>
+          <p>Vault and AI</p>
+          <ul>
+            <li><a href="credentials.html"><img src="../assets/tiles/credentials.webp" alt="" />Credentials</a></li>
+            <li><a href="ai.html"><img src="../assets/tiles/ai.webp" alt="" />Badami AI</a></li>
           </ul>
           <p>Reference</p>
           <ul>
-            <li><a href="settings.html">Settings</a></li>
+            <li><a href="settings.html"><img src="../assets/tiles/settings.webp" alt="" />Settings</a></li>
+            <li><a href="sync.html"><img src="../assets/tiles/sync.webp" alt="" />Sync</a></li>
             <li><a href="shortcuts.html" aria-current="page">Keyboard shortcuts</a></li>
           </ul>
-          <p>Building</p>
+          <p>Working on Badami</p>
           <ul>
             <li><a href="development.html">Development</a></li>
             <li><a href="architecture.html">Architecture</a></li>
@@ -125,197 +105,832 @@
         <div class="docs-body">
           <h1>Keyboard shortcuts</h1>
           <p class="sub">
-            Shortcuts are scoped: a key does one thing in the Tasks list and something else
-            in the Today window. On Windows and Linux, read <code>Cmd</code> as
-            <code>Ctrl</code>.
+            Every shortcut of Badami, by the place where it works. On Windows and Linux, read <code>⌘</code> as <code>Ctrl</code>, <code>⇧</code> as <code>Shift</code>, and <code>⌥</code> as <code>Alt</code>, unless the page says something else.
           </p>
 
-          <h2 id="anywhere">Anywhere</h2>
+          <h2 id="any-app">From any app</h2>
+          <p>These work while Badami is running, also when another app is in front.</p>
           <div class="table-scroll">
             <table>
               <thead>
                 <tr>
-                  <th>Shortcut</th>
-                  <th>Action</th>
+                  <th>Keys</th>
+                  <th>What it opens</th>
+                  <th>Can you change it?</th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
-                  <td><code>Cmd+K</code></td>
-                  <td>Open or close the search palette inside the window.</td>
+                  <td><code>⇧⌘J</code></td>
+                  <td><a href="quick-add.html">Quick add</a></td>
+                  <td>Yes, in Settings, Quick add. You can also turn it off there.</td>
                 </tr>
                 <tr>
-                  <td><code>Cmd+Shift+K</code></td>
-                  <td>
-                    Open search from anywhere, even when Badami is not the frontmost app.
-                    This is a system-wide shortcut.
-                  </td>
+                  <td><code>⇧⌘K</code></td>
+                  <td><a href="insights.html#quick-search">Quick Search</a></td>
+                  <td>No.</td>
                 </tr>
                 <tr>
-                  <td><code>Cmd+J</code></td>
-                  <td>Open or close the AI assistant on top of the page.</td>
+                  <td><code>⇧⌘Space</code></td>
+                  <td>Quick Access, to find a login and type or copy it.</td>
+                  <td>Yes, in Settings, Quick Access. You can also turn it off there.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="note">
+            <div>
+              <strong>When macOS already uses the keys</strong>
+              <p>
+                Some versions of macOS use <code>⇧⌘Space</code> for something else. Quick Access then starts with <code>⌃⇧Space</code> or <code>⌥⇧Space</code>. The settings show which one you have.
+              </p>
+            </div>
+          </div>
+
+          <h2 id="anywhere">Anywhere in Badami</h2>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Keys</th>
+                  <th>What it does</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>⌘K</code></td>
+                  <td>Open or close the search.</td>
                 </tr>
                 <tr>
-                  <td><code>Cmd+1</code> to <code>Cmd+9</code></td>
-                  <td>Switch to the tab in that position.</td>
+                  <td><code>⌘J</code></td>
+                  <td>Open Badami AI beside the page. When it is open, the keys go to its message field, or close it when you are already in it.</td>
                 </tr>
                 <tr>
-                  <td><code>Cmd+W</code></td>
-                  <td>
-                    Close what is open in the page first, such as a query tab or a remote
-                    file, then the active tab. Pinned tabs stay open.
-                  </td>
+                  <td><code>⌘1</code> to <code>⌘9</code></td>
+                  <td>Go to the tab in that place.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘W</code></td>
+                  <td>Close what is open in the page first, such as a query or a file, then the tab. Pinned tabs stay.</td>
+                </tr>
+                <tr>
+                  <td><code>←</code> <code>→</code></td>
+                  <td>When a tab has the focus, move to the tab beside it. <code>Enter</code> opens it.</td>
+                </tr>
+                <tr>
+                  <td><code>⌥T</code></td>
+                  <td>Go to the message in the corner, for example to press Undo.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘Q</code></td>
+                  <td>Quit Badami. macOS only.</td>
+                </tr>
+                <tr>
+                  <td><code>Esc</code></td>
+                  <td>Close a menu, a dialog, or a field.</td>
                 </tr>
               </tbody>
             </table>
           </div>
           <p style="margin-top: 14px">
-            In the sidebar, a plain click shows the tab of that page, or opens one if
-            there is none. Your other tabs stay as they are. Holding <code>Cmd</code>
-            while clicking, or middle-clicking, always opens a new tab.
+            Click a page in the sidebar to go to its tab. Hold <code>⌘</code> while you click, or click with the middle button, to open a new tab. A middle click on a tab closes it.
           </p>
 
-          <h2 id="search-palette">Search palette</h2>
+          <h2 id="search-palette">Search</h2>
+          <p>In the search and in Quick Search.</p>
           <div class="table-scroll">
             <table>
               <thead>
                 <tr>
-                  <th>Key</th>
-                  <th>Action</th>
+                  <th>Keys</th>
+                  <th>What it does</th>
                 </tr>
               </thead>
               <tbody>
-                <tr><td><code>↑</code> / <code>↓</code></td><td>Move the highlight.</td></tr>
-                <tr><td><code>Enter</code></td><td>Open the highlighted result.</td></tr>
-                <tr><td><code>Escape</code></td><td>Close the palette.</td></tr>
+                <tr>
+                  <td><code>↑</code> <code>↓</code></td>
+                  <td>Move through the results.</td>
+                </tr>
+                <tr>
+                  <td><code>Enter</code></td>
+                  <td>Open the result.</td>
+                </tr>
+                <tr>
+                  <td><code>→</code></td>
+                  <td>Show what else you can do with it. <code>←</code> goes back.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘Enter</code></td>
+                  <td>Ask Badami AI what you typed. Not in Quick Search.</td>
+                </tr>
+                <tr>
+                  <td><code>&gt;</code> <code>#</code> <code>@</code> <code>/</code></td>
+                  <td>As the first letter: search only commands, tasks, servers, or projects.</td>
+                </tr>
+                <tr>
+                  <td><code>Esc</code></td>
+                  <td>Close the search.</td>
+                </tr>
               </tbody>
             </table>
           </div>
-          <p style="margin-top: 14px">
-            Type a prefix to narrow the search: <code>&gt;</code> for commands,
-            <code>#</code> for tasks, <code>@</code> for servers, <code>/</code> for
-            projects.
-          </p>
+
+          <h2 id="quick-add">Quick add</h2>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Keys</th>
+                  <th>What it does</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>Enter</code></td>
+                  <td>Add it. In the note, this starts a new line.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘Enter</code></td>
+                  <td>Add it, also from the note.</td>
+                </tr>
+                <tr>
+                  <td><code>⇧Enter</code></td>
+                  <td>Write more, in a note below the first line.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘1</code> <code>⌘2</code> <code>⌘3</code></td>
+                  <td>Save it as a task, as a page in a project, or on the Shelf.</td>
+                </tr>
+                <tr>
+                  <td><code>@</code></td>
+                  <td>Choose a project. <code>↑</code> <code>↓</code> move, <code>Enter</code> chooses, and <code>Esc</code> keeps it as text.</td>
+                </tr>
+                <tr>
+                  <td><code>!</code></td>
+                  <td>Set the priority.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘V</code></td>
+                  <td>Add a picture, a file, or a link.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘Z</code></td>
+                  <td>Undo, right after you added it.</td>
+                </tr>
+                <tr>
+                  <td><code>Esc</code></td>
+                  <td>Close the window.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h2 id="quick-access">Quick Access</h2>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Keys</th>
+                  <th>What it does</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>↑</code> <code>↓</code></td>
+                  <td>Move through the logins.</td>
+                </tr>
+                <tr>
+                  <td><code>Enter</code></td>
+                  <td>Do what you chose in Settings, Quick Access. At first, it types the username and password in the other app.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘Enter</code></td>
+                  <td>Type only the password.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘U</code> <code>⌘P</code> <code>⌘T</code></td>
+                  <td>Copy the username, the password, or the one-time code.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘O</code></td>
+                  <td>Open the website.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘E</code></td>
+                  <td>Open the item in Badami.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘K</code></td>
+                  <td>Show all actions.</td>
+                </tr>
+                <tr>
+                  <td><code>Esc</code></td>
+                  <td>Close the window.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
 
           <h2 id="tasks">Tasks</h2>
-          <p>These apply while the Tasks view is the one on screen, and they are ignored while you are typing.</p>
+          <p>On the Tasks page, while you are not typing and no task is open. The letters work on the task that has the focus.</p>
           <div class="table-scroll">
             <table>
               <thead>
                 <tr>
-                  <th>Key</th>
-                  <th>Action</th>
+                  <th>Keys</th>
+                  <th>What it does</th>
                 </tr>
               </thead>
               <tbody>
-                <tr><td><code>↓</code> / <code>↑</code></td><td>Move the selection between tasks.</td></tr>
-                <tr><td><code>d</code></td><td>Cycle the selected task's status.</td></tr>
-                <tr><td><code>s</code></td><td>Star or unstar the selected task.</td></tr>
-                <tr><td><code>Delete</code></td><td>Delete the selected task, after asking.</td></tr>
-                <tr><td><code>n</code></td><td>Focus the add task input.</td></tr>
-                <tr><td>Any letter</td><td>Also focuses the add task input.</td></tr>
-                <tr><td><code>Escape</code></td><td>Close the task detail panel.</td></tr>
-                <tr><td><code>Enter</code></td><td>Submit the add input or a label name.</td></tr>
+                <tr>
+                  <td><code>↑</code> <code>↓</code></td>
+                  <td>Move through the tasks.</td>
+                </tr>
+                <tr>
+                  <td><code>Enter</code></td>
+                  <td>Open the task.</td>
+                </tr>
+                <tr>
+                  <td><code>N</code></td>
+                  <td>Write a new task. When nothing has the focus, any letter does this.</td>
+                </tr>
+                <tr>
+                  <td><code>D</code></td>
+                  <td>Go to the next status: To do, In progress, Done.</td>
+                </tr>
+                <tr>
+                  <td><code>S</code></td>
+                  <td>Add or remove the star.</td>
+                </tr>
+                <tr>
+                  <td><code>F</code></td>
+                  <td>Start or stop focus on the task.</td>
+                </tr>
+                <tr>
+                  <td><code>⌫</code> or <code>Delete</code></td>
+                  <td>Delete the task. Badami asks first.</td>
+                </tr>
+                <tr>
+                  <td><code>Esc</code></td>
+                  <td>Close the open task.</td>
+                </tr>
               </tbody>
             </table>
           </div>
 
           <h2 id="today-window">Today window</h2>
-          <p>Active only in the floating Today window, and only when you are not typing.</p>
           <div class="table-scroll">
             <table>
               <thead>
                 <tr>
-                  <th>Key</th>
-                  <th>Action</th>
+                  <th>Keys</th>
+                  <th>What it does</th>
                 </tr>
               </thead>
               <tbody>
-                <tr><td><code>n</code></td><td>Open quick add.</td></tr>
-                <tr><td><code>↓</code> / <code>↑</code></td><td>Move the selection.</td></tr>
-                <tr><td><code>Space</code></td><td>Toggle the selected task's status.</td></tr>
-                <tr><td><code>e</code></td><td>Expand or collapse the selected task.</td></tr>
-                <tr><td><code>f</code></td><td>Focus the task and start the Pomodoro timer. Press it again to stop focusing.</td></tr>
-                <tr><td><code>p</code></td><td>Expand or collapse the selected task.</td></tr>
-                <tr><td><code>Delete</code> or <code>Backspace</code></td><td>Delete the selected task, after asking, and move the selection.</td></tr>
-                <tr><td><code>Escape</code></td><td>Close the timer, collapse the expanded task, or clear the selection.</td></tr>
+                <tr>
+                  <td><code>N</code></td>
+                  <td>Write a new task. Type <code>@</code> to choose a project.</td>
+                </tr>
+                <tr>
+                  <td><code>↑</code> <code>↓</code></td>
+                  <td>Move through the tasks.</td>
+                </tr>
+                <tr>
+                  <td><code>Space</code></td>
+                  <td>Go to the next status.</td>
+                </tr>
+                <tr>
+                  <td><code>E</code> or <code>P</code></td>
+                  <td>Show or hide the details, such as the priority.</td>
+                </tr>
+                <tr>
+                  <td><code>F</code></td>
+                  <td>Start or stop focus on the task.</td>
+                </tr>
+                <tr>
+                  <td><code>⌫</code> or <code>Delete</code></td>
+                  <td>Delete the task. Badami asks first.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘R</code></td>
+                  <td>Refresh.</td>
+                </tr>
+                <tr>
+                  <td><code>Esc</code></td>
+                  <td>Hide the details, or select nothing.</td>
+                </tr>
               </tbody>
             </table>
           </div>
-          <p style="margin-top: 14px">
-            In quick add, <code>@</code> starts a project mention: arrow keys move through
-            the matches, <code>Enter</code> picks one, and <code>Escape</code> clears it.
-          </p>
 
           <h2 id="planning">Planning</h2>
           <div class="table-scroll">
             <table>
               <thead>
                 <tr>
-                  <th>Key</th>
-                  <th>Action</th>
+                  <th>Keys</th>
+                  <th>What it does</th>
                 </tr>
               </thead>
               <tbody>
-                <tr><td><code>Enter</code></td><td>In the note field, create the note.</td></tr>
-                <tr><td><code>Enter</code> or <code>Space</code></td><td>On an unscheduled task, schedule it on the selected day.</td></tr>
+                <tr>
+                  <td><code>Enter</code></td>
+                  <td>In <strong>Add a task</strong>, add it to the day.</td>
+                </tr>
+                <tr>
+                  <td><code>Enter</code> or <code>Space</code></td>
+                  <td>On a task in <strong>Not planned yet</strong>, add it to the day.</td>
+                </tr>
               </tbody>
             </table>
           </div>
 
-          <h2 id="servers">Servers</h2>
+          <h2 id="shelf">Shelf</h2>
           <div class="table-scroll">
             <table>
               <thead>
                 <tr>
-                  <th>Key</th>
-                  <th>Action</th>
+                  <th>Keys</th>
+                  <th>What it does</th>
                 </tr>
               </thead>
               <tbody>
-                <tr><td><code>Cmd+D</code></td><td>Split the terminal to the right. <code>Ctrl+Shift+D</code> on Windows and Linux.</td></tr>
-                <tr><td><code>Shift+Cmd+D</code></td><td>Split the terminal down. <code>Ctrl+Shift+E</code> on Windows and Linux.</td></tr>
-                <tr><td><code>Option+Cmd+Arrow</code></td><td>Move to the pane on that side. <code>Ctrl+Alt+Arrow</code> on Windows and Linux.</td></tr>
-                <tr><td><code>Cmd+W</code></td><td>Close the active pane of a split terminal.</td></tr>
-                <tr><td><code>Cmd++</code>, <code>Cmd+-</code>, <code>Cmd+0</code></td><td>Make the terminal text larger, smaller, or normal.</td></tr>
-                <tr><td><code>Cmd+C</code>, <code>Cmd+V</code></td><td>Copy and paste in the terminal. <code>Ctrl+Shift+C</code> and <code>Ctrl+Shift+V</code> on Windows and Linux.</td></tr>
-                <tr><td><code>Cmd+F</code></td><td>Search the terminal. <code>Ctrl+Shift+F</code> on Windows and Linux.</td></tr>
-                <tr><td><code>Enter</code></td><td>In terminal search, jump to the next match.</td></tr>
-                <tr><td><code>Shift+Enter</code></td><td>In terminal search, jump to the previous match.</td></tr>
-                <tr><td><code>Escape</code></td><td>Close terminal search.</td></tr>
-                <tr><td><code>Enter</code></td><td>In the file manager breadcrumb, navigate to the typed path.</td></tr>
-                <tr><td><code>Escape</code></td><td>Cancel editing the breadcrumb.</td></tr>
-                <tr><td><code>Cmd+F</code></td><td>Open or close the file search. SSH only.</td></tr>
+                <tr>
+                  <td><code>↓</code> or <code>J</code></td>
+                  <td>Go to the next one.</td>
+                </tr>
+                <tr>
+                  <td><code>↑</code> or <code>K</code></td>
+                  <td>Go to the one before.</td>
+                </tr>
+                <tr>
+                  <td><code>T</code></td>
+                  <td>Make a task of it.</td>
+                </tr>
+                <tr>
+                  <td><code>P</code></td>
+                  <td>Save it to a project.</td>
+                </tr>
+                <tr>
+                  <td><code>⌫</code> or <code>Delete</code></td>
+                  <td>Delete it. The message has an Undo button.</td>
+                </tr>
+                <tr>
+                  <td><code>Esc</code></td>
+                  <td>In a narrow window, go back to the list.</td>
+                </tr>
               </tbody>
             </table>
           </div>
 
-          <h2 id="editor-and-forms">Editor and forms</h2>
+          <h2 id="servers">Terminal</h2>
+          <p>In a shell, Ctrl with a letter already has a meaning, so the keys on Windows and Linux are different here.</p>
           <div class="table-scroll">
             <table>
               <thead>
                 <tr>
-                  <th>Key</th>
-                  <th>Action</th>
+                  <th>macOS</th>
+                  <th>Windows and Linux</th>
+                  <th>What it does</th>
                 </tr>
               </thead>
               <tbody>
-                <tr><td><code>/</code></td><td>Open the block menu in a rich text editor.</td></tr>
-                <tr><td><code>Enter</code></td><td>Submit a dialog or an inline field.</td></tr>
-                <tr><td><code>Escape</code></td><td>Cancel a dialog, a rename, or an inline add.</td></tr>
+                <tr>
+                  <td><code>⌘C</code> <code>⌘V</code> <code>⌘A</code></td>
+                  <td><code>Ctrl+Shift+C</code> <code>Ctrl+Shift+V</code> <code>Ctrl+Shift+A</code></td>
+                  <td>Copy, paste, and select all.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘F</code></td>
+                  <td><code>Ctrl+Shift+F</code></td>
+                  <td>Find in the output. <code>Enter</code> goes to the next match, <code>⇧Enter</code> to the one before, and <code>Esc</code> closes it.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘G</code> <code>⇧⌘G</code></td>
+                  <td>None</td>
+                  <td>Next and previous match.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘D</code></td>
+                  <td><code>Ctrl+Shift+D</code></td>
+                  <td>Split to the right.</td>
+                </tr>
+                <tr>
+                  <td><code>⇧⌘D</code></td>
+                  <td><code>Ctrl+Shift+E</code></td>
+                  <td>Split down.</td>
+                </tr>
+                <tr>
+                  <td><code>⌥⌘←</code> <code>⌥⌘→</code> <code>⌥⌘↑</code> <code>⌥⌘↓</code></td>
+                  <td><code>Ctrl+Alt+←</code> <code>Ctrl+Alt+→</code> <code>Ctrl+Alt+↑</code> <code>Ctrl+Alt+↓</code></td>
+                  <td>Go to the pane on that side.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘W</code></td>
+                  <td>None</td>
+                  <td>Close the pane, when the terminal is split.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘+</code> <code>⌘-</code> <code>⌘0</code></td>
+                  <td><code>Ctrl++</code> <code>Ctrl+-</code> <code>Ctrl+0</code></td>
+                  <td>Larger, smaller, or normal text.</td>
+                </tr>
               </tbody>
             </table>
           </div>
 
-          <div class="note">
-            <div>
-              <strong>One system-wide shortcut</strong>
-              <p>
-                <code>Cmd+Shift+K</code> is the only shortcut Badami registers with the
-                operating system, so it is the only one that can conflict with another app.
-                Everything else works while Badami is focused.
-              </p>
-            </div>
+          <h2 id="files">Files on a server</h2>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Keys</th>
+                  <th>What it does</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>↑</code> <code>↓</code></td>
+                  <td>Move through the files. Hold <code>⇧</code> to select more. Typing a name goes to it.</td>
+                </tr>
+                <tr>
+                  <td><code>Space</code></td>
+                  <td>Select the file, or take it out of the selection.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘A</code></td>
+                  <td>Select everything. <code>Esc</code> selects nothing.</td>
+                </tr>
+                <tr>
+                  <td><code>Enter</code></td>
+                  <td>Open the file or folder.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘↑</code></td>
+                  <td>Go to the folder above. You can also use <code>⌥↑</code>.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘[</code> <code>⌘]</code></td>
+                  <td>Go back and forward.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘C</code> <code>⌘X</code> <code>⌘V</code></td>
+                  <td>Copy, cut, and paste.</td>
+                </tr>
+                <tr>
+                  <td><code>F2</code></td>
+                  <td>Rename.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘⌫</code> or <code>Delete</code></td>
+                  <td>Delete.</td>
+                </tr>
+                <tr>
+                  <td><code>⇧⌘N</code></td>
+                  <td>Make a folder.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘F</code></td>
+                  <td>Open or close the file search. SSH only.</td>
+                </tr>
+                <tr>
+                  <td><code>Enter</code></td>
+                  <td>In the path at the top, go to what you typed. <code>Esc</code> leaves it as it was.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h2 id="code-editor">Code editor</h2>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Keys</th>
+                  <th>What it does</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>⌘S</code></td>
+                  <td>Save the file.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘F</code></td>
+                  <td>Find in the file.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘P</code></td>
+                  <td>Go to a file by its name.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘B</code></td>
+                  <td>Show or hide the file tree.</td>
+                </tr>
+                <tr>
+                  <td><code>⇧⌘B</code></td>
+                  <td>Show or hide the AI agent.</td>
+                </tr>
+                <tr>
+                  <td><code>Ctrl+Tab</code></td>
+                  <td>Go to the next open file. Add <code>Shift</code> for the one before. It is Ctrl on macOS too.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘W</code></td>
+                  <td>Close the file.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p style="margin-top: 14px">
+            The small editor in Files has only the keys to save, find, and close.
+          </p>
+
+          <h2 id="database">Database</h2>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Keys</th>
+                  <th>What it does</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>⌘T</code></td>
+                  <td>Open a new query.</td>
+                </tr>
+                <tr>
+                  <td><code>⇧⌘T</code></td>
+                  <td>Open the last closed query again.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘Enter</code></td>
+                  <td>Run everything in the query.</td>
+                </tr>
+                <tr>
+                  <td><code>⇧⌘Enter</code></td>
+                  <td>Run only the selected text.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘E</code></td>
+                  <td>Show the plan of the query.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘F</code></td>
+                  <td>Find and replace in the query.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘S</code></td>
+                  <td>Save the query.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘D</code></td>
+                  <td>In a table, open its structure.</td>
+                </tr>
+                <tr>
+                  <td><code>↑</code> <code>↓</code> <code>←</code> <code>→</code></td>
+                  <td>Move through the cells of a table. <code>Enter</code> changes the cell.</td>
+                </tr>
+                <tr>
+                  <td><code>Enter</code></td>
+                  <td>Finish the change of a cell. In a long text, use <code>⌘Enter</code>.</td>
+                </tr>
+                <tr>
+                  <td><code>Tab</code> or <code>⇧Tab</code></td>
+                  <td>Finish, and go to the next or previous cell.</td>
+                </tr>
+                <tr>
+                  <td><code>Esc</code></td>
+                  <td>Leave the cell as it was.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h2 id="api">API</h2>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Keys</th>
+                  <th>What it does</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>Enter</code></td>
+                  <td>In the address field, send the request.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h2 id="credentials">Credentials</h2>
+          <p>On the Credentials page. Start typing to search.</p>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Keys</th>
+                  <th>What it does</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>⌘N</code></td>
+                  <td>Add an item.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘F</code></td>
+                  <td>Go to the search field.</td>
+                </tr>
+                <tr>
+                  <td><code>↑</code> <code>↓</code></td>
+                  <td>Move through the items. Hold <code>⇧</code> to select more.</td>
+                </tr>
+                <tr>
+                  <td><code>Enter</code></td>
+                  <td>Open the item.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘C</code> <code>⌘U</code> <code>⌘T</code></td>
+                  <td>Copy the password, the username, or the one-time code.</td>
+                </tr>
+                <tr>
+                  <td><code>Space</code></td>
+                  <td>Select the item. <code>⌘A</code> selects all.</td>
+                </tr>
+                <tr>
+                  <td><code>⌫</code> or <code>Delete</code></td>
+                  <td>Move it to the trash.</td>
+                </tr>
+                <tr>
+                  <td><code>Esc</code></td>
+                  <td>Select nothing, or clear the search.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h2 id="badami-ai">Badami AI</h2>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Keys</th>
+                  <th>What it does</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>Enter</code></td>
+                  <td>Send the message.</td>
+                </tr>
+                <tr>
+                  <td><code>⇧Enter</code></td>
+                  <td>Start a new line.</td>
+                </tr>
+                <tr>
+                  <td><code>Esc</code></td>
+                  <td>Close the chat beside the page, or stop changing a message.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h2 id="editor-and-forms">Writing in pages and notes</h2>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Keys</th>
+                  <th>What it does</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>/</code></td>
+                  <td>Open the menu with everything you can add.</td>
+                </tr>
+                <tr>
+                  <td><code>:</code></td>
+                  <td>With two letters or more: find an emoji.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘B</code> <code>⌘I</code> <code>⌘U</code></td>
+                  <td>Bold, italic, and underline.</td>
+                </tr>
+                <tr>
+                  <td><code>⇧⌘S</code></td>
+                  <td>Strikethrough.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘E</code></td>
+                  <td>Code inside a line.</td>
+                </tr>
+                <tr>
+                  <td><code>⌥⌘1</code> to <code>⌥⌘6</code></td>
+                  <td>Heading 1 to 6. <code>⌥⌘0</code> makes it normal text again.</td>
+                </tr>
+                <tr>
+                  <td><code>⇧⌘6</code></td>
+                  <td>Toggle list.</td>
+                </tr>
+                <tr>
+                  <td><code>⇧⌘7</code></td>
+                  <td>Numbered list.</td>
+                </tr>
+                <tr>
+                  <td><code>⇧⌘8</code></td>
+                  <td>Bulleted list.</td>
+                </tr>
+                <tr>
+                  <td><code>⇧⌘9</code></td>
+                  <td>To-do list.</td>
+                </tr>
+                <tr>
+                  <td><code>⌥⌘Q</code></td>
+                  <td>Quote.</td>
+                </tr>
+                <tr>
+                  <td><code>Tab</code> or <code>⇧Tab</code></td>
+                  <td>Move the line in or out.</td>
+                </tr>
+                <tr>
+                  <td><code>⇧⌘↑</code> <code>⇧⌘↓</code></td>
+                  <td>Move the block up or down.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘Z</code> <code>⇧⌘Z</code></td>
+                  <td>Undo and redo.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p style="margin-top: 14px">At the start of a line you can also type these, followed by a space:</p>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Type</th>
+                  <th>You get</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>#</code> to <code>######</code></td>
+                  <td>A heading.</td>
+                </tr>
+                <tr>
+                  <td><code>-</code></td>
+                  <td>A bulleted list.</td>
+                </tr>
+                <tr>
+                  <td><code>1.</code></td>
+                  <td>A numbered list.</td>
+                </tr>
+                <tr>
+                  <td><code>[]</code></td>
+                  <td>A to-do list.</td>
+                </tr>
+                <tr>
+                  <td><code>&gt;</code></td>
+                  <td>A quote.</td>
+                </tr>
+                <tr>
+                  <td><code>```</code></td>
+                  <td>A block of code.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h2 id="dates">Choosing a date</h2>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Keys</th>
+                  <th>What it does</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>←</code> <code>→</code> <code>↑</code> <code>↓</code></td>
+                  <td>Go to another day or week.</td>
+                </tr>
+                <tr>
+                  <td><code>Home</code> <code>End</code></td>
+                  <td>Go to the first or last day of the week.</td>
+                </tr>
+                <tr>
+                  <td><code>Page Up</code> <code>Page Down</code></td>
+                  <td>Go to the previous or next month.</td>
+                </tr>
+              </tbody>
+            </table>
           </div>
         </div>
       </div>

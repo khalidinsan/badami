@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Quick add and Shelf · Badami</title>
+    <meta name="description" content="Write down a task from any app, and keep what you want to sort later on the Shelf." />
+    <link rel="icon" href="../assets/icon.png" />
+    <link rel="stylesheet" href="../assets/site.css" />
+    
+    
+    <!-- seo:start -->
+    <link rel="canonical" href="https://khalidinsan.github.io/badami/docs/quick-add.html" />
+    <link rel="alternate" hreflang="en" href="https://khalidinsan.github.io/badami/docs/quick-add.html" />
+    <link rel="alternate" hreflang="id" href="https://khalidinsan.github.io/badami/id/docs/quick-add.html" />
+    <link rel="alternate" hreflang="x-default" href="https://khalidinsan.github.io/badami/docs/quick-add.html" />
+    <meta property="og:type" content="article" />
+    <meta property="og:site_name" content="Badami" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:locale:alternate" content="id_ID" />
+    <meta property="og:title" content="Quick add and Shelf · Badami" />
+    <meta property="og:description" content="Write down a task from any app, and keep what you want to sort later on the Shelf." />
+    <meta property="og:url" content="https://khalidinsan.github.io/badami/docs/quick-add.html" />
+    <meta property="og:image" content="https://khalidinsan.github.io/badami/assets/social.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Quick add and Shelf · Badami" />
+    <meta name="twitter:description" content="Write down a task from any app, and keep what you want to sort later on the Shelf." />
+    <meta name="twitter:image" content="https://khalidinsan.github.io/badami/assets/social.png" />
+    <meta name="theme-color" content="#e8effc" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#070d1c" media="(prefers-color-scheme: dark)" />
+    <script type="application/ld+json">
+      {"@context": "https://schema.org", "@type": "TechArticle", "name": "Badami", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux", "url": "https://khalidinsan.github.io/badami/docs/quick-add.html", "description": "Write down a task from any app, and keep what you want to sort later on the Shelf.", "license": "https://github.com/khalidinsan/badami/blob/main/LICENSE", "codeRepository": "https://github.com/khalidinsan/badami", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "headline": "Quick add and Shelf · Badami", "inLanguage": "en"}
+    </script>
+    <script>
+      // Applies the stored theme before first paint, so there is no flash of the
+      // wrong theme. Kept inline and tiny on purpose.
+      (function () {
+        try {
+          var saved = localStorage.getItem("badami-theme");
+          var mode = saved || (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+          document.documentElement.setAttribute("data-theme", mode);
+        } catch (e) {
+          document.documentElement.setAttribute("data-theme", "light");
+        }
+      })();
+    </script>
+    <!-- seo:end -->
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="wrap">
+        <a class="brand" href="../index.html">
+          <img class="logo-dark" src="../assets/logo.png" alt="Badami" />
+          <img class="logo-light" src="../assets/logo-white.png" alt="Badami" />
+        </a>
+        <nav class="site-nav"><span class="nav-tools"><span class="nav-lang" role="group" aria-label="Language"><a href="quick-add.html" aria-current="true" hreflang="en" lang="en">EN</a><a href="../id/docs/quick-add.html" hreflang="id" lang="id">ID</a></span></span>
+          <a href="index.html" aria-current="page">Docs</a>
+          <a href="https://github.com/khalidinsan/badami">GitHub</a>
+          <a class="nav-cta" href="https://github.com/khalidinsan/badami/releases/latest">Download</a>
+        </nav>
+      </div>
+    </header>
+
+    <main class="wrap">
+      <div class="docs">
+        <nav class="docs-nav" aria-label="Docs">
+          <p>Start here</p>
+          <ul>
+            <li><a href="index.html"><img src="../assets/tiles/home.webp" alt="" />Overview</a></li>
+            <li><a href="install.html"><img src="../assets/tiles/about.webp" alt="" />Install</a></li>
+          </ul>
+          <p>Work</p>
+          <ul>
+            <li><a href="quick-add.html" aria-current="page"><img src="../assets/tiles/shelf.webp" alt="" />Quick add and Shelf</a></li>
+            <li><a href="tasks.html"><img src="../assets/tiles/tasks.webp" alt="" />Tasks</a></li>
+            <li><a href="planning.html"><img src="../assets/tiles/planning.webp" alt="" />Planning and Today</a></li>
+            <li><a href="projects.html"><img src="../assets/tiles/projects.webp" alt="" />Projects and pages</a></li>
+            <li><a href="insights.html"><img src="../assets/tiles/stats.webp" alt="" />Statistics and search</a></li>
+          </ul>
+          <p>Build</p>
+          <ul>
+            <li><a href="servers.html"><img src="../assets/tiles/servers.webp" alt="" />Servers</a></li>
+            <li><a href="database.html"><img src="../assets/tiles/database.webp" alt="" />Database</a></li>
+            <li><a href="api.html"><img src="../assets/tiles/api.webp" alt="" />API</a></li>
+            <li><a href="local-dev.html"><img src="../assets/tiles/localdev.webp" alt="" />Local Dev</a></li>
+          </ul>
+          <p>Vault and AI</p>
+          <ul>
+            <li><a href="credentials.html"><img src="../assets/tiles/credentials.webp" alt="" />Credentials</a></li>
+            <li><a href="ai.html"><img src="../assets/tiles/ai.webp" alt="" />Badami AI</a></li>
+          </ul>
+          <p>Reference</p>
+          <ul>
+            <li><a href="settings.html"><img src="../assets/tiles/settings.webp" alt="" />Settings</a></li>
+            <li><a href="sync.html"><img src="../assets/tiles/sync.webp" alt="" />Sync</a></li>
+            <li><a href="shortcuts.html">Keyboard shortcuts</a></li>
+          </ul>
+          <p>Working on Badami</p>
+          <ul>
+            <li><a href="development.html">Development</a></li>
+            <li><a href="architecture.html">Architecture</a></li>
+          </ul>
+        </nav>
+
+        <div class="docs-body">
+          <h1><img src="../assets/tiles/shelf.webp" alt="" />Quick add and Shelf</h1>
+          <p class="sub">
+            Write down a task, a note, or a link from any app. What has no day or project
+            yet waits on the Shelf.
+          </p>
+
+          <figure class="shot">
+            <img class="on-light" src="../assets/screenshots/quick-add.webp" width="2160" height="661" loading="lazy" alt="Quick add with a task that has a day, a project, and a priority, and with a longer note" />
+            <img class="on-dark" src="../assets/screenshots/quick-add-dark.webp" width="2160" height="661" loading="lazy" alt="Quick add with a task that has a day, a project, and a priority, and with a longer note" />
+            <figcaption>A task in one line, and a note with a checklist</figcaption>
+          </figure>
+
+          <h2 id="opening-it">Opening it</h2>
+          <p>
+            Press <code>⌘⇧J</code> on macOS, or
+            <code>Ctrl+Shift+J</code> on Windows and Linux. A small window opens over the
+            app you are using. Press the shortcut again, press <code>Esc</code>, or click somewhere else to hide it.
+            Badami has to be running, but its own window can be closed to the tray.
+          </p>
+          <p>
+            In Badami you can also press
+            <strong>Quick add</strong> on the Shelf page, or look for it in the search
+            palette with
+            <code>⌘K</code>. On Windows and Linux, read ⌘ as Ctrl, ⇧ as Shift, and Return
+            as Enter.
+          </p>
+          <p>
+            To choose another shortcut, open Settings, go to <strong>Quick add</strong>, press
+            <strong>Change</strong>, and press the new keys. The switch there turns the
+            shortcut off. Each computer keeps its own shortcut.
+          </p>
+
+          <div class="note warn">
+            <div>
+              <strong>Linux with Wayland</strong>
+              <p>
+                Wayland does not let apps listen for shortcuts, so open Quick add from
+                Badami there.
+              </p>
+            </div>
+          </div>
+
+          <h2 id="what-the-line-understands">What the line understands</h2>
+          <p>
+            Write what you want to do, and say when in English or Indonesian. Badami
+            colors the words it understands and leaves them out of the title.
+          </p>
+          <pre><code>check the shop server tomorrow at 9 @Kopi Shop !high
+cek server toko besok jam 9 @Kopi Shop !tinggi</code></pre>
+          <p>
+            Both lines make a task in the project Kopi Shop, with high priority, for
+            tomorrow at 09:00.
+          </p>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Part</th>
+                  <th>English</th>
+                  <th>Indonesian</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>
+                    Day
+                  </td>
+                  <td>
+                    <code>today</code>, <code>tomorrow</code>, <code>friday</code>,
+                    <code>next friday</code>, <code>jan 5</code>, <code>next week</code>,
+                    <code>next month</code>, <code>weekend</code>
+                  </td>
+                  <td>
+                    <code>hari ini</code>, <code>besok</code>, <code>lusa</code>,
+                    <code>jumat</code>, <code>jumat depan</code>, <code>5 januari</code>,
+                    <code>tanggal 10</code>, <code>minggu depan</code>, <code>bulan
+                    depan</code>, <code>akhir pekan</code>
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    From now
+                  </td>
+                  <td>
+                    <code>in 30 min</code>, <code>in 2 hours</code>, <code>in 3 days</code>,
+                    <code>in 2 weeks</code>
+                  </td>
+                  <td>
+                    <code>30 menit lagi</code>, <code>2 jam lagi</code>, <code>3 hari
+                    lagi</code>, <code>seminggu lagi</code>
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    Time
+                  </td>
+                  <td>
+                    <code>at 9</code>, <code>9am</code>, <code>9:30 pm</code>,
+                    <code>14:30</code>, <code>noon</code>, <code>tonight</code>
+                  </td>
+                  <td>
+                    <code>jam 9</code>, <code>jam 4 sore</code>, <code>pukul 14.30</code>,
+                    <code>jam setengah 9</code>, <code>besok pagi</code>, <code>nanti
+                    malam</code>
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    Priority
+                  </td>
+                  <td>
+                    <code>!urgent</code>, <code>!high</code>, <code>!medium</code>,
+                    <code>!low</code>
+                  </td>
+                  <td>
+                    <code>!mendesak</code>, <code>!tinggi</code>, <code>!sedang</code>,
+                    <code>!rendah</code>
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    Project
+                  </td>
+                  <td>
+                    <code>@Kopi Shop</code>
+                  </td>
+                  <td>
+                    <code>@Kopi Shop</code>
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    Repeat
+                  </td>
+                  <td>
+                    <code>every day</code>, <code>every weekday</code>, <code>every
+                    monday</code>, <code>every mon and thu</code>, <code>every week</code>,
+                    <code>every month</code>
+                  </td>
+                  <td>
+                    <code>tiap hari</code>, <code>tiap hari kerja</code>, <code>tiap
+                    senin</code>, <code>tiap senin, rabu, dan jumat</code>, <code>tiap
+                    minggu</code>, <code>tiap bulan</code>, <code>tiap tanggal 5</code>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p style="margin-top: 14px">
+            A few things to know:
+          </p>
+          <ul>
+            <li>
+              <code>!1</code> to <code>!4</code> work too, from urgent to
+              low.
+            </li>
+            <li>
+              A day of the week is the next one. On a Wednesday, <code>wednesday</code> is a week from
+              now, and <code>this wednesday</code> is
+              today. <code>next friday</code> is the Friday of next
+              week.
+            </li>
+            <li>
+              A time without a day is today, or tomorrow when that time has passed.
+            </li>
+            <li>
+              From 1 to 6, a plain hour is in the afternoon: <code>at 3</code> is 15:00. Write <code>3am</code> or <code>03:00</code> for the
+              night.
+            </li>
+            <li>
+              A part of the day without an hour gets a usual one: morning is 09:00, siang
+              (midday) is 13:00, afternoon is 15:00, and evening is 19:00.
+            </li>
+            <li>
+              A task with a time also gets a reminder at that time, if it is still to
+              come.
+            </li>
+            <li>
+              A range or a choice stays text, such as <code>jam 9-11</code> or <code>senin -
+              jumat</code>. So does a second day, project, or priority in the same
+              line.
+            </li>
+          </ul>
+
+          <h2 id="chips">Chips</h2>
+          <p>
+            Everything that was understood has a chip below the line. Click a chip to
+            change it. The one for the date also has the time and the repeat. Click
+            the <code>x</code> to turn
+            the words back into plain text, for a title such as <code>Black Friday
+            banner</code>.
+          </p>
+          <p>
+            When you type <code>@</code>, a list shows up to five
+            projects, the last used first. Choose with <code>↑</code>
+            <code>↓</code> and <code>Return</code>, or press
+            <code>Esc</code> to keep what you typed as text. A name that is not a project
+            stays in the title.
+          </p>
+
+          <h2 id="notes">Notes</h2>
+          <p>
+            Press <code>⇧Return</code> to write more. A note opens below the
+            line. In the note, <code>Return</code> starts a new line and <code>⌘Return</code> adds everything.
+            <code>Backspace</code> in an empty note closes it.
+          </p>
+          <p>
+            The bar below the note has a heading, bold, italic, a list, a checklist, a
+            link, and a picture or file. Type
+            <code>/</code> for a menu with more, such as a quote and code. Keep typing to
+            find other blocks, such as a table.
+          </p>
+
+          <h3 id="tidy-up">Tidy up</h3>
+          <p>
+            <strong>Tidy up</strong> has your AI model fix typos and put the note in order
+            with paragraphs, lists, and headings. The button only shows when a
+            <a href="ai.html">provider and a default model are set up</a>. Only the title and the text of this note are
+            sent to it.
+          </p>
+          <p>
+            Afterwards you can compare
+            <strong>Before</strong> and <strong>After</strong>. Press
+            <strong>Put back</strong> to return to your own text.
+          </p>
+
+          <h2 id="pictures-files-and-links">Pictures, files, and links</h2>
+          <p>
+            Paste a picture, a file, or a link with <code>⌘V</code>, or drag it into the window. Text with more than one
+            line becomes a title and a note.
+          </p>
+          <ul>
+            <li>
+              Badami keeps its own copy, so you can move or delete the original. A file
+              can be up to 200 MB. Folders can't be added.
+            </li>
+            <li>
+              Dragging text or a link works on macOS. On Windows and Linux, paste
+              it.
+            </li>
+            <li>
+              On Linux the window hides when you click another app, so paste files there
+              too.
+            </li>
+            <li>
+              A link that goes to the Shelf gets the title of its web page, when that can
+              be read.
+            </li>
+          </ul>
+
+          <h2 id="where-it-goes">Where it goes</h2>
+          <p>
+            <strong>Goes to</strong> at the bottom shows where it will be saved. With a
+            day, a project, or a priority it becomes a task. Anything else goes to the
+            Shelf. Click it to choose yourself, or use the keys.
+          </p>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Place</th>
+                  <th>Key</th>
+                  <th>What happens</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>
+                    <strong>Task</strong>
+                  </td>
+                  <td>
+                    <code>⌘1</code>
+                  </td>
+                  <td>
+                    It is added to your tasks. A checklist in the note becomes the steps,
+                    and the rest of the note, the link, and the files become its
+                    notes.
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    <strong>Page in a project</strong>
+                  </td>
+                  <td>
+                    <code>⌘2</code>
+                  </td>
+                  <td>
+                    It becomes a new page. The first line is its name. If the line names
+                    no project, you choose one.
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    <strong>Shelf</strong>
+                  </td>
+                  <td>
+                    <code>⌘3</code>
+                  </td>
+                  <td>
+                    It waits until you decide. The whole line is kept, also the words
+                    about the day.
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h3 id="undo">Taking it back</h3>
+          <p>
+            <code>Return</code> saves, and a green line says where it went.
+            Press
+            <strong>Undo</strong> or <code>⌘Z</code> to take it back and go on
+            writing. The window closes by itself after about a second. Point at the green
+            line to keep it open.
+          </p>
+
+          <h3 id="the-draft-stays">The draft stays</h3>
+          <p>
+            If you hide the window before you save, your text and files are still there
+            the next time, also after a restart. A line such as <code>From 12 minutes ago</code>
+            tells you how old it is. <strong>Start new</strong>
+            clears it.
+          </p>
+
+          <h2 id="the-shelf">The Shelf</h2>
+          <p>
+            The Shelf keeps what you saved without a day or a project. The number beside
+            it in the sidebar says how many things wait there. You can also paste something
+            on this page, or drop files on it.
+          </p>
+
+          <figure class="shot">
+            <img class="on-light" src="../assets/screenshots/shelf.webp" width="2160" height="1350" loading="lazy" alt="The Shelf with a list of things to sort and an open screenshot" />
+            <img class="on-dark" src="../assets/screenshots/shelf-dark.webp" width="2160" height="1350" loading="lazy" alt="The Shelf with a list of things to sort and an open screenshot" />
+          </figure>
+          <p>
+            The list has the newest first. The open thing is beside it. You can change its
+            title, write a note, open a picture or a file, and open or copy a link. Changes
+            save themselves.
+          </p>
+
+          <h3 id="sorting">Sorting</h3>
+          <p>
+            Give each thing a place. The next one opens by itself.
+          </p>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Button</th>
+                  <th>Key</th>
+                  <th>What happens</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>
+                    <strong>Make a task</strong>
+                  </td>
+                  <td>
+                    <code>T</code>
+                  </td>
+                  <td>
+                    The title is read as in Quick add. Set the day, project, and priority,
+                    and press Return. The note, link, and files go along.
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    <strong>Save to a project</strong>
+                  </td>
+                  <td>
+                    <code>P</code>
+                  </td>
+                  <td>
+                    Choose a project, then a new page or a page that is there already. It
+                    is added at the end of that page. Projects named in the text come
+                    first.
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    <strong>Delete</strong>
+                  </td>
+                  <td>
+                    <code>⌫</code>
+                  </td>
+                  <td>
+                    It leaves the Shelf at once, without a question.
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p style="margin-top: 14px">
+            Move through the list with <code>↑</code>
+            <code>↓</code> or <code>K</code> <code>J</code>. The keys rest while
+            you type. After each step a message has
+            <strong>Undo</strong>, which puts the thing back on the Shelf and removes what
+            was made from it.
+          </p>
+
+          <h3 id="files-stay-on-this-computer">Files stay on this computer</h3>
+          <p>
+            With <a href="sync.html">sync</a>, the titles,
+            notes, and links of the Shelf are on your other computers too. The pictures and
+            files are not. There you see that the file isn't here, and that its name and
+            note still are. Settings, <strong>Quick add</strong> shows how much space the files
+            use.
+          </p>
+        </div>
+      </div>
+    </main>
+
+    <footer>
+      <div class="wrap">
+        <span>MIT licensed.</span>
+        <span class="links">
+          <a href="index.html">Overview</a>
+          <a href="tasks.html">Tasks</a>
+          <a href="settings.html">Settings</a>
+          <a href="shortcuts.html">Shortcuts</a>
+          <a href="local-dev.html">Local Dev</a>
+          <a href="development.html">Development</a>
+        </span>
+      </div>
+    </footer>
+    <script src="../assets/search.js" defer></script>
+    <script src="../assets/theme.js" defer></script>
+    <script src="../assets/copy.js" defer></script>
+    <script src="../assets/nav.js" defer></script>
+  </body>
+</html>

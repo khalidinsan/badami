@@ -84,8 +84,8 @@ cek server toko besok jam 9 @Kopi Shop !tinggi
 - **Servers** have a terminal, a file manager, and a code editor.
 - **Databases** have a table editor, query tabs, a diagram, import, export, and SSH tunnels.
 - **API** requests can use variables and be imported from Postman or cURL.
-- **Local Dev** serves `*.test` sites with nginx, PHP, MariaDB, and Redis that Badami
-  installs by itself.
+- **Local Dev** serves `*.test` sites with nginx, PHP, MariaDB, and Redis, and starts and
+  stops them for you.
 
 ### Passwords and AI
 
@@ -191,9 +191,9 @@ cd src-tauri && cargo test --lib       # Rust tests
 
 ### Local Dev on your Mac
 
-Badami serves local `*.test` sites from nginx, PHP-FPM, MariaDB, Redis, and dnsmasq
-binaries that it installs and manages itself, so nothing else has to be on the machine.
-Binaries live under `runtime/<role>/<version>/` with a SHA-256 manifest, and the
+Badami serves local `*.test` sites with nginx, PHP-FPM, MariaDB, Redis, and dnsmasq. It
+downloads PHP and dnsmasq itself, and uses nginx, MariaDB, and Redis from Homebrew.
+Its own binaries live under `runtime/<role>/<version>/` with a SHA-256 manifest, and the
 database under `data/mariadb`.
 
 Nothing is added to your system paths by default, so `php` and `mysql` are not in a

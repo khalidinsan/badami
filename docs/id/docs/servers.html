@@ -4,35 +4,9 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Server · Badami</title>
-    <meta name="description" content="Terminal SSH, pengelola berkas, perintah tersimpan, dan editor jarak jauh, dengan rahasia di keychain sistem." />
+    <meta name="description" content="Cara kerja server di Badami: terminal SSH, file lewat SFTP dan FTP, editor kode, perintah tersimpan, dan kunci." />
     <link rel="icon" href="../../assets/icon.png" />
     <link rel="stylesheet" href="../../assets/site.css" />
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     
     
     <!-- seo:start -->
@@ -45,17 +19,17 @@
     <meta property="og:locale" content="id_ID" />
     <meta property="og:locale:alternate" content="en_US" />
     <meta property="og:title" content="Server · Badami" />
-    <meta property="og:description" content="Terminal SSH, pengelola berkas, perintah tersimpan, dan editor jarak jauh, dengan rahasia di keychain sistem." />
+    <meta property="og:description" content="Cara kerja server di Badami: terminal SSH, file lewat SFTP dan FTP, editor kode, perintah tersimpan, dan kunci." />
     <meta property="og:url" content="https://khalidinsan.github.io/badami/id/docs/servers.html" />
-    <meta property="og:image" content="https://khalidinsan.github.io/badami/assets/logo.png" />
+    <meta property="og:image" content="https://khalidinsan.github.io/badami/assets/social.png" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Server · Badami" />
-    <meta name="twitter:description" content="Terminal SSH, pengelola berkas, perintah tersimpan, dan editor jarak jauh, dengan rahasia di keychain sistem." />
-    <meta name="twitter:image" content="https://khalidinsan.github.io/badami/assets/logo.png" />
-    <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+    <meta name="twitter:description" content="Cara kerja server di Badami: terminal SSH, file lewat SFTP dan FTP, editor kode, perintah tersimpan, dan kunci." />
+    <meta name="twitter:image" content="https://khalidinsan.github.io/badami/assets/social.png" />
+    <meta name="theme-color" content="#e8effc" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#070d1c" media="(prefers-color-scheme: dark)" />
     <script type="application/ld+json">
-      {"@context": "https://schema.org", "@type": "TechArticle", "name": "Badami", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux", "url": "https://khalidinsan.github.io/badami/id/docs/servers.html", "description": "Terminal SSH, pengelola berkas, perintah tersimpan, dan editor jarak jauh, dengan rahasia di keychain sistem.", "license": "https://github.com/khalidinsan/badami/blob/main/LICENSE", "codeRepository": "https://github.com/khalidinsan/badami", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "headline": "Server · Badami", "inLanguage": "id"}
+      {"@context": "https://schema.org", "@type": "TechArticle", "name": "Badami", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux", "url": "https://khalidinsan.github.io/badami/id/docs/servers.html", "description": "Cara kerja server di Badami: terminal SSH, file lewat SFTP dan FTP, editor kode, perintah tersimpan, dan kunci.", "license": "https://github.com/khalidinsan/badami/blob/main/LICENSE", "codeRepository": "https://github.com/khalidinsan/badami", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "headline": "Server · Badami", "inLanguage": "id"}
     </script>
     <script>
       // Applies the stored theme before first paint, so there is no flash of the
@@ -92,29 +66,36 @@
         <nav class="docs-nav" aria-label="Dokumentasi">
           <p>Mulai di sini</p>
           <ul>
-            <li><a href="index.html">Ringkasan</a></li>
-            <li><a href="install.html">Instalasi</a></li>
+            <li><a href="index.html"><img src="../../assets/tiles/home.webp" alt="" />Ringkasan</a></li>
+            <li><a href="install.html"><img src="../../assets/tiles/about.webp" alt="" />Instalasi</a></li>
           </ul>
-          <p>Modul</p>
+          <p>Pekerjaan</p>
           <ul>
-            <li><a href="projects.html">Proyek dan halaman</a></li>
-            <li><a href="tasks.html">Tugas</a></li>
-            <li><a href="planning.html">Perencanaan dan Hari Ini</a></li>
-            <li><a href="servers.html" aria-current="page">Server</a></li>
-            <li><a href="credentials.html">Brankas kredensial</a></li>
-            <li><a href="api.html">Alat REST API</a></li>
-            <li><a href="database.html">Klien database</a></li>
-            <li><a href="ai.html">Asisten AI</a></li>
-            <li><a href="insights.html">Statistik dan pencarian</a></li>
-            <li><a href="sync.html">Sinkronisasi</a></li>
-            <li><a href="local-dev.html">Local Dev</a></li>
+            <li><a href="quick-add.html"><img src="../../assets/tiles/shelf.webp" alt="" />Quick add dan Shelf</a></li>
+            <li><a href="tasks.html"><img src="../../assets/tiles/tasks.webp" alt="" />Tugas</a></li>
+            <li><a href="planning.html"><img src="../../assets/tiles/planning.webp" alt="" />Perencanaan dan Hari Ini</a></li>
+            <li><a href="projects.html"><img src="../../assets/tiles/projects.webp" alt="" />Proyek dan halaman</a></li>
+            <li><a href="insights.html"><img src="../../assets/tiles/stats.webp" alt="" />Statistik dan pencarian</a></li>
+          </ul>
+          <p>Server dan data</p>
+          <ul>
+            <li><a href="servers.html" aria-current="page"><img src="../../assets/tiles/servers.webp" alt="" />Server</a></li>
+            <li><a href="database.html"><img src="../../assets/tiles/database.webp" alt="" />Database</a></li>
+            <li><a href="api.html"><img src="../../assets/tiles/api.webp" alt="" />API</a></li>
+            <li><a href="local-dev.html"><img src="../../assets/tiles/localdev.webp" alt="" />Local Dev</a></li>
+          </ul>
+          <p>Brankas dan AI</p>
+          <ul>
+            <li><a href="credentials.html"><img src="../../assets/tiles/credentials.webp" alt="" />Kredensial</a></li>
+            <li><a href="ai.html"><img src="../../assets/tiles/ai.webp" alt="" />Badami AI</a></li>
           </ul>
           <p>Referensi</p>
           <ul>
-            <li><a href="settings.html">Pengaturan</a></li>
+            <li><a href="settings.html"><img src="../../assets/tiles/settings.webp" alt="" />Pengaturan</a></li>
+            <li><a href="sync.html"><img src="../../assets/tiles/sync.webp" alt="" />Sinkronisasi</a></li>
             <li><a href="shortcuts.html">Pintasan papan tik</a></li>
           </ul>
-          <p>Pengembangan</p>
+          <p>Mengembangkan Badami</p>
           <ul>
             <li><a href="development.html">Pengembangan</a></li>
             <li><a href="architecture.html">Arsitektur</a></li>
@@ -122,14 +103,18 @@
         </nav>
 
         <div class="docs-body">
-          <h1>Server</h1>
+          <h1><img src="../../assets/tiles/servers.webp" alt="" />Server</h1>
           <p class="sub">
-            Simpan semua mesin Anda dalam satu daftar, buka terminal atau file manager di salah satunya, dan biarkan password tersimpan di keychain sistem operasi.
+            Simpan server Anda dalam satu daftar, lalu buka terminal, file, atau editor kode di server mana pun. Password tetap tersimpan di keychain sistem Anda.
           </p>
+          <figure class="shot">
+            <img class="on-light" src="../../assets/screenshots/servers.webp" width="2160" height="1350" loading="lazy" alt="Halaman Servers dengan kartu yang dikelompokkan per proyek, masing-masing dengan tombol Terminal, Files, dan Code" />
+            <img class="on-dark" src="../../assets/screenshots/servers-dark.webp" width="2160" height="1350" loading="lazy" alt="Halaman Servers dengan kartu yang dikelompokkan per proyek, masing-masing dengan tombol Terminal, Files, dan Code" />
+          </figure>
 
           <h2 id="the-server-list">Daftar server</h2>
           <p>
-            Halaman Servers menampilkan jumlah server Anda dan tombol <strong>Tambah Server</strong>. Setiap server berupa kartu, dengan tombol untuk membuka sesi.
+            Setiap server berupa kartu berisi alamat, environment, protokol, cara masuk, dan status koneksinya. Tekan <strong>Add server</strong> untuk menambahkan server. Mulai mengetik di mana saja di halaman ini untuk mencari.
           </p>
           <div class="table-scroll">
             <table>
@@ -141,27 +126,34 @@
               </thead>
               <tbody>
                 <tr>
-                  <td>Cari</td>
-                  <td>Filter teks bebas untuk nama, host, dan username.</td>
+                  <td>Kolom pencarian</td>
+                  <td>Mencari server berdasarkan nama, host, atau nama pengguna.</td>
                 </tr>
                 <tr>
-                  <td>Filter</td>
+                  <td>Environment</td>
                   <td>
-                    Popover dengan Environment, Protocol (<strong>Semua</strong>,
-                    <strong>SSH</strong>, <strong>FTP</strong>, <strong>FTPS</strong>), dan pilihan Project.
+                    Menampilkan server satu jenis saja, misalnya <strong>Production</strong> atau
+                    <strong>Staging</strong>.
                   </td>
                 </tr>
                 <tr>
-                  <td>Bersihkan filter</td>
-                  <td>Muncul saat ada filter yang aktif.</td>
+                  <td><strong>Filter</strong></td>
+                  <td>
+                    Menurut protokol dan proyek. <strong>Clear filters</strong> di menu yang sama mematikan keduanya.
+                  </td>
                 </tr>
                 <tr>
-                  <td>Urutkan</td>
-                  <td>Terakhir terhubung (default), Nama, Dibuat, Diperbarui.</td>
+                  <td>Urutan</td>
+                  <td>
+                    <strong>Last used</strong> (bawaan), <strong>Name</strong>,
+                    <strong>Created</strong>, atau <strong>Updated</strong>.
+                  </td>
                 </tr>
                 <tr>
-                  <td>Kelompokkan</td>
-                  <td>Tanpa pengelompokan, Berdasarkan proyek (default), Berdasarkan protokol.</td>
+                  <td>Pengelompokan</td>
+                  <td>
+                    <strong>By project</strong> (bawaan), <strong>By protocol</strong>, atau <strong>Not grouped</strong>.
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -178,26 +170,29 @@
               </thead>
               <tbody>
                 <tr>
-                  <td>Terminal</td>
-                  <td>Hanya SSH. Dinonaktifkan untuk FTP dan FTPS.</td>
+                  <td><strong>Terminal</strong></td>
+                  <td>Membuka shell. Hanya SSH.</td>
                 </tr>
                 <tr>
-                  <td>Editor</td>
-                  <td>Hanya SSH. Dinonaktifkan untuk FTP dan FTPS.</td>
+                  <td><strong>Files</strong></td>
+                  <td>Membuka pengelola file. Bisa untuk semua protokol.</td>
                 </tr>
                 <tr>
-                  <td>Berkas</td>
-                  <td>Selalu tersedia.</td>
+                  <td><strong>Code</strong></td>
+                  <td>Membuka folder di server dalam editor kode. Hanya SSH.</td>
                 </tr>
                 <tr>
-                  <td>Klik kanan</td>
-                  <td>Edit dan Hapus.</td>
+                  <td>Klik kanan, atau tombol tiga titik</td>
+                  <td>
+                    <strong>Edit</strong>, <strong>Copy address</strong>, <strong>Test connection</strong>, dan <strong>Delete</strong>. Jika ada sesi yang terbuka, Anda juga bisa menutup semuanya di sini.
+                  </td>
                 </tr>
               </tbody>
             </table>
           </div>
           <p style="margin-top: 14px">
-            Penghapusan meminta konfirmasi. Tindakan ini juga menghapus password dan passphrase yang tersimpan dari keychain sistem operasi.
+            Tombol-tombol itu menampilkan sesi yang sudah terbuka, atau memulai sesi baru.
+            <strong>Delete</strong> bertanya dulu. Password tersimpan, favorit, dan riwayat transfer server itu ikut dihapus. Tidak ada yang berubah di servernya sendiri.
           </p>
 
           <h2 id="adding-a-server">Menambahkan server</h2>
@@ -206,142 +201,206 @@
               <thead>
                 <tr>
                   <th>Kolom</th>
-                  <th>Nilai</th>
+                  <th>Isinya</th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
-                  <td>Nama</td>
-                  <td>Teks bebas.</td>
+                  <td><strong>Name</strong></td>
+                  <td>Nama server di daftar Anda.</td>
                 </tr>
                 <tr>
-                  <td>Proyek</td>
-                  <td>Hanya ditampilkan di halaman Servers global.</td>
-                </tr>
-                <tr>
-                  <td>Environment</td>
-                  <td>Production, Staging, Development, Other.</td>
-                </tr>
-                <tr>
-                  <td>Warna</td>
-                  <td>Sembilan pilihan warna.</td>
-                </tr>
-                <tr>
-                  <td>Protocol</td>
-                  <td>SSH, FTP, FTPS.</td>
-                </tr>
-                <tr>
-                  <td>Host, Port, Username</td>
-                  <td>Target koneksi.</td>
-                </tr>
-                <tr>
-                  <td>Autentikasi</td>
+                  <td><strong>Protocol</strong></td>
                   <td>
-                    Password, PEM Key File, Saved PEM Key, PEM Key + Passphrase, atau From Credential Manager. Opsi PEM hanya muncul untuk SSH.
+                    <strong>SSH</strong> untuk terminal, file, dan kode.
+                    <strong>FTP</strong> dan <strong>FTPS</strong> hanya untuk file.
                   </td>
                 </tr>
                 <tr>
-                  <td>Direktori Awal</td>
-                  <td>Direktori awal file manager dan terminal.</td>
+                  <td><strong>Host</strong>, <strong>Port</strong></td>
+                  <td>
+                    Alamat server. Port mengikuti protokol (SSH 22, FTP dan FTPS 21) sampai Anda mengisinya sendiri.
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>User name</strong></td>
+                  <td>Akun di server.</td>
+                </tr>
+                <tr>
+                  <td><strong>Sign in with</strong></td>
+                  <td>
+                    Lihat cara masuk di bawah. FTP dan FTPS selalu memakai password.
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    <strong>Project</strong>, <strong>Environment</strong>,
+                    <strong>Color</strong>
+                  </td>
+                  <td>
+                    Letak dan tampilan server di daftar Anda. Server milik sebuah proyek juga tampil di dalam proyek itu.
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>Start folder</strong></td>
+                  <td>Folder yang dibuka pertama kali oleh Files.</td>
                 </tr>
               </tbody>
             </table>
           </div>
           <p style="margin-top: 14px">
-            Mengubah protokol akan mengatur port ke default protokol tersebut, kecuali Anda sudah mengisi port sendiri, dan memaksa autentikasi password untuk protokol selain SSH. Default: SSH 22, FTP 21, FTPS 21.
+            <strong>Test connection</strong> mencoba masuk dengan isian Anda sebelum disimpan. Jika ada yang salah, Badami menjelaskan masalahnya dan apa yang bisa Anda periksa.
           </p>
+
+          <h3 id="how-authentication-is-resolved">Cara masuk</h3>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Cara</th>
+                  <th>Yang dipakai Badami</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Password</strong></td>
+                  <td>Password dari keychain sistem Anda.</td>
+                </tr>
+                <tr>
+                  <td><strong>Key from a file</strong></td>
+                  <td>
+                    File kunci privat. Badami membacanya dari tempatnya setiap kali Anda terhubung.
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>Saved key</strong></td>
+                  <td>
+                    Kunci yang sudah Anda impor ke Badami. Kuncinya harus tanpa passphrase.
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>Key with a passphrase</strong></td>
+                  <td>File kunci, dan passphrase-nya dari keychain.</td>
+                </tr>
+                <tr>
+                  <td><strong>Credential</strong></td>
+                  <td>
+                    Password dari kredensial server di brankas Anda. Brankas harus terbuka.
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
 
           <div class="note">
             <div>
               <strong>Rahasia tidak disimpan di database</strong>
               <p>
-                Password dan passphrase disimpan ke keychain sistem operasi, tidak pernah ke database Badami. Yang disimpan bersama server hanyalah referensinya.
+                Password dan passphrase disimpan di keychain sistem Anda, tidak pernah di database Badami. Saat mengedit server, kosongkan kolomnya untuk mempertahankan yang sudah tersimpan.
               </p>
+              <p>Di Linux, Badami belum bisa memakai keychain, jadi semuanya hanya disimpan sampai Anda keluar dari aplikasi.</p>
             </div>
           </div>
 
-          <h3 id="how-authentication-is-resolved">Cara autentikasi diselesaikan</h3>
-          <p>Saat sesi terhubung, kredensial diselesaikan dengan salah satu cara berikut:</p>
-          <ul>
-            <li>Password yang dibaca dari keychain.</li>
-            <li>Path file PEM yang dipakai langsung.</li>
-            <li>PEM key tersimpan yang didekripsi dari penyimpanan.</li>
-            <li>File PEM ditambah passphrase yang dibaca dari keychain.</li>
-            <li>
-              Kredensial tertaut yang field password-nya didekripsi dari brankas, yang harus dalam keadaan terbuka.
-            </li>
-          </ul>
+          <h3 id="keys">Kunci tersimpan</h3>
+          <p>
+            Impor kunci privat sekali dan pakai untuk banyak server. Pilih <strong>Import a key</strong> di formulir server, atau buka <strong>Settings, Keys</strong>. Badami menerima kunci PEM dan OpenSSH. Ubah file <code>.ppk</code> dengan PuTTYgen lebih dulu. Kunci itu dienkripsi dengan kunci yang hanya ada di komputer ini.
+          </p>
+          <p>
+            Jika Anda menghapus kunci tersimpan, server yang memakainya tidak bisa terhubung sampai Anda memberinya kunci lain.
+          </p>
 
           <h3 id="host-key-verification">Verifikasi host key</h3>
           <p>
-            Saat pertama kali terhubung ke server SSH, Badami menampilkan fingerprint host key-nya dan menanyakan apakah server itu dipercaya. Kalau key-nya kemudian berubah, Badami memperingatkan Anda sebelum password atau key apa pun dipakai. Ini berlaku untuk terminal, file, IDE, tes koneksi, dan tunnel SSH database.
+            Saat pertama kali Anda terhubung ke server SSH, Badami menampilkan fingerprint host key-nya dan menanyakan apakah server itu dipercaya. Jika kuncinya kemudian berubah, Badami memperingatkan Anda sebelum password atau kunci apa pun dipakai. Ini berlaku untuk terminal, file, editor kode, tes koneksi, dan tunnel SSH database.
           </p>
 
           <h2 id="sessions">Sesi</h2>
           <p>
-            Sesi terbuka dalam tampilan satu halaman penuh dengan satu tab per sesi, dan setiap tab menampilkan titik status. Menu <strong>+</strong> mendaftarkan semua server dengan tombol
-            <strong>SSH</strong>, <strong>Berkas</strong>, dan <strong>IDE</strong>
-            tombol. Menutup tab terakhir akan mengembalikan Anda ke daftar.
+            Sesi adalah satu terminal, pengelola file, atau editor kode di sebuah server. Setiap sesi punya tab yang menampilkan status koneksinya. Berpindah antara
+            <strong>Terminal</strong>, <strong>Files</strong>, dan <strong>Code</strong>
+            di kanan atas. Tombol <strong>+</strong> memulai sesi lain di server mana pun.
           </p>
           <p>
-            Sesi tetap terhubung saat Anda kembali ke daftar server atau membuka halaman lain. Angka di samping Servers pada sidebar menunjukkan jumlah sesi yang terbuka. Sesi berakhir saat Anda menutup tabnya atau keluar dari Badami. Saat menutupnya, Badami meminta konfirmasi dulu jika ada file yang belum disimpan atau transfer yang masih berjalan.
+            Sesi tetap terhubung saat Anda kembali ke daftar atau membuka halaman lain. Sesi berakhir saat Anda menekan <strong>Close session</strong> atau keluar dari Badami. Badami bertanya dulu jika ada file yang belum disimpan atau transfer yang masih berjalan.
           </p>
           <p>
-            Setelah Badami dibuka ulang, daftar server dan menu + menawarkan untuk membuka lagi sesi terakhir Anda, masing-masing di folder terakhirnya. Tidak ada yang tersambung sebelum Anda memintanya.
+            Setelah Badami dibuka ulang, daftar server dan menu <strong>+</strong> menawarkan untuk membuka lagi sesi terakhir Anda, dengan terminal dan file di folder terakhirnya. Tidak ada yang terhubung sebelum Anda memintanya.
           </p>
 
           <h3 id="ssh-terminal">Terminal SSH</h3>
-          <p>
-            Terminal terhubung sendiri dan selalu menampilkan status koneksinya. Jika server berhenti menjawab, terminal memberi tahu Anda. Jika koneksi terputus, terminal mencoba lagi dengan sendirinya, dan langsung mencoba begitu jaringan Anda kembali. Anda mendapat shell baru di bawah keluaran lama. Shell terbuka di folder yang sama jika shell Anda melaporkan foldernya (OSC 7), jika tidak di folder home.
-          </p>
-          <p>
-            Bagi terminal ke kanan atau ke bawah untuk memakai hingga empat shell di satu server, dan seret garis di antaranya untuk mengubah ukuran. Dengan beberapa panel, Anda juga bisa mengetik di semuanya sekaligus. Bilah kuning tetap terlihat selama itu aktif.
-          </p>
-          <p>
-            Klik kanan terminal untuk menyalin, menempel, mencari, membersihkan, membagi, atau menyimpan keluarannya ke file. Badami bertanya dulu sebelum menempel beberapa baris ke program yang akan langsung menjalankan setiap barisnya.
-          </p>
-          <p>
-            Pencarian menampilkan jumlah kecocokan, dan bisa membedakan huruf besar kecil atau memakai ekspresi reguler. Semua tombol ada di
-            <a href="shortcuts.html#servers">Pintasan papan tik</a>.
-          </p>
 
-          <div class="note">
-            <div>
-              <strong>Membuka terminal dari breadcrumb</strong>
-              <p>
-                Saat Anda memulai terminal dari breadcrumb file manager, terminal menjalankan
-                <code>cd &lt;path&gt;</code> setelah shell siap, sehingga Anda berada di direktori yang sedang Anda jelajahi.
-              </p>
-            </div>
-          </div>
+          <figure class="shot">
+            <img class="on-light" src="../../assets/screenshots/terminal.webp" width="2160" height="1350" loading="lazy" alt="Terminal yang terhubung ke Shop web, dengan tombol untuk membagi, membuka file, menampilkan perintah tersimpan, dan mencari" />
+            <img class="on-dark" src="../../assets/screenshots/terminal-dark.webp" width="2160" height="1350" loading="lazy" alt="Terminal yang terhubung ke Shop web, dengan tombol untuk membagi, membuka file, menampilkan perintah tersimpan, dan mencari" />
+          </figure>
+
+          <p>
+            Terminal terhubung sendiri dan selalu menampilkan status koneksinya. Jika koneksi terputus, terminal mencoba lagi dengan sendirinya, secara bawaan 5 kali, dan langsung mencoba begitu jaringan Anda kembali. Anda mendapat shell baru di bawah keluaran lama. Shell itu terbuka di folder yang sama jika shell Anda melaporkan foldernya (OSC 7). Jika tidak, shell terbuka di folder home.
+          </p>
+          <ul>
+            <li>
+              Bagi terminal ke kanan (<code>⌘D</code>) atau ke bawah (<code>⇧⌘D</code>) untuk memakai hingga empat shell di satu server. Seret garis di antaranya untuk mengubah ukuran.
+            </li>
+            <li>
+              Dengan beberapa panel, <strong>Type in all panes</strong> mengirim apa yang Anda ketik, tempel, atau jalankan ke semuanya. Bilah kuning tetap terlihat selama itu aktif.
+            </li>
+            <li>
+              Klik kanan untuk menyalin, menempel, mencari, membersihkan, membagi, atau menyimpan keluaran ke file.
+            </li>
+            <li>
+              Badami bertanya sebelum menempel beberapa baris ke program yang akan langsung menjalankan setiap barisnya.
+            </li>
+            <li>
+              Pencarian (<code>⌘F</code>) menghitung kecocokan, dan bisa membedakan huruf besar kecil atau memakai ekspresi reguler.
+            </li>
+          </ul>
+          <p>
+            Di Windows dan Linux, baca ⌘ sebagai Ctrl, tetapi terminal punya tombol sendiri di sana:
+            <code>Ctrl+Shift+D</code> membagi ke kanan, <code>Ctrl+Shift+E</code> membagi ke bawah, dan <code>Ctrl+Shift+F</code> mencari. Semua tombol ada di <a
+            href="shortcuts.html#servers">Pintasan papan tik</a>. Font, tema, dan pengaturan sambung ulang ada di <strong>Settings, SSH terminal</strong>.
+          </p>
 
           <h3 id="saved-commands">Perintah tersimpan</h3>
           <p>
-            Panel Saved Commands memiliki kotak pencarian, formulir tambah, serta aksi edit dan hapus pada setiap entri. Toggle <strong>Jalankan</strong> vs <strong>Sisipkan</strong> menentukan apa yang terjadi saat Anda memilih perintah: Jalankan adalah default dan menekan Enter untuk Anda, Sisipkan hanya mengetikkan teksnya. Checkbox <strong>Global</strong> membuat perintah tidak terikat server sehingga muncul di mana saja.
+            Tombol penanda di terminal membuka perintah tersimpan Anda. Dengan <strong>Run at once</strong>, satu klik menjalankan perintahnya. Dengan
+            <strong>Only type it</strong>, perintah hanya diketikkan. Perintah baru hanya untuk server ini, kecuali Anda mengaktifkan <strong>Use it on all servers</strong>.
           </p>
 
-          <h2 id="file-manager">File manager</h2>
-          <p>File manager juga terhubung sendiri. Toolbar-nya memiliki:</p>
+          <h2 id="file-manager">Pengelola file</h2>
+
+          <figure class="shot">
+            <img class="on-light" src="../../assets/screenshots/files.webp" width="2160" height="1350" loading="lazy" alt="Pengelola file di Shop web pada folder /var/www, dengan New dan Upload di kanan atas" />
+            <img class="on-dark" src="../../assets/screenshots/files-dark.webp" width="2160" height="1350" loading="lazy" alt="Pengelola file di Shop web pada folder /var/www, dengan New dan Upload di kanan atas" />
+          </figure>
+
+          <p>
+            Klik salah satu bagian path untuk membukanya, atau klik di sampingnya untuk mengetik path. Toolbar juga memiliki:
+          </p>
           <ul>
-            <li>Tombol naik, home, dan refresh.</li>
+            <li>Mundur, maju, folder induk, dan muat ulang.</li>
+            <li>Bintang untuk folder favorit Anda di server ini.</li>
             <li>
-              Breadcrumb yang bisa diedit: klik path untuk mengetik, <code>Enter</code> menavigasi,
-              <code>Escape</code> membatalkan.
+              <strong>Search files</strong>, menurut <strong>Names</strong> atau
+              <strong>Contents</strong>. Hanya SSH.
             </li>
-            <li>Buka di Terminal.</li>
-            <li>Kotak "Search files".</li>
-            <li>Riwayat transfer.</li>
-            <li>Toggle untuk file tersembunyi.</li>
-            <li>Folder baru dan Unggah file.</li>
+            <li>
+              Tombol tiga titik, dengan <strong>Hidden files</strong>, <strong>Transfer history</strong>, dan <strong>Open in terminal</strong>.
+            </li>
+            <li><strong>New</strong>, untuk membuat file, folder, atau symbolic link.</li>
+            <li>
+              <strong>Upload</strong>, untuk file, untuk folder, atau dengan <strong>Download from a link</strong>, yaitu server sendiri yang mengunduh filenya.
+            </li>
           </ul>
           <p>
-            Anda juga bisa menjatuhkan file ke jendela. Dialog konfirmasi menampilkan daftar file yang dijatuhkan sebelum unggahan dimulai. Folder tidak bisa diunggah.
-          </p>
-          <p>
-            Jika file dengan nama yang sama sudah ada di server, Badami menanyakan apakah file itu diganti atau dilewati. Transfer yang sedang berjalan bisa dibatalkan, dan yang gagal bisa dicoba lagi.
+            Baris di bawah menghitung isi folder.
+            <strong>Calculate</strong> ikut menghitung isi folder di dalamnya.
           </p>
 
-          <h3 id="per-file-actions">Aksi per file</h3>
+          <h3 id="per-file-actions">Bekerja dengan file</h3>
+          <p>
+            Klik kanan satu atau beberapa file, atau pakai bilah yang muncul saat Anda memilihnya. Pilihan yang tampil bergantung pada jenis filenya.
+          </p>
           <div class="table-scroll">
             <table>
               <thead>
@@ -352,40 +411,80 @@
               </thead>
               <tbody>
                 <tr>
-                  <td>Pratinjau</td>
-                  <td>File teks hingga 1 MB. Hanya SSH.</td>
-                </tr>
-                <tr>
-                  <td>Unduh</td>
-                  <td>Menyimpan salinan secara lokal.</td>
-                </tr>
-                <tr>
-                  <td>Edit</td>
-                  <td>File teks hingga 10 MB. Hanya SSH.</td>
-                </tr>
-                <tr>
-                  <td>Buka di Code Editor</td>
+                  <td><strong>Edit</strong></td>
                   <td>
-                    Mengunduh file ke folder sementara, membukanya di editor Anda, lalu memantau dan mengunggah perubahan secara otomatis setelah jeda singkat, sampai Anda menutup sesi Berkas.
+                    File teks hingga 10 MB, dalam tab di Badami. Simpan dengan
+                    <code>⌘S</code>.
                   </td>
                 </tr>
                 <tr>
-                  <td>Ganti nama</td>
-                  <td>Mengganti nama di tempat.</td>
+                  <td><strong>Preview</strong></td>
+                  <td>File teks hingga 1 MB dan gambar hingga 15 MB.</td>
                 </tr>
                 <tr>
-                  <td>Hapus</td>
-                  <td>Meminta konfirmasi dulu, lalu menghapus file atau folder kosong di server.</td>
+                  <td><strong>Open in code editor</strong></td>
+                  <td>
+                    Membuka file di editor kode di komputer Anda. Setiap kali disimpan, hasilnya dikirim ke server sampai Anda menutup sesi Files.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Mengunduh ke komputer Anda</td>
+                  <td>File, dan lewat SSH juga folder utuh.</td>
+                </tr>
+                <tr>
+                  <td>
+                    <strong>Copy</strong>, <strong>Cut</strong>, <strong>Paste</strong>
+                  </td>
+                  <td>
+                    Di dalam satu server. Anda juga bisa menyeret file ke sebuah folder untuk memindahkannya.
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>Compress</strong>, <strong>Extract</strong></td>
+                  <td>
+                    Membuat arsip <code>.zip</code>, <code>.tar.gz</code>, dan <code>.tar</code>
+                    di server, dan membongkarnya.
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>Permissions</strong></td>
+                  <td>
+                    Mengubah izin, pemilik, dan grup, juga untuk semua isi folder.
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>Properties</strong></td>
+                  <td>Menampilkan ukuran, path, waktu, dan checksum.</td>
+                </tr>
+                <tr>
+                  <td><strong>Delete</strong></td>
+                  <td>
+                    Bertanya dulu dan menampilkan banyaknya isi folder. Untuk folder yang sangat besar atau yang berada di tingkat teratas, Anda harus mengetik namanya.
+                  </td>
                 </tr>
               </tbody>
             </table>
           </div>
+          <p style="margin-top: 14px">
+            Folder yang dibutuhkan server, seperti <code>/etc</code>, dan folder home Anda tidak bisa dihapus, dipindahkan, atau diganti namanya di sini.
+          </p>
+
+          <h3 id="transfers">Unggah dan unduh</h3>
+          <p>
+            Jatuhkan file atau folder ke daftar untuk mengunggahnya. Badami menampilkan apa yang dikirim dan ke mana sebelum mulai. Jika sebuah nama sudah dipakai, pilih <strong>Replace</strong>
+            atau <strong>Skip existing</strong>.
+          </p>
+          <p>
+            Kemajuan transfer tampil di bawah daftar. Anda bisa membatalkannya, atau menekan
+            <strong>Try again</strong> jika gagal. <strong>Transfer history</strong>
+            menampilkan 100 transfer terakhir di server ini.
+          </p>
 
           <div class="note warn">
             <div>
-              <strong>Batasan protokol</strong>
+              <strong>Batasan FTP dan FTPS</strong>
               <p>
-                Terminal dan Editor hanya tersedia untuk SSH. Keduanya dinonaktifkan untuk server FTP dan FTPS, jadi gunakan Berkas untuk protokol tersebut.
+                Tidak ada terminal, editor kode, pencarian, edit, pratinjau, salin, kompresi, atau izin, dan hanya file yang bisa diunggah atau diunduh, bukan folder. Folder hanya bisa dihapus jika kosong. <strong>Open in code editor</strong> tetap bisa dipakai.
               </p>
             </div>
           </div>
@@ -395,20 +494,59 @@
             Lewat SSH, penyimpanan lebih dulu mengunggah versi baru di samping versi lama, dan baru mengganti file setelah semuanya sampai. Jika koneksi terputus selama unggahan, file di server tetap seperti semula.
           </p>
           <p>
-            Jika file di server berubah setelah Anda membukanya, Badami tidak menimpanya tanpa bertanya. <strong>Timpa</strong> mempertahankan versi Anda, sedangkan
-            <strong>Muat ulang</strong> membuang perubahan Anda dan menampilkan versi di server. Untuk file di code editor Anda sendiri, Anda memilih apakah file itu ditimpa.
+            Jika file di server berubah setelah Anda membukanya, Badami bertanya dulu.
+            <strong>Overwrite</strong> mempertahankan versi Anda, <strong>Reload</strong>
+            membuang perubahan Anda dan menampilkan versi di server, sedangkan <strong>Keep editing</strong> belum melakukan apa-apa. Untuk file di editor kode di komputer Anda, pilihannya <strong>Overwrite</strong> atau <strong>Don't upload</strong>.
           </p>
 
-          <h2 id="ai-agent-in-the-ide">Agen AI di IDE</h2>
+          <h2 id="code-editor">Editor kode</h2>
           <p>
-            IDE punya agen AI yang bisa membaca dan mencari file di server. Apa yang dibacanya dikirim ke penyedia AI Anda.
+            <strong>Code</strong> membuka folder di server SSH dengan pohon file, tab, dan editor. Pilih foldernya saat pertama kali. Berikutnya Badami membuka folder yang sama, dan <strong>Change folder</strong> membawa Anda ke folder lain.
+          </p>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Tombol</th>
+                  <th>Aksi</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>⌘S</code></td>
+                  <td>Menyimpan file.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘P</code></td>
+                  <td>Membuka file berdasarkan namanya.</td>
+                </tr>
+                <tr>
+                  <td><code>⌘B</code></td>
+                  <td>Menampilkan atau menyembunyikan pohon file.</td>
+                </tr>
+                <tr>
+                  <td><code>⇧⌘B</code></td>
+                  <td>Menampilkan atau menyembunyikan agen AI.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h2 id="ai-agent-in-the-ide">Agen AI di editor kode</h2>
+          <p>
+            Editor kode punya agen AI yang bisa membaca dan mencari file di server. Apa yang dibacanya dikirim ke penyedia AI Anda.
           </p>
           <ul>
             <li>
-              Agen bertanya sebelum menjalankan perintah atau membuat file. Anda bisa mengizinkan semua perintah sampai sesi ditutup, dan menonaktifkannya lagi.
+              Agen bertanya sebelum menjalankan perintah atau membuat file. <strong>Allow for this session</strong> mengizinkannya menjalankan perintah tanpa bertanya, dan <strong>Ask again</strong> mematikannya lagi.
             </li>
             <li>
-              Agen menampilkan editan sebagai perbandingan dengan file saat ini. Editan yang Anda terapkan masuk ke editor, dan Anda sendiri yang menyimpan filenya.
+              Agen menampilkan editan sebagai perbandingan dengan file saat ini. Saat Anda menekan
+              <strong>Apply</strong>, editan masuk ke editor, dan Anda sendiri yang menyimpan filenya.
+            </li>
+            <li>
+              Untuk memberinya sebuah file, seret file dari pohon file, atau klik kanan lalu pilih
+              <strong>Attach to AI</strong>.
             </li>
             <li>
               Anda bisa menghentikannya kapan saja. Perintah yang sudah berjalan mungkin tetap selesai di server.

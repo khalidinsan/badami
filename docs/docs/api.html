@@ -3,36 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>REST API tool · Badami</title>
-    <meta name="description" content="How the Badami REST API tool works: request builder, collections, environments, auth helpers, response viewer, Postman import, and cURL export." />
+    <title>API · Badami</title>
+    <meta name="description" content="How the REST API tool of Badami works: requests, collections, environments, auth, history, Postman import and export, and cURL." />
     <link rel="icon" href="../assets/icon.png" />
     <link rel="stylesheet" href="../assets/site.css" />
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     
     
     <!-- seo:start -->
@@ -44,18 +18,18 @@
     <meta property="og:site_name" content="Badami" />
     <meta property="og:locale" content="en_US" />
     <meta property="og:locale:alternate" content="id_ID" />
-    <meta property="og:title" content="REST API tool · Badami" />
-    <meta property="og:description" content="How the Badami REST API tool works: request builder, collections, environments, auth helpers, response viewer, Postman import, and cURL export." />
+    <meta property="og:title" content="API · Badami" />
+    <meta property="og:description" content="How the REST API tool of Badami works: requests, collections, environments, auth, history, Postman import and export, and cURL." />
     <meta property="og:url" content="https://khalidinsan.github.io/badami/docs/api.html" />
-    <meta property="og:image" content="https://khalidinsan.github.io/badami/assets/logo.png" />
+    <meta property="og:image" content="https://khalidinsan.github.io/badami/assets/social.png" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="REST API tool · Badami" />
-    <meta name="twitter:description" content="How the Badami REST API tool works: request builder, collections, environments, auth helpers, response viewer, Postman import, and cURL export." />
-    <meta name="twitter:image" content="https://khalidinsan.github.io/badami/assets/logo.png" />
-    <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+    <meta name="twitter:title" content="API · Badami" />
+    <meta name="twitter:description" content="How the REST API tool of Badami works: requests, collections, environments, auth, history, Postman import and export, and cURL." />
+    <meta name="twitter:image" content="https://khalidinsan.github.io/badami/assets/social.png" />
+    <meta name="theme-color" content="#e8effc" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#070d1c" media="(prefers-color-scheme: dark)" />
     <script type="application/ld+json">
-      {"@context": "https://schema.org", "@type": "TechArticle", "name": "Badami", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux", "url": "https://khalidinsan.github.io/badami/docs/api.html", "description": "How the Badami REST API tool works: request builder, collections, environments, auth helpers, response viewer, Postman import, and cURL export.", "license": "https://github.com/khalidinsan/badami/blob/main/LICENSE", "codeRepository": "https://github.com/khalidinsan/badami", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "headline": "REST API tool · Badami", "inLanguage": "en"}
+      {"@context": "https://schema.org", "@type": "TechArticle", "name": "Badami", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux", "url": "https://khalidinsan.github.io/badami/docs/api.html", "description": "How the REST API tool of Badami works: requests, collections, environments, auth, history, Postman import and export, and cURL.", "license": "https://github.com/khalidinsan/badami/blob/main/LICENSE", "codeRepository": "https://github.com/khalidinsan/badami", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "headline": "API · Badami", "inLanguage": "en"}
     </script>
     <script>
       // Applies the stored theme before first paint, so there is no flash of the
@@ -92,29 +66,36 @@
         <nav class="docs-nav" aria-label="Docs">
           <p>Start here</p>
           <ul>
-            <li><a href="index.html">Overview</a></li>
-            <li><a href="install.html">Install</a></li>
+            <li><a href="index.html"><img src="../assets/tiles/home.webp" alt="" />Overview</a></li>
+            <li><a href="install.html"><img src="../assets/tiles/about.webp" alt="" />Install</a></li>
           </ul>
-          <p>Modules</p>
+          <p>Work</p>
           <ul>
-            <li><a href="projects.html">Projects and pages</a></li>
-            <li><a href="tasks.html">Tasks</a></li>
-            <li><a href="planning.html">Planning and Today</a></li>
-            <li><a href="servers.html">Servers</a></li>
-            <li><a href="credentials.html">Credential vault</a></li>
-            <li><a href="api.html" aria-current="page">REST API tool</a></li>
-            <li><a href="database.html">Database client</a></li>
-            <li><a href="ai.html">AI assistant</a></li>
-            <li><a href="insights.html">Stats and search</a></li>
-            <li><a href="sync.html">Sync</a></li>
-            <li><a href="local-dev.html">Local Dev</a></li>
+            <li><a href="quick-add.html"><img src="../assets/tiles/shelf.webp" alt="" />Quick add and Shelf</a></li>
+            <li><a href="tasks.html"><img src="../assets/tiles/tasks.webp" alt="" />Tasks</a></li>
+            <li><a href="planning.html"><img src="../assets/tiles/planning.webp" alt="" />Planning and Today</a></li>
+            <li><a href="projects.html"><img src="../assets/tiles/projects.webp" alt="" />Projects and pages</a></li>
+            <li><a href="insights.html"><img src="../assets/tiles/stats.webp" alt="" />Statistics and search</a></li>
+          </ul>
+          <p>Build</p>
+          <ul>
+            <li><a href="servers.html"><img src="../assets/tiles/servers.webp" alt="" />Servers</a></li>
+            <li><a href="database.html"><img src="../assets/tiles/database.webp" alt="" />Database</a></li>
+            <li><a href="api.html" aria-current="page"><img src="../assets/tiles/api.webp" alt="" />API</a></li>
+            <li><a href="local-dev.html"><img src="../assets/tiles/localdev.webp" alt="" />Local Dev</a></li>
+          </ul>
+          <p>Vault and AI</p>
+          <ul>
+            <li><a href="credentials.html"><img src="../assets/tiles/credentials.webp" alt="" />Credentials</a></li>
+            <li><a href="ai.html"><img src="../assets/tiles/ai.webp" alt="" />Badami AI</a></li>
           </ul>
           <p>Reference</p>
           <ul>
-            <li><a href="settings.html">Settings</a></li>
+            <li><a href="settings.html"><img src="../assets/tiles/settings.webp" alt="" />Settings</a></li>
+            <li><a href="sync.html"><img src="../assets/tiles/sync.webp" alt="" />Sync</a></li>
             <li><a href="shortcuts.html">Keyboard shortcuts</a></li>
           </ul>
-          <p>Building</p>
+          <p>Working on Badami</p>
           <ul>
             <li><a href="development.html">Development</a></li>
             <li><a href="architecture.html">Architecture</a></li>
@@ -122,16 +103,20 @@
         </nav>
 
         <div class="docs-body">
-          <h1>REST API tool</h1>
+          <h1><img src="../assets/tiles/api.webp" alt="" />API</h1>
           <p class="sub">
-            Build a request, organize it in a collection, switch environments, and read the
-            response without leaving Badami.
+            Build a request, keep it in a collection, switch environments, and read the
+            answer without leaving Badami.
           </p>
+          <figure class="shot">
+            <img class="on-light" src="../assets/screenshots/api.webp" width="2160" height="1350" loading="lazy" alt="A request in the Kopi Shop API collection, with its parameters above and the answer below" />
+            <img class="on-dark" src="../assets/screenshots/api-dark.webp" width="2160" height="1350" loading="lazy" alt="A request in the Kopi Shop API collection, with its parameters above and the answer below" />
+          </figure>
 
           <h2 id="building-a-request">Building a request</h2>
           <p>
-            The request view has a method selector and a URL field, then tabs for the rest
-            of the request:
+            Choose a method, enter the address, and press <strong>Send</strong> or
+            <code>Enter</code>. Below the address are the parts of the request:
           </p>
           <div class="table-scroll">
             <table>
@@ -143,77 +128,152 @@
               </thead>
               <tbody>
                 <tr>
-                  <td>Params</td>
-                  <td>Query parameters.</td>
+                  <td><strong>Params</strong></td>
+                  <td>
+                    Query parameters. Turn one off to leave it out without deleting it.
+                  </td>
                 </tr>
                 <tr>
-                  <td>Headers</td>
-                  <td>Request headers.</td>
+                  <td><strong>Headers</strong></td>
+                  <td>
+                    Request headers. <strong>Common headers</strong> adds the usual ones.
+                  </td>
                 </tr>
                 <tr>
-                  <td>Body</td>
-                  <td>The request body.</td>
+                  <td><strong>Body</strong></td>
+                  <td>
+                    <strong>None</strong>, <strong>JSON</strong>, <strong>Form
+                    data</strong>, <strong>URL encoded</strong>, or <strong>Raw</strong>.
+                    A form can't hold files.
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>Auth</strong></td>
+                  <td>
+                    How the request signs in. See <a
+                    href="#authentication">Authentication</a>.
+                  </td>
                 </tr>
               </tbody>
             </table>
           </div>
           <p style="margin-top: 14px">
-            Changes to a request save themselves. The request shows whether they are being
-            saved, are saved, or could not be saved, with a button to try again.
+            <strong>Options</strong> has the time limit, 30 seconds unless you change it,
+            and <strong>Skip certificate checks</strong> for servers you know, such as a
+            local one. Both count for this request until you close Badami.
+          </p>
+          <p>
+            Changes to a request save themselves. If that fails, press <strong>Not saved.
+            Try again</strong>.
           </p>
 
           <h2 id="collections-and-folders">Collections and folders</h2>
           <p>
-            Requests live in collections, and a collection can hold folders. Each
-            collection has its own variables, so values that belong to one set of endpoints
-            do not leak into another.
+            Requests live in collections, and a collection can hold folders. Press
+            <strong>New collection</strong> below the list. The menu of a collection
+            (right-click, or the three dots) has <strong>New request</strong>, <strong>New
+            folder</strong>, <strong>Duplicate</strong>, <strong>Collection
+            variables</strong>, and more. Drag a request to move it into a folder of the
+            same collection, or out of it.
+          </p>
+          <p>
+            Deleting a folder keeps its requests. Deleting a collection deletes everything
+            in it.
           </p>
 
-          <h2 id="environments">Environments</h2>
+          <h2 id="environments">Variables and environments</h2>
           <p>
-            An environment is a named set of variables. You keep one per target (local,
-            staging, production) and switch between them with the environment selector in
-            the request view. The variables in the active environment are what the request
-            resolves against.
+            Write a variable as <code>{{base_url}}</code> in the address, a header, the
+            body, or the auth settings. Its value comes from the environment you chose, or
+            else from the variables of the collection. Point at a variable in the address
+            to see its value.
           </p>
           <p>
-            If a variable has no value, the request is not sent and Badami names the
-            variable. You can fill it in, or send the request as it is.
+            An environment is a named set of variables, for example one for local and one
+            for production. Each collection has its own. Switch between them at the top
+            right, and add or change them with <strong>Manage environments</strong> in the
+            same menu.
+          </p>
+          <p>
+            The menu of a variable has <strong>Mark as secret</strong>, which hides the
+            value on screen, and <strong>Use a credential</strong>, which reads the value
+            from your vault.
+          </p>
+          <p>
+            If a variable doesn't exist, the request is not sent and Badami names the
+            variable. Press <strong>Edit variables</strong> to add it, or <strong>Send
+            anyway</strong> to send the name as it is.
           </p>
 
           <h2 id="authentication">Authentication</h2>
-          <p>Badami has built-in helpers for the common schemes:</p>
-          <ul>
-            <li>Bearer token.</li>
-            <li>Basic username and password.</li>
-            <li>API key.</li>
-          </ul>
-          <p>
-            You can also link a credential from the vault, so a token is never typed into
-            a request. The credential is read at send time and the secret stays in the
-            vault. If the vault is locked, unlock it first.
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Type</th>
+                  <th>What it does</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Bearer token</strong></td>
+                  <td>Sends one token in a header.</td>
+                </tr>
+                <tr>
+                  <td><strong>Basic auth</strong></td>
+                  <td>Sends a user name and password.</td>
+                </tr>
+                <tr>
+                  <td><strong>API key</strong></td>
+                  <td>Sends a key in a header or as a query parameter.</td>
+                </tr>
+                <tr>
+                  <td><strong>OAuth 2.0</strong></td>
+                  <td>
+                    Gets a token with client credentials. Press <strong>Get
+                    token</strong>, and again when it has expired.
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p style="margin-top: 14px">
+            Press <strong>Use a credential</strong> in a field to take the value from your
+            vault instead of typing it. Badami reads it when you send the request. If the
+            vault is locked, unlock it first.
           </p>
 
-          <h2 id="sending-and-reading-the-response">Sending and reading the response</h2>
+          <h2 id="sending-and-reading-the-response">Sending and reading the answer</h2>
           <p>
-            Requests run through the Rust backend, not the browser, so they are not subject
-            to browser CORS rules. The response viewer shows the status, the headers, and
-            the body, with a code view for the body when you want the raw form.
+            Badami sends requests itself, not through a browser, so CORS rules don't
+            apply. You see the status, the time, and the size, with tabs for
+            <strong>Body</strong>, <strong>Headers</strong>, and <strong>Cookies</strong>.
+            JSON is formatted for you.
           </p>
           <p>
-            While a request is running, <strong>Cancel</strong> stops it. The server may
-            already have processed it by then.
+            Badami shows the first 5 MB of a large answer. Use the download button to save
+            all of it as a file. That is also how you open an answer that isn't text.
+          </p>
+          <p>
+            While a request is running, <strong>Stop</strong> ends it. The server may
+            already have worked on it by then.
           </p>
 
-          <h2 id="history">History</h2>
+          <h2 id="history">Request history</h2>
           <p>
-            The history panel keeps the requests you have sent. Opening an entry shows
-            what was sent and what came back, and does not change your saved request.
+            <strong>History</strong> at the top lists the newest 200 requests you sent,
+            and you can filter them by address, method, and status. Open one to see what
+            was sent and what came back. This does not change your saved request.
           </p>
           <p>
             <strong>Restore as new request</strong> adds a copy that you can edit and
-            send. History does not keep auth settings, and it keeps only the start of a
-            large response.
+            send. History does not keep auth settings. The copy takes them from the
+            original request if that still uses the same type, otherwise you enter them
+            again.
+          </p>
+          <p>
+            History keeps only the start of a large answer, and not the body of one that
+            isn't text. Secret values that a server sends back are hidden in it.
           </p>
 
           <h2 id="import-and-export">Import and export</h2>
@@ -221,28 +281,66 @@
             <table>
               <thead>
                 <tr>
-                  <th>Direction</th>
-                  <th>Format</th>
+                  <th>What</th>
+                  <th>How</th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
-                  <td>Import</td>
-                  <td>Postman collections.</td>
+                  <td>Import a Postman collection</td>
+                  <td>
+                    Press <strong>Import</strong> below the list and drop the JSON file,
+                    version 2.0 or 2.1.
+                  </td>
                 </tr>
                 <tr>
-                  <td>Export</td>
-                  <td>A collection as a Postman file, or one request as cURL.</td>
+                  <td>Export a collection</td>
+                  <td>
+                    Choose <strong>Export</strong> in the menu of the collection. You get
+                    a Postman file, version 2.1.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Copy a request as cURL</td>
+                  <td>
+                    Press <strong>cURL</strong> beside the parts of the request, or in an
+                    entry of the history.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Bring in a cURL command</td>
+                  <td>
+                    Give it to <a href="ai.html">Badami AI</a>, which can make a request
+                    from it. The API page has no button for this.
+                  </td>
                 </tr>
               </tbody>
             </table>
           </div>
+          <p style="margin-top: 14px">
+            After an import, Badami lists what it could not take over, such as scripts and
+            files in forms. A folder inside another folder becomes one folder with both
+            names.
+          </p>
 
-          <h2 id="scoping-to-a-project">Scoping to a project</h2>
+          <div class="note warn">
+            <div>
+              <strong>Look before you share</strong>
+              <p>
+                An exported collection leaves out environments and linked credentials, but
+                it does contain tokens and passwords that you typed into requests, and the
+                values of secret collection variables. A copied cURL command also contains
+                typed tokens. Linked credentials show as <code>***</code> there.
+              </p>
+            </div>
+          </div>
+
+          <h2 id="scoping-to-a-project">Collections in a project</h2>
           <p>
-            Requests can be scoped to a project. A project has its own API panel, so the
-            endpoints for one piece of work sit with the rest of that project instead of in
-            a single global pile.
+            Choose <strong>Assign to project</strong> in the menu of a collection. It then
+            also shows in the <strong>API</strong> tab of that project, together with the
+            history of its requests. A collection that you make there belongs to the
+            project from the start.
           </p>
         </div>
       </div>

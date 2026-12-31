@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -46,6 +45,7 @@ class SectionExtractor(HTMLParser):
         self._current: dict[str, str] | None = None
         self._buffer: list[str] = []
         self._heading_tag = ""
+        self._heading_id = ""
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         attr = dict(attrs)
@@ -62,6 +62,7 @@ class SectionExtractor(HTMLParser):
         if tag in {"h1", "h2", "h3"}:
             self._flush()
             self._heading_tag = tag
+            self._heading_id = attr.get("id") or ""
             self._buffer = []
         elif tag == "a" and attr.get("class") == "feature":
             # Card links repeat the section list; skip to avoid duplicate hits.
@@ -95,7 +96,7 @@ class SectionExtractor(HTMLParser):
     def _start_section(self, title: str) -> None:
         if not title:
             return
-        self._current = {"heading": title, "text": ""}
+        self._current = {"heading": title, "anchor": self._heading_id, "text": ""}
         self.sections.append(self._current)
 
     def _flush(self) -> None:
@@ -117,33 +118,23 @@ def page_url(path: Path) -> str:
     return rel
 
 
-def anchor_for(heading: str, used: set[str]) -> str:
-    slug = re.sub(r"[^a-z0-9]+", "-", heading.lower()).strip("-")
-    slug = slug or "section"
-    candidate = slug
-    n = 2
-    while candidate in used:
-        candidate = f"{slug}-{n}"
-        n += 1
-    used.add(candidate)
-    return candidate
-
-
 def build() -> list[dict[str, str]]:
     entries: list[dict[str, str]] = []
     for path in sorted(DOCS.glob("**/*.html")):
+        # The Indonesian pages have an index of their own
+        if path.relative_to(DOCS).parts[0] == "id":
+            continue
         parser = SectionExtractor()
         parser.feed(path.read_text(encoding="utf-8"))
         url = page_url(path)
         page_name = parser.page_title or path.stem
-        used: set[str] = set()
         for section in parser.sections:
             entries.append(
                 {
                     "url": url,
                     "page": page_name,
                     "heading": section["heading"],
-                    "anchor": anchor_for(section["heading"], used),
+                    "anchor": section["anchor"],
                     "text": section["text"],
                 }
             )

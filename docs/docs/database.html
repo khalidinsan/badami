@@ -3,36 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Database client · Badami</title>
-    <meta name="description" content="Connect to MySQL, PostgreSQL, and SQLite, browse tables, edit schema, and run queries in tabs." />
+    <title>Database · Badami</title>
+    <meta name="description" content="Connect to MySQL, MariaDB, PostgreSQL, and SQLite, edit rows, run queries, see a diagram, and import or export data." />
     <link rel="icon" href="../assets/icon.png" />
     <link rel="stylesheet" href="../assets/site.css" />
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     
     
     <!-- seo:start -->
@@ -44,18 +18,18 @@
     <meta property="og:site_name" content="Badami" />
     <meta property="og:locale" content="en_US" />
     <meta property="og:locale:alternate" content="id_ID" />
-    <meta property="og:title" content="Database client · Badami" />
-    <meta property="og:description" content="Connect to MySQL, PostgreSQL, and SQLite, browse tables, edit schema, and run queries in tabs." />
+    <meta property="og:title" content="Database · Badami" />
+    <meta property="og:description" content="Connect to MySQL, MariaDB, PostgreSQL, and SQLite, edit rows, run queries, see a diagram, and import or export data." />
     <meta property="og:url" content="https://khalidinsan.github.io/badami/docs/database.html" />
-    <meta property="og:image" content="https://khalidinsan.github.io/badami/assets/logo.png" />
+    <meta property="og:image" content="https://khalidinsan.github.io/badami/assets/social.png" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Database client · Badami" />
-    <meta name="twitter:description" content="Connect to MySQL, PostgreSQL, and SQLite, browse tables, edit schema, and run queries in tabs." />
-    <meta name="twitter:image" content="https://khalidinsan.github.io/badami/assets/logo.png" />
-    <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+    <meta name="twitter:title" content="Database · Badami" />
+    <meta name="twitter:description" content="Connect to MySQL, MariaDB, PostgreSQL, and SQLite, edit rows, run queries, see a diagram, and import or export data." />
+    <meta name="twitter:image" content="https://khalidinsan.github.io/badami/assets/social.png" />
+    <meta name="theme-color" content="#e8effc" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#070d1c" media="(prefers-color-scheme: dark)" />
     <script type="application/ld+json">
-      {"@context": "https://schema.org", "@type": "TechArticle", "name": "Badami", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux", "url": "https://khalidinsan.github.io/badami/docs/database.html", "description": "Connect to MySQL, PostgreSQL, and SQLite, browse tables, edit schema, and run queries in tabs.", "license": "https://github.com/khalidinsan/badami/blob/main/LICENSE", "codeRepository": "https://github.com/khalidinsan/badami", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "headline": "Database client · Badami", "inLanguage": "en"}
+      {"@context": "https://schema.org", "@type": "TechArticle", "name": "Badami", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux", "url": "https://khalidinsan.github.io/badami/docs/database.html", "description": "Connect to MySQL, MariaDB, PostgreSQL, and SQLite, edit rows, run queries, see a diagram, and import or export data.", "license": "https://github.com/khalidinsan/badami/blob/main/LICENSE", "codeRepository": "https://github.com/khalidinsan/badami", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "headline": "Database · Badami", "inLanguage": "en"}
     </script>
     <script>
       // Applies the stored theme before first paint, so there is no flash of the
@@ -92,29 +66,36 @@
         <nav class="docs-nav" aria-label="Docs">
           <p>Start here</p>
           <ul>
-            <li><a href="index.html">Overview</a></li>
-            <li><a href="install.html">Install</a></li>
+            <li><a href="index.html"><img src="../assets/tiles/home.webp" alt="" />Overview</a></li>
+            <li><a href="install.html"><img src="../assets/tiles/about.webp" alt="" />Install</a></li>
           </ul>
-          <p>Modules</p>
+          <p>Work</p>
           <ul>
-            <li><a href="projects.html">Projects and pages</a></li>
-            <li><a href="tasks.html">Tasks</a></li>
-            <li><a href="planning.html">Planning and Today</a></li>
-            <li><a href="servers.html">Servers</a></li>
-            <li><a href="credentials.html">Credential vault</a></li>
-            <li><a href="api.html">REST API tool</a></li>
-            <li><a href="database.html" aria-current="page">Database client</a></li>
-            <li><a href="ai.html">AI assistant</a></li>
-            <li><a href="insights.html">Stats and search</a></li>
-            <li><a href="sync.html">Sync</a></li>
-            <li><a href="local-dev.html">Local Dev</a></li>
+            <li><a href="quick-add.html"><img src="../assets/tiles/shelf.webp" alt="" />Quick add and Shelf</a></li>
+            <li><a href="tasks.html"><img src="../assets/tiles/tasks.webp" alt="" />Tasks</a></li>
+            <li><a href="planning.html"><img src="../assets/tiles/planning.webp" alt="" />Planning and Today</a></li>
+            <li><a href="projects.html"><img src="../assets/tiles/projects.webp" alt="" />Projects and pages</a></li>
+            <li><a href="insights.html"><img src="../assets/tiles/stats.webp" alt="" />Statistics and search</a></li>
+          </ul>
+          <p>Build</p>
+          <ul>
+            <li><a href="servers.html"><img src="../assets/tiles/servers.webp" alt="" />Servers</a></li>
+            <li><a href="database.html" aria-current="page"><img src="../assets/tiles/database.webp" alt="" />Database</a></li>
+            <li><a href="api.html"><img src="../assets/tiles/api.webp" alt="" />API</a></li>
+            <li><a href="local-dev.html"><img src="../assets/tiles/localdev.webp" alt="" />Local Dev</a></li>
+          </ul>
+          <p>Vault and AI</p>
+          <ul>
+            <li><a href="credentials.html"><img src="../assets/tiles/credentials.webp" alt="" />Credentials</a></li>
+            <li><a href="ai.html"><img src="../assets/tiles/ai.webp" alt="" />Badami AI</a></li>
           </ul>
           <p>Reference</p>
           <ul>
-            <li><a href="settings.html">Settings</a></li>
+            <li><a href="settings.html"><img src="../assets/tiles/settings.webp" alt="" />Settings</a></li>
+            <li><a href="sync.html"><img src="../assets/tiles/sync.webp" alt="" />Sync</a></li>
             <li><a href="shortcuts.html">Keyboard shortcuts</a></li>
           </ul>
-          <p>Building</p>
+          <p>Working on Badami</p>
           <ul>
             <li><a href="development.html">Development</a></li>
             <li><a href="architecture.html">Architecture</a></li>
@@ -122,17 +103,23 @@
         </nav>
 
         <div class="docs-body">
-          <h1>Database client</h1>
+          <h1><img src="../assets/tiles/database.webp" alt="" />Database</h1>
           <p class="sub">
-            Connect to MySQL, PostgreSQL, and SQLite from inside the app, browse what is
-            there, change the schema, and run queries in tabs.
+            Open MySQL, MariaDB, PostgreSQL, and SQLite databases, look through the
+            tables, edit rows, and run queries.
           </p>
-
           <h2 id="connections">Connections</h2>
           <p>
-            The sidebar lists your saved connections. Each one holds the engine, host,
-            port, database, username, and how to authenticate.
+            The Database page shows your saved connections as cards. Press <strong>Add
+            connection</strong> to add one. <strong>Test connection</strong> in the form
+            tries it before you save.
           </p>
+
+          <figure class="shot">
+            <img class="on-light" src="../assets/screenshots/connections.webp" width="2160" height="1350" loading="lazy" alt="The Database page with connection cards, some of them in projects, and saved queries below" />
+            <img class="on-dark" src="../assets/screenshots/connections-dark.webp" width="2160" height="1350" loading="lazy" alt="The Database page with connection cards, some of them in projects, and saved queries below" />
+          </figure>
+
           <div class="table-scroll">
             <table>
               <thead>
@@ -143,207 +130,338 @@
               </thead>
               <tbody>
                 <tr>
-                  <td>MySQL and MariaDB</td>
-                  <td>Connects over TCP. Works with a local server or a remote host.</td>
+                  <td>MySQL, MariaDB</td>
+                  <td>On this computer or on another host. The usual port is 3306.</td>
                 </tr>
                 <tr>
                   <td>PostgreSQL</td>
-                  <td>Connects over TCP, with an optional schema to open first.</td>
+                  <td>
+                    On this computer or on another host. The usual port is 5432. You
+                    choose a schema where the others have a database.
+                  </td>
                 </tr>
                 <tr>
                   <td>SQLite</td>
-                  <td>Opens a file on disk. No server, no credentials.</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-
-          <h3 id="ssl-and-ssh-tunnels">SSL and SSH tunnels</h3>
-          <p>
-            A connection can require TLS, and can be routed through an SSH server when the
-            database is only reachable from inside a network. The SSH side reuses the same
-            credentials and PEM keys as the Servers module, so a host you already added
-            there can be selected instead of retyping it.
-          </p>
-
-          <h3 id="passwords">Passwords</h3>
-          <p>
-            Database passwords go to the operating system keychain, not into the app
-            database. The connection row records everything except the secret. If no
-            password is saved, Badami asks for it when you connect.
-          </p>
-
-          <h3 id="lost-connections">Lost connections</h3>
-          <p>
-            When a connection drops, your tabs, your SQL, and changes you have not applied
-            stay open. Press <strong>Reconnect</strong> to go on.
-          </p>
-
-          <div class="note">
-            <div>
-              <strong>Registering the local stack</strong>
-              <p>
-                If you use Local Dev, the MariaDB it manages can be registered as a
-                connection with one click from the Local Dev panel, so the local database
-                appears here without typing host and port by hand.
-              </p>
-            </div>
-          </div>
-
-          <h2 id="browsing-objects">Browsing objects</h2>
-          <p>
-            Once connected, the object browser lists schemas, tables, views, and columns.
-            Selecting a table shows its structure and lets you page through its rows.
-          </p>
-          <div class="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>What you can do</th>
-                  <th>Where</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td>Inspect columns, types, keys, and defaults</td>
-                  <td>The table structure view.</td>
-                </tr>
-                <tr>
-                  <td>Read rows with paging</td>
-                  <td>The table data view.</td>
-                </tr>
-                <tr>
-                  <td>Filter and sort without writing SQL</td>
-                  <td>The column headers and the filter row.</td>
-                </tr>
-                <tr>
-                  <td>Edit a cell in place</td>
-                  <td>Double-click a cell in the data view, then apply the change.</td>
-                </tr>
-                <tr>
-                  <td>Add, clone, or delete a row</td>
-                  <td>The row controls and the right-click menu in the data view.</td>
+                  <td>
+                    A file on this computer. It needs no host, password, tunnel, or SSL.
+                  </td>
                 </tr>
               </tbody>
             </table>
           </div>
           <p style="margin-top: 14px">
-            Edited cells and new rows wait until you press <strong>Apply</strong>. It
-            saves all of them or none: if one fails, nothing is saved and Badami shows
-            which one it was. <strong>Discard</strong> drops them. MySQL tables without
-            transactions, such as MyISAM, are the exception and keep the changes made
-            before the error.
+            <strong>Open</strong> connects and shows the tables. <strong>New
+            query</strong> connects and starts a query. The three dots have
+            <strong>Edit</strong>, <strong>Duplicate</strong>,
+            <strong>Disconnect</strong>, and <strong>Delete</strong>. A duplicate has the
+            same settings, but not a saved password. Deleting a connection does not touch
+            the database itself, and its saved queries stay.
+          </p>
+
+          <h3 id="ssl-and-ssh-tunnels">SSL and SSH tunnels</h3>
+          <p>
+            When a database can only be reached from inside a network, turn on <strong>Use
+            an SSH tunnel</strong> and choose one of your <a
+            href="servers.html">servers</a>. Badami signs in to it the same way as for a
+            terminal. The host and port of the database are then as that server sees them,
+            so often <code>localhost</code>. If the local port is in use, Badami picks a
+            free one.
           </p>
           <p>
-            Deleting rows does not wait for Apply. It asks first and then happens right
-            away.
+            <strong>Use SSL and TLS</strong> encrypts the connection. You choose how
+            strict it is:
           </p>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>SSL mode</th>
+                  <th>What it does</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Prefer</strong></td>
+                  <td>Encrypts when the server can.</td>
+                </tr>
+                <tr>
+                  <td><strong>Require</strong></td>
+                  <td>Always encrypts, but doesn't check who answers.</td>
+                </tr>
+                <tr>
+                  <td><strong>Verify CA</strong></td>
+                  <td>Also checks the certificate.</td>
+                </tr>
+                <tr>
+                  <td><strong>Verify full</strong></td>
+                  <td>Also checks the host name. Not with an SSH tunnel.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h3 id="passwords">Passwords</h3>
+          <p>
+            The password goes to the keychain of your system, not into the Badami
+            database. You can also take it from your vault with <strong>Use a
+            credential</strong>. If no password is saved, Badami asks for it when you
+            connect, and saves it only if you turn on <strong>Save to keychain</strong>.
+          </p>
+          <p>On Linux Badami can't use a keychain yet, so a password is kept only until you quit.</p>
+
+          <h3 id="lost-connections">Lost connections</h3>
+          <p>
+            When a connection drops, your tabs, your SQL, and changes you have not saved
+            stay open. Press <strong>Reconnect</strong> to go on.
+          </p>
+
+          <div class="note">
+            <div>
+              <strong>The database of Local Dev</strong>
+              <p>
+                In <a href="local-dev.html">Local Dev</a>, press <strong>Add to
+                Database</strong> at MariaDB. The connection then appears here, with
+                nothing to type unless root has a password.
+              </p>
+            </div>
+          </div>
+
+          <h2 id="browsing-objects">Tables and rows</h2>
+          <p>
+            An open connection has three views: <strong>Tables</strong>,
+            <strong>Query</strong>, and <strong>Diagram</strong>. The sidebar lists the
+            tables and views of the chosen database or schema. Click one to see its rows.
+            The <strong>Objects</strong> tab lists them all with their number of rows,
+            size, and more.
+          </p>
+
+          <figure class="shot">
+            <img class="on-light" src="../assets/screenshots/database.webp" width="2160" height="1350" loading="lazy" alt="The orders table of Shop local, with the list of tables on the left and Import and Export at the top" />
+            <img class="on-dark" src="../assets/screenshots/database-dark.webp" width="2160" height="1350" loading="lazy" alt="The orders table of Shop local, with the list of tables on the left and Import and Export at the top" />
+          </figure>
+
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>What you can do</th>
+                  <th>How</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Sort</td>
+                  <td>Click a column header. Click again to turn the order around.</td>
+                </tr>
+                <tr>
+                  <td>Filter</td>
+                  <td>
+                    Press the filter button and choose a column, a condition, and a value.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Page through the rows</td>
+                  <td>
+                    Use the arrows at the bottom right. A page has 50, 100, 500, or 1,000
+                    rows.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Edit a cell</td>
+                  <td>
+                    Click it and type. <code>Enter</code> finishes, <code>Tab</code> goes
+                    to the next cell, and <code>Esc</code> leaves it as it was.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Add or copy a row</td>
+                  <td>
+                    Press <strong>Add row</strong>, or right-click a row and choose
+                    <strong>Clone row</strong>.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Set a cell to NULL</td>
+                  <td>Right-click it and choose <strong>Set NULL</strong>.</td>
+                </tr>
+                <tr>
+                  <td>Copy a row as SQL</td>
+                  <td>Right-click the row and choose <strong>Copy as SQL</strong>.</td>
+                </tr>
+                <tr>
+                  <td>Delete rows</td>
+                  <td>Tick them and press the delete button, or right-click one.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h3 id="reviewing-changes">Reviewing and saving changes</h3>
+          <p>Edited cells and new rows wait. A bar at the bottom counts them:</p>
+          <ol class="steps">
+            <li>
+              Press <strong>Review and save</strong>. You see each row with its old and
+              new values.
+            </li>
+            <li>
+              Press <strong>Save</strong> to write them all, or <strong>Keep
+              editing</strong> to go back.
+            </li>
+            <li>To drop everything instead, press <strong>Undo all</strong> in the bar.</li>
+          </ol>
+          <p>
+            Everything is saved together. If one change fails, nothing is saved and Badami
+            shows which row it was. MySQL tables without transactions, such as MyISAM, are
+            the exception and keep the changes made before the error.
+          </p>
+          <p>Deleting rows does not wait. It asks first and then happens right away.</p>
           <p>
             Rows of a table without a primary key can't be told apart, so you can't edit
             or delete them here. You can still add rows, or change the table with a query.
+            Binary values can't be edited here either.
           </p>
 
           <h2 id="query-editor">Query editor</h2>
           <p>
-            Each query opens in its own tab, so you can keep several statements side by side
-            and switch between them. Results appear below the editor, and the last run stays
-            until you run something else.
+            Each query has its own tab. Results appear below the editor, with one button
+            for each statement when you run several. The run stops at the first statement
+            that fails.
           </p>
           <div class="table-scroll">
             <table>
               <thead>
                 <tr>
                   <th>Action</th>
-                  <th>How</th>
+                  <th>Button or key</th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
-                  <td>Run the script</td>
-                  <td>
-                    The run button, or the usual keyboard shortcut for your platform. It
-                    stops at the first statement that fails.
-                  </td>
+                  <td>Run everything</td>
+                  <td><strong>Run</strong>, <code>⌘↵</code></td>
                 </tr>
                 <tr>
-                  <td>Stop a running query</td>
-                  <td>
-                    The <strong>Stop</strong> button. The query is cancelled on the server
-                    too.
-                  </td>
+                  <td>Run only the selected SQL</td>
+                  <td><strong>Run selection</strong>, <code>⇧⌘↵</code></td>
                 </tr>
                 <tr>
-                  <td>New query tab</td>
-                  <td><code>Cmd+T</code>.</td>
+                  <td>Stop a running query, on the server too</td>
+                  <td><strong>Stop</strong></td>
                 </tr>
                 <tr>
-                  <td>Close the tab</td>
-                  <td><code>Cmd+W</code>.</td>
+                  <td>Show the plan without running the query</td>
+                  <td><strong>Explain</strong>, <code>⌘E</code></td>
                 </tr>
                 <tr>
-                  <td>Get back a query tab you closed</td>
-                  <td><code>Cmd+Shift+T</code>.</td>
+                  <td>Save the query with a name</td>
+                  <td><strong>Save</strong>, <code>⌘S</code></td>
+                </tr>
+                <tr>
+                  <td>Open a saved query</td>
+                  <td><strong>Saved</strong></td>
                 </tr>
                 <tr>
                   <td>See what you ran before</td>
-                  <td>The query history panel.</td>
+                  <td><strong>History</strong></td>
+                </tr>
+                <tr>
+                  <td>Find and replace in the SQL</td>
+                  <td><code>⌘F</code></td>
+                </tr>
+                <tr>
+                  <td>New query tab</td>
+                  <td><code>⌘T</code></td>
+                </tr>
+                <tr>
+                  <td>Close the tab</td>
+                  <td><code>⌘W</code></td>
+                </tr>
+                <tr>
+                  <td>Get back a query tab you closed</td>
+                  <td><code>⇧⌘T</code></td>
                 </tr>
               </tbody>
             </table>
           </div>
           <p style="margin-top: 14px">
-            The results show up to 1,000 rows per statement. Export the result to get all
-            of them.
-          </p>
-
-          <h2 id="schema-changes">Schema changes</h2>
-          <p>
-            Tables and columns can be created, altered, and dropped from the interface. The
-            statement the app is about to run is shown before it executes, so a change is
-            never applied silently.
+            On Windows and Linux, read ⌘ as Ctrl. Saved queries can go in folders, and
+            they also show below your connections on the Database page.
           </p>
           <p>
-            Dropping a table or deleting all its rows asks first and names the connection
-            and the table.
-          </p>
-
-          <h2 id="export-and-import">Export and import</h2>
-          <p>
-            You can export a table or the result of a query as CSV or JSON, and one or
-            more tables as SQL. SQL can be exported with or without the data, and
-            compressed. Exporting a query runs it again, so the file has all rows and not
-            only the ones on screen.
-          </p>
-          <p>
-            You can import a CSV file into a table, or run an SQL file. For CSV, you
-            choose the delimiter and which column goes where. Before an SQL file runs,
-            Badami shows how many statements it has and which tables it deletes or
-            empties.
-          </p>
-          <p>
-            You also choose what happens when something fails: stop, or skip it and
-            continue. When a CSV import stops, all of it is undone. When an SQL import
-            stops, it is undone on PostgreSQL and SQLite, but on MySQL and MariaDB the
-            statements that already ran stay.
-          </p>
-
-          <h2 id="project-scoping">Project scoping</h2>
-          <p>
-            A connection can be attached to a project, which adds a Database tab inside that
-            project so the relevant database is one click away while you work on it.
+            The results show up to 1,000 rows per statement. To get all of them, press
+            <strong>Export</strong> above the result and choose <strong>CSV</strong> or
+            <strong>JSON</strong>. The query then runs again. <strong>SQL INSERT</strong>
+            exports only the rows shown.
           </p>
 
           <div class="note warn">
             <div>
-              <strong>Destructive statements are not sandboxed</strong>
+              <strong>The editor runs what you write</strong>
               <p>
-                The editor sends what you write. A <code>DROP</code> or a
-                <code>DELETE</code> without a <code>WHERE</code> runs immediately, against
-                whatever connection is selected. Check the connection name before running
-                anything that destroys data.
+                A <code>DROP</code>, or a <code>DELETE</code> without a
+                <code>WHERE</code>, runs at once and without a question. Check the name of
+                the connection at the top before you run something that deletes data.
               </p>
             </div>
           </div>
+
+          <h2 id="schema-changes">Structure of tables</h2>
+          <p>
+            Right-click a table and choose <strong>View structure</strong>, or press
+            <code>⌘D</code> in an open table. You see its columns, indexes, and foreign
+            keys, and can add or drop them. What you add waits until <strong>Review and
+            save</strong>, which shows the SQL first. Dropping something shows its SQL and
+            asks. To change an existing column, write a query.
+          </p>
+          <p>
+            <strong>Create table</strong> takes you through the name, the columns, and the
+            indexes and keys, and shows the SQL before it runs. SQLite sets foreign keys
+            only when a table is created.
+          </p>
+          <p>
+            <strong>Delete all rows</strong> and <strong>Drop table</strong> are in the
+            right-click menu of a table. Both ask first and name the connection and the
+            table.
+          </p>
+
+          <h2 id="diagram">Diagram</h2>
+          <p>
+            <strong>Diagram</strong> draws the tables of a database and the foreign keys
+            between them. Drag tables to where you want them, and Badami remembers the
+            place. <strong>Auto layout</strong> arranges them for you,
+            <strong>Fit</strong> shows them all, and <strong>Export SVG</strong> saves a
+            picture. The diagram only shows the tables, it can't change them.
+          </p>
+
+          <h2 id="export-and-import">Export and import</h2>
+          <p>
+            <strong>Export</strong> at the top writes a table or a query as CSV or JSON,
+            or one or more tables as SQL. For SQL, choose <strong>Include data</strong>
+            and <strong>Compress (.gz)</strong> as you need.
+          </p>
+          <p>
+            <strong>Import</strong> reads a CSV file into a table that exists, or runs an
+            SQL file, also a compressed one. For CSV, you choose the separator and which
+            column goes where. Before an SQL file runs, Badami shows how many statements
+            it has and which tables it deletes or empties.
+          </p>
+          <p>
+            You also choose what happens when something fails: stop, or skip it and
+            continue. When a CSV import stops, all of it is undone, except in MySQL tables
+            without transactions. When an SQL import stops, it is undone on PostgreSQL and
+            SQLite, but on MySQL and MariaDB the statements that already ran stay.
+          </p>
+          <p>
+            A long import or export can go on while you do something else. Press
+            <strong>Hide</strong>, and the top of the window shows how far it is.
+          </p>
+
+          <h2 id="project-scoping">Connections in a project</h2>
+          <p>
+            Choose a <strong>Project</strong> in the form of a connection, and it also
+            shows in the <strong>Databases</strong> tab of that project. A connection that
+            you add there belongs to the project from the start.
+          </p>
         </div>
       </div>
     </main>

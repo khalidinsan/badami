@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Quick add dan Shelf · Badami</title>
+    <meta name="description" content="Catat tugas dari aplikasi mana pun, dan simpan yang ingin Anda pilah nanti di Shelf." />
+    <link rel="icon" href="../../assets/icon.png" />
+    <link rel="stylesheet" href="../../assets/site.css" />
+    
+    
+    <!-- seo:start -->
+    <link rel="canonical" href="https://khalidinsan.github.io/badami/id/docs/quick-add.html" />
+    <link rel="alternate" hreflang="en" href="https://khalidinsan.github.io/badami/docs/quick-add.html" />
+    <link rel="alternate" hreflang="id" href="https://khalidinsan.github.io/badami/id/docs/quick-add.html" />
+    <link rel="alternate" hreflang="x-default" href="https://khalidinsan.github.io/badami/docs/quick-add.html" />
+    <meta property="og:type" content="article" />
+    <meta property="og:site_name" content="Badami" />
+    <meta property="og:locale" content="id_ID" />
+    <meta property="og:locale:alternate" content="en_US" />
+    <meta property="og:title" content="Quick add dan Shelf · Badami" />
+    <meta property="og:description" content="Catat tugas dari aplikasi mana pun, dan simpan yang ingin Anda pilah nanti di Shelf." />
+    <meta property="og:url" content="https://khalidinsan.github.io/badami/id/docs/quick-add.html" />
+    <meta property="og:image" content="https://khalidinsan.github.io/badami/assets/social.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Quick add dan Shelf · Badami" />
+    <meta name="twitter:description" content="Catat tugas dari aplikasi mana pun, dan simpan yang ingin Anda pilah nanti di Shelf." />
+    <meta name="twitter:image" content="https://khalidinsan.github.io/badami/assets/social.png" />
+    <meta name="theme-color" content="#e8effc" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#070d1c" media="(prefers-color-scheme: dark)" />
+    <script type="application/ld+json">
+      {"@context": "https://schema.org", "@type": "TechArticle", "name": "Badami", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux", "url": "https://khalidinsan.github.io/badami/id/docs/quick-add.html", "description": "Catat tugas dari aplikasi mana pun, dan simpan yang ingin Anda pilah nanti di Shelf.", "license": "https://github.com/khalidinsan/badami/blob/main/LICENSE", "codeRepository": "https://github.com/khalidinsan/badami", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "headline": "Quick add dan Shelf · Badami", "inLanguage": "id"}
+    </script>
+    <script>
+      // Applies the stored theme before first paint, so there is no flash of the
+      // wrong theme. Kept inline and tiny on purpose.
+      (function () {
+        try {
+          var saved = localStorage.getItem("badami-theme");
+          var mode = saved || (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+          document.documentElement.setAttribute("data-theme", mode);
+        } catch (e) {
+          document.documentElement.setAttribute("data-theme", "light");
+        }
+      })();
+    </script>
+    <!-- seo:end -->
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="wrap">
+        <a class="brand" href="../index.html">
+          <img class="logo-dark" src="../../assets/logo.png" alt="Badami" />
+          <img class="logo-light" src="../../assets/logo-white.png" alt="Badami" />
+        </a>
+        <nav class="site-nav"><span class="nav-tools"><span class="nav-lang" role="group" aria-label="Language"><a href="../../docs/quick-add.html" hreflang="en" lang="en">EN</a><a href="quick-add.html" aria-current="true" hreflang="id" lang="id">ID</a></span></span>
+          <a href="index.html" aria-current="page">Dokumentasi</a>
+          <a href="https://github.com/khalidinsan/badami">GitHub</a>
+          <a class="nav-cta" href="https://github.com/khalidinsan/badami/releases/latest">Unduh</a>
+        </nav>
+      </div>
+    </header>
+
+    <main class="wrap">
+      <div class="docs">
+        <nav class="docs-nav" aria-label="Dokumentasi">
+          <p>Mulai di sini</p>
+          <ul>
+            <li><a href="index.html"><img src="../../assets/tiles/home.webp" alt="" />Ringkasan</a></li>
+            <li><a href="install.html"><img src="../../assets/tiles/about.webp" alt="" />Instalasi</a></li>
+          </ul>
+          <p>Pekerjaan</p>
+          <ul>
+            <li><a href="quick-add.html" aria-current="page"><img src="../../assets/tiles/shelf.webp" alt="" />Quick add dan Shelf</a></li>
+            <li><a href="tasks.html"><img src="../../assets/tiles/tasks.webp" alt="" />Tugas</a></li>
+            <li><a href="planning.html"><img src="../../assets/tiles/planning.webp" alt="" />Perencanaan dan Hari Ini</a></li>
+            <li><a href="projects.html"><img src="../../assets/tiles/projects.webp" alt="" />Proyek dan halaman</a></li>
+            <li><a href="insights.html"><img src="../../assets/tiles/stats.webp" alt="" />Statistik dan pencarian</a></li>
+          </ul>
+          <p>Server dan data</p>
+          <ul>
+            <li><a href="servers.html"><img src="../../assets/tiles/servers.webp" alt="" />Server</a></li>
+            <li><a href="database.html"><img src="../../assets/tiles/database.webp" alt="" />Database</a></li>
+            <li><a href="api.html"><img src="../../assets/tiles/api.webp" alt="" />API</a></li>
+            <li><a href="local-dev.html"><img src="../../assets/tiles/localdev.webp" alt="" />Local Dev</a></li>
+          </ul>
+          <p>Brankas dan AI</p>
+          <ul>
+            <li><a href="credentials.html"><img src="../../assets/tiles/credentials.webp" alt="" />Kredensial</a></li>
+            <li><a href="ai.html"><img src="../../assets/tiles/ai.webp" alt="" />Badami AI</a></li>
+          </ul>
+          <p>Referensi</p>
+          <ul>
+            <li><a href="settings.html"><img src="../../assets/tiles/settings.webp" alt="" />Pengaturan</a></li>
+            <li><a href="sync.html"><img src="../../assets/tiles/sync.webp" alt="" />Sinkronisasi</a></li>
+            <li><a href="shortcuts.html">Pintasan papan tik</a></li>
+          </ul>
+          <p>Mengembangkan Badami</p>
+          <ul>
+            <li><a href="development.html">Pengembangan</a></li>
+            <li><a href="architecture.html">Arsitektur</a></li>
+          </ul>
+        </nav>
+
+        <div class="docs-body">
+          <h1><img src="../../assets/tiles/shelf.webp" alt="" />Quick add dan Shelf</h1>
+          <p class="sub">
+            Catat tugas, catatan, atau tautan dari aplikasi mana pun. Yang belum punya hari atau proyek menunggu di Shelf.
+          </p>
+
+          <figure class="shot">
+            <img class="on-light" src="../../assets/screenshots/quick-add.webp" width="2160" height="661" loading="lazy" alt="Quick add berisi tugas dengan hari, proyek, dan prioritas, serta catatan yang lebih panjang" />
+            <img class="on-dark" src="../../assets/screenshots/quick-add-dark.webp" width="2160" height="661" loading="lazy" alt="Quick add berisi tugas dengan hari, proyek, dan prioritas, serta catatan yang lebih panjang" />
+            <figcaption>Tugas dalam satu baris, dan catatan dengan daftar centang</figcaption>
+          </figure>
+
+          <h2 id="opening-it">Membukanya</h2>
+          <p>
+            Tekan <code>⌘⇧J</code> di macOS, atau
+            <code>Ctrl+Shift+J</code> di Windows dan Linux. Jendela kecil terbuka di atas aplikasi yang sedang Anda pakai. Tekan pintasan itu sekali lagi, tekan <code>Esc</code>, atau klik di tempat lain untuk menyembunyikannya. Badami harus berjalan, tetapi jendelanya sendiri boleh ditutup ke tray.
+          </p>
+          <p>
+            Di dalam Badami, Anda juga bisa menekan
+            <strong>Quick add</strong> di halaman Shelf, atau mencarinya di palet pencarian dengan
+            <code>⌘K</code>. Di Windows dan Linux, baca ⌘ sebagai Ctrl, ⇧ sebagai Shift, dan Return sebagai Enter.
+          </p>
+          <p>
+            Untuk memilih pintasan lain, buka Settings, masuk ke <strong>Quick add</strong>, tekan
+            <strong>Change</strong>, lalu tekan kombinasi yang baru. Sakelar di sana mematikan pintasannya. Setiap komputer menyimpan pintasannya sendiri.
+          </p>
+
+          <div class="note warn">
+            <div>
+              <strong>Linux dengan Wayland</strong>
+              <p>
+                Wayland tidak mengizinkan aplikasi menerima pintasan dari luar, jadi di sana buka Quick add dari Badami.
+              </p>
+            </div>
+          </div>
+
+          <h2 id="what-the-line-understands">Yang dipahami baris itu</h2>
+          <p>
+            Tulis apa yang ingin Anda kerjakan, dan sebutkan waktunya dalam bahasa Inggris atau Indonesia. Badami mewarnai kata yang dipahaminya dan tidak memasukkannya ke judul.
+          </p>
+          <pre><code>check the shop server tomorrow at 9 @Kopi Shop !high
+cek server toko besok jam 9 @Kopi Shop !tinggi</code></pre>
+          <p>
+            Kedua baris itu membuat tugas di proyek Kopi Shop, berprioritas tinggi, untuk besok pukul 09.00.
+          </p>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Bagian</th>
+                  <th>Inggris</th>
+                  <th>Indonesia</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>
+                    Hari
+                  </td>
+                  <td>
+                    <code>today</code>, <code>tomorrow</code>, <code>friday</code>,
+                    <code>next friday</code>, <code>jan 5</code>, <code>next week</code>,
+                    <code>next month</code>, <code>weekend</code>
+                  </td>
+                  <td>
+                    <code>hari ini</code>, <code>besok</code>, <code>lusa</code>,
+                    <code>jumat</code>, <code>jumat depan</code>, <code>5 januari</code>,
+                    <code>tanggal 10</code>, <code>minggu depan</code>, <code>bulan
+                    depan</code>, <code>akhir pekan</code>
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    Dari sekarang
+                  </td>
+                  <td>
+                    <code>in 30 min</code>, <code>in 2 hours</code>, <code>in 3 days</code>,
+                    <code>in 2 weeks</code>
+                  </td>
+                  <td>
+                    <code>30 menit lagi</code>, <code>2 jam lagi</code>, <code>3 hari
+                    lagi</code>, <code>seminggu lagi</code>
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    Jam
+                  </td>
+                  <td>
+                    <code>at 9</code>, <code>9am</code>, <code>9:30 pm</code>,
+                    <code>14:30</code>, <code>noon</code>, <code>tonight</code>
+                  </td>
+                  <td>
+                    <code>jam 9</code>, <code>jam 4 sore</code>, <code>pukul 14.30</code>,
+                    <code>jam setengah 9</code>, <code>besok pagi</code>, <code>nanti
+                    malam</code>
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    Prioritas
+                  </td>
+                  <td>
+                    <code>!urgent</code>, <code>!high</code>, <code>!medium</code>,
+                    <code>!low</code>
+                  </td>
+                  <td>
+                    <code>!mendesak</code>, <code>!tinggi</code>, <code>!sedang</code>,
+                    <code>!rendah</code>
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    Proyek
+                  </td>
+                  <td>
+                    <code>@Kopi Shop</code>
+                  </td>
+                  <td>
+                    <code>@Kopi Shop</code>
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    Pengulangan
+                  </td>
+                  <td>
+                    <code>every day</code>, <code>every weekday</code>, <code>every
+                    monday</code>, <code>every mon and thu</code>, <code>every week</code>,
+                    <code>every month</code>
+                  </td>
+                  <td>
+                    <code>tiap hari</code>, <code>tiap hari kerja</code>, <code>tiap
+                    senin</code>, <code>tiap senin, rabu, dan jumat</code>, <code>tiap
+                    minggu</code>, <code>tiap bulan</code>, <code>tiap tanggal 5</code>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p style="margin-top: 14px">
+            Beberapa hal yang perlu diketahui:
+          </p>
+          <ul>
+            <li>
+              <code>!1</code> sampai <code>!4</code> juga bisa dipakai, dari mendesak sampai rendah.
+            </li>
+            <li>
+              Nama hari berarti hari itu yang berikutnya. Pada hari Rabu, <code>wednesday</code> berarti seminggu lagi, dan <code>this wednesday</code> berarti hari ini. <code>next friday</code> adalah hari Jumat pekan depan.
+            </li>
+            <li>
+              Jam tanpa hari berarti hari ini, atau besok kalau jam itu sudah lewat.
+            </li>
+            <li>
+              Untuk angka 1 sampai 6, jam tanpa keterangan berarti sore: <code>at 3</code> berarti 15.00. Tulis <code>3am</code> atau <code>03:00</code> untuk dini hari.
+            </li>
+            <li>
+              Bagian hari tanpa jam mendapat jam yang lazim: pagi 09.00, siang 13.00, sore 15.00, dan malam 19.00.
+            </li>
+            <li>
+              Tugas yang punya jam juga mendapat pengingat pada jam itu, kalau jamnya belum lewat.
+            </li>
+            <li>
+              Rentang atau pilihan tetap menjadi teks, seperti <code>jam 9-11</code> atau <code>senin -
+              jumat</code>. Begitu juga hari, proyek, atau prioritas kedua di baris yang sama.
+            </li>
+          </ul>
+
+          <h2 id="chips">Chip</h2>
+          <p>
+            Semua yang dipahami punya chip di bawah baris. Klik chip untuk mengubahnya. Chip tanggal juga berisi jam dan pengulangan. Klik <code>x</code> untuk menjadikan kata itu teks biasa lagi, misalnya untuk judul seperti <code>Black Friday
+            banner</code>.
+          </p>
+          <p>
+            Saat Anda mengetik <code>@</code>, muncul daftar berisi paling banyak lima proyek, yang terakhir dipakai lebih dulu. Pilih dengan <code>↑</code>
+            <code>↓</code> dan <code>Return</code>, atau tekan
+            <code>Esc</code> untuk membiarkan ketikan Anda sebagai teks. Nama yang bukan proyek tetap ada di judul.
+          </p>
+
+          <h2 id="notes">Catatan</h2>
+          <p>
+            Tekan <code>⇧Return</code> untuk menulis lebih banyak. Catatan terbuka di bawah baris. Di dalam catatan, <code>Return</code> membuat baris baru dan <code>⌘Return</code> menyimpan semuanya.
+            <code>Backspace</code> di catatan yang kosong menutupnya.
+          </p>
+          <p>
+            Bilah di bawah catatan berisi judul bagian, tebal, miring, daftar, daftar centang, tautan, serta gambar atau berkas. Ketik
+            <code>/</code> untuk membuka menu dengan pilihan lain, seperti kutipan dan kode. Teruskan mengetik untuk mencari blok lain, seperti tabel.
+          </p>
+
+          <h3 id="tidy-up">Tidy up</h3>
+          <p>
+            <strong>Tidy up</strong> meminta model AI Anda memperbaiki salah ketik dan merapikan catatan dengan paragraf, daftar, dan judul bagian. Tombolnya hanya muncul kalau
+            <a href="ai.html">penyedia dan model bawaannya sudah diatur</a>. Yang dikirim hanya judul dan teks catatan ini.
+          </p>
+          <p>
+            Setelah itu Anda bisa membandingkan
+            <strong>Before</strong> dan <strong>After</strong>. Tekan
+            <strong>Put back</strong> untuk kembali ke teks Anda sendiri.
+          </p>
+
+          <h2 id="pictures-files-and-links">Gambar, berkas, dan tautan</h2>
+          <p>
+            Tempel gambar, berkas, atau tautan dengan <code>⌘V</code>, atau seret ke jendela. Teks yang lebih dari satu baris menjadi judul dan catatan.
+          </p>
+          <ul>
+            <li>
+              Badami menyimpan salinannya sendiri, jadi Anda boleh memindahkan atau menghapus aslinya. Ukuran berkas maksimal 200 MB. Folder tidak bisa ditambahkan.
+            </li>
+            <li>
+              Menyeret teks atau tautan bisa dilakukan di macOS. Di Windows dan Linux, tempel saja.
+            </li>
+            <li>
+              Di Linux jendelanya tersembunyi saat Anda mengklik aplikasi lain, jadi di sana berkas juga ditempel saja.
+            </li>
+            <li>
+              Tautan yang masuk ke Shelf mendapat judul halaman webnya, kalau judul itu bisa dibaca.
+            </li>
+          </ul>
+
+          <h2 id="where-it-goes">Ke mana perginya</h2>
+          <p>
+            <strong>Goes to</strong> di bagian bawah menunjukkan tempat penyimpanannya. Kalau ada hari, proyek, atau prioritas, isinya menjadi tugas. Yang lain masuk ke Shelf. Klik untuk memilih sendiri, atau pakai papan tik.
+          </p>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Tempat</th>
+                  <th>Tombol</th>
+                  <th>Yang terjadi</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>
+                    <strong>Task</strong>
+                  </td>
+                  <td>
+                    <code>⌘1</code>
+                  </td>
+                  <td>
+                    Ditambahkan ke tugas Anda. Daftar centang di catatan menjadi langkahnya, sedangkan sisa catatan, tautan, dan berkas menjadi catatan tugas.
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    <strong>Page in a project</strong>
+                  </td>
+                  <td>
+                    <code>⌘2</code>
+                  </td>
+                  <td>
+                    Menjadi halaman baru. Baris pertama menjadi namanya. Kalau barisnya tidak menyebut proyek, Anda memilihnya dulu.
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    <strong>Shelf</strong>
+                  </td>
+                  <td>
+                    <code>⌘3</code>
+                  </td>
+                  <td>
+                    Menunggu sampai Anda memutuskan. Seluruh baris disimpan, termasuk kata tentang harinya.
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h3 id="undo">Membatalkan</h3>
+          <p>
+            <code>Return</code> menyimpan, lalu baris hijau memberi tahu ke mana perginya. Tekan
+            <strong>Undo</strong> atau <code>⌘Z</code> untuk membatalkannya dan lanjut menulis. Jendelanya menutup sendiri setelah sekitar satu detik. Arahkan kursor ke baris hijau supaya tetap terbuka.
+          </p>
+
+          <h3 id="the-draft-stays">Draf tetap ada</h3>
+          <p>
+            Kalau Anda menyembunyikan jendela sebelum menyimpan, teks dan berkas Anda masih ada saat dibuka lagi, juga setelah Badami dimulai ulang. Baris seperti <code>From 12 minutes ago</code>
+            memberi tahu umurnya. <strong>Start new</strong>
+            mengosongkannya.
+          </p>
+
+          <h2 id="the-shelf">Halaman Shelf</h2>
+          <p>
+            Shelf menyimpan apa yang Anda simpan tanpa hari atau proyek. Angka di sebelahnya di bilah samping menunjukkan berapa yang menunggu. Anda juga bisa menempel sesuatu di halaman ini, atau menjatuhkan berkas ke sana.
+          </p>
+
+          <figure class="shot">
+            <img class="on-light" src="../../assets/screenshots/shelf.webp" width="2160" height="1350" loading="lazy" alt="Shelf dengan daftar yang perlu dipilah dan tangkapan layar yang terbuka" />
+            <img class="on-dark" src="../../assets/screenshots/shelf-dark.webp" width="2160" height="1350" loading="lazy" alt="Shelf dengan daftar yang perlu dipilah dan tangkapan layar yang terbuka" />
+          </figure>
+          <p>
+            Daftarnya dimulai dari yang terbaru. Yang sedang dibuka ada di sebelahnya. Anda bisa mengubah judulnya, menulis catatan, membuka gambar atau berkas, serta membuka atau menyalin tautan. Perubahan tersimpan sendiri.
+          </p>
+
+          <h3 id="sorting">Memilah</h3>
+          <p>
+            Beri tempat untuk setiap hal. Yang berikutnya terbuka sendiri.
+          </p>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Tombol di layar</th>
+                  <th>Tombol</th>
+                  <th>Yang terjadi</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>
+                    <strong>Make a task</strong>
+                  </td>
+                  <td>
+                    <code>T</code>
+                  </td>
+                  <td>
+                    Judulnya dibaca seperti di Quick add. Atur hari, proyek, dan prioritasnya, lalu tekan Return. Catatan, tautan, dan berkas ikut serta.
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    <strong>Save to a project</strong>
+                  </td>
+                  <td>
+                    <code>P</code>
+                  </td>
+                  <td>
+                    Pilih proyek, lalu halaman baru atau halaman yang sudah ada. Isinya ditambahkan di akhir halaman itu. Proyek yang disebut di teksnya muncul lebih dulu.
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    <strong>Delete</strong>
+                  </td>
+                  <td>
+                    <code>⌫</code>
+                  </td>
+                  <td>
+                    Langsung hilang dari Shelf, tanpa pertanyaan.
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p style="margin-top: 14px">
+            Berpindah di daftar dengan <code>↑</code>
+            <code>↓</code> atau <code>K</code> <code>J</code>. Tombol ini tidak berlaku saat Anda mengetik. Setelah setiap langkah, sebuah pesan menyediakan
+            <strong>Undo</strong>, yang mengembalikannya ke Shelf dan menghapus apa yang dibuat darinya.
+          </p>
+
+          <h3 id="files-stay-on-this-computer">Berkas tetap di komputer ini</h3>
+          <p>
+            Dengan <a href="sync.html">sinkronisasi</a>, judul, catatan, dan tautan di Shelf juga ada di komputer Anda yang lain. Gambar dan berkasnya tidak. Di sana Anda melihat keterangan bahwa berkasnya tidak ada, sementara nama dan catatannya masih ada. Settings, <strong>Quick add</strong> menunjukkan berapa ruang yang dipakai berkas-berkas itu.
+          </p>
+        </div>
+      </div>
+    </main>
+
+    <footer>
+      <div class="wrap">
+        <span>Berlisensi MIT.</span>
+        <span class="links">
+          <a href="index.html">Ringkasan</a>
+          <a href="tasks.html">Tugas</a>
+          <a href="settings.html">Pengaturan</a>
+          <a href="shortcuts.html">Pintasan</a>
+          <a href="local-dev.html">Local Dev</a>
+          <a href="development.html">Pengembangan</a>
+        </span>
+      </div>
+    </footer>
+    <script src="../../assets/search.js" defer></script>
+    <script src="../../assets/theme.js" defer></script>
+    <script src="../../assets/copy.js" defer></script>
+    <script src="../../assets/nav.js" defer></script>
+  </body>
+</html>

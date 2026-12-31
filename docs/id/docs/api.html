@@ -3,36 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Alat REST API · Badami</title>
-    <meta name="description" content="Susun dan kirim permintaan, atur dalam koleksi, dan simpan variabel per lingkungan." />
+    <title>API · Badami</title>
+    <meta name="description" content="Cara kerja alat REST API di Badami: request, collection, environment, auth, riwayat, impor dan ekspor Postman, serta cURL." />
     <link rel="icon" href="../../assets/icon.png" />
     <link rel="stylesheet" href="../../assets/site.css" />
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     
     
     <!-- seo:start -->
@@ -44,18 +18,18 @@
     <meta property="og:site_name" content="Badami" />
     <meta property="og:locale" content="id_ID" />
     <meta property="og:locale:alternate" content="en_US" />
-    <meta property="og:title" content="Alat REST API · Badami" />
-    <meta property="og:description" content="Susun dan kirim permintaan, atur dalam koleksi, dan simpan variabel per lingkungan." />
+    <meta property="og:title" content="API · Badami" />
+    <meta property="og:description" content="Cara kerja alat REST API di Badami: request, collection, environment, auth, riwayat, impor dan ekspor Postman, serta cURL." />
     <meta property="og:url" content="https://khalidinsan.github.io/badami/id/docs/api.html" />
-    <meta property="og:image" content="https://khalidinsan.github.io/badami/assets/logo.png" />
+    <meta property="og:image" content="https://khalidinsan.github.io/badami/assets/social.png" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Alat REST API · Badami" />
-    <meta name="twitter:description" content="Susun dan kirim permintaan, atur dalam koleksi, dan simpan variabel per lingkungan." />
-    <meta name="twitter:image" content="https://khalidinsan.github.io/badami/assets/logo.png" />
-    <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+    <meta name="twitter:title" content="API · Badami" />
+    <meta name="twitter:description" content="Cara kerja alat REST API di Badami: request, collection, environment, auth, riwayat, impor dan ekspor Postman, serta cURL." />
+    <meta name="twitter:image" content="https://khalidinsan.github.io/badami/assets/social.png" />
+    <meta name="theme-color" content="#e8effc" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#070d1c" media="(prefers-color-scheme: dark)" />
     <script type="application/ld+json">
-      {"@context": "https://schema.org", "@type": "TechArticle", "name": "Badami", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux", "url": "https://khalidinsan.github.io/badami/id/docs/api.html", "description": "Susun dan kirim permintaan, atur dalam koleksi, dan simpan variabel per lingkungan.", "license": "https://github.com/khalidinsan/badami/blob/main/LICENSE", "codeRepository": "https://github.com/khalidinsan/badami", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "headline": "Alat REST API · Badami", "inLanguage": "id"}
+      {"@context": "https://schema.org", "@type": "TechArticle", "name": "Badami", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux", "url": "https://khalidinsan.github.io/badami/id/docs/api.html", "description": "Cara kerja alat REST API di Badami: request, collection, environment, auth, riwayat, impor dan ekspor Postman, serta cURL.", "license": "https://github.com/khalidinsan/badami/blob/main/LICENSE", "codeRepository": "https://github.com/khalidinsan/badami", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "headline": "API · Badami", "inLanguage": "id"}
     </script>
     <script>
       // Applies the stored theme before first paint, so there is no flash of the
@@ -92,29 +66,36 @@
         <nav class="docs-nav" aria-label="Dokumentasi">
           <p>Mulai di sini</p>
           <ul>
-            <li><a href="index.html">Ringkasan</a></li>
-            <li><a href="install.html">Instalasi</a></li>
+            <li><a href="index.html"><img src="../../assets/tiles/home.webp" alt="" />Ringkasan</a></li>
+            <li><a href="install.html"><img src="../../assets/tiles/about.webp" alt="" />Instalasi</a></li>
           </ul>
-          <p>Modul</p>
+          <p>Pekerjaan</p>
           <ul>
-            <li><a href="projects.html">Proyek dan halaman</a></li>
-            <li><a href="tasks.html">Tugas</a></li>
-            <li><a href="planning.html">Perencanaan dan Hari Ini</a></li>
-            <li><a href="servers.html">Server</a></li>
-            <li><a href="credentials.html">Brankas kredensial</a></li>
-            <li><a href="api.html" aria-current="page">Alat REST API</a></li>
-            <li><a href="database.html">Klien database</a></li>
-            <li><a href="ai.html">Asisten AI</a></li>
-            <li><a href="insights.html">Statistik dan pencarian</a></li>
-            <li><a href="sync.html">Sinkronisasi</a></li>
-            <li><a href="local-dev.html">Local Dev</a></li>
+            <li><a href="quick-add.html"><img src="../../assets/tiles/shelf.webp" alt="" />Quick add dan Shelf</a></li>
+            <li><a href="tasks.html"><img src="../../assets/tiles/tasks.webp" alt="" />Tugas</a></li>
+            <li><a href="planning.html"><img src="../../assets/tiles/planning.webp" alt="" />Perencanaan dan Hari Ini</a></li>
+            <li><a href="projects.html"><img src="../../assets/tiles/projects.webp" alt="" />Proyek dan halaman</a></li>
+            <li><a href="insights.html"><img src="../../assets/tiles/stats.webp" alt="" />Statistik dan pencarian</a></li>
+          </ul>
+          <p>Server dan data</p>
+          <ul>
+            <li><a href="servers.html"><img src="../../assets/tiles/servers.webp" alt="" />Server</a></li>
+            <li><a href="database.html"><img src="../../assets/tiles/database.webp" alt="" />Database</a></li>
+            <li><a href="api.html" aria-current="page"><img src="../../assets/tiles/api.webp" alt="" />API</a></li>
+            <li><a href="local-dev.html"><img src="../../assets/tiles/localdev.webp" alt="" />Local Dev</a></li>
+          </ul>
+          <p>Brankas dan AI</p>
+          <ul>
+            <li><a href="credentials.html"><img src="../../assets/tiles/credentials.webp" alt="" />Kredensial</a></li>
+            <li><a href="ai.html"><img src="../../assets/tiles/ai.webp" alt="" />Badami AI</a></li>
           </ul>
           <p>Referensi</p>
           <ul>
-            <li><a href="settings.html">Pengaturan</a></li>
+            <li><a href="settings.html"><img src="../../assets/tiles/settings.webp" alt="" />Pengaturan</a></li>
+            <li><a href="sync.html"><img src="../../assets/tiles/sync.webp" alt="" />Sinkronisasi</a></li>
             <li><a href="shortcuts.html">Pintasan papan tik</a></li>
           </ul>
-          <p>Pengembangan</p>
+          <p>Mengembangkan Badami</p>
           <ul>
             <li><a href="development.html">Pengembangan</a></li>
             <li><a href="architecture.html">Arsitektur</a></li>
@@ -122,14 +103,19 @@
         </nav>
 
         <div class="docs-body">
-          <h1>Alat REST API</h1>
+          <h1><img src="../../assets/tiles/api.webp" alt="" />API</h1>
           <p class="sub">
-            Susun request, atur di dalam collection, ganti environment, dan baca responsnya tanpa meninggalkan Badami.
+            Susun request, simpan di dalam collection, ganti environment, dan baca jawabannya tanpa meninggalkan Badami.
           </p>
+          <figure class="shot">
+            <img class="on-light" src="../../assets/screenshots/api.webp" width="2160" height="1350" loading="lazy" alt="Request di collection Kopi Shop API, dengan parameternya di atas dan jawabannya di bawah" />
+            <img class="on-dark" src="../../assets/screenshots/api-dark.webp" width="2160" height="1350" loading="lazy" alt="Request di collection Kopi Shop API, dengan parameternya di atas dan jawabannya di bawah" />
+          </figure>
 
           <h2 id="building-a-request">Menyusun request</h2>
           <p>
-            Tampilan request memiliki pemilih method dan field URL, lalu tab untuk bagian request lainnya:
+            Pilih method, isi alamatnya, lalu tekan <strong>Send</strong> atau
+            <code>Enter</code>. Di bawah alamat ada bagian-bagian request:
           </p>
           <div class="table-scroll">
             <table>
@@ -141,62 +127,119 @@
               </thead>
               <tbody>
                 <tr>
-                  <td>Params</td>
-                  <td>Parameter query.</td>
+                  <td><strong>Params</strong></td>
+                  <td>
+                    Parameter query. Matikan salah satunya untuk melewatkannya tanpa menghapusnya.
+                  </td>
                 </tr>
                 <tr>
-                  <td>Headers</td>
-                  <td>Header request.</td>
+                  <td><strong>Headers</strong></td>
+                  <td>
+                    Header request. <strong>Common headers</strong> menambahkan header yang umum.
+                  </td>
                 </tr>
                 <tr>
-                  <td>Body</td>
-                  <td>Body request.</td>
+                  <td><strong>Body</strong></td>
+                  <td>
+                    <strong>None</strong>, <strong>JSON</strong>, <strong>Form data</strong>, <strong>URL encoded</strong>, atau <strong>Raw</strong>. Form tidak bisa memuat file.
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>Auth</strong></td>
+                  <td>
+                    Cara request masuk. Lihat <a
+                    href="#authentication">Autentikasi</a>.
+                  </td>
                 </tr>
               </tbody>
             </table>
           </div>
           <p style="margin-top: 14px">
-            Perubahan pada request tersimpan sendiri. Request menunjukkan apakah perubahan sedang disimpan, sudah tersimpan, atau gagal disimpan, dengan tombol untuk mencoba lagi.
+            <strong>Options</strong> berisi batas waktu, 30 detik kecuali Anda mengubahnya, dan <strong>Skip certificate checks</strong> untuk server yang Anda kenal, misalnya server lokal. Keduanya berlaku untuk request ini sampai Anda menutup Badami.
+          </p>
+          <p>
+            Perubahan pada request tersimpan sendiri. Jika gagal, tekan <strong>Not saved. Try again</strong>.
           </p>
 
           <h2 id="collections-and-folders">Collection dan folder</h2>
           <p>
-            Request tersimpan di dalam collection, dan sebuah collection dapat memuat folder. Setiap collection punya variabelnya sendiri, sehingga nilai milik satu kumpulan endpoint tidak bocor ke kumpulan lain.
+            Request tersimpan di dalam collection, dan collection bisa memuat folder. Tekan
+            <strong>New collection</strong> di bawah daftar. Menu collection (klik kanan, atau tombol tiga titik) berisi <strong>New request</strong>, <strong>New folder</strong>, <strong>Duplicate</strong>, <strong>Collection variables</strong>, dan lainnya. Seret request untuk memindahkannya ke dalam folder di collection yang sama, atau keluar dari folder itu.
+          </p>
+          <p>
+            Menghapus folder tidak menghapus request di dalamnya. Menghapus collection menghapus semua isinya.
           </p>
 
-          <h2 id="environments">Environment</h2>
+          <h2 id="environments">Variabel dan environment</h2>
           <p>
-            Environment adalah kumpulan variabel bernama. Anda menyimpan satu untuk setiap target (local, staging, production) dan berpindah di antaranya dengan pemilih environment di tampilan request. Request diselesaikan terhadap variabel di environment yang aktif.
+            Tulis variabel sebagai <code>{{base_url}}</code> di alamat, header, body, atau pengaturan auth. Nilainya diambil dari environment yang Anda pilih, atau jika tidak ada, dari variabel collection. Arahkan penunjuk ke variabel di alamat untuk melihat nilainya.
           </p>
           <p>
-            Jika sebuah variabel tidak punya nilai, request tidak dikirim dan Badami menyebutkan variabelnya. Anda bisa mengisinya, atau mengirim request apa adanya.
+            Environment adalah kumpulan variabel yang diberi nama, misalnya satu untuk lokal dan satu untuk produksi. Setiap collection punya environment sendiri. Ganti environment di kanan atas, dan tambah atau ubah lewat <strong>Manage environments</strong> di menu yang sama.
+          </p>
+          <p>
+            Menu sebuah variabel berisi <strong>Mark as secret</strong>, yang menyembunyikan nilainya di layar, dan <strong>Use a credential</strong>, yang membaca nilainya dari brankas Anda.
+          </p>
+          <p>
+            Jika sebuah variabel tidak ada, request tidak dikirim dan Badami menyebutkan variabelnya. Tekan <strong>Edit variables</strong> untuk menambahkannya, atau <strong>Send anyway</strong> untuk mengirim namanya apa adanya.
           </p>
 
           <h2 id="authentication">Autentikasi</h2>
-          <p>Badami punya helper bawaan untuk skema yang umum:</p>
-          <ul>
-            <li>Token Bearer.</li>
-            <li>Basic username dan password.</li>
-            <li>API key.</li>
-          </ul>
-          <p>
-            Anda juga dapat menautkan kredensial dari brankas, sehingga token tidak pernah diketik ke dalam request. Kredensial dibaca saat pengiriman dan rahasianya tetap di brankas. Jika brankas terkunci, buka dulu.
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Jenis</th>
+                  <th>Fungsinya</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Bearer token</strong></td>
+                  <td>Mengirim satu token di header.</td>
+                </tr>
+                <tr>
+                  <td><strong>Basic auth</strong></td>
+                  <td>Mengirim nama pengguna dan password.</td>
+                </tr>
+                <tr>
+                  <td><strong>API key</strong></td>
+                  <td>Mengirim key di header atau sebagai parameter query.</td>
+                </tr>
+                <tr>
+                  <td><strong>OAuth 2.0</strong></td>
+                  <td>
+                    Mengambil token dengan client credentials. Tekan <strong>Get token</strong>, dan ulangi jika tokennya kedaluwarsa.
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p style="margin-top: 14px">
+            Tekan <strong>Use a credential</strong> di sebuah kolom untuk mengambil nilainya dari brankas tanpa mengetiknya. Badami membacanya saat Anda mengirim request. Jika brankas terkunci, buka dulu.
           </p>
 
-          <h2 id="sending-and-reading-the-response">Mengirim dan membaca respons</h2>
+          <h2 id="sending-and-reading-the-response">Mengirim dan membaca jawaban</h2>
           <p>
-            Request dijalankan melalui backend Rust, bukan browser, sehingga tidak terkena aturan CORS browser. Penampil respons menampilkan status, header, dan body, lengkap dengan tampilan kode untuk body saat Anda ingin bentuk mentahnya.
+            Badami mengirim request sendiri, tidak lewat browser, sehingga aturan CORS tidak berlaku. Anda melihat status, waktu, dan ukurannya, dengan tab
+            <strong>Body</strong>, <strong>Headers</strong>, dan <strong>Cookies</strong>. JSON dirapikan untuk Anda.
           </p>
           <p>
-            Saat request sedang berjalan, <strong>Batal</strong> menghentikannya. Server mungkin sudah memprosesnya saat itu.
+            Badami menampilkan 5 MB pertama dari jawaban yang besar. Pakai tombol unduh untuk menyimpan semuanya sebagai file. Cara ini juga dipakai untuk membuka jawaban yang bukan teks.
+          </p>
+          <p>
+            Saat request sedang berjalan, <strong>Stop</strong> menghentikannya. Server mungkin sudah memprosesnya saat itu.
           </p>
 
-          <h2 id="history">Riwayat</h2>
+          <h2 id="history">Riwayat request</h2>
           <p>
-            Panel riwayat menyimpan request yang pernah Anda kirim. Membuka sebuah entri menampilkan apa yang dikirim dan apa yang diterima, dan tidak mengubah request tersimpan Anda.
+            <strong>History</strong> di bagian atas menampilkan 200 request terbaru yang Anda kirim, dan Anda bisa menyaringnya menurut alamat, method, dan status. Buka salah satunya untuk melihat apa yang dikirim dan apa yang diterima. Ini tidak mengubah request tersimpan Anda.
           </p>
           <p>
-            <strong>Pulihkan sebagai request baru</strong> menambahkan salinan yang bisa Anda edit dan kirim. Riwayat tidak menyimpan pengaturan autentikasi, dan hanya menyimpan bagian awal dari respons yang besar.
+            <strong>Restore as new request</strong> menambahkan salinan yang bisa Anda edit dan kirim. Riwayat tidak menyimpan pengaturan auth. Salinan mengambilnya dari request asli jika jenisnya masih sama. Jika tidak, Anda mengisinya lagi.
+          </p>
+          <p>
+            Riwayat hanya menyimpan bagian awal dari jawaban yang besar, dan tidak menyimpan isi jawaban yang bukan teks. Nilai rahasia yang dikirim balik oleh server disembunyikan di dalamnya.
           </p>
 
           <h2 id="import-and-export">Impor dan ekspor</h2>
@@ -204,26 +247,54 @@
             <table>
               <thead>
                 <tr>
-                  <th>Arah</th>
-                  <th>Format</th>
+                  <th>Apa</th>
+                  <th>Caranya</th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
-                  <td>Impor</td>
-                  <td>Collection Postman.</td>
+                  <td>Mengimpor collection Postman</td>
+                  <td>
+                    Tekan <strong>Import</strong> di bawah daftar lalu jatuhkan file JSON-nya, versi 2.0 atau 2.1.
+                  </td>
                 </tr>
                 <tr>
-                  <td>Ekspor</td>
-                  <td>Collection sebagai file Postman, atau satu request sebagai cURL.</td>
+                  <td>Mengekspor collection</td>
+                  <td>
+                    Pilih <strong>Export</strong> di menu collection. Anda mendapat file Postman versi 2.1.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Menyalin request sebagai cURL</td>
+                  <td>
+                    Tekan <strong>cURL</strong> di samping bagian-bagian request, atau di sebuah entri riwayat.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Memasukkan perintah cURL</td>
+                  <td>
+                    Berikan kepada <a href="ai.html">Badami AI</a>, yang bisa membuat request darinya. Halaman API tidak punya tombol untuk ini.
+                  </td>
                 </tr>
               </tbody>
             </table>
           </div>
+          <p style="margin-top: 14px">
+            Setelah impor, Badami menampilkan apa yang tidak bisa diambil, seperti skrip dan file di dalam form. Folder di dalam folder lain menjadi satu folder dengan kedua namanya.
+          </p>
 
-          <h2 id="scoping-to-a-project">Cakupan per proyek</h2>
+          <div class="note warn">
+            <div>
+              <strong>Periksa sebelum membagikan</strong>
+              <p>
+                Collection yang diekspor tidak memuat environment dan kredensial tertaut, tetapi memuat token dan password yang Anda ketik di request, serta nilai variabel collection yang rahasia. Perintah cURL yang disalin juga memuat token yang diketik. Kredensial tertaut tampil sebagai <code>***</code> di sana.
+              </p>
+            </div>
+          </div>
+
+          <h2 id="scoping-to-a-project">Collection di dalam proyek</h2>
           <p>
-            Request dapat dibatasi pada sebuah proyek. Proyek punya panel API-nya sendiri, sehingga endpoint untuk satu pekerjaan berada bersama bagian proyek lainnya, bukan menumpuk di satu tempat global.
+            Pilih <strong>Assign to project</strong> di menu collection. Collection itu lalu juga tampil di tab <strong>API</strong> proyek tersebut, bersama riwayat request-nya. Collection yang Anda buat di sana langsung menjadi milik proyek itu.
           </p>
         </div>
       </div>

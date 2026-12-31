@@ -3,36 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Klien database · Badami</title>
-    <meta name="description" content="Hubungkan ke MySQL, PostgreSQL, dan SQLite, telusuri tabel, ubah skema, dan jalankan kueri di beberapa tab." />
+    <title>Database · Badami</title>
+    <meta name="description" content="Hubungkan ke MySQL, MariaDB, PostgreSQL, dan SQLite, edit baris, jalankan query, lihat diagram, serta impor atau ekspor data." />
     <link rel="icon" href="../../assets/icon.png" />
     <link rel="stylesheet" href="../../assets/site.css" />
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     
     
     <!-- seo:start -->
@@ -44,18 +18,18 @@
     <meta property="og:site_name" content="Badami" />
     <meta property="og:locale" content="id_ID" />
     <meta property="og:locale:alternate" content="en_US" />
-    <meta property="og:title" content="Klien database · Badami" />
-    <meta property="og:description" content="Hubungkan ke MySQL, PostgreSQL, dan SQLite, telusuri tabel, ubah skema, dan jalankan kueri di beberapa tab." />
+    <meta property="og:title" content="Database · Badami" />
+    <meta property="og:description" content="Hubungkan ke MySQL, MariaDB, PostgreSQL, dan SQLite, edit baris, jalankan query, lihat diagram, serta impor atau ekspor data." />
     <meta property="og:url" content="https://khalidinsan.github.io/badami/id/docs/database.html" />
-    <meta property="og:image" content="https://khalidinsan.github.io/badami/assets/logo.png" />
+    <meta property="og:image" content="https://khalidinsan.github.io/badami/assets/social.png" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Klien database · Badami" />
-    <meta name="twitter:description" content="Hubungkan ke MySQL, PostgreSQL, dan SQLite, telusuri tabel, ubah skema, dan jalankan kueri di beberapa tab." />
-    <meta name="twitter:image" content="https://khalidinsan.github.io/badami/assets/logo.png" />
-    <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+    <meta name="twitter:title" content="Database · Badami" />
+    <meta name="twitter:description" content="Hubungkan ke MySQL, MariaDB, PostgreSQL, dan SQLite, edit baris, jalankan query, lihat diagram, serta impor atau ekspor data." />
+    <meta name="twitter:image" content="https://khalidinsan.github.io/badami/assets/social.png" />
+    <meta name="theme-color" content="#e8effc" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#070d1c" media="(prefers-color-scheme: dark)" />
     <script type="application/ld+json">
-      {"@context": "https://schema.org", "@type": "TechArticle", "name": "Badami", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux", "url": "https://khalidinsan.github.io/badami/id/docs/database.html", "description": "Hubungkan ke MySQL, PostgreSQL, dan SQLite, telusuri tabel, ubah skema, dan jalankan kueri di beberapa tab.", "license": "https://github.com/khalidinsan/badami/blob/main/LICENSE", "codeRepository": "https://github.com/khalidinsan/badami", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "headline": "Klien database · Badami", "inLanguage": "id"}
+      {"@context": "https://schema.org", "@type": "TechArticle", "name": "Badami", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux", "url": "https://khalidinsan.github.io/badami/id/docs/database.html", "description": "Hubungkan ke MySQL, MariaDB, PostgreSQL, dan SQLite, edit baris, jalankan query, lihat diagram, serta impor atau ekspor data.", "license": "https://github.com/khalidinsan/badami/blob/main/LICENSE", "codeRepository": "https://github.com/khalidinsan/badami", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "headline": "Database · Badami", "inLanguage": "id"}
     </script>
     <script>
       // Applies the stored theme before first paint, so there is no flash of the
@@ -92,29 +66,36 @@
         <nav class="docs-nav" aria-label="Dokumentasi">
           <p>Mulai di sini</p>
           <ul>
-            <li><a href="index.html">Ringkasan</a></li>
-            <li><a href="install.html">Instalasi</a></li>
+            <li><a href="index.html"><img src="../../assets/tiles/home.webp" alt="" />Ringkasan</a></li>
+            <li><a href="install.html"><img src="../../assets/tiles/about.webp" alt="" />Instalasi</a></li>
           </ul>
-          <p>Modul</p>
+          <p>Pekerjaan</p>
           <ul>
-            <li><a href="projects.html">Proyek dan halaman</a></li>
-            <li><a href="tasks.html">Tugas</a></li>
-            <li><a href="planning.html">Perencanaan dan Hari Ini</a></li>
-            <li><a href="servers.html">Server</a></li>
-            <li><a href="credentials.html">Brankas kredensial</a></li>
-            <li><a href="api.html">Alat REST API</a></li>
-            <li><a href="database.html" aria-current="page">Klien database</a></li>
-            <li><a href="ai.html">Asisten AI</a></li>
-            <li><a href="insights.html">Statistik dan pencarian</a></li>
-            <li><a href="sync.html">Sinkronisasi</a></li>
-            <li><a href="local-dev.html">Local Dev</a></li>
+            <li><a href="quick-add.html"><img src="../../assets/tiles/shelf.webp" alt="" />Quick add dan Shelf</a></li>
+            <li><a href="tasks.html"><img src="../../assets/tiles/tasks.webp" alt="" />Tugas</a></li>
+            <li><a href="planning.html"><img src="../../assets/tiles/planning.webp" alt="" />Perencanaan dan Hari Ini</a></li>
+            <li><a href="projects.html"><img src="../../assets/tiles/projects.webp" alt="" />Proyek dan halaman</a></li>
+            <li><a href="insights.html"><img src="../../assets/tiles/stats.webp" alt="" />Statistik dan pencarian</a></li>
+          </ul>
+          <p>Server dan data</p>
+          <ul>
+            <li><a href="servers.html"><img src="../../assets/tiles/servers.webp" alt="" />Server</a></li>
+            <li><a href="database.html" aria-current="page"><img src="../../assets/tiles/database.webp" alt="" />Database</a></li>
+            <li><a href="api.html"><img src="../../assets/tiles/api.webp" alt="" />API</a></li>
+            <li><a href="local-dev.html"><img src="../../assets/tiles/localdev.webp" alt="" />Local Dev</a></li>
+          </ul>
+          <p>Brankas dan AI</p>
+          <ul>
+            <li><a href="credentials.html"><img src="../../assets/tiles/credentials.webp" alt="" />Kredensial</a></li>
+            <li><a href="ai.html"><img src="../../assets/tiles/ai.webp" alt="" />Badami AI</a></li>
           </ul>
           <p>Referensi</p>
           <ul>
-            <li><a href="settings.html">Pengaturan</a></li>
+            <li><a href="settings.html"><img src="../../assets/tiles/settings.webp" alt="" />Pengaturan</a></li>
+            <li><a href="sync.html"><img src="../../assets/tiles/sync.webp" alt="" />Sinkronisasi</a></li>
             <li><a href="shortcuts.html">Pintasan papan tik</a></li>
           </ul>
-          <p>Pengembangan</p>
+          <p>Mengembangkan Badami</p>
           <ul>
             <li><a href="development.html">Pengembangan</a></li>
             <li><a href="architecture.html">Arsitektur</a></li>
@@ -122,15 +103,20 @@
         </nav>
 
         <div class="docs-body">
-          <h1>Klien database</h1>
+          <h1><img src="../../assets/tiles/database.webp" alt="" />Database</h1>
           <p class="sub">
-            Terhubung ke MySQL, PostgreSQL, dan SQLite dari dalam aplikasi, jelajahi isinya, ubah schema, dan jalankan query di tab.
+            Buka database MySQL, MariaDB, PostgreSQL, dan SQLite, telusuri tabelnya, edit baris, dan jalankan query.
           </p>
-
           <h2 id="connections">Koneksi</h2>
           <p>
-            Sidebar menampilkan daftar koneksi tersimpan Anda. Setiap koneksi memuat engine, host, port, database, username, dan cara autentikasinya.
+            Halaman Database menampilkan koneksi tersimpan Anda sebagai kartu. Tekan <strong>Add connection</strong> untuk menambahkan koneksi. <strong>Test connection</strong> di formulirnya mencoba koneksi itu sebelum disimpan.
           </p>
+
+          <figure class="shot">
+            <img class="on-light" src="../../assets/screenshots/connections.webp" width="2160" height="1350" loading="lazy" alt="Halaman Database dengan kartu koneksi, sebagian di dalam proyek, dan query tersimpan di bawahnya" />
+            <img class="on-dark" src="../../assets/screenshots/connections-dark.webp" width="2160" height="1350" loading="lazy" alt="Halaman Database dengan kartu koneksi, sebagian di dalam proyek, dan query tersimpan di bawahnya" />
+          </figure>
+
           <div class="table-scroll">
             <table>
               <thead>
@@ -141,172 +127,289 @@
               </thead>
               <tbody>
                 <tr>
-                  <td>MySQL dan MariaDB</td>
-                  <td>Terhubung melalui TCP. Bisa dipakai untuk server lokal maupun host remote.</td>
+                  <td>MySQL, MariaDB</td>
+                  <td>Di komputer ini atau di host lain. Port umumnya 3306.</td>
                 </tr>
                 <tr>
                   <td>PostgreSQL</td>
-                  <td>Terhubung melalui TCP, dengan schema opsional untuk dibuka lebih dulu.</td>
+                  <td>
+                    Di komputer ini atau di host lain. Port umumnya 5432. Anda memilih schema, sedangkan engine lain memakai database.
+                  </td>
                 </tr>
                 <tr>
                   <td>SQLite</td>
-                  <td>Membuka file di disk. Tanpa server, tanpa kredensial.</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-
-          <h3 id="ssl-and-ssh-tunnels">SSL dan tunnel SSH</h3>
-          <p>
-            Sebuah koneksi dapat mewajibkan TLS, dan dapat dialihkan melalui server SSH ketika database hanya bisa dijangkau dari dalam jaringan. Sisi SSH memakai ulang kredensial dan PEM key yang sama seperti modul Servers, sehingga host yang sudah Anda tambahkan di sana bisa dipilih tanpa mengetikkannya lagi.
-          </p>
-
-          <h3 id="passwords">Password</h3>
-          <p>
-            Password database disimpan ke keychain sistem operasi, bukan ke database aplikasi. Baris koneksi mencatat semuanya kecuali rahasianya. Jika tidak ada password tersimpan, Badami memintanya saat Anda terhubung.
-          </p>
-
-          <h3 id="lost-connections">Koneksi terputus</h3>
-          <p>
-            Saat koneksi terputus, tab, SQL, dan perubahan yang belum Anda terapkan tetap terbuka. Tekan <strong>Sambung Ulang</strong> untuk melanjutkan.
-          </p>
-
-          <div class="note">
-            <div>
-              <strong>Mendaftarkan stack lokal</strong>
-              <p>
-                Jika Anda memakai Local Dev, MariaDB yang dikelolanya dapat didaftarkan sebagai koneksi dengan sekali klik dari panel Local Dev, sehingga database lokal muncul di sini tanpa mengetik host dan port secara manual.
-              </p>
-            </div>
-          </div>
-
-          <h2 id="browsing-objects">Menjelajahi objek</h2>
-          <p>
-            Setelah terhubung, penjelajah objek menampilkan daftar schema, tabel, view, dan kolom. Memilih sebuah tabel akan menampilkan strukturnya dan memungkinkan Anda menelusuri barisnya per halaman.
-          </p>
-          <div class="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>Yang bisa Anda lakukan</th>
-                  <th>Di mana</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td>Memeriksa kolom, tipe, key, dan default</td>
-                  <td>Tampilan struktur tabel.</td>
-                </tr>
-                <tr>
-                  <td>Membaca baris dengan paging</td>
-                  <td>Tampilan data tabel.</td>
-                </tr>
-                <tr>
-                  <td>Memfilter dan mengurutkan tanpa menulis SQL</td>
-                  <td>Header kolom dan baris filter.</td>
-                </tr>
-                <tr>
-                  <td>Mengedit sel langsung di tempat</td>
-                  <td>Klik ganda sebuah sel di tampilan data, lalu terapkan perubahannya.</td>
-                </tr>
-                <tr>
-                  <td>Menambah, menggandakan, atau menghapus baris</td>
-                  <td>Kontrol baris dan menu klik kanan di tampilan data.</td>
+                  <td>
+                    File di komputer ini. Tidak perlu host, password, tunnel, atau SSL.
+                  </td>
                 </tr>
               </tbody>
             </table>
           </div>
           <p style="margin-top: 14px">
-            Sel yang diedit dan baris baru menunggu sampai Anda menekan <strong>Terapkan</strong>. Semuanya disimpan atau tidak sama sekali: jika satu gagal, tidak ada yang disimpan dan Badami menunjukkan yang mana. <strong>Buang</strong> membatalkan perubahan itu. Tabel MySQL tanpa transaksi, seperti MyISAM, adalah pengecualian dan tetap menyimpan perubahan yang dibuat sebelum kesalahan terjadi.
+            <strong>Open</strong> menghubungkan dan menampilkan tabel. <strong>New query</strong> menghubungkan dan memulai query. Tombol tiga titik berisi
+            <strong>Edit</strong>, <strong>Duplicate</strong>,
+            <strong>Disconnect</strong>, dan <strong>Delete</strong>. Duplikat punya pengaturan yang sama, tetapi tanpa password tersimpan. Menghapus koneksi tidak menyentuh database-nya, dan query tersimpannya tetap ada.
+          </p>
+
+          <h3 id="ssl-and-ssh-tunnels">SSL dan tunnel SSH</h3>
+          <p>
+            Jika database hanya bisa dijangkau dari dalam jaringan, aktifkan <strong>Use an SSH tunnel</strong> dan pilih salah satu <a
+            href="servers.html">server</a>. Badami masuk ke server itu dengan cara yang sama seperti untuk terminal. Host dan port database lalu diisi seperti yang dilihat server itu, jadi sering kali <code>localhost</code>. Jika port lokalnya sedang dipakai, Badami memilih port yang kosong.
           </p>
           <p>
-            Penghapusan baris tidak menunggu Terapkan. Badami meminta konfirmasi dulu, lalu baris langsung dihapus.
+            <strong>Use SSL and TLS</strong> mengenkripsi koneksi. Anda memilih seberapa ketat:
           </p>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Mode SSL</th>
+                  <th>Fungsinya</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Prefer</strong></td>
+                  <td>Mengenkripsi jika servernya bisa.</td>
+                </tr>
+                <tr>
+                  <td><strong>Require</strong></td>
+                  <td>Selalu mengenkripsi, tetapi tidak memeriksa siapa yang menjawab.</td>
+                </tr>
+                <tr>
+                  <td><strong>Verify CA</strong></td>
+                  <td>Juga memeriksa sertifikat.</td>
+                </tr>
+                <tr>
+                  <td><strong>Verify full</strong></td>
+                  <td>Juga memeriksa nama host. Tidak bisa dengan tunnel SSH.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h3 id="passwords">Password</h3>
           <p>
-            Baris pada tabel tanpa primary key tidak bisa dibedakan satu sama lain, jadi Anda tidak bisa mengedit atau menghapusnya di sini. Anda tetap bisa menambah baris, atau mengubah tabel dengan query.
+            Password disimpan di keychain sistem Anda, bukan di database Badami. Anda juga bisa mengambilnya dari brankas dengan <strong>Use a credential</strong>. Jika tidak ada password tersimpan, Badami memintanya saat Anda terhubung, dan hanya menyimpannya jika Anda mengaktifkan <strong>Save to keychain</strong>.
+          </p>
+          <p>Di Linux, Badami belum bisa memakai keychain, jadi kata sandi hanya disimpan sampai Anda keluar dari aplikasi.</p>
+
+          <h3 id="lost-connections">Koneksi terputus</h3>
+          <p>
+            Saat koneksi terputus, tab, SQL, dan perubahan yang belum Anda simpan tetap terbuka. Tekan <strong>Reconnect</strong> untuk melanjutkan.
+          </p>
+
+          <div class="note">
+            <div>
+              <strong>Database Local Dev</strong>
+              <p>
+                Di <a href="local-dev.html">Local Dev</a>, tekan <strong>Add to Database</strong> pada MariaDB. Koneksinya lalu muncul di sini, tanpa perlu mengetik apa pun kecuali root punya password.
+              </p>
+            </div>
+          </div>
+
+          <h2 id="browsing-objects">Tabel dan baris</h2>
+          <p>
+            Koneksi yang terbuka punya tiga tampilan: <strong>Tables</strong>,
+            <strong>Query</strong>, dan <strong>Diagram</strong>. Sidebar menampilkan tabel dan view dari database atau schema yang dipilih. Klik salah satunya untuk melihat barisnya. Tab <strong>Objects</strong> menampilkan semuanya beserta jumlah baris, ukuran, dan lainnya.
+          </p>
+
+          <figure class="shot">
+            <img class="on-light" src="../../assets/screenshots/database.webp" width="2160" height="1350" loading="lazy" alt="Tabel orders di Shop local, dengan daftar tabel di kiri serta Import dan Export di atas" />
+            <img class="on-dark" src="../../assets/screenshots/database-dark.webp" width="2160" height="1350" loading="lazy" alt="Tabel orders di Shop local, dengan daftar tabel di kiri serta Import dan Export di atas" />
+          </figure>
+
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Yang bisa Anda lakukan</th>
+                  <th>Caranya</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Mengurutkan</td>
+                  <td>Klik header kolom. Klik lagi untuk membalik urutannya.</td>
+                </tr>
+                <tr>
+                  <td>Memfilter</td>
+                  <td>
+                    Tekan tombol filter lalu pilih kolom, kondisi, dan nilai.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Membuka halaman baris</td>
+                  <td>
+                    Pakai panah di kanan bawah. Satu halaman berisi 50, 100, 500, atau 1.000 baris.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Mengedit sel</td>
+                  <td>
+                    Klik lalu ketik. <code>Enter</code> menyelesaikan, <code>Tab</code> pindah ke sel berikutnya, dan <code>Esc</code> membiarkannya seperti semula.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Menambah atau menyalin baris</td>
+                  <td>
+                    Tekan <strong>Add row</strong>, atau klik kanan sebuah baris dan pilih
+                    <strong>Clone row</strong>.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Mengisi sel dengan NULL</td>
+                  <td>Klik kanan sel itu dan pilih <strong>Set NULL</strong>.</td>
+                </tr>
+                <tr>
+                  <td>Menyalin baris sebagai SQL</td>
+                  <td>Klik kanan baris itu dan pilih <strong>Copy as SQL</strong>.</td>
+                </tr>
+                <tr>
+                  <td>Menghapus baris</td>
+                  <td>Centang barisnya lalu tekan tombol hapus, atau klik kanan salah satunya.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h3 id="reviewing-changes">Meninjau dan menyimpan perubahan</h3>
+          <p>Sel yang diedit dan baris baru menunggu dulu. Bilah di bawah menghitung jumlahnya:</p>
+          <ol class="steps">
+            <li>
+              Tekan <strong>Review and save</strong>. Anda melihat setiap baris dengan nilai lama dan barunya.
+            </li>
+            <li>
+              Tekan <strong>Save</strong> untuk menulis semuanya, atau <strong>Keep editing</strong> untuk kembali.
+            </li>
+            <li>Untuk membuang semuanya, tekan <strong>Undo all</strong> di bilah itu.</li>
+          </ol>
+          <p>
+            Semuanya disimpan sekaligus. Jika satu perubahan gagal, tidak ada yang disimpan dan Badami menunjukkan barisnya. Tabel MySQL tanpa transaksi, seperti MyISAM, adalah pengecualian dan tetap menyimpan perubahan yang dibuat sebelum kesalahan terjadi.
+          </p>
+          <p>Penghapusan baris tidak menunggu. Badami bertanya dulu, lalu baris langsung dihapus.</p>
+          <p>
+            Baris pada tabel tanpa primary key tidak bisa dibedakan satu sama lain, jadi Anda tidak bisa mengedit atau menghapusnya di sini. Anda tetap bisa menambah baris, atau mengubah tabel dengan query. Nilai biner juga tidak bisa diedit di sini.
           </p>
 
           <h2 id="query-editor">Editor query</h2>
           <p>
-            Setiap query terbuka di tabnya sendiri, sehingga Anda dapat menyimpan beberapa pernyataan berdampingan dan berpindah di antaranya. Hasil muncul di bawah editor, dan hasil eksekusi terakhir tetap ada sampai Anda menjalankan yang lain.
+            Setiap query punya tabnya sendiri. Hasil muncul di bawah editor, dengan satu tombol untuk setiap pernyataan jika Anda menjalankan beberapa. Eksekusi berhenti di pernyataan pertama yang gagal.
           </p>
           <div class="table-scroll">
             <table>
               <thead>
                 <tr>
                   <th>Aksi</th>
-                  <th>Caranya</th>
+                  <th>Tombol</th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
-                  <td>Menjalankan skrip</td>
-                  <td>
-                    Tombol jalankan, atau pintasan papan tik yang biasa di platform Anda. Skrip berhenti di pernyataan pertama yang gagal.
-                  </td>
+                  <td>Menjalankan semuanya</td>
+                  <td><strong>Run</strong>, <code>⌘↵</code></td>
                 </tr>
                 <tr>
-                  <td>Menghentikan query yang sedang berjalan</td>
-                  <td>
-                    Tombol <strong>Stop</strong>. Query juga dibatalkan di server.
-                  </td>
+                  <td>Menjalankan SQL yang dipilih saja</td>
+                  <td><strong>Run selection</strong>, <code>⇧⌘↵</code></td>
                 </tr>
                 <tr>
-                  <td>Tab query baru</td>
-                  <td><code>Cmd+T</code>.</td>
+                  <td>Menghentikan query yang berjalan, juga di server</td>
+                  <td><strong>Stop</strong></td>
                 </tr>
                 <tr>
-                  <td>Menutup tab</td>
-                  <td><code>Cmd+W</code>.</td>
+                  <td>Menampilkan rencana eksekusi tanpa menjalankan query</td>
+                  <td><strong>Explain</strong>, <code>⌘E</code></td>
                 </tr>
                 <tr>
-                  <td>Membuka kembali tab query yang Anda tutup</td>
-                  <td><code>Cmd+Shift+T</code>.</td>
+                  <td>Menyimpan query dengan nama</td>
+                  <td><strong>Save</strong>, <code>⌘S</code></td>
+                </tr>
+                <tr>
+                  <td>Membuka query tersimpan</td>
+                  <td><strong>Saved</strong></td>
                 </tr>
                 <tr>
                   <td>Melihat apa yang pernah Anda jalankan</td>
-                  <td>Panel riwayat query.</td>
+                  <td><strong>History</strong></td>
+                </tr>
+                <tr>
+                  <td>Mencari dan mengganti di dalam SQL</td>
+                  <td><code>⌘F</code></td>
+                </tr>
+                <tr>
+                  <td>Tab query baru</td>
+                  <td><code>⌘T</code></td>
+                </tr>
+                <tr>
+                  <td>Menutup tab</td>
+                  <td><code>⌘W</code></td>
+                </tr>
+                <tr>
+                  <td>Membuka kembali tab query yang Anda tutup</td>
+                  <td><code>⇧⌘T</code></td>
                 </tr>
               </tbody>
             </table>
           </div>
           <p style="margin-top: 14px">
-            Hasil menampilkan hingga 1.000 baris per pernyataan. Ekspor hasilnya untuk mendapatkan semua baris.
-          </p>
-
-          <h2 id="schema-changes">Perubahan schema</h2>
-          <p>
-            Tabel dan kolom dapat dibuat, diubah, dan dihapus dari antarmuka. Pernyataan yang akan dijalankan aplikasi ditampilkan sebelum dieksekusi, sehingga perubahan tidak pernah diterapkan tanpa sepengetahuan Anda.
+            Di Windows dan Linux, baca ⌘ sebagai Ctrl. Query tersimpan bisa dimasukkan ke folder, dan juga tampil di bawah koneksi Anda di halaman Database.
           </p>
           <p>
-            Menghapus tabel atau menghapus semua barisnya meminta konfirmasi dulu dan menyebutkan nama koneksi serta tabelnya.
-          </p>
-
-          <h2 id="export-and-import">Ekspor dan impor</h2>
-          <p>
-            Anda bisa mengekspor tabel atau hasil query sebagai CSV atau JSON, dan satu atau beberapa tabel sebagai SQL. SQL bisa diekspor dengan atau tanpa datanya, dan dikompresi. Mengekspor query akan menjalankannya lagi, sehingga file berisi semua baris, bukan hanya yang tampil di layar.
-          </p>
-          <p>
-            Anda bisa mengimpor file CSV ke dalam tabel, atau menjalankan file SQL. Untuk CSV, Anda memilih pemisah dan kolom mana masuk ke mana. Sebelum file SQL dijalankan, Badami menampilkan jumlah pernyataannya serta tabel mana yang akan dihapus atau dikosongkan.
-          </p>
-          <p>
-            Anda juga memilih apa yang terjadi jika ada yang gagal: berhenti, atau lewati lalu lanjutkan. Saat impor CSV berhenti, semuanya dibatalkan. Saat impor SQL berhenti, impor dibatalkan di PostgreSQL dan SQLite, tetapi di MySQL dan MariaDB pernyataan yang sudah dijalankan tetap berlaku.
-          </p>
-
-          <h2 id="project-scoping">Cakupan per proyek</h2>
-          <p>
-            Sebuah koneksi dapat dilekatkan ke proyek, yang menambahkan tab Database di dalam proyek tersebut sehingga database yang relevan hanya berjarak satu klik saat Anda mengerjakannya.
+            Hasil menampilkan hingga 1.000 baris per pernyataan. Untuk mendapatkan semuanya, tekan
+            <strong>Export</strong> di atas hasil dan pilih <strong>CSV</strong> atau
+            <strong>JSON</strong>. Query lalu dijalankan lagi. <strong>SQL INSERT</strong>
+            hanya mengekspor baris yang tampil.
           </p>
 
           <div class="note warn">
             <div>
-              <strong>Pernyataan destruktif tidak dijalankan di sandbox</strong>
+              <strong>Editor menjalankan apa yang Anda tulis</strong>
               <p>
-                Editor mengirim apa yang Anda tulis. <code>DROP</code> atau
-                <code>DELETE</code> tanpa <code>WHERE</code> langsung dijalankan, terhadap koneksi apa pun yang sedang dipilih. Periksa nama koneksi sebelum menjalankan apa pun yang menghancurkan data.
+                Perintah <code>DROP</code>, atau <code>DELETE</code> tanpa
+                <code>WHERE</code>, langsung berjalan tanpa pertanyaan. Periksa nama koneksi di bagian atas sebelum menjalankan sesuatu yang menghapus data.
               </p>
             </div>
           </div>
+
+          <h2 id="schema-changes">Struktur tabel</h2>
+          <p>
+            Klik kanan sebuah tabel dan pilih <strong>View structure</strong>, atau tekan
+            <code>⌘D</code> di tabel yang terbuka. Anda melihat kolom, indeks, dan foreign key-nya, dan bisa menambah atau menghapusnya. Yang Anda tambahkan menunggu sampai <strong>Review and save</strong>, yang menampilkan SQL-nya lebih dulu. Menghapus sesuatu menampilkan SQL-nya dan bertanya dulu. Untuk mengubah kolom yang sudah ada, tulis query.
+          </p>
+          <p>
+            <strong>Create table</strong> memandu Anda mengisi nama, kolom, serta indeks dan key, lalu menampilkan SQL sebelum dijalankan. SQLite hanya bisa menetapkan foreign key saat tabel dibuat.
+          </p>
+          <p>
+            <strong>Delete all rows</strong> dan <strong>Drop table</strong> ada di menu klik kanan tabel. Keduanya bertanya dulu dan menyebutkan nama koneksi serta tabelnya.
+          </p>
+
+          <h2 id="diagram">Diagram</h2>
+          <p>
+            <strong>Diagram</strong> menggambar tabel di sebuah database beserta foreign key di antaranya. Seret tabel ke tempat yang Anda inginkan, dan Badami mengingatnya. <strong>Auto layout</strong> menatanya untuk Anda,
+            <strong>Fit</strong> menampilkan semuanya, dan <strong>Export SVG</strong> menyimpannya sebagai gambar. Diagram hanya menampilkan tabel, tidak bisa mengubahnya.
+          </p>
+
+          <h2 id="export-and-import">Ekspor dan impor</h2>
+          <p>
+            <strong>Export</strong> di bagian atas menulis tabel atau query sebagai CSV atau JSON, atau satu maupun beberapa tabel sebagai SQL. Untuk SQL, pilih <strong>Include data</strong>
+            dan <strong>Compress (.gz)</strong> sesuai kebutuhan.
+          </p>
+          <p>
+            <strong>Import</strong> membaca file CSV ke dalam tabel yang sudah ada, atau menjalankan file SQL, termasuk yang dikompresi. Untuk CSV, Anda memilih pemisah dan kolom mana masuk ke mana. Sebelum file SQL dijalankan, Badami menampilkan jumlah pernyataannya serta tabel mana yang akan dihapus atau dikosongkan.
+          </p>
+          <p>
+            Anda juga memilih apa yang terjadi jika ada yang gagal: berhenti, atau lewati lalu lanjutkan. Saat impor CSV berhenti, semuanya dibatalkan, kecuali di tabel MySQL tanpa transaksi. Saat impor SQL berhenti, impor dibatalkan di PostgreSQL dan SQLite, tetapi di MySQL dan MariaDB pernyataan yang sudah dijalankan tetap berlaku.
+          </p>
+          <p>
+            Impor atau ekspor yang lama bisa terus berjalan sambil Anda mengerjakan hal lain. Tekan
+            <strong>Hide</strong>, dan bagian atas jendela menampilkan kemajuannya.
+          </p>
+
+          <h2 id="project-scoping">Koneksi di dalam proyek</h2>
+          <p>
+            Pilih <strong>Project</strong> di formulir koneksi, dan koneksi itu juga tampil di tab <strong>Databases</strong> proyek tersebut. Koneksi yang Anda tambahkan di sana langsung menjadi milik proyek itu.
+          </p>
         </div>
       </div>
     </main>

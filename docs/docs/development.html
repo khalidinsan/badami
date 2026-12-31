@@ -4,35 +4,9 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Development · Badami</title>
-    <meta name="description" content="Set up Badami for development, build release bundles, and publish a release." />
+    <meta name="description" content="Set up Badami for development, run the tests, publish a release, and update this website." />
     <link rel="icon" href="../assets/icon.png" />
     <link rel="stylesheet" href="../assets/site.css" />
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     
     
     <!-- seo:start -->
@@ -45,17 +19,17 @@
     <meta property="og:locale" content="en_US" />
     <meta property="og:locale:alternate" content="id_ID" />
     <meta property="og:title" content="Development · Badami" />
-    <meta property="og:description" content="Set up Badami for development, build release bundles, and publish a release." />
+    <meta property="og:description" content="Set up Badami for development, run the tests, publish a release, and update this website." />
     <meta property="og:url" content="https://khalidinsan.github.io/badami/docs/development.html" />
-    <meta property="og:image" content="https://khalidinsan.github.io/badami/assets/logo.png" />
+    <meta property="og:image" content="https://khalidinsan.github.io/badami/assets/social.png" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Development · Badami" />
-    <meta name="twitter:description" content="Set up Badami for development, build release bundles, and publish a release." />
-    <meta name="twitter:image" content="https://khalidinsan.github.io/badami/assets/logo.png" />
-    <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+    <meta name="twitter:description" content="Set up Badami for development, run the tests, publish a release, and update this website." />
+    <meta name="twitter:image" content="https://khalidinsan.github.io/badami/assets/social.png" />
+    <meta name="theme-color" content="#e8effc" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#070d1c" media="(prefers-color-scheme: dark)" />
     <script type="application/ld+json">
-      {"@context": "https://schema.org", "@type": "TechArticle", "name": "Badami", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux", "url": "https://khalidinsan.github.io/badami/docs/development.html", "description": "Set up Badami for development, build release bundles, and publish a release.", "license": "https://github.com/khalidinsan/badami/blob/main/LICENSE", "codeRepository": "https://github.com/khalidinsan/badami", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "headline": "Development · Badami", "inLanguage": "en"}
+      {"@context": "https://schema.org", "@type": "TechArticle", "name": "Badami", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux", "url": "https://khalidinsan.github.io/badami/docs/development.html", "description": "Set up Badami for development, run the tests, publish a release, and update this website.", "license": "https://github.com/khalidinsan/badami/blob/main/LICENSE", "codeRepository": "https://github.com/khalidinsan/badami", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "headline": "Development · Badami", "inLanguage": "en"}
     </script>
     <script>
       // Applies the stored theme before first paint, so there is no flash of the
@@ -89,29 +63,36 @@
         <nav class="docs-nav" aria-label="Docs">
           <p>Start here</p>
           <ul>
-            <li><a href="index.html">Overview</a></li>
-            <li><a href="install.html">Install</a></li>
+            <li><a href="index.html"><img src="../assets/tiles/home.webp" alt="" />Overview</a></li>
+            <li><a href="install.html"><img src="../assets/tiles/about.webp" alt="" />Install</a></li>
           </ul>
-          <p>Modules</p>
+          <p>Work</p>
           <ul>
-            <li><a href="projects.html">Projects and pages</a></li>
-            <li><a href="tasks.html">Tasks</a></li>
-            <li><a href="planning.html">Planning and Today</a></li>
-            <li><a href="servers.html">Servers</a></li>
-            <li><a href="credentials.html">Credential vault</a></li>
-            <li><a href="api.html">REST API tool</a></li>
-            <li><a href="database.html">Database client</a></li>
-            <li><a href="ai.html">AI assistant</a></li>
-            <li><a href="insights.html">Stats and search</a></li>
-            <li><a href="sync.html">Sync</a></li>
-            <li><a href="local-dev.html">Local Dev</a></li>
+            <li><a href="quick-add.html"><img src="../assets/tiles/shelf.webp" alt="" />Quick add and Shelf</a></li>
+            <li><a href="tasks.html"><img src="../assets/tiles/tasks.webp" alt="" />Tasks</a></li>
+            <li><a href="planning.html"><img src="../assets/tiles/planning.webp" alt="" />Planning and Today</a></li>
+            <li><a href="projects.html"><img src="../assets/tiles/projects.webp" alt="" />Projects and pages</a></li>
+            <li><a href="insights.html"><img src="../assets/tiles/stats.webp" alt="" />Statistics and search</a></li>
+          </ul>
+          <p>Build</p>
+          <ul>
+            <li><a href="servers.html"><img src="../assets/tiles/servers.webp" alt="" />Servers</a></li>
+            <li><a href="database.html"><img src="../assets/tiles/database.webp" alt="" />Database</a></li>
+            <li><a href="api.html"><img src="../assets/tiles/api.webp" alt="" />API</a></li>
+            <li><a href="local-dev.html"><img src="../assets/tiles/localdev.webp" alt="" />Local Dev</a></li>
+          </ul>
+          <p>Vault and AI</p>
+          <ul>
+            <li><a href="credentials.html"><img src="../assets/tiles/credentials.webp" alt="" />Credentials</a></li>
+            <li><a href="ai.html"><img src="../assets/tiles/ai.webp" alt="" />Badami AI</a></li>
           </ul>
           <p>Reference</p>
           <ul>
-            <li><a href="settings.html">Settings</a></li>
+            <li><a href="settings.html"><img src="../assets/tiles/settings.webp" alt="" />Settings</a></li>
+            <li><a href="sync.html"><img src="../assets/tiles/sync.webp" alt="" />Sync</a></li>
             <li><a href="shortcuts.html">Keyboard shortcuts</a></li>
           </ul>
-          <p>Building</p>
+          <p>Working on Badami</p>
           <ul>
             <li><a href="development.html" aria-current="page">Development</a></li>
             <li><a href="architecture.html">Architecture</a></li>
@@ -120,10 +101,8 @@
 
         <div class="docs-body">
           <h1>Development</h1>
-          <p class="sub">
-            Badami is a Tauri v2 app: a Rust backend, a React and TypeScript frontend, and
-            SQLite for storage.
-          </p>
+          <p class="sub">Badami is a Tauri 2 app: Rust on the desktop side, React and
+          TypeScript in the windows, and SQLite for your data.</p>
 
           <h2 id="requirements">Requirements</h2>
           <div class="table-scroll">
@@ -137,15 +116,15 @@
               <tbody>
                 <tr>
                   <td>Node.js</td>
-                  <td>20 LTS or newer</td>
+                  <td>20.19 or newer. Of version 22, you need 22.12 or newer.</td>
                 </tr>
                 <tr>
                   <td>Rust</td>
-                  <td>stable, 1.77 or newer</td>
+                  <td>1.94. A dependency (sqlx 0.7) does not compile with newer versions yet.</td>
                 </tr>
                 <tr>
                   <td>Tauri CLI</td>
-                  <td>v2, installed through the project's npm scripts</td>
+                  <td>2, comes with <code>npm install</code></td>
                 </tr>
               </tbody>
             </table>
@@ -155,12 +134,13 @@
           <p>macOS and Linux:</p>
           <pre><code>curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 source "$HOME/.cargo/env"
-rustup update stable</code></pre>
+rustup toolchain install 1.94.0</code></pre>
           <p>
-            On Windows, run
-            <a href="https://win.rustup.rs/">rustup-init.exe</a> and also install the
-            Microsoft C++ Build Tools with the <em>Desktop development with C++</em>
-            workload.
+            On Windows, run <a
+            href="https://win.rustup.rs/">rustup-init.exe</a> and also install
+            the Microsoft C++ Build Tools with the <em>Desktop development
+            with C++</em> workload. Then install Rust 1.94.0 with the last
+            command above.
           </p>
 
           <h3 id="platform-packages">Platform packages</h3>
@@ -171,121 +151,195 @@ rustup update stable</code></pre>
 sudo apt install -y \
   libwebkit2gtk-4.1-dev libssl-dev \
   libayatana-appindicator3-dev librsvg2-dev \
-  patchelf pkg-config</code></pre>
+  patchelf pkg-config xdg-utils</code></pre>
 
           <h2 id="run-from-source">Run from source</h2>
           <pre><code>git clone https://github.com/khalidinsan/badami.git
 cd badami
+rustup override set 1.94.0
 npm install
 npm run tauri dev</code></pre>
           <p>
-            The first run compiles the Rust crates and takes a few minutes. Later runs are
-            incremental. The frontend also has a browser-only dev server at
-            <code>npm run dev</code>, which is useful for layout work but has no Tauri
-            commands available.
+            The first run compiles the Rust crates and takes a few minutes.
+            Later runs only compile what changed.
+          </p>
+          <div class="note warn">
+            <div>
+              <strong>It opens your real data</strong>
+              <p>
+                A development build uses the same data folder as the
+                installed app, and updates the database when you add a
+                migration. Make a copy of the folder before you work on
+                the database.
+              </p>
+            </div>
+          </div>
+          <figure class="shot">
+            <img class="on-light" src="../assets/screenshots/home.webp" width="2160" height="1350" loading="lazy" alt="The main window of Badami with the Home page" />
+            <img class="on-dark" src="../assets/screenshots/home-dark.webp" width="2160" height="1350" loading="lazy" alt="The main window of Badami with the Home page" />
+            <figcaption>The main window, here with example data</figcaption>
+          </figure>
+          <p>
+            <code>npm run dev</code> only starts the web server that the
+            windows load their pages from. The pages need Tauri, so they don't
+            work in a normal browser.
+          </p>
+
+          <h2 id="scripts">Scripts</h2>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Command</th>
+                  <th>What it does</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>npm run tauri dev</code></td>
+                  <td>Runs the app and reloads it when you change something</td>
+                </tr>
+                <tr>
+                  <td><code>npm run build</code></td>
+                  <td>Checks the types and builds the pages and the browser extension</td>
+                </tr>
+                <tr>
+                  <td><code>npm run build:extension</code></td>
+                  <td>Builds only the browser extension, for Chromium browsers and for Firefox</td>
+                </tr>
+                <tr>
+                  <td><code>npm test</code></td>
+                  <td>Runs the tests of the app</td>
+                </tr>
+                <tr>
+                  <td><code>npm run test:extension</code></td>
+                  <td>Runs the tests of the extension</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p>
+            The built extension goes to
+            <code>src-tauri/resources/browser-extension/</code>, and is not in
+            Git.
           </p>
 
           <h2 id="tests">Tests</h2>
-          <pre><code># Rust
-cd src-tauri && cargo test --lib
+          <pre><code># Types
+npx tsc --noEmit -p .
 
-# Frontend
+# App
 npm test
 
-# Types
-npx tsc --noEmit</code></pre>
+# Browser extension
+npm run test:extension
+
+# Rust
+cd src-tauri && cargo test --lib</code></pre>
           <p>
-            A few Rust tests read real machine state, such as whether a MariaDB server
-            currently holds a datadir, and a few need a live install to copy from. Those
-            are marked <code>#[ignore]</code> and run on demand:
+            Some Rust tests need more than your computer, such as a Linux
+            server, a sync server, or a MySQL, MariaDB, or PostgreSQL server.
+            They are marked <code>#[ignore]</code> and read the address from a
+            variable. Run them by name:
           </p>
-          <pre><code>cd src-tauri && cargo test --lib -- --ignored</code></pre>
+          <pre><code>cd src-tauri
+BADAMI_TEST_POSTGRES=postgresql://user:password@127.0.0.1/postgres \
+  cargo test --lib db_tests::postgres -- --ignored</code></pre>
+          <p>
+            The Python scripts in <code>extension/test/</code> try the built
+            extension in a real browser. They need Playwright.
+          </p>
 
           <h2 id="build-release-bundles">Build release bundles</h2>
-          <pre><code># Only needed to produce signed updater artifacts
-# export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/badami.key)"
-# export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
-
+          <pre><code>export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/badami.key)"
+export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
 npm run tauri build</code></pre>
+          <p>
+            The key signs the files for the in-app updater. Without the key,
+            turn those files off:
+          </p>
+          <pre><code>npm run tauri build -- --config '{"bundle":{"createUpdaterArtifacts":false}}'</code></pre>
           <p>Bundles land in <code>src-tauri/target/release/bundle/</code>:</p>
           <div class="table-scroll">
             <table>
               <thead>
                 <tr>
                   <th>Platform</th>
-                  <th>Artifacts</th>
+                  <th>Files</th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
                   <td>macOS</td>
-                  <td><code>.dmg</code>, <code>.app</code>, plus <code>.app.tar.gz</code> when updater artifacts are on</td>
+                  <td>
+                    <code>.dmg</code>, <code>.app</code>, and
+                    <code>.app.tar.gz</code> for the updater
+                  </td>
                 </tr>
                 <tr>
                   <td>Windows</td>
-                  <td>NSIS <code>.exe</code> and <code>.msi</code></td>
+                  <td><code>-setup.exe</code> and <code>.msi</code></td>
                 </tr>
                 <tr>
                   <td>Linux</td>
-                  <td><code>.deb</code>, <code>.AppImage</code>, <code>.rpm</code></td>
+                  <td><code>.deb</code>, <code>.AppImage</code>, and <code>.rpm</code></td>
                 </tr>
               </tbody>
             </table>
           </div>
 
           <h2 id="publishing-a-release">Publishing a release</h2>
+          <ol class="steps">
+            <li>
+              Set the new version in <code>package.json</code>,
+              <code>src-tauri/tauri.conf.json</code>, and
+              <code>src-tauri/Cargo.toml</code>. All three have to be the
+              same. The two lock files have the version too. New features
+              raise the middle number, a fix raises the last one.
+            </li>
+            <li>Commit, then push a tag with the same version:
+          <pre><code>git tag vX.Y.Z
+git push origin vX.Y.Z</code></pre>
+            </li>
+          </ol>
           <p>
-            Version numbers live in three files and must stay in sync. A new feature phase
-            bumps the minor version, a fix bumps the patch version.
+            The tag starts <a
+            href="https://github.com/khalidinsan/badami/blob/main/.github/workflows/release.yml">the
+            release workflow</a>. It builds for macOS on Apple Silicon, Linux,
+            and Windows, publishes a GitHub release, and uploads
+            <code>latest.json</code>, which the in-app updater reads.
           </p>
-          <div class="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>File</th>
-                  <th>Field</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td><code>package.json</code></td>
-                  <td><code>"version"</code></td>
-                </tr>
-                <tr>
-                  <td><code>src-tauri/tauri.conf.json</code></td>
-                  <td><code>"version"</code></td>
-                </tr>
-                <tr>
-                  <td><code>src-tauri/Cargo.toml</code></td>
-                  <td><code>version</code></td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <p style="margin-top: 14px">
-            The About page reads the version through Tauri, so it never needs editing by
-            hand. Pushing a tag runs
-            <a href="https://github.com/khalidinsan/badami/blob/main/.github/workflows/release.yml"
-              >the release workflow</a
-            >, which builds on macOS, Ubuntu, and Windows, publishes a GitHub Release, and
-            uploads <code>latest.json</code> for the in-app updater:
-          </p>
-          <pre><code>git tag v1.16.0
-git push origin v1.16.0</code></pre>
           <p>
-            The workflow needs a <code>TAURI_SIGNING_PRIVATE_KEY</code> secret, and
-            optionally <code>TAURI_SIGNING_PRIVATE_KEY_PASSWORD</code>. Without the key,
-            updater artifacts cannot be produced.
+            The workflow needs the secret
+            <code>TAURI_SIGNING_PRIVATE_KEY</code>, and
+            <code>TAURI_SIGNING_PRIVATE_KEY_PASSWORD</code> when the key has a
+            password. The builds are not notarized by Apple.
+          </p>
+
+          <h2 id="this-website">This website</h2>
+          <p>
+            The site is plain HTML in <code>docs/</code>. Edit the English
+            pages and put the Indonesian text in <code>scripts/i18n/</code>.
+            Never edit <code>docs/id/</code>, because the first script makes
+            it again. Then run these in this order:
+          </p>
+          <pre><code>python3 scripts/build-docs-i18n.py     # the Indonesian pages
+python3 scripts/build-docs-seo.py      # head tags and the sitemap
+python3 scripts/build-docs-search.py   # the search index</code></pre>
+          <p>
+            Commit what they write. A push to <code>main</code> that changes
+            <code>docs/</code> publishes the site.
           </p>
 
           <h2 id="conventions">Conventions</h2>
           <ul>
-            <li>TypeScript runs in strict mode; the build fails on type errors.</li>
-            <li>Database access goes through Kysely, not raw SQL, outside migrations.</li>
-            <li>State lives in Zustand stores, one per domain.</li>
-            <li>IDs are UUID v4 and timestamps are ISO strings.</li>
-            <li>Icons come from Lucide React, never emoji.</li>
+            <li>TypeScript is strict, and the build fails on type errors.</li>
+            <li>Read and write the database with Kysely, in <code>src/db/queries/</code>.</li>
+            <li>Shared state is in Zustand stores, one for each area.</li>
+            <li>IDs are UUID v4 and times are ISO strings.</li>
+            <li>Icons come from Lucide, never emoji.</li>
           </ul>
+          <p>Where everything is: <a href="architecture.html">Architecture</a>.</p>
         </div>
       </div>
     </main>

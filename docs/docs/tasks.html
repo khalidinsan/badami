@@ -4,35 +4,9 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Tasks · Badami</title>
-    <meta name="description" content="How the Badami task manager works: smart lists, filters, subtasks, recurrence, reminders, and the board view." />
+    <meta name="description" content="How tasks work in Badami: lists, filters, steps, repeating tasks, reminders, and the board." />
     <link rel="icon" href="../assets/icon.png" />
     <link rel="stylesheet" href="../assets/site.css" />
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     
     
     <!-- seo:start -->
@@ -45,17 +19,17 @@
     <meta property="og:locale" content="en_US" />
     <meta property="og:locale:alternate" content="id_ID" />
     <meta property="og:title" content="Tasks · Badami" />
-    <meta property="og:description" content="How the Badami task manager works: smart lists, filters, subtasks, recurrence, reminders, and the board view." />
+    <meta property="og:description" content="How tasks work in Badami: lists, filters, steps, repeating tasks, reminders, and the board." />
     <meta property="og:url" content="https://khalidinsan.github.io/badami/docs/tasks.html" />
-    <meta property="og:image" content="https://khalidinsan.github.io/badami/assets/logo.png" />
+    <meta property="og:image" content="https://khalidinsan.github.io/badami/assets/social.png" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Tasks · Badami" />
-    <meta name="twitter:description" content="How the Badami task manager works: smart lists, filters, subtasks, recurrence, reminders, and the board view." />
-    <meta name="twitter:image" content="https://khalidinsan.github.io/badami/assets/logo.png" />
-    <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+    <meta name="twitter:description" content="How tasks work in Badami: lists, filters, steps, repeating tasks, reminders, and the board." />
+    <meta name="twitter:image" content="https://khalidinsan.github.io/badami/assets/social.png" />
+    <meta name="theme-color" content="#e8effc" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#070d1c" media="(prefers-color-scheme: dark)" />
     <script type="application/ld+json">
-      {"@context": "https://schema.org", "@type": "TechArticle", "name": "Badami", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux", "url": "https://khalidinsan.github.io/badami/docs/tasks.html", "description": "How the Badami task manager works: smart lists, filters, subtasks, recurrence, reminders, and the board view.", "license": "https://github.com/khalidinsan/badami/blob/main/LICENSE", "codeRepository": "https://github.com/khalidinsan/badami", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "headline": "Tasks · Badami", "inLanguage": "en"}
+      {"@context": "https://schema.org", "@type": "TechArticle", "name": "Badami", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux", "url": "https://khalidinsan.github.io/badami/docs/tasks.html", "description": "How tasks work in Badami: lists, filters, steps, repeating tasks, reminders, and the board.", "license": "https://github.com/khalidinsan/badami/blob/main/LICENSE", "codeRepository": "https://github.com/khalidinsan/badami", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "headline": "Tasks · Badami", "inLanguage": "en"}
     </script>
     <script>
       // Applies the stored theme before first paint, so there is no flash of the
@@ -92,29 +66,36 @@
         <nav class="docs-nav" aria-label="Docs">
           <p>Start here</p>
           <ul>
-            <li><a href="index.html">Overview</a></li>
-            <li><a href="install.html">Install</a></li>
+            <li><a href="index.html"><img src="../assets/tiles/home.webp" alt="" />Overview</a></li>
+            <li><a href="install.html"><img src="../assets/tiles/about.webp" alt="" />Install</a></li>
           </ul>
-          <p>Modules</p>
+          <p>Work</p>
           <ul>
-            <li><a href="projects.html">Projects and pages</a></li>
-            <li><a href="tasks.html" aria-current="page">Tasks</a></li>
-            <li><a href="planning.html">Planning and Today</a></li>
-            <li><a href="servers.html">Servers</a></li>
-            <li><a href="credentials.html">Credential vault</a></li>
-            <li><a href="api.html">REST API tool</a></li>
-            <li><a href="database.html">Database client</a></li>
-            <li><a href="ai.html">AI assistant</a></li>
-            <li><a href="insights.html">Stats and search</a></li>
-            <li><a href="sync.html">Sync</a></li>
-            <li><a href="local-dev.html">Local Dev</a></li>
+            <li><a href="quick-add.html"><img src="../assets/tiles/shelf.webp" alt="" />Quick add and Shelf</a></li>
+            <li><a href="tasks.html" aria-current="page"><img src="../assets/tiles/tasks.webp" alt="" />Tasks</a></li>
+            <li><a href="planning.html"><img src="../assets/tiles/planning.webp" alt="" />Planning and Today</a></li>
+            <li><a href="projects.html"><img src="../assets/tiles/projects.webp" alt="" />Projects and pages</a></li>
+            <li><a href="insights.html"><img src="../assets/tiles/stats.webp" alt="" />Statistics and search</a></li>
+          </ul>
+          <p>Build</p>
+          <ul>
+            <li><a href="servers.html"><img src="../assets/tiles/servers.webp" alt="" />Servers</a></li>
+            <li><a href="database.html"><img src="../assets/tiles/database.webp" alt="" />Database</a></li>
+            <li><a href="api.html"><img src="../assets/tiles/api.webp" alt="" />API</a></li>
+            <li><a href="local-dev.html"><img src="../assets/tiles/localdev.webp" alt="" />Local Dev</a></li>
+          </ul>
+          <p>Vault and AI</p>
+          <ul>
+            <li><a href="credentials.html"><img src="../assets/tiles/credentials.webp" alt="" />Credentials</a></li>
+            <li><a href="ai.html"><img src="../assets/tiles/ai.webp" alt="" />Badami AI</a></li>
           </ul>
           <p>Reference</p>
           <ul>
-            <li><a href="settings.html">Settings</a></li>
+            <li><a href="settings.html"><img src="../assets/tiles/settings.webp" alt="" />Settings</a></li>
+            <li><a href="sync.html"><img src="../assets/tiles/sync.webp" alt="" />Sync</a></li>
             <li><a href="shortcuts.html">Keyboard shortcuts</a></li>
           </ul>
-          <p>Building</p>
+          <p>Working on Badami</p>
           <ul>
             <li><a href="development.html">Development</a></li>
             <li><a href="architecture.html">Architecture</a></li>
@@ -122,66 +103,103 @@
         </nav>
 
         <div class="docs-body">
-          <h1>Tasks</h1>
+          <h1><img src="../assets/tiles/tasks.webp" alt="" />Tasks</h1>
           <p class="sub">
-            One list that holds everything: a fast inbox, projects, labels, subtasks,
-            deadlines, repeating work, and reminders.
+            Everything you have to do in one place, with projects, labels, steps, due
+            dates, repeats, and reminders.
           </p>
 
-          <h2 id="the-sidebar">The sidebar</h2>
+          <figure class="shot">
+            <img class="on-light" src="../assets/screenshots/tasks.webp" width="2160" height="1350" loading="lazy" alt="The Tasks page with its lists on the left and the tasks grouped by project" />
+            <img class="on-dark" src="../assets/screenshots/tasks-dark.webp" width="2160" height="1350" loading="lazy" alt="The Tasks page with its lists on the left and the tasks grouped by project" />
+          </figure>
+
+          <h2 id="the-sidebar">The lists on the left</h2>
           <p>
-            The left column is how you slice the same list. Selecting anything there
-            filters the view; <strong>All Tasks</strong> at the top clears every filter.
+            The left column has ready-made lists. Choosing one replaces your search and
+            filters. <strong>All tasks</strong> shows
+            everything again. The button left of the view switch hides the
+            column.
           </p>
-
           <div class="table-scroll">
             <table>
               <thead>
                 <tr>
-                  <th>Entry</th>
-                  <th>What it selects</th>
+                  <th>Name</th>
+                  <th>What it shows</th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
-                  <td><strong>Inbox</strong></td>
-                  <td>Tasks with no project and no due date.</td>
+                  <td>
+                    <strong>Inbox</strong>
+                  </td>
+                  <td>
+                    Tasks with no project and no due date.
+                  </td>
                 </tr>
                 <tr>
-                  <td><strong>Starred</strong></td>
-                  <td>Tasks you marked with the star.</td>
+                  <td>
+                    <strong>Starred</strong>
+                  </td>
+                  <td>
+                    Tasks you marked with the star.
+                  </td>
                 </tr>
                 <tr>
-                  <td><strong>Today</strong></td>
-                  <td>Due today.</td>
+                  <td>
+                    <strong>Today</strong>
+                  </td>
+                  <td>
+                    Due today.
+                  </td>
                 </tr>
                 <tr>
-                  <td><strong>Tomorrow</strong></td>
-                  <td>Due tomorrow.</td>
+                  <td>
+                    <strong>Tomorrow</strong>
+                  </td>
+                  <td>
+                    Due tomorrow.
+                  </td>
                 </tr>
                 <tr>
-                  <td><strong>Next 7 Days</strong></td>
-                  <td>Due within the coming week.</td>
+                  <td>
+                    <strong>Next 7 days</strong>
+                  </td>
+                  <td>
+                    Due in the seven days after today.
+                  </td>
                 </tr>
                 <tr>
-                  <td><strong>Overdue</strong></td>
-                  <td>Past their due date and not finished.</td>
+                  <td>
+                    <strong>Overdue</strong>
+                  </td>
+                  <td>
+                    Past their due date and not finished.
+                  </td>
                 </tr>
                 <tr>
-                  <td><strong>Projects</strong></td>
-                  <td>Collapsible list of active projects. Click one to filter to it.</td>
+                  <td>
+                    <strong>Projects</strong>
+                  </td>
+                  <td>
+                    Your active projects. Click one to see only its tasks.
+                  </td>
                 </tr>
                 <tr>
-                  <td><strong>Labels</strong></td>
-                  <td>Collapsible list of labels, with their color. Click to filter.</td>
+                  <td>
+                    <strong>Labels</strong>
+                  </td>
+                  <td>
+                    Your labels, with their color. Click one to see only its tasks.
+                  </td>
                 </tr>
               </tbody>
             </table>
           </div>
           <p style="margin-top: 14px">
-            Each smart list shows a count badge. The badge counts root tasks that are not
-            finished, while the list itself has no status restriction, so a badge can read
-            lower than the number of rows you see once you hide completed work.
+            The number beside a list counts only open tasks. The list itself can also show
+            finished ones, until you press <strong>Hide done</strong>.
           </p>
 
           <h2 id="working-with-a-task">Working with a task</h2>
@@ -195,52 +213,102 @@
               </thead>
               <tbody>
                 <tr>
-                  <td>Add a task</td>
-                  <td>Type in the input at the top and press Enter, or press <code>n</code> to jump to it.</td>
-                </tr>
-                <tr>
-                  <td>Change status</td>
                   <td>
-                    Click the checkbox. It cycles To Do, In Progress, Done, and back. A
-                    cancelled task also returns to To Do when clicked.
+                    Add a task
+                  </td>
+                  <td>
+                    Type in the field at the top and press Enter, or press <code>N</code> to jump
+                    to it. The task gets the project, label, or day of the list you are
+                    in.
                   </td>
                 </tr>
                 <tr>
-                  <td>Add a subtask</td>
-                  <td>Hover a row and click <strong>+</strong>, or use the row menu. Enter adds, Escape cancels.</td>
-                </tr>
-                <tr>
-                  <td>Open the detail panel</td>
-                  <td>Click the task. Escape closes it.</td>
-                </tr>
-                <tr>
-                  <td>Reorder</td>
-                  <td>Drag a row, but only while the sort is set to <strong>Manual</strong>.</td>
-                </tr>
-                <tr>
-                  <td>Move to another project</td>
-                  <td>Drag the task onto a project in the sidebar or onto a project group header.</td>
-                </tr>
-                <tr>
-                  <td>Right-click a row</td>
                   <td>
-                    Mark done or reopen, star, select, move to a project, add a subtask,
-                    or delete. Deleting asks first and includes the subtasks.
+                    Add a task from any app
+                  </td>
+                  <td>
+                    Use <a href="quick-add.html">Quick add</a>.
+                    It also understands the day, project, and priority in what you type.
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    Change the status
+                  </td>
+                  <td>
+                    Click the circle. It goes from To do to Doing, to Done, and back to To
+                    do. A cancelled task goes back to To do.
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    Open a task
+                  </td>
+                  <td>
+                    Click its title. Escape closes it.
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    Add a step
+                  </td>
+                  <td>
+                    Point at a row and click
+                    <code>+</code>, or use its menu.
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    Change the order
+                  </td>
+                  <td>
+                    Drag a row. This works while the sort is <strong>Manual</strong>.
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    Move to another project
+                  </td>
+                  <td>
+                    Drag the row onto a project on the left or onto another group, also
+                    with the sort on <strong>Manual</strong>. The menu can do it
+                    at any time.
                   </td>
                 </tr>
               </tbody>
             </table>
           </div>
 
-          <h3 id="the-detail-panel">The detail panel</h3>
+          <h3 id="the-menu">The menu of a task</h3>
           <p>
-            Clicking a task opens a panel on the right with everything about it: an
-            editable title, a notes editor, and a properties section you can show or hide.
+            Right-click a task, or click its three dots. At the top are <strong>Done</strong>,
+            <strong>Star</strong>, and <strong>Focus</strong>, which starts
+            the <a href="planning.html#pomodoro">focus timer</a>. Below you can set the status, priority, due date, labels,
+            and project, add a step, select the task, or delete it.
           </p>
           <p>
-            Changes save themselves. The top of the panel shows whether they are being
-            saved, are saved, or could not be saved. If the notes were changed in another
-            window in the meantime, you choose which version to keep.
+            After a change from the menu, and after you finish a task, a message
+            offers <strong>Undo</strong>. Deleting asks first, because
+            the task and its steps are gone for good.
+          </p>
+
+          <h3 id="the-detail-panel">The detail panel</h3>
+
+          <figure class="shot">
+            <img class="on-light" src="../assets/screenshots/task-detail.webp" width="2160" height="1350" loading="lazy" alt="An open task with its properties, steps, and notes" />
+            <img class="on-dark" src="../assets/screenshots/task-detail-dark.webp" width="2160" height="1350" loading="lazy" alt="An open task with its properties, steps, and notes" />
+          </figure>
+          <p>
+            A task opens in a panel on the right. It has the title, the properties, the
+            steps, and the notes. The arrows at the top make it a full page. The three dots
+            have <strong>Hide properties</strong>. At the bottom, <strong>Start focus</strong> starts the timer and opens the Today
+            window, and
+            <strong>Mark done</strong> finishes the task.
+          </p>
+          <p>
+            Changes save themselves, and the top of the panel says so. If the notes were
+            changed in another window in the meantime, you choose <strong>Use the other</strong>
+            or <strong>Keep mine</strong>.
           </p>
           <div class="table-scroll">
             <table>
@@ -252,94 +320,117 @@
               </thead>
               <tbody>
                 <tr>
-                  <td>Status</td>
-                  <td>To Do, In Progress, Done, Cancelled</td>
-                </tr>
-                <tr>
-                  <td>Priority</td>
-                  <td>None, Low, Medium, High, Urgent</td>
-                </tr>
-                <tr>
-                  <td>Project</td>
-                  <td>No project, or any project</td>
-                </tr>
-                <tr>
-                  <td>Due date and time</td>
-                  <td>A date, plus an optional time</td>
-                </tr>
-                <tr>
-                  <td>Estimate</td>
                   <td>
-                    Free text that accepts <code>45m</code>, <code>2h</code>, or
-                    <code>1h 30m</code>. A bare number is read as minutes.
+                    Status, at the top
+                  </td>
+                  <td>
+                    To do, Doing, Done, Cancelled
                   </td>
                 </tr>
                 <tr>
-                  <td>Recurrence</td>
-                  <td>No repeat, every day, every week, weekdays, or every month</td>
+                  <td>
+                    <strong>Project</strong>
+                  </td>
+                  <td>
+                    No project, or one of your projects
+                  </td>
                 </tr>
                 <tr>
-                  <td>Labels</td>
-                  <td>Any number of labels</td>
+                  <td>
+                    <strong>Due</strong>
+                  </td>
+                  <td>
+                    A date and, if you want, a time
+                  </td>
                 </tr>
                 <tr>
-                  <td>Reminders</td>
-                  <td>A list of date and time pairs; each can be removed</td>
+                  <td>
+                    <strong>Reminder</strong>
+                  </td>
+                  <td>
+                    One or more moments. See
+                    <a href="#reminders">reminders</a>
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    <strong>Repeats</strong>
+                  </td>
+                  <td>
+                    Every day, weekdays, every week on the days you choose, or every
+                    month
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    <strong>Priority</strong>
+                  </td>
+                  <td>
+                    Urgent, High, Medium, Low, None
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    <strong>Estimate</strong>
+                  </td>
+                  <td>
+                    How long it takes, such as
+                    <code>45m</code>, <code>2h</code>, or <code>1h 30m</code>.
+                    A number alone is minutes.
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    <strong>Labels</strong>
+                  </td>
+                  <td>
+                    As many as you like. Type a new name to create one.
+                  </td>
                 </tr>
               </tbody>
             </table>
           </div>
-          <p style="margin-top: 14px">
-            The bottom of the panel lists subtasks, and it is resizable by dragging its
-            edge.
-          </p>
 
-          <h2 id="subtasks">Subtasks</h2>
+          <h2 id="subtasks">Steps</h2>
           <p>
-            Subtasks nest inside their parent and can be collapsed. Nesting stops at three
-            levels: once a task is two levels deep, the option to add another child is no
-            longer offered.
+            Steps are smaller tasks inside a task. The list shows how many are done, and
+            the arrow before a task opens them. A step can have steps of its own, but those
+            can't.
           </p>
           <p>
-            Completing a task also completes the open subtasks underneath it. Cancelled
-            ones stay cancelled. Reopening a parent brings back only the parent; the
-            children stay done.
+            Finishing a task also finishes its open steps. Cancelled ones stay cancelled.
+            If you reopen the task, its steps stay done.
           </p>
 
           <h2 id="repeating-tasks">Repeating tasks</h2>
           <p>
-            Give a task a recurrence rule, and completing it creates the next one. Its
-            date is the first one the rule produces after both the due date and today, so
-            a task you finish late does not come back in the past. Without a due date, the
-            rule counts from today.
+            When you finish a repeating task, Badami makes the next one. Its date comes
+            after both the due date and today, so a task you finish late does not come back
+            in the past. Without a due date, it counts from today.
           </p>
           <p>
-            The new task carries over the title, notes, priority, project, due time,
-            estimate, and nesting, and it is linked back to the task it came from. Labels,
-            subtasks, and reminders are not copied. A monthly task on the 31st falls on
-            the last day of a shorter month.
-          </p>
-          <p>
-            The presets cover daily, weekly, weekdays, and monthly. The rule is stored as
-            a standard calendar string, so it survives a round trip through sync.
+            The next one has the same title, notes, priority, project, time, and estimate.
+            The star, labels, steps, and reminders are not copied. A monthly task on the
+            31st falls on the last day of a shorter month.
           </p>
 
           <h2 id="reminders">Reminders</h2>
           <p>
-            Add one or more date and time pairs to a task. Badami checks for due reminders
-            once a minute and raises an operating system notification, so it works whether
-            or not the window is in front. A reminder is marked as sent once it fires, and
-            the panel shows that next to it.
+            If a task has a due time, you can choose <strong>On time</strong> or 15 minutes, 30 minutes, 1 hour, or 1 day
+            before. <strong>Pick
+            a date and time</strong> works for every task, also one without a due
+            date.
+          </p>
+          <p>
+            Badami looks for reminders once a minute and shows a notification of your
+            system. If that is not allowed, the reminder appears in the app. Reminders are
+            also kept behind the bell at the top. Finished and cancelled tasks don't remind
+            you.
           </p>
           <p>
             Badami has to be running, but its window can be closed to the system tray.
-            Reminders that came due while it was not running appear when you start it. If
-            Badami is not allowed to send notifications, they appear inside the app. Tasks
-            that are done or cancelled do not remind you.
-          </p>
-          <p>
-            Reminders are separate from due dates. A task can be due on Friday and remind
-            you on Thursday evening.
+            Reminders from the time it was off appear when you start it. More than three at
+            once become one message.
           </p>
 
           <h2 id="filtering-sorting-grouping">Filtering, sorting, grouping</h2>
@@ -348,63 +439,100 @@
               <thead>
                 <tr>
                   <th>Control</th>
-                  <th>Options</th>
+                  <th>What it does</th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
-                  <td>Search</td>
-                  <td>Matches task titles. It does not search notes.</td>
-                </tr>
-                <tr>
-                  <td>Filters</td>
                   <td>
-                    Status, priority, project, and label chips, plus a due date range.
-                    <strong>Clear all</strong> resets them.
+                    <strong>Search tasks</strong>
+                  </td>
+                  <td>
+                    Looks in the titles of tasks, not in their notes or steps.
                   </td>
                 </tr>
                 <tr>
-                  <td>Sort</td>
-                  <td>Manual, Due Date, Priority, Title, Date Created</td>
+                  <td>
+                    <strong>Filter</strong>
+                  </td>
+                  <td>
+                    One status, priority, project, and label at a time, and a range of due
+                    dates.
+                  </td>
                 </tr>
                 <tr>
-                  <td>Group by</td>
-                  <td>No grouping, or by project. Groups act as drop targets for dragging.</td>
+                  <td>
+                    <strong>Sort</strong>
+                  </td>
+                  <td>
+                    By hand, due date, priority, title, or date created.
+                  </td>
                 </tr>
                 <tr>
-                  <td>Hide done</td>
-                  <td>Toggles finished tasks in and out of the list.</td>
+                  <td>
+                    <strong>By project</strong>
+                  </td>
+                  <td>
+                    Groups the list by project, or not at all. Only in the
+                    list.
+                  </td>
                 </tr>
                 <tr>
-                  <td>View</td>
-                  <td>List or board.</td>
+                  <td>
+                    <strong>Hide done</strong>
+                  </td>
+                  <td>
+                    Hides finished and cancelled tasks.
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    <strong>Board</strong> and <strong>List</strong>
+                  </td>
+                  <td>
+                    Switches the view.
+                  </td>
                 </tr>
               </tbody>
             </table>
           </div>
           <p style="margin-top: 14px">
-            Filters, sort, grouping, and view choice are not saved. They reset the next
-            time the app starts.
+            Everything that is on shows as a chip above the tasks. Click its <code>x</code> to take it
+            away, or <strong>Clear all</strong>. These choices
+            are not saved, so they are back to normal the next time Badami starts.
           </p>
 
-          <h2 id="board-view">Board view</h2>
+          <h2 id="board-view">The board</h2>
+
+          <figure class="shot">
+            <img class="on-light" src="../assets/screenshots/board.webp" width="2160" height="1350" loading="lazy" alt="The board with the columns To do, Doing, Done, and Cancelled" />
+            <img class="on-dark" src="../assets/screenshots/board-dark.webp" width="2160" height="1350" loading="lazy" alt="The board with the columns To do, Doing, Done, and Cancelled" />
+          </figure>
           <p>
-            The board has four fixed columns: To Do, In Progress, Done, and Cancelled.
-            Drag a card into another column to change its status. A quick click selects the
-            task instead of dragging it.
+            The board has four columns: To do, Doing, Done, and Cancelled. Drag a card to
+            another column to change its status. Click a card to open it.
           </p>
 
-          <h2 id="labels">Labels</h2>
+          <h2 id="labels">Managing labels</h2>
           <p>
-            <strong>Manage labels</strong> opens a dialog where you can add a label with a
-            name and color, and delete the ones you no longer use. Deleting a label removes
-            it from every task that carried it; the tasks themselves stay.
+            The tag button at the top right opens <strong>Manage labels</strong>. There you add a label with a name
+            and color, rename or recolor it, and delete it. Badami says how many tasks use a
+            label before it goes. The tasks stay.
+          </p>
+
+          <h2 id="several-tasks">Several tasks at once</h2>
+          <p>
+            In the list, hold <code>⌘</code> or
+            <code>⇧</code> and click tasks, or choose
+            <strong>Select</strong> in the menu of one. A bar appears with <strong>Complete</strong>,
+            <strong>Move</strong>, <strong>Priority</strong>, and
+            <strong>Delete</strong>. Steps can't be selected.
           </p>
 
           <h2 id="keyboard">Keyboard</h2>
           <p>
-            These work while the Tasks view is the one on screen, and they are ignored
-            while you are typing in a field.
+            These work on the Tasks page while no task is open and you are not typing. On
+            Windows and Linux, read ⌘ as Ctrl and ⇧ as Shift.
           </p>
           <div class="table-scroll">
             <table>
@@ -415,28 +543,73 @@
                 </tr>
               </thead>
               <tbody>
-                <tr><td><code>↓</code> / <code>↑</code></td><td>Move the selection between tasks.</td></tr>
-                <tr><td><code>d</code></td><td>Cycle the selected task's status.</td></tr>
-                <tr><td><code>s</code></td><td>Star or unstar the selected task.</td></tr>
-                <tr><td><code>Delete</code></td><td>Delete the selected task, after asking.</td></tr>
-                <tr><td><code>n</code></td><td>Focus the add task input.</td></tr>
-                <tr><td>Any letter</td><td>Also focuses the add task input.</td></tr>
-                <tr><td><code>Escape</code></td><td>Close the detail panel.</td></tr>
-                <tr><td><code>Enter</code></td><td>Submit the add input or a label name.</td></tr>
+                <tr>
+                  <td>
+                    <code>↓</code> <code>↑</code>
+                  </td>
+                  <td>
+                    Move between tasks
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    <code>Enter</code>
+                  </td>
+                  <td>
+                    Open the task
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    <code>D</code>
+                  </td>
+                  <td>
+                    Next status
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    <code>S</code>
+                  </td>
+                  <td>
+                    Star, or take the star away
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    <code>F</code>
+                  </td>
+                  <td>
+                    Start or stop focus
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    <code>⌫</code>
+                  </td>
+                  <td>
+                    Delete the task, after asking
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    <code>N</code>
+                  </td>
+                  <td>
+                    Go to the field for a new task. Any other letter does this too while
+                    no task has the focus.
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    <code>Esc</code>
+                  </td>
+                  <td>
+                    Close the open task
+                  </td>
+                </tr>
               </tbody>
             </table>
-          </div>
-
-          <div class="note">
-            <div>
-              <strong>Changing several tasks at once</strong>
-              <p>
-                In the list view, hold <code>Cmd</code> and click tasks, or right-click
-                one and choose <strong>Select</strong>. A bar appears with Complete, Move,
-                Priority, and Delete for all of them. It works on top-level tasks, not on
-                subtasks.
-              </p>
-            </div>
           </div>
         </div>
       </div>

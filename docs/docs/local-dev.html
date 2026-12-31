@@ -4,38 +4,9 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Local Dev · Badami</title>
-    <meta
-      name="description"
-      content="Run local *.test sites with Badami-owned nginx, PHP-FPM, MariaDB, Redis, and dnsmasq."
-    />
+    <meta name="description" content="Run PHP sites at .test addresses on your Mac, with nginx, PHP-FPM, MariaDB, Redis, and dnsmasq managed by Badami." />
     <link rel="icon" href="../assets/icon.png" />
     <link rel="stylesheet" href="../assets/site.css" />
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     
     
     <!-- seo:start -->
@@ -48,17 +19,17 @@
     <meta property="og:locale" content="en_US" />
     <meta property="og:locale:alternate" content="id_ID" />
     <meta property="og:title" content="Local Dev · Badami" />
-    <meta property="og:description" content="" />
+    <meta property="og:description" content="Run PHP sites at .test addresses on your Mac, with nginx, PHP-FPM, MariaDB, Redis, and dnsmasq managed by Badami." />
     <meta property="og:url" content="https://khalidinsan.github.io/badami/docs/local-dev.html" />
-    <meta property="og:image" content="https://khalidinsan.github.io/badami/assets/logo.png" />
+    <meta property="og:image" content="https://khalidinsan.github.io/badami/assets/social.png" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Local Dev · Badami" />
-    <meta name="twitter:description" content="" />
-    <meta name="twitter:image" content="https://khalidinsan.github.io/badami/assets/logo.png" />
-    <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+    <meta name="twitter:description" content="Run PHP sites at .test addresses on your Mac, with nginx, PHP-FPM, MariaDB, Redis, and dnsmasq managed by Badami." />
+    <meta name="twitter:image" content="https://khalidinsan.github.io/badami/assets/social.png" />
+    <meta name="theme-color" content="#e8effc" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#070d1c" media="(prefers-color-scheme: dark)" />
     <script type="application/ld+json">
-      {"@context": "https://schema.org", "@type": "TechArticle", "name": "Badami", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux", "url": "https://khalidinsan.github.io/badami/docs/local-dev.html", "description": "", "license": "https://github.com/khalidinsan/badami/blob/main/LICENSE", "codeRepository": "https://github.com/khalidinsan/badami", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "headline": "Local Dev · Badami", "inLanguage": "en"}
+      {"@context": "https://schema.org", "@type": "TechArticle", "name": "Badami", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux", "url": "https://khalidinsan.github.io/badami/docs/local-dev.html", "description": "Run PHP sites at .test addresses on your Mac, with nginx, PHP-FPM, MariaDB, Redis, and dnsmasq managed by Badami.", "license": "https://github.com/khalidinsan/badami/blob/main/LICENSE", "codeRepository": "https://github.com/khalidinsan/badami", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "headline": "Local Dev · Badami", "inLanguage": "en"}
     </script>
     <script>
       // Applies the stored theme before first paint, so there is no flash of the
@@ -92,29 +63,36 @@
         <nav class="docs-nav" aria-label="Docs">
           <p>Start here</p>
           <ul>
-            <li><a href="index.html">Overview</a></li>
-            <li><a href="install.html">Install</a></li>
+            <li><a href="index.html"><img src="../assets/tiles/home.webp" alt="" />Overview</a></li>
+            <li><a href="install.html"><img src="../assets/tiles/about.webp" alt="" />Install</a></li>
           </ul>
-          <p>Modules</p>
+          <p>Work</p>
           <ul>
-            <li><a href="projects.html">Projects and pages</a></li>
-            <li><a href="tasks.html">Tasks</a></li>
-            <li><a href="planning.html">Planning and Today</a></li>
-            <li><a href="servers.html">Servers</a></li>
-            <li><a href="credentials.html">Credential vault</a></li>
-            <li><a href="api.html">REST API tool</a></li>
-            <li><a href="database.html">Database client</a></li>
-            <li><a href="ai.html">AI assistant</a></li>
-            <li><a href="insights.html">Stats and search</a></li>
-            <li><a href="sync.html">Sync</a></li>
-            <li><a href="local-dev.html" aria-current="page">Local Dev</a></li>
+            <li><a href="quick-add.html"><img src="../assets/tiles/shelf.webp" alt="" />Quick add and Shelf</a></li>
+            <li><a href="tasks.html"><img src="../assets/tiles/tasks.webp" alt="" />Tasks</a></li>
+            <li><a href="planning.html"><img src="../assets/tiles/planning.webp" alt="" />Planning and Today</a></li>
+            <li><a href="projects.html"><img src="../assets/tiles/projects.webp" alt="" />Projects and pages</a></li>
+            <li><a href="insights.html"><img src="../assets/tiles/stats.webp" alt="" />Statistics and search</a></li>
+          </ul>
+          <p>Build</p>
+          <ul>
+            <li><a href="servers.html"><img src="../assets/tiles/servers.webp" alt="" />Servers</a></li>
+            <li><a href="database.html"><img src="../assets/tiles/database.webp" alt="" />Database</a></li>
+            <li><a href="api.html"><img src="../assets/tiles/api.webp" alt="" />API</a></li>
+            <li><a href="local-dev.html" aria-current="page"><img src="../assets/tiles/localdev.webp" alt="" />Local Dev</a></li>
+          </ul>
+          <p>Vault and AI</p>
+          <ul>
+            <li><a href="credentials.html"><img src="../assets/tiles/credentials.webp" alt="" />Credentials</a></li>
+            <li><a href="ai.html"><img src="../assets/tiles/ai.webp" alt="" />Badami AI</a></li>
           </ul>
           <p>Reference</p>
           <ul>
-            <li><a href="settings.html">Settings</a></li>
+            <li><a href="settings.html"><img src="../assets/tiles/settings.webp" alt="" />Settings</a></li>
+            <li><a href="sync.html"><img src="../assets/tiles/sync.webp" alt="" />Sync</a></li>
             <li><a href="shortcuts.html">Keyboard shortcuts</a></li>
           </ul>
-          <p>Building</p>
+          <p>Working on Badami</p>
           <ul>
             <li><a href="development.html">Development</a></li>
             <li><a href="architecture.html">Architecture</a></li>
@@ -122,264 +100,449 @@
         </nav>
 
         <div class="docs-body">
-          <h1>Local Dev</h1>
-          <p class="sub">
-            A complete local PHP stack on macOS: nginx, PHP-FPM in several versions,
-            MariaDB, Redis, and dnsmasq, all from binaries Badami installs and manages.
-            Nothing else has to be on the machine.
-          </p>
+          <h1><img src="../assets/tiles/localdev.webp" alt="" />Local Dev</h1>
+          <p class="sub">Run PHP sites on your Mac at addresses such as shop.test. Badami
+          starts and watches nginx, PHP-FPM in several versions, MariaDB, Redis, and
+          dnsmasq for you.</p>
 
           <div class="note">
             <div>
               <strong>macOS only</strong>
               <p>
-                Local Dev depends on macOS paths, launchd, and APFS. The module is hidden
-                on Windows and Linux.
+                Local Dev depends on how macOS runs services and finds
+                addresses. On Windows and Linux it is not in the sidebar.
               </p>
             </div>
           </div>
 
-          <h2 id="how-it-is-put-together">How it is put together</h2>
-          <p>
-            Everything Badami generates lives in one folder, so the stack is easy to
-            inspect and easy to remove:
-          </p>
-          <pre><code>~/Library/Application Support/Badami/local-dev/
-├── runtime/          binaries, one folder per role and version
-│   ├── nginx/1.25.4/
-│   ├── php/7.4/      php and php-fpm side by side
-│   ├── mariadb/10.11.6/
-│   ├── redis/7.4.7/
-│   └── dnsmasq/2.89/
-├── data/mariadb/     the database files
-├── config/valet/     tld, parks, per-site certificates
-├── config/php/74/    php.ini per version
-├── nginx/            nginx.conf, sites/*.conf
-├── fpm/              one pool per PHP version
-├── socks/            unix sockets nginx connects to
-├── pids/  logs/      runtime state
-└── valet-server/     the PHP router that maps a host to a site folder</code></pre>
+          <figure class="shot">
+            <img class="on-light" src="../assets/screenshots/local-dev.webp" width="2160" height="1350" loading="lazy" alt="The Services tab of Local Dev with every service running, and the list of sites beside it" />
+            <img class="on-dark" src="../assets/screenshots/local-dev-dark.webp" width="2160" height="1350" loading="lazy" alt="The Services tab of Local Dev with every service running, and the list of sites beside it" />
+          </figure>
 
-          <h2 id="install-a-runtime">Install a runtime</h2>
           <p>
-            Open <strong>Local Dev → Settings → Runtime</strong>. The card lists every role
-            and the versions installed for it, and marks which one is in use.
+            The page has four tabs: <strong>Services</strong>,
+            <strong>Sites</strong>, <strong>Doctor</strong>, and
+            <strong>Settings.</strong>
           </p>
-          <ol class="steps">
-            <li>
-              Choose <strong>Add version</strong>. PHP 8.x comes from
-              <a href="https://static-php.dev/">static-php-cli</a> and dnsmasq from a
-              Homebrew bottle; both are verified against a published checksum before
-              anything is unpacked.
-            </li>
-            <li>
-              Pick the version you want. It downloads, verifies, extracts, and then runs a
-              version check against the new binary before committing it.
-            </li>
-            <li>
-              Use <strong>Use</strong> on a row to switch which version a role runs, and
-              the bin icon to remove one you no longer need.
-            </li>
-          </ol>
-          <div class="note warn">
-            <div>
-              <strong>PHP 7.4 has no upstream build</strong>
-              <p>
-                static-php-cli starts at 8.0, and there is no other neutral source that
-                publishes a macOS arm64 build at a stable URL. Badami therefore reports
-                7.4 as unavailable for download rather than pointing at someone else's
-                server. If you need 7.4, build it yourself and place it under
-                <code>runtime/php/7.4/</code>.
-              </p>
-            </div>
-          </div>
 
-          <h2 id="sites">Sites</h2>
+          <h2 id="services">Services</h2>
           <p>
-            A <strong>parked</strong> folder serves every direct subfolder as a site, the
-            way a web root works. A <strong>linked</strong> site points at one specific
-            folder.
+            The card at the top says how things are and what you can do next.
+            <strong>Start everything</strong> starts the services one by one.
+            If one of them fails, the others still start, and the card shows
+            the reason with a button to fix it or to see the log.
           </p>
           <div class="table-scroll">
             <table>
               <thead>
                 <tr>
-                  <th>Action</th>
+                  <th>Part of the page</th>
+                  <th>What it does</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Switch on a row</td>
+                  <td>Starts or stops that service.</td>
+                </tr>
+                <tr>
+                  <td>Menu on a row</td>
+                  <td>
+                    <strong>Restart</strong>, <strong>Stop</strong> or
+                    <strong>Start</strong>, and <strong>Show
+                    log</strong>
+                  </td>
+                </tr>
+                <tr>
+                  <td>Menu at the top of the card</td>
+                  <td>
+                    Starts, restarts, or stops only the web services
+                    (nginx and PHP) or only the data services (MariaDB
+                    and Redis).
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>DNS</strong></td>
+                  <td>
+                    Shows if addresses such as shop.test work. When
+                    they don't, it has the button for the next step.
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>Web address</strong></td>
+                  <td>Shows the port of your sites, and switches between 8080 and 80.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p>
+            PHP versions that no site uses are folded away. Press <strong>Show
+            2 more</strong> to see them (the number depends on what you have).
+          </p>
+          <p>
+            The services keep running when you quit Badami. While Badami is
+            open, it starts a service again when it stops by itself, at most 5
+            times in 5 minutes. MariaDB is the exception: you get a message,
+            and you start it yourself after you have looked at its log.
+          </p>
+          <p>
+            You can also press <code>⌘K</code> anywhere in Badami and choose
+            <strong>Local Dev: Start stack</strong>, <strong>Local Dev: Stop
+            stack</strong>, or <strong>Local Dev: Open Doctor</strong>.
+          </p>
+
+          <h3 id="console">Console</h3>
+          <p>
+            The dark card <strong>What's happening</strong> is below the
+            services. It has three views:
+          </p>
+          <ul>
+            <li>
+              <strong>Events</strong>: what started, stopped, or failed
+              since you opened Badami.
+            </li>
+            <li>
+              <strong>Log</strong>: the log of one service. You can search
+              in it, show only errors and warnings, and turn
+              <strong>Follow</strong> on or off to get new lines as they are
+              written.
+            </li>
+            <li><strong>Problems</strong>: errors and warnings from the logs of all services.</li>
+          </ul>
+
+          <h2 id="install-a-runtime">Install a runtime</h2>
+          <p>
+            Badami keeps the programs in its own folder, one folder for each
+            version. You manage them in <strong>Local Dev → Settings →
+            Versions</strong>.
+          </p>
+          <ol class="steps">
+            <li>
+              Press <strong>Add version</strong>. The list has PHP 8.0 to
+              8.5 from <a href="https://static-php.dev/">static-php-cli</a>
+              and dnsmasq from Homebrew.
+            </li>
+            <li>
+              Press <strong>Install</strong> next to the version you want.
+              Badami downloads it, unpacks it, and runs it once to see that
+              it works. If that fails, nothing changes.
+            </li>
+            <li>
+              Press <strong>Use</strong> to change to another version, or
+              the bin to remove one. The only version of a program can't be
+              removed.
+            </li>
+          </ol>
+          <p>
+            The PHP version of your sites is set in another place: with
+            <strong>Default PHP</strong> in Settings, or for each site.
+          </p>
+          <div class="note warn">
+            <div>
+              <strong>Not everything can be downloaded in the app</strong>
+              <p>
+                nginx, Redis, and MariaDB are not in the list of version
+                2.1.0. When you have nginx or Redis from Homebrew, Badami
+                finds and uses it. MariaDB only runs when Badami's folder
+                already has both a version of it and database files, for
+                example from an earlier setup. PHP 7.4 is in the list, but
+                there is no download for it, so installing it fails.
+              </p>
+            </div>
+          </div>
+          <p>
+            dnsmasq is compared with its published checksum before it is
+            unpacked. The PHP downloads have none, and the list says so:
+            <strong>No checksum published</strong>.
+          </p>
+
+          <h2 id="sites">Sites</h2>
+          <p>Press <strong>Add site</strong> and choose what to add:</p>
+          <ul>
+            <li>
+              <strong>One project</strong>: one folder, with the name you
+              give it. The folder <code>shop</code> opens at
+              <code>shop.test</code>.
+            </li>
+            <li>
+              <strong>Folder of projects</strong>: every folder inside
+              becomes a site with its own name, also the ones you add later.
+              This is called parking. Hidden folders,
+              <code>node_modules</code>, and <code>vendor</code> are
+              skipped.
+            </li>
+          </ul>
+          <p>
+            Your files stay where they are and are not changed. In the
+            <strong>Sites</strong> tab, each site has these controls:
+          </p>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Control</th>
                   <th>Result</th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
-                  <td>Park a directory</td>
-                  <td>Every subfolder becomes <code>&lt;folder&gt;.test</code>.</td>
+                  <td>PHP version</td>
+                  <td>Gives this site its own version, or <strong>Default PHP</strong>.</td>
                 </tr>
                 <tr>
-                  <td>Link a project</td>
-                  <td>The project folder is served under its own name.</td>
+                  <td><strong>HTTPS</strong></td>
+                  <td>Makes a certificate for the site and serves it over HTTPS.</td>
                 </tr>
                 <tr>
-                  <td>Isolate PHP</td>
-                  <td>Pins one site to a specific PHP version through its own pool.</td>
+                  <td><strong>Open</strong></td>
+                  <td>Opens the site in your browser.</td>
                 </tr>
                 <tr>
-                  <td>Secure</td>
+                  <td>Menu</td>
                   <td>
-                    Issues a certificate from the local CA and serves the site over HTTPS.
+                    <strong>Open folder</strong>, <strong>Link to
+                    project</strong>, and for a site added with One
+                    project, <strong>Unlink site</strong>
                   </td>
                 </tr>
               </tbody>
             </table>
           </div>
+          <p>
+            To stop serving a whole folder, press <strong>Unpark</strong> in
+            the list <strong>Parked folders</strong>. A site that you link to
+            a project is also in that <a href="projects.html">project</a>, in
+            the section <strong>Local sites</strong>.
+          </p>
 
           <h2 id="http-and-https">HTTP and HTTPS</h2>
           <p>
-            By default nginx binds an unprivileged port, so nothing runs as root:
+            Your sites start on port 8080, which needs no password. The
+            addresses then have the port in them:
           </p>
           <div class="table-scroll">
             <table>
               <thead>
                 <tr>
-                  <th>Mode</th>
-                  <th>URL</th>
-                  <th>Requires admin</th>
+                  <th>Kind</th>
+                  <th>Address</th>
+                  <th>Mac password</th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
-                  <td>HTTP, default</td>
-                  <td><code>http://mysite.test:8080</code></td>
+                  <td>HTTP, as it starts</td>
+                  <td><code>http://shop.test:8080</code></td>
                   <td>No</td>
                 </tr>
                 <tr>
-                  <td>HTTPS, per site</td>
-                  <td><code>https://mysite.test:8443</code></td>
-                  <td>No</td>
+                  <td>HTTPS, for each site</td>
+                  <td><code>https://shop.test:8443</code></td>
+                  <td>Once, to trust the certificates</td>
                 </tr>
                 <tr>
                   <td>HTTP on port 80</td>
-                  <td><code>http://mysite.test</code></td>
-                  <td>Yes, once, to install a LaunchDaemon</td>
+                  <td><code>http://shop.test</code></td>
+                  <td>Each time nginx starts, or once with the helper</td>
                 </tr>
               </tbody>
             </table>
           </div>
-          <p style="margin-top: 14px">
-            Port 80 is optional. Installing it writes a Badami-owned LaunchDaemon behind
-            one admin prompt, and every config that daemon reads is rendered into a
-            root-owned folder and verified by hash before the daemon is loaded.
+          <p>
+            A site with HTTPS sends visitors from the HTTP address to the
+            HTTPS one. The HTTPS port stays 8443, also when HTTP uses port 80.
+          </p>
+
+          <h3 id="port-80">Port 80</h3>
+          <ol class="steps">
+            <li>
+              In <strong>Services</strong>, next to <strong>Web
+              address</strong>, press <strong>Use port 80</strong>.
+            </li>
+            <li>
+              In <strong>Settings → DNS and port 80 setup</strong>, choose
+              <strong>Port 80</strong> and press <strong>Set up</strong>.
+              This installs a small system helper, so macOS doesn't ask for
+              your password at every start.
+            </li>
+          </ol>
+          <p>
+            The helper reads its own copy of the configs, which only an admin
+            can change. After you change the PHP version or HTTPS of a site,
+            choose <strong>Copy the configs again</strong> in the same place
+            and press <strong>Copy configs</strong>.
           </p>
 
           <h3 id="trusting-the-local-ca">Trusting the local CA</h3>
           <p>
-            HTTPS works immediately, but browsers will warn until the local Certificate
-            Authority is trusted. <strong>Settings → TLS</strong> shows the exact command
-            it will run before the admin prompt appears, and the certificate is verified
-            against a hash computed in the app before the keychain sees it.
+            Badami signs the certificates of your sites with its own
+            certificate authority (CA). Browsers warn about them until your
+            Mac trusts it. Press <strong>Trust certificates</strong> in
+            <strong>Settings → HTTPS</strong>. You see the exact command
+            first, and then macOS asks for your password once. The private key
+            stays on your Mac.
           </p>
           <p>
-            Removing that trust is manual: use Keychain Access, or run
-            <code>security remove-trusted-cert</code> against the CA file.
+            A certificate is valid for 398 days. For a new one, turn HTTPS of
+            the site off and on again.
+          </p>
+          <p>
+            Badami doesn't take the trust away again. Use Keychain Access for
+            that and delete <strong>Badami Local Dev CA</strong> from the
+            System keychain.
           </p>
 
           <h2 id="dns-for-test">DNS for <code>*.test</code></h2>
           <p>
-            A resolver file alone is not working DNS: something has to answer on the port
-            it points at. Badami checks by resolving a random label, not by looking for a
-            file, and reports what it finds:
+            Two things make <code>shop.test</code> work: a resolver file that
+            tells macOS where to ask, and dnsmasq, which answers. Badami tests
+            this by looking up a random address. When another program already
+            answers, Badami uses that and starts nothing.
+          </p>
+          <p>
+            Set it up in <strong>Settings → DNS and port 80 setup</strong>,
+            under <strong>What to set up</strong>:
           </p>
           <div class="table-scroll">
             <table>
               <thead>
                 <tr>
-                  <th>Mode</th>
+                  <th>Choice</th>
                   <th>What happens</th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
-                  <td>Adopt</td>
-                  <td>An existing listener already answers for the TLD, so nothing is started.</td>
-                </tr>
-                <tr>
-                  <td>Badami dnsmasq</td>
-                  <td>Installs a dnsmasq LaunchDaemon that binds port 53. One admin prompt.</td>
-                </tr>
-                <tr>
-                  <td>High port</td>
-                  <td>Writes a resolver entry pointing at a non-privileged port, then runs dnsmasq unprivileged.</td>
-                </tr>
-                <tr>
-                  <td>Degraded</td>
+                  <td><strong>DNS without a helper</strong></td>
                   <td>
-                    No working DNS. The stack still runs and sites answer on
-                    <code>127.0.0.1:8080</code> with a Host header, and the Doctor tab
-                    explains how to fix it.
+                    Writes the resolver file and lets dnsmasq answer
+                    on a high port. macOS asks for your password once.
+                    Start with this one on a new Mac, and then press
+                    Start DNS in the Services tab.
                   </td>
+                </tr>
+                <tr>
+                  <td><strong>DNS</strong></td>
+                  <td>
+                    Installs a system helper that runs dnsmasq from
+                    the moment your Mac starts. It doesn't write the
+                    resolver file, so that file has to exist already.
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>DNS and port 80</strong></td>
+                  <td>Installs the DNS helper and the port 80 helper together.</td>
                 </tr>
               </tbody>
             </table>
           </div>
+          <p>
+            <strong>Only write the files</strong> makes the setup files and
+            shows the command, but installs nothing.
+          </p>
+          <p>
+            Without DNS, the services still run. Your sites then answer at
+            <code>http://127.0.0.1:8080</code> when the request has the right
+            <code>Host</code> header.
+          </p>
           <div class="note">
             <div>
               <strong>Secure DNS in the browser</strong>
               <p>
-                Chrome and Firefox can use DNS-over-HTTPS, which bypasses the resolver
-                file entirely. Turn it off for <code>*.test</code> if the system probe is
-                green but the browser cannot resolve your site.
+                Browsers can ask a DNS server on the internet and skip
+                your Mac. When Doctor says that site addresses work but
+                the browser can't find your site, turn off secure DNS in
+                the browser.
               </p>
             </div>
           </div>
 
-          <h2 id="your-database">Your database</h2>
+          <h2 id="doctor">Doctor</h2>
           <p>
-            MariaDB reads its files from <code>data/mariadb</code>. If you already have a
-            datadir elsewhere, <strong>Settings → Runtime → Database files</strong> can
-            move it in. On APFS the move is a clone, which shares blocks with the source
-            instead of copying them: an 11 GB datadir moves in about a second and uses
-            almost no extra disk.
+            <strong>Doctor</strong> checks site addresses, MariaDB, the nginx
+            config, the size of the logs, the certificates, and which ports
+            are in use. It only reads. It never starts a service or changes
+            your data.
           </p>
           <p>
-            The move verifies its work by hashing a sample of the copied files, always
-            including <code>ibdata1</code>, and compares both sides. The source folder is
-            never modified, so it stays available as a fallback until you delete it
-            yourself.
+            Some findings have a button that fixes them, such as
+            <strong>Repair DNS</strong> or <strong>Rebuild configs</strong>.
+            Press <strong>Check again</strong> to run the checks once more.
+            <strong>Recent events</strong> at the bottom lists starts, stops,
+            and crashes.
           </p>
 
-          <h2 id="safety-rules">Safety rules</h2>
-          <ul>
-            <li>
-              <strong>Nothing is deleted automatically.</strong> Moving data clones it;
-              removing a runtime version or a datadir is always an explicit action you
-              take.
-            </li>
-            <li>
-              <strong>A binary is only used if its hash matches</strong> the manifest
-              recorded when it was installed. A half-copied or altered file reads as
-              absent rather than as working.
-            </li>
-            <li>
-              <strong>Starting MariaDB twice on one datadir is refused.</strong> Two
-              servers writing the same InnoDB files is how databases get corrupted, so the
-              guard is a hard failure with an explanation.
-            </li>
-            <li>
-              <strong>Privileged config is verified by hash.</strong> Root-owned nginx and
-              dnsmasq configs are re-rendered, tokenized, checked against an allowlist,
-              staged, and hash-verified before launchd loads them.
-            </li>
-          </ul>
+          <h2 id="settings-tab">Settings tab</h2>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Section</th>
+                  <th>What is in it</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Versions</strong></td>
+                  <td>
+                    Installed programs, commands for the terminal, and
+                    the folder of the database files
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>Web address and PHP</strong></td>
+                  <td>
+                    <strong>HTTP port</strong>, <strong>Default
+                    PHP</strong>, <strong>Address ending</strong>
+                    (test, unless you change it), and <strong>Local IP
+                    address</strong>
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>DNS and port 80 setup</strong></td>
+                  <td>The system helpers and the resolver file, and how to remove them</td>
+                </tr>
+                <tr>
+                  <td><strong>HTTPS</strong></td>
+                  <td>The certificate authority and the sites that use HTTPS</td>
+                </tr>
+                <tr>
+                  <td><strong>Folders</strong></td>
+                  <td>Where everything is on your Mac</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p>
+            <strong>Save and apply</strong> writes the configs again and
+            restarts nginx if it is running. After you change the address
+            ending, run the DNS setup again.
+          </p>
+
+          <h2 id="your-database">Your database</h2>
+          <p>
+            MariaDB listens on <code>127.0.0.1:3306</code> and keeps its files
+            in <code>data/mariadb</code>. Badami doesn't make a new, empty
+            database there, and this version has no button to bring in
+            database files from another place.
+          </p>
+          <p>
+            While MariaDB runs, press <strong>Add to Database</strong> on its
+            row to get it as a connection in <a
+            href="database.html">Database</a>. Badami tries <code>root</code>
+            without a password first, and asks when that doesn't work. The
+            password goes to your keychain.
+          </p>
 
           <h2 id="command-line">Command line</h2>
           <p>
-            Badami keeps its binaries inside the app's own folder, so nothing is added to
-            your system and nothing collides with Homebrew or another tool. That also means
-            <code>php</code> and <code>mysql</code> are not found in a terminal until you ask
-            for them.
-          </p>
-          <p>
-            <strong>Settings → Runtime → Command line</strong> writes a small launcher for
-            each command and adds one marked block to your shell profile. Open a new
-            terminal afterwards, or run <code>source ~/.zshrc</code>.
+            Badami adds nothing to your terminal until you ask for it. Press
+            <strong>Add to PATH</strong> in <strong>Settings → Versions → In
+            the terminal</strong>. It writes a small launcher for each command
+            and adds one marked block to <code>~/.zshrc</code>, or to
+            <code>~/.bash_profile</code> when your shell is bash. Open a new
+            terminal afterwards.
           </p>
           <div class="table-scroll">
             <table>
@@ -392,11 +555,11 @@
               <tbody>
                 <tr>
                   <td><code>php</code></td>
-                  <td>The PHP version set as the default in Settings.</td>
+                  <td>The PHP version that is in use under Versions</td>
                 </tr>
                 <tr>
                   <td><code>php84</code>, <code>php74</code></td>
-                  <td>One launcher per installed version, so a specific one is always reachable.</td>
+                  <td>That version of PHP</td>
                 </tr>
                 <tr>
                   <td><code>mysql</code>, <code>mariadb</code></td>
@@ -404,35 +567,105 @@
                 </tr>
                 <tr>
                   <td><code>redis-cli</code></td>
-                  <td>The Redis client.</td>
+                  <td>The Redis client</td>
                 </tr>
               </tbody>
             </table>
           </div>
           <p>
-            The launchers pin PHP's ini file through <code>PHPRC</code>. PHP ignores
-            <code>PHP_INI_SCAN_DIR</code> for the CLI, so a bare path entry would run PHP
-            with no ini at all and none of the Badami settings would apply.
+            You only get commands for programs that are in Badami's own
+            folder. The PHP downloads from <strong>Add version</strong> are
+            made for websites and don't include the <code>php</code> command,
+            and only PHP 8.4 and 7.4 can have a launcher.
           </p>
           <p>
-            The block in your profile is delimited by markers. <strong>Remove from
-            PATH</strong> deletes exactly that block and the launchers, and touches nothing
-            else you have written there. Removing a runtime version later leaves the
-            launchers in place until you press <strong>Update launchers</strong>.
+            The PHP launchers use Badami's <code>php.ini</code>, so the limits
+            are the same as on your sites. After you add or remove a version,
+            press <strong>Update commands</strong>. <strong>Remove from
+            PATH</strong> deletes the launchers and that one block, and
+            nothing else in your profile.
           </p>
-        <h2 id="uninstall">Uninstall</h2>
+
+          <h2 id="how-it-is-put-together">How it is put together</h2>
+          <p>Everything is in one folder:</p>
+          <pre><code>~/Library/Application Support/Badami/local-dev/
+├── runtime/          programs, one folder for each version
+│   ├── manifest.json what is installed, with checksums
+│   └── php/8.4/      also nginx, mariadb, redis, dnsmasq
+├── data/mariadb/     the database files
+├── bin/              launchers for the terminal
+├── config/valet/     sites, parked folders, certificates
+├── config/php/84/    php.ini for each version
+├── nginx/            nginx.conf, sites/*.conf
+├── fpm/              one pool for each PHP version
+├── mariadb/          my.cnf
+├── dnsmasq/          dnsmasq.conf
+├── launchd/          setup files of the helpers
+├── socks/            sockets of PHP and MariaDB
+├── pids/  logs/      running processes and their logs
+└── valet-server/     finds the folder that belongs to an address</code></pre>
           <p>
-            <strong>Local Dev → Settings → LaunchDaemon</strong> reverses what Badami
-            installed: it removes only Badami-owned units and the staged config folder.
-            The resolver file is removed when it carries Badami's marker. If something
-            else wrote it, it is kept unless you confirm that it may go.
+            The helpers have their own copies in <code>/Library/Application
+            Support/Badami/local-dev-root/</code>, which only an admin can
+            change.
           </p>
-          <p>
-            To remove the whole stack afterwards, delete the folder shown at the top of
-            this page and the root-owned folder
-            <code>/Library/Application Support/Badami/local-dev-root/</code>. Certificates
-            you trusted must be removed from the keychain by hand, as described above.
-          </p>
+
+          <h2 id="safety-rules">Safety rules</h2>
+          <ul>
+            <li>
+              <strong>Badami never deletes your database files.</strong>
+              Removing a version or a site leaves them, and your project
+              folders, alone.
+            </li>
+            <li>
+              <strong>A changed program is not used.</strong> Badami keeps
+              the checksum of each program in its folder. When it no longer
+              matches, you are asked to remove that version and add it
+              again.
+            </li>
+            <li>
+              <strong>Two MariaDB servers never share the same
+              files.</strong> That would damage your databases, so Badami
+              checks before each start.
+            </li>
+            <li>
+              <strong>What runs as admin is checked first.</strong> Badami
+              refuses unsafe settings in the configs of the helpers, and
+              compares their checksums before macOS loads them.
+            </li>
+          </ul>
+
+          <h2 id="uninstall">Uninstall</h2>
+          <div class="note warn">
+            <div>
+              <strong>Save your databases first</strong>
+              <p>The database files are in the folder that you delete in step 4.</p>
+            </div>
+          </div>
+          <ol class="steps">
+            <li>
+              If you used it, press <strong>Remove from PATH</strong> in
+              <strong>Settings → Versions → In the terminal</strong>.
+            </li>
+            <li>
+              In <strong>Settings → DNS and port 80 setup → Remove the
+              setup</strong>, remove <strong>Both helpers</strong> and then
+              the <strong>Resolver file</strong>. If something else wrote
+              that file, Badami asks before it removes it.
+            </li>
+            <li>Press <strong>Stop everything</strong> in the Services tab.</li>
+            <li>
+              Quit Badami and delete <code>~/Library/Application
+              Support/Badami/local-dev/</code> and
+              <code>/Library/Application
+              Support/Badami/local-dev-root/</code>.
+            </li>
+            <li>
+              If you trusted the certificates, <a
+              href="#trusting-the-local-ca">take that away in Keychain
+              Access</a>.
+            </li>
+          </ol>
         </div>
       </div>
     </main>

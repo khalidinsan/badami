@@ -4,35 +4,9 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Architecture · Badami</title>
-    <meta name="description" content="How the Badami repository is laid out and which library handles each concern." />
+    <meta name="description" content="How the Badami repository is laid out, and how its windows, database, vault, sync, and browser link work." />
     <link rel="icon" href="../assets/icon.png" />
     <link rel="stylesheet" href="../assets/site.css" />
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
     
     
     <!-- seo:start -->
@@ -45,17 +19,17 @@
     <meta property="og:locale" content="en_US" />
     <meta property="og:locale:alternate" content="id_ID" />
     <meta property="og:title" content="Architecture · Badami" />
-    <meta property="og:description" content="How the Badami repository is laid out and which library handles each concern." />
+    <meta property="og:description" content="How the Badami repository is laid out, and how its windows, database, vault, sync, and browser link work." />
     <meta property="og:url" content="https://khalidinsan.github.io/badami/docs/architecture.html" />
-    <meta property="og:image" content="https://khalidinsan.github.io/badami/assets/logo.png" />
+    <meta property="og:image" content="https://khalidinsan.github.io/badami/assets/social.png" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Architecture · Badami" />
-    <meta name="twitter:description" content="How the Badami repository is laid out and which library handles each concern." />
-    <meta name="twitter:image" content="https://khalidinsan.github.io/badami/assets/logo.png" />
-    <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+    <meta name="twitter:description" content="How the Badami repository is laid out, and how its windows, database, vault, sync, and browser link work." />
+    <meta name="twitter:image" content="https://khalidinsan.github.io/badami/assets/social.png" />
+    <meta name="theme-color" content="#e8effc" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#070d1c" media="(prefers-color-scheme: dark)" />
     <script type="application/ld+json">
-      {"@context": "https://schema.org", "@type": "TechArticle", "name": "Badami", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux", "url": "https://khalidinsan.github.io/badami/docs/architecture.html", "description": "How the Badami repository is laid out and which library handles each concern.", "license": "https://github.com/khalidinsan/badami/blob/main/LICENSE", "codeRepository": "https://github.com/khalidinsan/badami", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "headline": "Architecture · Badami", "inLanguage": "en"}
+      {"@context": "https://schema.org", "@type": "TechArticle", "name": "Badami", "applicationCategory": "DeveloperApplication", "operatingSystem": "macOS, Windows, Linux", "url": "https://khalidinsan.github.io/badami/docs/architecture.html", "description": "How the Badami repository is laid out, and how its windows, database, vault, sync, and browser link work.", "license": "https://github.com/khalidinsan/badami/blob/main/LICENSE", "codeRepository": "https://github.com/khalidinsan/badami", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "headline": "Architecture · Badami", "inLanguage": "en"}
     </script>
     <script>
       // Applies the stored theme before first paint, so there is no flash of the
@@ -89,29 +63,36 @@
         <nav class="docs-nav" aria-label="Docs">
           <p>Start here</p>
           <ul>
-            <li><a href="index.html">Overview</a></li>
-            <li><a href="install.html">Install</a></li>
+            <li><a href="index.html"><img src="../assets/tiles/home.webp" alt="" />Overview</a></li>
+            <li><a href="install.html"><img src="../assets/tiles/about.webp" alt="" />Install</a></li>
           </ul>
-          <p>Modules</p>
+          <p>Work</p>
           <ul>
-            <li><a href="projects.html">Projects and pages</a></li>
-            <li><a href="tasks.html">Tasks</a></li>
-            <li><a href="planning.html">Planning and Today</a></li>
-            <li><a href="servers.html">Servers</a></li>
-            <li><a href="credentials.html">Credential vault</a></li>
-            <li><a href="api.html">REST API tool</a></li>
-            <li><a href="database.html">Database client</a></li>
-            <li><a href="ai.html">AI assistant</a></li>
-            <li><a href="insights.html">Stats and search</a></li>
-            <li><a href="sync.html">Sync</a></li>
-            <li><a href="local-dev.html">Local Dev</a></li>
+            <li><a href="quick-add.html"><img src="../assets/tiles/shelf.webp" alt="" />Quick add and Shelf</a></li>
+            <li><a href="tasks.html"><img src="../assets/tiles/tasks.webp" alt="" />Tasks</a></li>
+            <li><a href="planning.html"><img src="../assets/tiles/planning.webp" alt="" />Planning and Today</a></li>
+            <li><a href="projects.html"><img src="../assets/tiles/projects.webp" alt="" />Projects and pages</a></li>
+            <li><a href="insights.html"><img src="../assets/tiles/stats.webp" alt="" />Statistics and search</a></li>
+          </ul>
+          <p>Build</p>
+          <ul>
+            <li><a href="servers.html"><img src="../assets/tiles/servers.webp" alt="" />Servers</a></li>
+            <li><a href="database.html"><img src="../assets/tiles/database.webp" alt="" />Database</a></li>
+            <li><a href="api.html"><img src="../assets/tiles/api.webp" alt="" />API</a></li>
+            <li><a href="local-dev.html"><img src="../assets/tiles/localdev.webp" alt="" />Local Dev</a></li>
+          </ul>
+          <p>Vault and AI</p>
+          <ul>
+            <li><a href="credentials.html"><img src="../assets/tiles/credentials.webp" alt="" />Credentials</a></li>
+            <li><a href="ai.html"><img src="../assets/tiles/ai.webp" alt="" />Badami AI</a></li>
           </ul>
           <p>Reference</p>
           <ul>
-            <li><a href="settings.html">Settings</a></li>
+            <li><a href="settings.html"><img src="../assets/tiles/settings.webp" alt="" />Settings</a></li>
+            <li><a href="sync.html"><img src="../assets/tiles/sync.webp" alt="" />Sync</a></li>
             <li><a href="shortcuts.html">Keyboard shortcuts</a></li>
           </ul>
-          <p>Building</p>
+          <p>Working on Badami</p>
           <ul>
             <li><a href="development.html">Development</a></li>
             <li><a href="architecture.html" aria-current="page">Architecture</a></li>
@@ -120,98 +101,254 @@
 
         <div class="docs-body">
           <h1>Architecture</h1>
-          <p class="sub">
-            Where things live in the repository, and which library handles each concern.
-          </p>
+          <p class="sub">Where things are in the repository, which library does what, and
+          how the parts talk to each other.</p>
 
           <h2 id="repository-layout">Repository layout</h2>
           <pre><code>badami/
-├── src/                          frontend
-│   ├── routes/                   TanStack Router pages, file based
-│   ├── components/
-│   │   ├── ui/                   shadcn/ui primitives
-│   │   ├── local-dev/            the local stack UI
-│   │   ├── server/               SSH, SFTP, remote editor
-│   │   └── updater/              update checks
-│   ├── stores/                   Zustand, one store per domain
+├── src/                      the pages, in React
+│   ├── routes/               one folder for each page of the app
+│   ├── components/           the parts of each page
+│   │   ├── ui/               buttons, dialogs, menus, fields
+│   │   └── layout/           sidebar, tabs, notifications
+│   ├── stores/               shared state, one store for each area
 │   ├── db/
-│   │   ├── client.ts             libsql connection
-│   │   ├── migrations/           numbered SQL files
-│   │   └── queries/              Kysely query functions
-│   ├── hooks/
-│   ├── lib/                      utilities
-│   └── types/
-├── src-tauri/                    backend
-│   ├── src/commands/
-│   │   ├── local_dev/            supervisor, sites, runtime, doctor
-│   │   ├── ssh.rs  sftp.rs  ftp.rs
-│   │   ├── db*.rs                database client
-│   │   └── …
-│   ├── resources/local-dev/      PHP router and config templates
-│   └── tauri.conf.json           version, updater key and endpoint
-├── docs/                         this site
-└── plan-local-dev.md             Local Dev design document</code></pre>
+│   │   ├── client.ts         opens the database, lists the migrations
+│   │   ├── migrations/       numbered SQL files
+│   │   └── queries/          reading and writing with Kysely
+│   ├── hooks/  types/
+│   ├── lib/                  logic without a page
+│   │   ├── aiTools/          what Badami AI can do in the app
+│   │   ├── quickAdd/         reads the day, project, and priority
+│   │   └── passwordImport/   files of other password managers
+│   ├── main.tsx              start of every window but one
+│   └── quick-access.tsx      start of Quick Access
+├── src-tauri/                the desktop side, in Rust
+│   ├── src/
+│   │   ├── lib.rs            all commands, state, and startup
+│   │   ├── app_shell.rs      main window, tray, quitting
+│   │   ├── panel.rs          small windows over other apps
+│   │   ├── quick_add.rs
+│   │   ├── search_window.rs
+│   │   ├── quick_access/     finding and typing a login
+│   │   ├── browser/          the link to the browser extension
+│   │   ├── stored_files.rs   files in notes and on the Shelf
+│   │   └── commands/
+│   │       ├── db.rs         database and sync
+│   │       ├── db_*.rs       the database client
+│   │       ├── vault*.rs     the encrypted vault
+│   │       ├── ssh*.rs  sftp*.rs  ftp.rs
+│   │       ├── api.rs  ai.rs
+│   │       └── local_dev/
+│   ├── capabilities/         what each window may do
+│   ├── resources/            Local Dev templates, built extension
+│   └── tauri.conf.json
+├── extension/                the browser extension
+├── docs/                     this website
+└── scripts/                  builds the parts of the website</code></pre>
 
           <h2 id="tech-stack">Tech stack</h2>
           <div class="table-scroll">
             <table>
               <thead>
                 <tr>
-                  <th>Concern</th>
+                  <th>Part</th>
                   <th>Library</th>
                 </tr>
               </thead>
               <tbody>
-                <tr><td>Desktop shell</td><td>Tauri v2</td></tr>
-                <tr><td>Frontend</td><td>React 19, TypeScript, Vite</td></tr>
-                <tr><td>Styling</td><td>Tailwind CSS v4, shadcn/ui</td></tr>
-                <tr><td>Routing</td><td>TanStack Router, file based</td></tr>
-                <tr><td>State</td><td>Zustand</td></tr>
-                <tr><td>Storage</td><td>SQLite through libsql, queried with Kysely</td></tr>
-                <tr><td>Rich text</td><td>BlockNote</td></tr>
-                <tr><td>Icons</td><td>Lucide React</td></tr>
-                <tr><td>Terminal</td><td>xterm.js</td></tr>
-                <tr><td>SSH and SFTP</td><td>Rust <code>ssh2</code></td></tr>
-                <tr><td>FTP</td><td>Rust <code>suppaftp</code></td></tr>
-                <tr><td>Vault crypto</td><td><code>aes-gcm</code> and <code>argon2</code></td></tr>
-                <tr><td>HTTP</td><td><code>reqwest</code></td></tr>
-                <tr><td>Database client</td><td><code>sqlx</code> for MySQL and PostgreSQL</td></tr>
-                <tr><td>Updates</td><td><code>tauri-plugin-updater</code> over GitHub Releases</td></tr>
-                <tr><td>AI</td><td>OpenAI, Anthropic, and OpenRouter APIs, or a compatible server</td></tr>
+                <tr>
+                  <td>Desktop</td>
+                  <td>Tauri 2</td>
+                </tr>
+                <tr>
+                  <td>Pages</td>
+                  <td>React 19, TypeScript, Vite 7</td>
+                </tr>
+                <tr>
+                  <td>Styling</td>
+                  <td>Tailwind CSS 4, Radix UI, Framer Motion</td>
+                </tr>
+                <tr>
+                  <td>Pages and links</td>
+                  <td>TanStack Router</td>
+                </tr>
+                <tr>
+                  <td>State</td>
+                  <td>Zustand</td>
+                </tr>
+                <tr>
+                  <td>Your data</td>
+                  <td>SQLite through libsql, with Kysely</td>
+                </tr>
+                <tr>
+                  <td>Notes and pages</td>
+                  <td>BlockNote</td>
+                </tr>
+                <tr>
+                  <td>Code editors</td>
+                  <td>Monaco for files on servers, CodeMirror for SQL and API requests</td>
+                </tr>
+                <tr>
+                  <td>Calendar, charts, and diagrams</td>
+                  <td>FullCalendar, Recharts, React Flow</td>
+                </tr>
+                <tr>
+                  <td>Icons</td>
+                  <td>Lucide</td>
+                </tr>
+                <tr>
+                  <td>Terminal</td>
+                  <td>xterm.js</td>
+                </tr>
+                <tr>
+                  <td>SSH and SFTP</td>
+                  <td><code>ssh2</code></td>
+                </tr>
+                <tr>
+                  <td>FTP and FTPS</td>
+                  <td><code>suppaftp</code></td>
+                </tr>
+                <tr>
+                  <td>Vault</td>
+                  <td>
+                    <code>aes-gcm</code>, <code>argon2</code>, and
+                    <code>keyring</code> for the system keychain
+                  </td>
+                </tr>
+                <tr>
+                  <td>API requests and AI</td>
+                  <td><code>reqwest</code></td>
+                </tr>
+                <tr>
+                  <td>Database client</td>
+                  <td>
+                    <code>sqlx</code> for MySQL, MariaDB, and
+                    PostgreSQL, and <code>rusqlite</code> for SQLite
+                  </td>
+                </tr>
+                <tr>
+                  <td>Updates</td>
+                  <td><code>tauri-plugin-updater</code> with GitHub releases</td>
+                </tr>
+                <tr>
+                  <td>Tests</td>
+                  <td>Vitest, and the tests of Cargo</td>
+                </tr>
               </tbody>
             </table>
           </div>
 
+          <h2 id="windows-of-the-app">Windows of the app</h2>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Window</th>
+                  <th>Name in the code</th>
+                  <th>What it is</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Main</td>
+                  <td><code>main</code></td>
+                  <td>The app with its sidebar and tabs. A tab that you leave stays loaded.</td>
+                </tr>
+                <tr>
+                  <td><strong>Today</strong></td>
+                  <td><code>today</code></td>
+                  <td>
+                    A small window with the tasks of today and the
+                    focus timer. Made when you open it.
+                  </td>
+                </tr>
+                <tr>
+                  <td><strong>Quick Search</strong></td>
+                  <td><code>search</code></td>
+                  <td>The search of Badami over any app, with <code>⌘⇧K</code></td>
+                </tr>
+                <tr>
+                  <td><strong>Quick Access</strong></td>
+                  <td><code>quick-access</code></td>
+                  <td>Finds a login and types it into another app, with <code>⌘⇧Space</code></td>
+                </tr>
+                <tr>
+                  <td><strong>Quick add</strong></td>
+                  <td><code>quick-add</code></td>
+                  <td>Saves a task, a note, or a file from any app, with <code>⌘⇧J</code></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p>
+            On Windows and Linux, read ⌘ as Ctrl. When macOS uses ⌘⇧Space
+            itself, Quick Access takes ⌃⇧Space. You can change the last two
+            shortcuts in Settings.
+          </p>
+          <figure class="shot">
+            <img class="on-light" src="../assets/screenshots/quick-add.webp" width="2160" height="661" loading="lazy" alt="Quick add with a task on one line, and with a formatted note" />
+            <img class="on-dark" src="../assets/screenshots/quick-add-dark.webp" width="2160" height="661" loading="lazy" alt="Quick add with a task on one line, and with a formatted note" />
+            <figcaption>Quick add, a small window made by panel.rs</figcaption>
+          </figure>
+          <p>
+            The last three are made ahead of time and stay hidden, so they
+            open at once. On a Mac they take the keyboard without bringing
+            Badami to the front.
+          </p>
+          <p>
+            Quick Access is a page of its own, without the stores of the app.
+            It only gets the names of your logins and may only listen to
+            events. The secrets stay in Rust.
+          </p>
+          <figure class="shot small">
+            <img class="on-light" src="../assets/screenshots/today.webp" width="570" height="930" loading="lazy" alt="The Today window with the next task and the list of today" />
+            <img class="on-dark" src="../assets/screenshots/today-dark.webp" width="570" height="930" loading="lazy" alt="The Today window with the next task and the list of today" />
+          </figure>
+
           <h2 id="how-data-flows">How data flows</h2>
           <p>
-            The frontend never opens the database file directly. It calls Tauri commands,
-            which the Rust side serves from the open libsql connection:
+            The pages never open the database file. They ask Rust, which has
+            the only connection:
           </p>
           <ol class="steps">
+            <li>A page or a store calls a function in <code>src/db/queries/</code>.</li>
             <li>
-              A store action calls <code>invoke("db_query", …)</code> or
-              <code>invoke("db_execute", …)</code>.
+              Kysely turns it into SQL and sends it with the command
+              <code>db_query</code> or <code>db_execute</code>.
             </li>
             <li>
-              Kysely builds the SQL through a custom dialect whose driver is that invoke
-              call, so queries stay type safe on the frontend.
-            </li>
-            <li>
-              Rust runs it against <code>badami.db</code>, or against the sync replica
-              when cloud sync is on. With sync on, writes go to the Turso database first.
+              Rust runs it on <code>badami.db</code>, or on the copy of your
+              synced database when sync is on.
             </li>
           </ol>
           <p>
-            Local Dev services are the exception: they are real processes, not rows. The
-            supervisor owns their lifecycle, and the database only records intent and a
-            status snapshot for the UI. Runtime truth comes from the process table and the
-            health checks.
+            Everything that is more than data goes through its own commands:
+            SSH, the database client, API requests, AI providers, the vault,
+            and Local Dev. Rust sends events back when something changes, such
+            as the sync status.
+          </p>
+          <p>
+            Files that you add to notes and the Shelf are not in the database.
+            They are in <code>files/</code> in the data folder, and don't
+            sync.
+          </p>
+
+          <h2 id="migrations">Migrations</h2>
+          <p>
+            Changes of the database are numbered SQL files in
+            <code>src/db/migrations/</code>. At startup, Rust runs the ones
+            that are not in the table <code>__migrations</code> yet. Each one
+            is applied completely or not at all, and the first failure stops
+            the rest. With sync on, they run on the sync server.
+          </p>
+          <p>
+            To add one, make the next file, add it at the end of the list in
+            <code>src/db/client.ts</code>, and update
+            <code>src/types/db.ts</code>. Never change or reorder old ones.
           </p>
 
           <h2 id="which-database-file-is-opened">Which database file is opened</h2>
-          <p>
-            On startup the backend picks a connection strategy so the app works offline:
-          </p>
           <div class="table-scroll">
             <table>
               <thead>
@@ -222,81 +359,19 @@
               </thead>
               <tbody>
                 <tr>
-                  <td>Sync on, replica exists</td>
-                  <td>The replica, immediately, with no network wait.</td>
-                </tr>
-                <tr>
-                  <td>Sync on, no replica yet</td>
-                  <td>The replica once it is downloaded. Offline, <code>badami.db</code> opens read-only.</td>
-                </tr>
-                <tr>
                   <td>Sync off</td>
-                  <td><code>badami.db</code> as a plain SQLite file.</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-
-          <h2 id="local-dev-internals">Local Dev internals</h2>
-          <p>
-            The module is split so each file has one job:
-          </p>
-          <div class="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>File</th>
-                  <th>Responsibility</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td><code>discovery.rs</code></td>
-                  <td>Reports what binaries, datadirs, ports, and resolver entries exist.</td>
+                  <td><code>badami.db</code></td>
                 </tr>
                 <tr>
-                  <td><code>runtime_manifest.rs</code></td>
-                  <td>Reads and writes the manifest that records installed versions and their hashes.</td>
+                  <td>Sync on</td>
+                  <td><code>badami_sync.db</code>, without waiting for the network</td>
                 </tr>
                 <tr>
-                  <td><code>runtime_updater.rs</code></td>
-                  <td>Downloads, verifies, extracts, and installs a version from upstream.</td>
-                </tr>
-                <tr>
-                  <td><code>datadir_migration.rs</code></td>
-                  <td>Assesses and performs the APFS clone of a MariaDB datadir.</td>
-                </tr>
-                <tr>
-                  <td><code>config_gen.rs</code></td>
-                  <td>Generates nginx, FPM, dnsmasq, valet, and MariaDB configs.</td>
-                </tr>
-                <tr>
-                  <td><code>service_specs.rs</code></td>
-                  <td>Turns discovery into runnable service definitions with health checks.</td>
-                </tr>
-                <tr>
-                  <td><code>supervisor.rs</code></td>
-                  <td>Starts, stops, restarts, and watches the services; owns the event stream.</td>
-                </tr>
-                <tr>
-                  <td><code>sites.rs</code></td>
-                  <td>Park, link, isolate, secure, and open a site.</td>
-                </tr>
-                <tr>
-                  <td><code>tls.rs</code></td>
-                  <td>Local CA and per-site certificates.</td>
-                </tr>
-                <tr>
-                  <td><code>bootstrap.rs</code></td>
-                  <td>Root-owned LaunchDaemon and resolver installation.</td>
-                </tr>
-                <tr>
-                  <td><code>doctor.rs</code></td>
-                  <td>Read-only diagnostics and the fixes they suggest.</td>
-                </tr>
-                <tr>
-                  <td><code>mariadb_guard.rs</code></td>
-                  <td>The pre-start checks that stop a second server opening one datadir.</td>
+                  <td>Sync on, and that file is missing</td>
+                  <td>
+                    A new download. When the server can't be reached,
+                    <code>badami.db</code> opens and can only be read.
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -304,12 +379,144 @@
 
           <h2 id="sync-and-machine-specific-data">Sync and machine-specific data</h2>
           <p>
-            Cloud sync replicates the database, but some rows describe this machine only:
-            binary paths, sockets, Local Dev settings, and AI provider keys. Tables whose
-            names start with <code>local_dev_</code> or <code>device_</code> always live in
-            <code>badami.db</code> and are excluded from sync, so a second machine does not
-            inherit paths that do not exist on it, and keys never leave the device.
+            With sync on, reads come from the file on your computer. Writes go
+            to your Turso database first, and are then downloaded again. So
+            you can read offline, but not change anything. The access token is
+            in the system keychain.
           </p>
+          <p>
+            Tables whose names start with <code>local_dev_</code> or
+            <code>device_</code> stay in <code>badami.db</code> and never
+            sync. They hold what is only true for one computer, such as Local
+            Dev settings and AI provider keys. See <a
+            href="sync.html">Sync</a>.
+          </p>
+
+          <h2 id="vault">Vault</h2>
+          <p>
+            Encrypting and decrypting happens only in Rust. Values are
+            encrypted with AES-256-GCM. The key comes from one of two places:
+          </p>
+          <ul>
+            <li>
+              With a master password: from the password, with Argon2id.
+              Names, usernames, and addresses are encrypted too.
+            </li>
+            <li>
+              Without one: a random key in the keychain of macOS or Windows.
+              On Linux the key is made from the name of the computer, which
+              protects much less, so set a master password there.
+            </li>
+          </ul>
+          <p>
+            Rust also locks the vault by itself, because Quick Access and the
+            browser extension use it while no page is open. Before a change of
+            the whole vault, such as a new master password, Badami saves a
+            recovery copy. See <a href="credentials.html">Credentials</a>.
+          </p>
+
+          <h2 id="browser-link">Browser link</h2>
+          <ol class="steps">
+            <li>
+              The extension asks the browser to start Badami as a small
+              helper without a window.
+            </li>
+            <li>
+              The helper passes messages to the running Badami, through a
+              socket that only your user can open. On Windows this is a
+              named pipe.
+            </li>
+            <li>
+              Badami answers only browsers that you paired. It checks the
+              address of the page itself and decides which logins fit.
+            </li>
+          </ol>
+          <p>
+            The Rust side is in <code>src-tauri/src/browser/</code>, the
+            extension in <code>extension/src/</code>. The extension takes its
+            colors from <code>src/index.css</code>.
+          </p>
+
+          <h2 id="local-dev-internals">Local Dev internals</h2>
+          <p>
+            The services are real processes that keep running after you quit
+            Badami. What is true comes from the processes and from health
+            checks. The database only has settings, sites, and events. The
+            files in <code>commands/local_dev/</code>:
+          </p>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>File</th>
+                  <th>What it does</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>discovery.rs</code></td>
+                  <td>Finds programs, database folders, ports, and the resolver file</td>
+                </tr>
+                <tr>
+                  <td><code>runtime_updater.rs</code></td>
+                  <td>Downloads, checks, and installs a version</td>
+                </tr>
+                <tr>
+                  <td><code>runtime_manifest.rs</code></td>
+                  <td>Remembers installed versions and their checksums</td>
+                </tr>
+                <tr>
+                  <td><code>provision.rs</code></td>
+                  <td>Chooses the version in use and writes php.ini</td>
+                </tr>
+                <tr>
+                  <td><code>resources.rs</code></td>
+                  <td>Copies the bundled files into the Local Dev folder</td>
+                </tr>
+                <tr>
+                  <td><code>config_gen.rs</code></td>
+                  <td>Writes the configs of all services</td>
+                </tr>
+                <tr>
+                  <td><code>service_specs.rs</code></td>
+                  <td>Describes how to start each service and check its health</td>
+                </tr>
+                <tr>
+                  <td><code>supervisor.rs</code></td>
+                  <td>Starts, stops, and watches the services, and reads their logs</td>
+                </tr>
+                <tr>
+                  <td><code>sites.rs</code></td>
+                  <td>Adds and removes sites, and sets their PHP version and HTTPS</td>
+                </tr>
+                <tr>
+                  <td><code>tls.rs</code></td>
+                  <td>The certificate authority and the certificates of sites</td>
+                </tr>
+                <tr>
+                  <td><code>bootstrap.rs</code></td>
+                  <td>The system helpers and the resolver file</td>
+                </tr>
+                <tr>
+                  <td><code>doctor.rs</code></td>
+                  <td>The checks of Doctor, which only read</td>
+                </tr>
+                <tr>
+                  <td><code>mariadb_guard.rs</code></td>
+                  <td>Stops a second MariaDB from using the same files</td>
+                </tr>
+                <tr>
+                  <td><code>datadir_migration.rs</code></td>
+                  <td>Copies a MariaDB folder into Local Dev. No page uses the copying yet.</td>
+                </tr>
+                <tr>
+                  <td><code>shell_integration.rs</code></td>
+                  <td>The launchers and the PATH block</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p>How to use it: <a href="local-dev.html">Local Dev</a>.</p>
         </div>
       </div>
     </main>

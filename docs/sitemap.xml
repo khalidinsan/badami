@@ -61,6 +61,11 @@
     <priority>0.7</priority>
   </url>
   <url>
+    <loc>https://khalidinsan.github.io/badami/docs/quick-add.html</loc>
+    <changefreq>weekly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
     <loc>https://khalidinsan.github.io/badami/docs/servers.html</loc>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
@@ -142,6 +147,11 @@
   </url>
   <url>
     <loc>https://khalidinsan.github.io/badami/id/docs/projects.html</loc>
+    <changefreq>weekly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://khalidinsan.github.io/badami/id/docs/quick-add.html</loc>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
   </url>

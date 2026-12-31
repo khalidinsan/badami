@@ -1,53 +1,63 @@
 /* Badami site styles.
    Tokens mirror src/index.css so the site and the app read as one product. */
 
-@font-face {
-  font-family: "Plus Jakarta Sans Variable";
-  font-style: normal;
-  font-display: swap;
-  font-weight: 200 800;
-  src: url("fonts/plus-jakarta-sans-latin-wght-normal.woff2") format("woff2-variations");
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
-    U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215,
-    U+FEFF, U+FFFD;
-}
-
 :root {
-  --bg: #f5f5f7;
-  --fg: #1d1d1f;
-  --fg-muted: #6e6e73;
-  --panel: rgba(255, 255, 255, 0.72);
+  --bg: #e8effc;
+  --fg: #0c1a36;
+  --fg-muted: #465779;
+  --panel: #ffffff;
   --panel-solid: #ffffff;
-  /* #007aff is the app's brand blue, but white on it only reaches 4.02:1 and
-     the blue itself is 3.69:1 on this background. Both fail WCAG AA for body
-     text, so foreground uses are darkened to #0062cc (5.80:1 white-on-blue,
-     5.33:1 blue-on-background). The hue is unchanged. */
-  --primary: #0062cc;
+  --glass: #f6f9ffd9;
+  --primary: #1f5bff;
   --primary-fg: #ffffff;
-  --accent-soft: rgba(0, 122, 255, 0.08);
-  --border: rgba(0, 0, 0, 0.09);
-  --border-strong: rgba(0, 0, 0, 0.16);
-  --code-bg: rgba(120, 120, 128, 0.09);
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04), 0 1px 1px rgba(0, 0, 0, 0.03);
-  --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.06), 0 1px 3px rgba(0, 0, 0, 0.04);
-  --radius: 12px;
-  --radius-lg: 16px;
-  --maxw: 1080px;
+  --link: #1648d6;
+  --lead: linear-gradient(135deg, #2c68ff, #1747ea);
+  --accent-soft: #e2ebff;
+  --border: #0c1a3614;
+  --border-strong: #0c1a3626;
+  --well: #f3f7fe;
+  --code-bg: #e6edfa;
+  --warn-bg: #fff2d9;
+  --warn-fg: #7f5200;
+  --shadow-sm: 0 1px 2px #17357a14, 0 8px 24px #17357a12;
+  --shadow-md: 0 2px 4px #17357a14, 0 18px 48px #17357a24;
+  --shadow-pop: 0 24px 64px #0f2a6b3d;
+  --shadow-blue: inset 0 1.5px 1px #ffffff66, 0 6px 16px #1f5bff52;
+  --aura: radial-gradient(60% 55% at 92% -8%, #b9ccff99, transparent 70%),
+    radial-gradient(50% 50% at 18% 108%, #bfe0ff99, transparent 70%),
+    radial-gradient(34% 36% at 88% 100%, #ffe0c280, transparent 70%);
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable", "Segoe UI",
+    system-ui, sans-serif;
+  --font-display: ui-rounded, "SF Pro Rounded", -apple-system, "Segoe UI Variable Display",
+    system-ui, sans-serif;
+  --radius: 16px;
+  --radius-lg: 20px;
+  --maxw: 1160px;
 }
 
 :root[data-theme="dark"] {
-  --bg: #000000;
-  --fg: #f5f5f7;
-  --fg-muted: #98989d;
-  --panel: rgba(28, 28, 30, 0.72);
-  --panel-solid: #1c1c1e;
-  --primary: #0a84ff;
-  --accent-soft: rgba(10, 132, 255, 0.12);
-  --border: rgba(255, 255, 255, 0.1);
-  --border-strong: rgba(255, 255, 255, 0.2);
-  --code-bg: rgba(120, 120, 128, 0.2);
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
-  --shadow-md: 0 4px 20px rgba(0, 0, 0, 0.5);
+  --bg: #070d1c;
+  --fg: #edf3ff;
+  --fg-muted: #b0bedb;
+  --panel: #111b33;
+  --panel-solid: #111b33;
+  --glass: #0d1730d9;
+  --primary: #4c82ff;
+  --link: #9dbcff;
+  --accent-soft: #1a2e63;
+  --border: #ffffff17;
+  --border-strong: #ffffff2b;
+  --well: #18243f;
+  --code-bg: #223052;
+  --warn-bg: #3a2d12;
+  --warn-fg: #ffd27f;
+  --shadow-sm: inset 0 0 0 1px #ffffff0d, 0 8px 24px #00000040;
+  --shadow-md: inset 0 0 0 1px #ffffff12, 0 18px 48px #00000066;
+  --shadow-pop: inset 0 0 0 1px #ffffff1a, 0 24px 64px #00000099;
+  --shadow-blue: inset 0 1.5px 1px #ffffff40, 0 6px 18px #1f5bff59;
+  --aura: radial-gradient(60% 55% at 92% -8%, #16308099, transparent 70%),
+    radial-gradient(50% 50% at 18% 108%, #0c3a6b80, transparent 70%),
+    radial-gradient(34% 36% at 88% 100%, #4a2c1866, transparent 70%);
 }
 
 *,
@@ -61,24 +71,23 @@ html {
   -webkit-text-size-adjust: 100%;
 }
 
+/* The window background of the app. It stays in place while the page scrolls. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: var(--aura);
+}
+
 body {
   margin: 0;
   background: var(--bg);
   color: var(--fg);
-  font-family: "Plus Jakarta Sans Variable", system-ui, -apple-system, sans-serif;
+  font-family: var(--font);
   font-size: 16px;
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
-}
-
-/* A single soft field behind the top of the page, not a full-page wash. */
-.glow {
-  position: absolute;
-  inset: -220px 0 auto 0;
-  height: 520px;
-  background: radial-gradient(ellipse 70% 100% at 50% 0%, var(--accent-soft), transparent 70%);
-  pointer-events: none;
-  z-index: 0;
 }
 
 .wrap {
@@ -91,7 +100,7 @@ body {
 }
 
 a {
-  color: var(--primary);
+  color: var(--link);
   text-decoration: none;
 }
 
@@ -118,7 +127,7 @@ a {
   position: sticky;
   top: 0;
   z-index: 20;
-  background: var(--panel);
+  background: var(--glass);
   backdrop-filter: saturate(180%) blur(20px);
   -webkit-backdrop-filter: saturate(180%) blur(20px);
   border-bottom: 1px solid var(--border);
@@ -181,8 +190,8 @@ a {
   color: var(--fg-muted);
   font-size: 14px;
   font-weight: 500;
-  padding: 7px 12px;
-  border-radius: 8px;
+  padding: 7px 14px;
+  border-radius: 999px;
 }
 
 .site-nav a {
@@ -273,18 +282,19 @@ a {
 
 .nav-lang a[aria-current="true"] {
   background: var(--accent-soft);
-  color: var(--primary);
+  color: var(--link);
 }
 
 /* The search segment carries its label on wide screens and collapses to the
    icon alone on narrow ones, where the cluster has to stay compact. */
 .nav-cta {
-  background: var(--primary) !important;
+  background: var(--lead) !important;
   color: var(--primary-fg) !important;
+  box-shadow: var(--shadow-blue);
 }
 
 .nav-cta:hover {
-  background: var(--primary) !important;
+  background: var(--lead) !important;
   opacity: 0.9;
 }
 
@@ -299,8 +309,9 @@ a {
   margin: 0 0 16px;
   font-size: clamp(34px, 5.4vw, 54px);
   line-height: 1.1;
-  letter-spacing: -0.03em;
-  font-weight: 800;
+  letter-spacing: -0.02em;
+  font-family: var(--font-display);
+  font-weight: 700;
 }
 
 .hero .lede {
@@ -323,8 +334,8 @@ a {
   align-items: center;
   gap: 8px;
   min-height: 44px;
-  padding: 0 22px;
-  border-radius: var(--radius);
+  padding: 0 24px;
+  border-radius: 999px;
   font-size: 15px;
   font-weight: 600;
   border: 1px solid transparent;
@@ -340,7 +351,8 @@ a {
 }
 
 .btn-primary {
-  background: var(--primary);
+  background: var(--lead);
+  box-shadow: var(--shadow-blue);
   color: var(--primary-fg);
 }
 
@@ -398,8 +410,9 @@ section {
 
 .section-head h2 {
   margin: 0 0 6px;
-  font-size: 22px;
-  letter-spacing: -0.02em;
+  font-family: var(--font-display);
+  font-size: 26px;
+  letter-spacing: -0.015em;
   font-weight: 700;
 }
 
@@ -412,7 +425,6 @@ section {
 
 .panel {
   background: var(--panel);
-  border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm);
   padding: 22px;
@@ -424,40 +436,42 @@ section {
   grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
 }
 
-/* Feature entries lead with what the module does, not a decorative icon. */
 .feature {
-  padding: 18px 20px;
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  gap: 2px 14px;
+  align-content: start;
+  padding: 20px;
   background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
   color: var(--fg);
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  transition: box-shadow 0.2s ease, transform 0.2s ease;
 }
 
 .feature:hover {
-  border-color: var(--primary);
-  background: var(--accent-soft);
-  text-decoration: none;
+  box-shadow: var(--shadow-md);
+  transform: translateY(-2px);
+}
+
+.feature img {
+  grid-row: span 2;
+  width: 44px;
+  height: 44px;
 }
 
 .feature h3 {
-  color: var(--fg);
-}
-
-.feature:hover h3 {
-  color: var(--primary);
-}
-
-.feature h3 {
-  margin: 0 0 4px;
-  font-size: 15px;
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 16px;
   font-weight: 700;
-  letter-spacing: -0.01em;
 }
 
 .feature p {
+  grid-column: 2;
   margin: 0;
   font-size: 14px;
+  line-height: 1.5;
   color: var(--fg-muted);
 }
 
@@ -467,7 +481,7 @@ section {
   padding: 1px 7px;
   border-radius: 5px;
   background: var(--accent-soft);
-  color: var(--primary);
+  color: var(--link);
   font-size: 11px;
   font-weight: 600;
   vertical-align: 1px;
@@ -477,8 +491,14 @@ section {
 
 .table-scroll {
   overflow-x: auto;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  background: var(--panel);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+.panel .table-scroll {
+  background: var(--well);
+  box-shadow: none;
 }
 
 /* Card-like blocks carry the same bottom margin a paragraph does. Without it a
@@ -510,7 +530,7 @@ th {
   font-size: 12px;
   text-transform: none;
   color: var(--fg-muted);
-  background: var(--code-bg);
+  background: var(--well);
 }
 
 tbody tr:last-child td {
@@ -529,8 +549,8 @@ code {
 pre {
   margin: 0 0 14px;
   padding: 16px 18px;
-  background: var(--code-bg);
-  border: 1px solid var(--border);
+  background: linear-gradient(180deg, #111c3d, #0a1229);
+  color: #edf3ff;
   border-radius: var(--radius);
   overflow-x: auto;
   font-size: 13px;
@@ -586,7 +606,6 @@ pre code {
 
 .name-card {
   background: var(--panel);
-  border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm);
   padding: 20px;
@@ -663,10 +682,10 @@ pre code {
    straight into a terminal. */
 
 .terminal {
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
   overflow: hidden;
-  background: var(--panel-solid);
+  background: linear-gradient(180deg, #111c3d, #0a1229);
+  box-shadow: var(--shadow-md);
 }
 
 .terminal-bar {
@@ -674,8 +693,7 @@ pre code {
   align-items: center;
   gap: 7px;
   padding: 7px 8px 7px 12px;
-  border-bottom: 1px solid var(--border);
-  background: var(--code-bg);
+  border-bottom: 1px solid #ffffff17;
 }
 
 .terminal-dots {
@@ -704,7 +722,7 @@ pre code {
 
 .terminal-title {
   margin-left: 4px;
-  color: var(--fg-muted);
+  color: #a9b8dd;
   font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
   font-size: 12px;
 }
@@ -719,7 +737,7 @@ pre code {
   font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
   font-size: 13px;
   line-height: 1.75;
-  color: var(--fg);
+  color: #edf3ff;
 }
 
 .terminal-body code {
@@ -757,7 +775,7 @@ pre code {
 }
 
 .copy-btn[data-state="done"] {
-  color: var(--primary);
+  color: var(--link);
   border-color: var(--primary);
 }
 
@@ -768,6 +786,7 @@ pre code {
 
 .terminal-bar .copy-btn {
   margin-left: auto;
+  color: #a9b8dd;
 }
 
 /* The wrapper carries the block's outer margin, because below 560px it turns
@@ -834,33 +853,37 @@ pre code {
 .note {
   display: flex;
   gap: 12px;
-  padding: 15px 18px;
+  padding: 16px 18px;
   border-radius: var(--radius);
-  border: 1px solid var(--border);
-  background: var(--panel);
+  background: var(--accent-soft);
   font-size: 14px;
 }
 
-.note strong {
+.note div > strong {
   display: block;
   margin-bottom: 2px;
 }
 
 .note.warn {
-  border-color: rgba(255, 159, 10, 0.4);
-  background: rgba(255, 159, 10, 0.08);
+  background: var(--warn-bg);
 }
 
-.note p {
+.docs-body .note p {
   margin: 0;
+  font-size: 14px;
   color: var(--fg-muted);
+}
+
+.docs-body .note.warn strong,
+.docs-body .note.warn p {
+  color: var(--warn-fg);
 }
 
 /* Docs pages */
 
 .docs {
   display: grid;
-  grid-template-columns: 210px 1fr;
+  grid-template-columns: 232px minmax(0, 1fr);
   gap: 40px;
   padding: 40px 0 64px;
   align-items: start;
@@ -874,10 +897,9 @@ pre code {
 
 .docs-nav p {
   margin: 0 0 8px;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 600;
   color: var(--fg-muted);
 }
 
@@ -892,9 +914,11 @@ pre code {
 }
 
 .docs-nav a {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   padding: 6px 10px;
-  border-radius: 8px;
+  border-radius: 12px;
   color: var(--fg-muted);
   font-weight: 500;
 }
@@ -909,9 +933,16 @@ pre code {
   text-decoration: none;
 }
 
+.docs-nav a img {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+
 .docs-nav a[aria-current="page"] {
-  background: var(--accent-soft);
-  color: var(--primary);
+  background: var(--panel);
+  box-shadow: var(--shadow-sm);
+  color: var(--fg);
   font-weight: 600;
 }
 
@@ -921,9 +952,20 @@ pre code {
 
 .docs-body h1 {
   margin: 0 0 8px;
-  font-size: 30px;
-  letter-spacing: -0.025em;
-  font-weight: 800;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-family: var(--font-display);
+  font-size: 32px;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  font-weight: 700;
+}
+
+.docs-body h1 img {
+  width: 52px;
+  height: 52px;
+  flex: none;
 }
 
 .docs-body .sub {
@@ -934,8 +976,9 @@ pre code {
 
 .docs-body h2 {
   margin: 40px 0 12px;
-  font-size: 19px;
-  letter-spacing: -0.015em;
+  font-family: var(--font-display);
+  font-size: 21px;
+  letter-spacing: -0.01em;
   font-weight: 700;
 }
 
@@ -995,12 +1038,101 @@ pre code {
   height: 22px;
   border-radius: 50%;
   background: var(--accent-soft);
-  color: var(--primary);
+  color: var(--link);
   font-size: 12px;
   font-weight: 700;
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+/* Screenshots. Both themes are in the markup and the site's theme picks one. The
+   other one is lazy, so the browser does not load it. */
+
+.shot {
+  margin: 8px 0 22px;
+}
+
+.shot img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 14px;
+  box-shadow: var(--shadow-md);
+}
+
+.shot.plain img {
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.shot.small {
+  max-width: 380px;
+}
+
+.shot figcaption {
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--fg-muted);
+}
+
+.shot .on-dark,
+:root[data-theme="dark"] .shot .on-light {
+  display: none;
+}
+
+:root[data-theme="dark"] .shot .on-dark {
+  display: block;
+}
+
+.hero .shot {
+  margin: 52px 0 0;
+}
+
+/* One feature of the front page: words on one side, a picture on the other */
+.show {
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 7fr);
+  gap: 44px;
+  align-items: center;
+  padding: 34px 0;
+}
+
+.show:nth-of-type(even) .show-text {
+  order: 2;
+}
+
+.show:nth-of-type(even) {
+  grid-template-columns: minmax(0, 7fr) minmax(0, 4fr);
+}
+
+.show h2 {
+  margin: 0 0 10px;
+  font-family: var(--font-display);
+  font-size: 26px;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+}
+
+.show p {
+  margin: 0 0 12px;
+  color: var(--fg-muted);
+}
+
+.show .shot {
+  margin: 0;
+}
+
+@media (max-width: 860px) {
+  .show,
+  .show:nth-of-type(even) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+
+  .show:nth-of-type(even) .show-text {
+    order: 0;
+  }
 }
 
 /* Footer */
@@ -1271,7 +1403,7 @@ footer a:hover {
   /* Above the sticky header (20) and the page content, so the panel is never
      painted behind the article it is searching. */
   z-index: 100;
-  background: rgba(0, 0, 0, 0.32);
+  background: #0b143059;
   backdrop-filter: blur(2px);
   -webkit-backdrop-filter: blur(2px);
   display: flex;
@@ -1289,9 +1421,8 @@ footer a:hover {
   display: flex;
   flex-direction: column;
   background: var(--panel-solid);
-  border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--shadow-pop);
   overflow: hidden;
 }
 
