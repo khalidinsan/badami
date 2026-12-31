@@ -2511,7 +2511,7 @@ pub async fn turso_create_token(
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use super::*;
 
     pub struct TempDir(pub PathBuf);
@@ -2548,6 +2548,9 @@ pub(super) mod tests {
         files.sort();
         files.iter().map(|path| std::fs::read_to_string(path).unwrap()).collect()
     }
+
+    /// Version 1.20 had the migrations up to 026.
+    const LAST_OF_1_20: usize = 26;
 
     /// What goes wrong with the next transaction.
     #[derive(Default)]
@@ -2657,7 +2660,7 @@ pub(super) mod tests {
     /// A synced computer with the schema of version 1.20, on the server too.
     pub async fn turn_on_old_sync(state: &DbState, dir: &Path, url: &str) -> Result<(), String> {
         let mut old = migrations();
-        old.pop();
+        old.truncate(LAST_OF_1_20);
         let _ = state.migrations.set(old);
         {
             let guard = state.inner.lock().await;
@@ -2684,7 +2687,7 @@ pub(super) mod tests {
     /// `badami.db` of version 1.20.
     pub async fn old_local_database(dir: &Path) -> DbState {
         let mut old = migrations();
-        old.pop();
+        old.truncate(LAST_OF_1_20);
         let local = open_local(dir, &old).await.unwrap();
         let state = DbState::new();
         *state.inner.lock().await = Some(DbInner::local(local.db, local.conn));

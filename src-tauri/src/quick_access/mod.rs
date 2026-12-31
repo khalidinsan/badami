@@ -3,7 +3,7 @@
 
 mod clipboard;
 mod rank;
-mod shortcut;
+pub mod shortcut;
 mod typing;
 
 #[cfg(target_os = "macos")]
@@ -22,7 +22,6 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Listener, Manager, State};
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tauri_plugin_notification::NotificationExt;
 use zeroize::Zeroizing;
 
@@ -38,11 +37,13 @@ use rank::{Group, Index};
 use typing::{Plan, Stop};
 
 pub const WINDOW: &str = "quick-access";
+const NAME: &str = "Quick Access";
 const SPEC: panel::Spec = panel::Spec {
     label: WINDOW,
-    title: "Quick Access",
+    title: NAME,
     page: "quick-access.html",
     size: (640.0, 440.0),
+    room: 440.0,
     corner_radius: 20.0,
 };
 const RESULTS: usize = 50;
@@ -121,7 +122,8 @@ pub fn setup(app: &AppHandle) {
         .and_then(|file| std::fs::read(file).ok())
         .and_then(|text| serde_json::from_slice::<Settings>(&text).ok())
         .unwrap_or_else(|| {
-            let free = shortcut::DEFAULTS.iter().find(|text| !is_system_shortcut(app, text));
+            let free =
+                shortcut::DEFAULTS.iter().find(|text| !shortcut::is_taken_by_system(app, text));
             let shortcut = free.unwrap_or(&shortcut::DEFAULTS[0]).to_string();
             Settings { shortcut, ..Settings::default() }
         });
@@ -147,62 +149,7 @@ fn turn_on(app: &AppHandle) {
 
 fn listen_to_shortcut(app: &AppHandle) {
     let wanted = state(app).settings.lock().unwrap().shortcut.clone();
-    let result = register(app, &wanted);
-    // An update of macOS can bring a new one
-    let taken = is_system_shortcut(app, &wanted).then(|| SYSTEM_SHORTCUT.to_string());
-    *state(app).problem.lock().unwrap() = result.err().or(taken);
-}
-
-const SYSTEM_SHORTCUT: &str = "macOS already uses this shortcut. Choose a different one, or turn \
-                               it off in System Settings, Keyboard, Keyboard Shortcuts.";
-
-#[cfg(target_os = "macos")]
-fn is_system_shortcut(app: &AppHandle, text: &str) -> bool {
-    let Ok(shortcut) = shortcut::parse(text) else { return false };
-    let (sender, receiver) = std::sync::mpsc::channel();
-    let asked = app.run_on_main_thread(move || {
-        let _ = sender.send(platform::is_system_shortcut(&shortcut));
-    });
-    asked.is_ok() && receiver.recv().unwrap_or(false)
-}
-
-/// Windows refuses to register those.
-#[cfg(not(target_os = "macos"))]
-fn is_system_shortcut(_app: &AppHandle, _text: &str) -> bool {
-    false
-}
-
-fn register(app: &AppHandle, text: &str) -> Result<(), String> {
-    let shortcut = shortcut::parse(text)?;
-    if app.global_shortcut().is_registered(shortcut) {
-        return Ok(());
-    }
-    #[cfg(target_os = "linux")]
-    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-        return Err("Wayland doesn't let apps listen for shortcuts. Open Quick Access from the \
-                    tray icon."
-            .to_string());
-    }
-    app.global_shortcut()
-        .on_shortcut(shortcut, |app, _, event| {
-            if event.state != ShortcutState::Pressed {
-                return;
-            }
-            if state(app).visible.load(Ordering::SeqCst) {
-                hide(app);
-            } else {
-                show(app);
-            }
-        })
-        .map_err(|_| "Another app already uses this shortcut. Choose a different one.".to_string())
-}
-
-fn unregister(app: &AppHandle, text: &str) {
-    if let Ok(shortcut) = shortcut::parse(text) {
-        if app.global_shortcut().is_registered(shortcut) {
-            let _ = app.global_shortcut().unregister(shortcut);
-        }
-    }
+    *state(app).problem.lock().unwrap() = shortcut::listen(app, NAME, &wanted, toggle);
 }
 
 // ─── Window ─────────────────────────────────────────────────────────
@@ -210,6 +157,14 @@ fn unregister(app: &AppHandle, text: &str) {
 fn close_on_blur(app: &AppHandle) {
     if !state(app).held.load(Ordering::SeqCst) {
         hide(app);
+    }
+}
+
+fn toggle(app: &AppHandle) {
+    if state(app).visible.load(Ordering::SeqCst) {
+        hide(app);
+    } else {
+        show(app);
     }
 }
 
@@ -223,7 +178,7 @@ fn show(app: &AppHandle) {
         }
         quick.held.store(false, Ordering::SeqCst);
         *quick.target.lock().unwrap() = platform::front_app();
-        if !panel::show(app, WINDOW) {
+        if !panel::show(app, &SPEC) {
             quick.visible.store(false, Ordering::SeqCst);
             return;
         }
@@ -363,13 +318,8 @@ pub fn quick_access_hold(app: AppHandle, on: bool) -> Result<(), String> {
     if on || !quick.visible.load(Ordering::SeqCst) {
         return Ok(());
     }
-    #[cfg(target_os = "macos")]
-    return app.run_on_main_thread(|| panel::take_keyboard(WINDOW)).map_err(|e| e.to_string());
-    #[cfg(not(target_os = "macos"))]
-    return match app.get_webview_window(WINDOW) {
-        Some(window) => window.set_focus().map_err(|e| e.to_string()),
-        None => Ok(()),
-    };
+    let handle = app.clone();
+    app.run_on_main_thread(move || panel::take_keyboard(&handle, WINDOW)).map_err(|e| e.to_string())
 }
 
 #[derive(Deserialize, Clone, Copy, PartialEq)]
@@ -567,7 +517,7 @@ pub async fn quick_access_set_enabled(app: AppHandle, on: bool) -> Result<Status
     if on {
         turn_on(&app);
     } else {
-        unregister(&app, &shortcut);
+        shortcut::unregister(&app, NAME, &shortcut);
         hide(&app);
     }
     Ok(quick_access_status(app))
@@ -583,22 +533,20 @@ pub async fn quick_access_set_enter(app: AppHandle, action: EnterAction) -> Resu
 /// Rejects with the reason when the shortcut can't be used. The old one stays then.
 #[tauri::command]
 pub async fn quick_access_set_shortcut(app: AppHandle, shortcut: String) -> Result<Status, String> {
-    shortcut::parse(&shortcut)?;
-    if is_system_shortcut(&app, &shortcut) {
-        return Err(SYSTEM_SHORTCUT.to_string());
-    }
+    shortcut::check(&app, &shortcut)?;
     let old = state(&app).settings.lock().unwrap().clone();
     if old.enabled {
-        unregister(&app, &old.shortcut);
-        if let Err(e) = register(&app, &shortcut) {
-            *state(&app).problem.lock().unwrap() = register(&app, &old.shortcut).err();
+        shortcut::unregister(&app, NAME, &old.shortcut);
+        if let Err(e) = shortcut::register(&app, NAME, &shortcut, toggle) {
+            *state(&app).problem.lock().unwrap() =
+                shortcut::register(&app, NAME, &old.shortcut, toggle).err();
             return Err(e);
         }
     }
     if let Err(e) = save(&app, Settings { shortcut: shortcut.clone(), ..old.clone() }) {
         if old.enabled {
-            unregister(&app, &shortcut);
-            let _ = register(&app, &old.shortcut);
+            shortcut::unregister(&app, NAME, &shortcut);
+            let _ = shortcut::register(&app, NAME, &old.shortcut, toggle);
         }
         return Err(e);
     }
@@ -611,7 +559,7 @@ pub async fn quick_access_set_shortcut(app: AppHandle, shortcut: String) -> Resu
 pub async fn quick_access_pause_shortcut(app: AppHandle, paused: bool) {
     let settings = state(&app).settings.lock().unwrap().clone();
     if paused {
-        unregister(&app, &settings.shortcut);
+        shortcut::unregister(&app, NAME, &settings.shortcut);
     } else if settings.enabled {
         listen_to_shortcut(&app);
     }

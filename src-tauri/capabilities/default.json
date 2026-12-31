@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Capability for all windows",
-  "windows": ["main", "today", "search"],
+  "windows": ["main", "today", "search", "quick-add"],
   "permissions": [
     "core:default",
     "fs:default",

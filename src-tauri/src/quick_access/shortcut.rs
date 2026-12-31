@@ -1,6 +1,12 @@
-//! Which key combinations can open Quick Access.
+//! Shortcuts that work in any app: which key combinations are possible, and
+//! listening to them. For Quick Access and Quick add.
 
-use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut};
+use std::sync::Mutex;
+
+use tauri::AppHandle;
+use tauri_plugin_global_shortcut::{
+    Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState,
+};
 
 /// The first one that the system doesn't use itself: macOS 27 has something of
 /// its own on Command+Shift+Space.
@@ -45,6 +51,91 @@ pub fn parse(text: &str) -> Result<Shortcut, String> {
         return Err("This shortcut already opens Quick Search in Badami.".to_string());
     }
     Ok(shortcut)
+}
+
+/// What listens to which shortcut now. Two parts of Badami can't share one.
+static LISTENERS: Mutex<Vec<(Shortcut, &str)>> = Mutex::new(Vec::new());
+
+const TAKEN_BY_SYSTEM: &str = "macOS already uses this shortcut. Choose a different one, or turn \
+                               it off in System Settings, Keyboard, Keyboard Shortcuts.";
+
+/// The error says why the user can't choose it. Not on the main thread.
+pub fn check(app: &AppHandle, text: &str) -> Result<(), String> {
+    parse(text)?;
+    if is_taken_by_system(app, text) {
+        return Err(TAKEN_BY_SYSTEM.to_string());
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+pub fn is_taken_by_system(app: &AppHandle, text: &str) -> bool {
+    let Ok(shortcut) = parse(text) else { return false };
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let asked = app.run_on_main_thread(move || {
+        let _ = sender.send(super::platform::is_system_shortcut(&shortcut));
+    });
+    asked.is_ok() && receiver.recv().unwrap_or(false)
+}
+
+/// Windows refuses to register those.
+#[cfg(not(target_os = "macos"))]
+pub fn is_taken_by_system(_app: &AppHandle, _text: &str) -> bool {
+    false
+}
+
+/// Listen to a stored shortcut. Returns why it doesn't work.
+pub fn listen(
+    app: &AppHandle,
+    name: &'static str,
+    text: &str,
+    pressed: fn(&AppHandle),
+) -> Option<String> {
+    let result = register(app, name, text, pressed);
+    // An update of macOS can bring a new one
+    result.err().or_else(|| is_taken_by_system(app, text).then(|| TAKEN_BY_SYSTEM.to_string()))
+}
+
+/// `name` is what the shortcut opens, as the user knows it.
+pub fn register(
+    app: &AppHandle,
+    name: &'static str,
+    text: &str,
+    pressed: fn(&AppHandle),
+) -> Result<(), String> {
+    let shortcut = parse(text)?;
+    let mut listeners = LISTENERS.lock().unwrap();
+    match listeners.iter().find(|(taken, _)| *taken == shortcut) {
+        Some((_, owner)) if *owner == name => return Ok(()),
+        Some((_, owner)) => {
+            return Err(format!("This shortcut already opens {owner} in Badami."));
+        }
+        None => {}
+    }
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        return Err(format!(
+            "Wayland doesn't let apps listen for shortcuts. Open {name} in Badami instead."
+        ));
+    }
+    app.global_shortcut()
+        .on_shortcut(shortcut, move |app, _, event| {
+            if event.state == ShortcutState::Pressed {
+                pressed(app);
+            }
+        })
+        .map_err(|_| "Another app already uses this shortcut. Choose a different one.".to_string())?;
+    listeners.push((shortcut, name));
+    Ok(())
+}
+
+pub fn unregister(app: &AppHandle, name: &str, text: &str) {
+    let Ok(shortcut) = parse(text) else { return };
+    let mut listeners = LISTENERS.lock().unwrap();
+    if let Some(index) = listeners.iter().position(|listener| *listener == (shortcut, name)) {
+        listeners.remove(index);
+        let _ = app.global_shortcut().unregister(shortcut);
+    }
 }
 
 /// The macOS key code, for the keys that macOS uses in its own shortcuts.

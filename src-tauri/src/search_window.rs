@@ -14,6 +14,7 @@ const SPEC: panel::Spec = panel::Spec {
     title: "Quick Search",
     page: "search",
     size: (620.0, 534.0),
+    room: 534.0,
     corner_radius: 24.0,
 };
 const SHORTCUT: &str =
@@ -65,7 +66,7 @@ fn show(app: &AppHandle) {
         if search.visible.swap(true, Ordering::SeqCst) {
             return;
         }
-        if !panel::show(&handle, WINDOW) {
+        if !panel::show(&handle, &SPEC) {
             search.visible.store(false, Ordering::SeqCst);
             return;
         }
@@ -98,8 +99,6 @@ pub fn search_window_hold(app: AppHandle, on: bool) -> Result<(), String> {
     if on || !search.visible.load(Ordering::SeqCst) {
         return Ok(());
     }
-    #[cfg(target_os = "macos")]
-    return app.run_on_main_thread(|| panel::take_keyboard(WINDOW)).map_err(|e| e.to_string());
-    #[cfg(not(target_os = "macos"))]
-    return Ok(());
+    let handle = app.clone();
+    app.run_on_main_thread(move || panel::take_keyboard(&handle, WINDOW)).map_err(|e| e.to_string())
 }

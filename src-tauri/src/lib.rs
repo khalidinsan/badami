@@ -3,9 +3,12 @@ use tauri::Manager;
 mod app_shell;
 mod browser;
 mod commands;
+mod link_title;
 mod panel;
 mod quick_access;
+mod quick_add;
 mod search_window;
+mod stored_files;
 
 /// Return a path for a temporary copy of a file, in a new folder of its own:
 /// two files with the same name must not overwrite each other.
@@ -88,7 +91,11 @@ pub fn run() {
                         | tauri_plugin_window_state::StateFlags::MAXIMIZED,
                 )
                 // Opens on the screen with the pointer
-                .with_denylist(&[quick_access::WINDOW, search_window::WINDOW])
+                .with_denylist(&[
+                    quick_access::WINDOW,
+                    quick_add::WINDOW,
+                    search_window::WINDOW,
+                ])
                 .build(),
         )
         .invoke_handler(tauri::generate_handler![
@@ -218,6 +225,24 @@ pub fn run() {
             search_window::search_window_start,
             search_window::search_window_hide,
             search_window::search_window_hold,
+            quick_add::quick_add_start,
+            quick_add::quick_add_show,
+            quick_add::quick_add_hide,
+            quick_add::quick_add_hold,
+            quick_add::quick_add_resize,
+            quick_add::quick_add_dropped_text,
+            quick_add::quick_add_status,
+            quick_add::quick_add_set_enabled,
+            quick_add::quick_add_set_shortcut,
+            quick_add::quick_add_pause_shortcut,
+            link_title::link_title,
+            stored_files::stored_file_save,
+            stored_files::stored_file_import,
+            stored_files::stored_file_read,
+            stored_files::stored_file_path,
+            stored_files::stored_file_reveal,
+            stored_files::stored_files_delete,
+            stored_files::stored_files_usage,
             // Browser extension
             browser::browser_status,
             browser::browser_set_enabled,
@@ -350,6 +375,7 @@ pub fn run() {
         .manage(app_shell::ShellState::new())
         .manage(quick_access::QuickAccess::default())
         .manage(search_window::SearchWindow::default())
+        .manage(quick_add::QuickAdd::default())
         .on_menu_event(app_shell::handle_menu_event)
         .on_page_load(commands::ssh::close_on_page_load);
 
@@ -370,6 +396,8 @@ pub fn run() {
         .setup(|app| {
             app_shell::build_tray(app)?;
             quick_access::setup(app.handle());
+            quick_add::setup(app.handle());
+            stored_files::setup(app.handle());
 
             app.state::<commands::vault::VaultState>()
                 .bind(app.handle().clone(), app.path().app_data_dir()?);

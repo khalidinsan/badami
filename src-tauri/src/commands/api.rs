@@ -424,7 +424,7 @@ fn looks_binary(content_type: Option<&HeaderValue>, start: &[u8]) -> bool {
 
 /// Decode with the charset of the response, which reqwest only does for a
 /// `Response`.
-async fn decode(content_type: Option<HeaderValue>, bytes: Vec<u8>) -> Result<String, String> {
+pub(crate) async fn decode(content_type: Option<HeaderValue>, bytes: Vec<u8>) -> Result<String, String> {
     let mut response = tauri::http::Response::new(bytes);
     if let Some(content_type) = content_type {
         response.headers_mut().insert(CONTENT_TYPE, content_type);
