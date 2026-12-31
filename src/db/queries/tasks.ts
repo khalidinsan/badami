@@ -444,6 +444,17 @@ export async function createNextInstance(
   return result.numAffectedRows ? id : null;
 }
 
+/** Give the next instance the same reminders, as many days later. One that is over would ring at once. */
+export async function copyReminders(fromId: string, toId: string, days: number): Promise<void> {
+  const reminders = await db.selectFrom("reminders").select("remind_at").where("task_id", "=", fromId).execute();
+  const next = reminders.map((r) => dayjs(r.remind_at).add(days, "day")).filter((at) => at.isAfter(dayjs()));
+  if (next.length === 0) return;
+  await db
+    .insertInto("reminders")
+    .values(next.map((at) => ({ id: uuidv4(), task_id: toId, remind_at: at.toISOString(), is_sent: 0, created_at: now() })))
+    .execute();
+}
+
 export async function deleteTask(id: string): Promise<void> {
   await bulkDeleteTasks([id]);
 }

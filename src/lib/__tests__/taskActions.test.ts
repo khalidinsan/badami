@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
+import dayjs from "dayjs";
 import { beforeEach, expect, it, vi } from "vitest";
 
 let sqlite: DatabaseSync;
@@ -24,6 +25,7 @@ const { setTasksStatus, statusChanges, undoChanges, saveNotes, savedNotes, keepM
   await import("../taskActions");
 const { scheduleAutosave, flushAutosave, hasPendingAutosave } = await import("../autosave");
 const queries = await import("@/db/queries/tasks");
+const { createReminder, getRemindersForTask } = await import("@/db/queries/reminders");
 const { today } = await import("../dateUtils");
 
 const migration = (name: string) =>
@@ -32,7 +34,7 @@ const migration = (name: string) =>
 beforeEach(() => {
   failOn = null;
   sqlite = new DatabaseSync(":memory:");
-  for (const name of ["001_initial", "011_starred_tasks", "012_due_time", "013_recurring_tasks"]) {
+  for (const name of ["001_initial", "011_starred_tasks", "012_due_time", "013_recurring_tasks", "014_reminders"]) {
     sqlite.exec(migration(name));
   }
   sqlite.exec("PRAGMA foreign_keys = ON");
@@ -73,6 +75,22 @@ it("does not plan a second instance after reopening and completing again", async
   await setTasksStatus([task.id], "todo");
   await setTasksStatus([task.id], "done");
   expect((await open()).map((t) => t.id)).toEqual([next.id]);
+});
+
+it("gives the next instance the same reminders, a day later, and never one that is over", async () => {
+  const task = await daily();
+  const tonight = dayjs().endOf("day").millisecond(0);
+  await createReminder({ task_id: task.id, remind_at: tonight.toISOString() });
+  await createReminder({ task_id: task.id, remind_at: tonight.subtract(3, "day").toISOString() });
+  sqlite.exec("UPDATE reminders SET is_sent = 1");
+
+  const { nextIds } = await setTasksStatus([task.id], "done");
+  const next = await getRemindersForTask(nextIds[0]);
+  expect(next.map((r) => [r.remind_at, r.is_sent])).toEqual([[tonight.add(1, "day").toISOString(), 0]]);
+
+  await undoChanges([], nextIds);
+  expect(await getRemindersForTask(nextIds[0])).toEqual([]);
+  expect(await getRemindersForTask(task.id)).toHaveLength(2);
 });
 
 it("keeps the task open when completing fails, and retrying is safe", async () => {

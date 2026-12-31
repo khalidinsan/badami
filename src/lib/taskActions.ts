@@ -1,3 +1,4 @@
+import dayjs from "dayjs";
 import type { TaskRow } from "@/types/db";
 import type { TaskStatus } from "@/types/task";
 import * as taskQueries from "@/db/queries/tasks";
@@ -104,9 +105,12 @@ export async function setTasksStatus(ids: string[], status: TaskStatus): Promise
     if (status === "done") {
       for (const task of targets) {
         if (!task.recurrence_rule) continue;
-        const next = getNextInstance(task.recurrence_rule, task.due_date ?? today());
+        const due = task.due_date ?? today();
+        const next = getNextInstance(task.recurrence_rule, due);
         const nextId = next && (await taskQueries.createNextInstance(task, next.dueDate, next.rule));
-        if (nextId) nextIds.push(nextId);
+        if (!nextId) continue;
+        nextIds.push(nextId);
+        await taskQueries.copyReminders(task.id, nextId, dayjs(next.dueDate).diff(due, "day"));
       }
     }
     // The next instance of a subtask is below the same parent, and has to stay open.
