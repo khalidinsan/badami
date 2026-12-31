@@ -8,9 +8,6 @@
     <link rel="icon" href="../../assets/icon.png" />
     <link rel="stylesheet" href="../../assets/site.css" />
     
-    
-    
-    
     <!-- seo:start -->
     <link rel="canonical" href="https://khalidinsan.github.io/badami/id/docs/local-dev.html" />
     <link rel="alternate" hreflang="en" href="https://khalidinsan.github.io/badami/docs/local-dev.html" />
@@ -323,7 +320,7 @@
             </li>
           </ol>
           <p>
-            Helper membaca salinan konfigurasinya sendiri, yang hanya bisa diubah admin. Setelah Anda mengubah versi PHP atau HTTPS sebuah situs, pilih <strong>Copy the configs again</strong> di tempat yang sama lalu tekan <strong>Copy configs</strong>.
+            Helper menjalankan salinan nginx dan konfigurasinya sendiri, yang hanya bisa diubah admin. Setelah Anda mengubah versi PHP atau HTTPS sebuah situs, atau memasang nginx baru, pilih <strong>Copy the configs again</strong> di tempat yang sama lalu tekan <strong>Copy configs</strong>.
           </p>
 
           <h3 id="trusting-the-local-ca">Mempercayai CA lokal</h3>
@@ -355,15 +352,15 @@
               </thead>
               <tbody>
                 <tr>
-                  <td><strong>DNS without a helper</strong></td>
+                  <td><strong>DNS</strong></td>
                   <td>
-                    Menulis berkas resolver dan membuat dnsmasq menjawab di port tinggi. macOS meminta kata sandi sekali. Mulailah dengan pilihan ini di Mac baru, lalu tekan Start DNS di tab Services.
+                    Menulis berkas resolver dan menjalankan dnsmasq. macOS meminta password Anda satu kali. Mulailah dari pilihan ini di Mac baru.
                   </td>
                 </tr>
                 <tr>
-                  <td><strong>DNS</strong></td>
+                  <td><strong>DNS with a helper</strong></td>
                   <td>
-                    Memasang helper sistem yang menjalankan dnsmasq sejak Mac Anda menyala. Pilihan ini tidak menulis berkas resolver, jadi berkas itu harus sudah ada.
+                    Menulis berkas resolver dan memasang helper sistem yang menjalankan dnsmasq sejak Mac Anda menyala.
                   </td>
                 </tr>
                 <tr>
@@ -373,6 +370,9 @@
               </tbody>
             </table>
           </div>
+          <p>
+            Berkas resolver yang ditulis alat lain dibiarkan apa adanya. DNS Badami lalu menjawab di port yang tertulis di berkas itu.
+          </p>
           <p>
             <strong>Only write the files</strong> membuat berkas penyiapan dan menampilkan perintahnya, tetapi tidak memasang apa pun.
           </p>
@@ -444,7 +444,7 @@
 
           <h2 id="your-database">Database Anda</h2>
           <p>
-            MariaDB berjalan di <code>127.0.0.1:3306</code> dan menyimpan berkasnya di <code>data/mariadb</code>. Badami tidak membuat database baru yang kosong di sana, dan versi ini tidak punya tombol untuk membawa masuk berkas database dari tempat lain.
+            MariaDB berjalan di <code>127.0.0.1:3306</code> dan menyimpan berkasnya di <code>data/mariadb</code>. Jika folder itu kosong, MariaDB pertama yang Anda pasang membuat database baru di sana. Belum ada tombol untuk memasukkan file database dari tempat lain.
           </p>
           <p>
             Selama MariaDB berjalan, tekan <strong>Add to Database</strong> di barisnya untuk menjadikannya koneksi di <a
@@ -472,8 +472,8 @@
                   <td>Versi PHP yang sedang dipakai di Versions</td>
                 </tr>
                 <tr>
-                  <td><code>php84</code>, <code>php74</code></td>
-                  <td>Versi PHP tersebut</td>
+                  <td><code>php84</code>, <code>php83</code></td>
+                  <td>Versi PHP tersebut. Setiap versi yang terpasang punya perintahnya sendiri.</td>
                 </tr>
                 <tr>
                   <td><code>mysql</code>, <code>mariadb</code></td>
@@ -487,10 +487,10 @@
             </table>
           </div>
           <p>
-            Anda hanya mendapat perintah untuk program yang ada di folder Badami sendiri. Unduhan PHP dari <strong>Add version</strong> dibuat untuk situs web dan tidak menyertakan perintah <code>php</code>, dan hanya PHP 8.4 dan 7.4 yang bisa punya launcher.
+            Perintah hanya tersedia untuk program yang ada di folder Badami sendiri. Versi PHP yang Anda pasang dengan Badami 2.1.1 atau yang lebih lama belum punya perintah <code>php</code>. <strong>Add to PATH</strong> dan <strong>Update commands</strong> akan mengunduhnya.
           </p>
           <p>
-            Launcher PHP memakai <code>php.ini</code> milik Badami, sehingga batasannya sama dengan di situs Anda. Setelah menambah atau menghapus versi, tekan <strong>Update commands</strong>. <strong>Remove from PATH</strong> menghapus launcher dan satu blok itu saja, tidak ada yang lain di profil Anda.
+            Launcher PHP memakai <code>php.ini</code> milik Badami, jadi batasannya sama seperti di situs Anda. Perintahnya berubah sendiri saat Anda menambah, menghapus, atau memilih versi. <strong>Remove from PATH</strong> menghapus launcher dan satu blok itu saja, tidak ada yang lain di profil Anda.
           </p>
 
           <h2 id="how-it-is-put-together">Cara penyusunannya</h2>

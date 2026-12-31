@@ -358,8 +358,9 @@
             </li>
           </ol>
           <p>
-            The helper reads its own copy of the configs, which only an admin
-            can change. After you change the PHP version or HTTPS of a site,
+            The helper runs its own copy of nginx and the configs, which only
+            an admin can change. After you change the PHP version or HTTPS of
+            a site, or install a new nginx,
             choose <strong>Copy the configs again</strong> in the same place
             and press <strong>Copy configs</strong>.
           </p>
@@ -404,20 +405,17 @@
               </thead>
               <tbody>
                 <tr>
-                  <td><strong>DNS without a helper</strong></td>
+                  <td><strong>DNS</strong></td>
                   <td>
-                    Writes the resolver file and lets dnsmasq answer
-                    on a high port. macOS asks for your password once.
-                    Start with this one on a new Mac, and then press
-                    Start DNS in the Services tab.
+                    Writes the resolver file and starts dnsmasq. macOS asks
+                    for your password once. Start with this one on a new Mac.
                   </td>
                 </tr>
                 <tr>
-                  <td><strong>DNS</strong></td>
+                  <td><strong>DNS with a helper</strong></td>
                   <td>
-                    Installs a system helper that runs dnsmasq from
-                    the moment your Mac starts. It doesn't write the
-                    resolver file, so that file has to exist already.
+                    Writes the resolver file and installs a system helper
+                    that runs dnsmasq from the moment your Mac starts.
                   </td>
                 </tr>
                 <tr>
@@ -427,6 +425,10 @@
               </tbody>
             </table>
           </div>
+          <p>
+            A resolver file that another tool wrote stays as it is. Badami's
+            DNS then answers on the port in that file.
+          </p>
           <p>
             <strong>Only write the files</strong> makes the setup files and
             shows the command, but installs nothing.
@@ -513,9 +515,9 @@
           <h2 id="your-database">Your database</h2>
           <p>
             MariaDB listens on <code>127.0.0.1:3306</code> and keeps its files
-            in <code>data/mariadb</code>. Badami doesn't make a new, empty
-            database there, and this version has no button to bring in
-            database files from another place.
+            in <code>data/mariadb</code>. When that folder is empty, the first MariaDB you install makes a
+            new database there. There is no button to bring in database files
+            from another place.
           </p>
           <p>
             While MariaDB runs, press <strong>Add to Database</strong> on its
@@ -548,8 +550,8 @@
                   <td>The PHP version that is in use under Versions</td>
                 </tr>
                 <tr>
-                  <td><code>php84</code>, <code>php74</code></td>
-                  <td>That version of PHP</td>
+                  <td><code>php84</code>, <code>php83</code></td>
+                  <td>That version of PHP. Each installed version has its own command.</td>
                 </tr>
                 <tr>
                   <td><code>mysql</code>, <code>mariadb</code></td>
@@ -564,15 +566,14 @@
           </div>
           <p>
             You only get commands for programs that are in Badami's own
-            folder. The PHP downloads from <strong>Add version</strong> are
-            made for websites and don't include the <code>php</code> command,
-            and only PHP 8.4 and 7.4 can have a launcher.
+            folder. A PHP version that you installed with Badami 2.1.1 or
+            older has no <code>php</code> command yet. <strong>Add to
+            PATH</strong> and <strong>Update commands</strong> download it.
           </p>
           <p>
             The PHP launchers use Badami's <code>php.ini</code>, so the limits
-            are the same as on your sites. After you add or remove a version,
-            press <strong>Update commands</strong>. <strong>Remove from
-            PATH</strong> deletes the launchers and that one block, and
+            are the same as on your sites. They change by themselves when you add, remove, or
+            choose a version. <strong>Remove from PATH</strong> deletes the launchers and that one block, and
             nothing else in your profile.
           </p>
 
