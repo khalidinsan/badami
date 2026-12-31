@@ -15,6 +15,8 @@ export const editorSchema = BlockNoteSchema.create({
   },
 });
 
+export type NotesEditor = typeof editorSchema.BlockNoteEditor;
+
 /** Read saved notes. Text that isn't a BlockNote document becomes paragraphs. */
 export function parseEditorContent(content: string | null | undefined): Block[] | undefined {
   if (!content) return undefined;

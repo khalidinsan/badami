@@ -11,6 +11,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { errorText } from "@/lib/errors";
 import { FloatingBox } from "./FloatingBox";
 import { withScheme } from "./LinkMenus";
+import { holdWindow } from "./systemDialog";
 
 const WORDS: Record<string, { a: string; what: string }> = {
   image: { a: "an image", what: "image" },
@@ -78,6 +79,7 @@ export function FilePanel({ blockId, onDone }: { blockId: string; onDone?: () =>
             hidden
             accept={accept.join(",")}
             onChange={(e) => {
+              void holdWindow(false);
               const file = e.target.files?.[0];
               // The same one can be chosen again
               e.target.value = "";
@@ -87,7 +89,12 @@ export function FilePanel({ blockId, onDone }: { blockId: string; onDone?: () =>
           <button
             type="button"
             disabled={!!reading}
-            onClick={() => input.current?.click()}
+            onClick={() => {
+              void holdWindow(true);
+              // React has no event for this on a field
+              input.current?.addEventListener("cancel", () => void holdWindow(false), { once: true });
+              input.current?.click();
+            }}
             className="flex min-h-32 w-full flex-col items-center justify-center gap-1 rounded-2xl border-[1.5px] border-dashed border-input px-4 py-5 text-[13px] outline-none hover:border-primary hover:bg-blue-soft/40 focus-visible:ring-2 focus-visible:ring-ring"
           >
             {reading ? (

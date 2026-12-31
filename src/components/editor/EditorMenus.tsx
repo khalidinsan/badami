@@ -26,29 +26,38 @@ export const NO_DEFAULT_MENUS = {
   emojiPicker: false,
 } as const;
 
-const LINK_BAR: FloatingUIOptions = { useHoverProps: { delay: { open: 200, close: 250 } } };
+const LINK_HOVER = { delay: { open: 200, close: 250 } };
+const LINK_BAR: FloatingUIOptions = { useHoverProps: LINK_HOVER };
+// The text of a note scrolls in a small area, which would cut off what is placed inside it
+const OVER_SCROLL = { useFloatingOptions: { strategy: "fixed" } } satisfies FloatingUIOptions;
+const NOTE_LINK_BAR: FloatingUIOptions = { ...OVER_SCROLL, useHoverProps: LINK_HOVER };
 
 /** All menus and bars of the notes, in our look. */
 export function EditorMenus({
-  compact = false,
+  kind = "page",
+  onPickFile,
 }: {
-  /** The small editor of the Today window has no bar and no handles beside the text */
-  compact?: boolean;
+  /** Only a page has handles beside the text. The mini editor of the Today window has no bar either. */
+  kind?: "page" | "note" | "mini";
+  /** Makes the "/" menu the short one of Quick add, where a picture or file is chosen with this. Read once. */
+  onPickFile?: () => void;
 }) {
   const base = useComponentsContext()!;
   const components = useMemo(() => withOurMenus(base), [base]);
+  const isNote = kind === "note";
   return (
     <ComponentsContext.Provider value={components}>
-      <TypingMenus />
-      <LinkToolbarController linkToolbar={LinkBar} floatingUIOptions={LINK_BAR} />
+      <TypingMenus onPickFile={onPickFile} />
+      <LinkToolbarController linkToolbar={LinkBar} floatingUIOptions={isNote ? NOTE_LINK_BAR : LINK_BAR} />
       <FilePanelController filePanel={FloatingFilePanel} />
       <TableHandlesController tableHandle={TableLineHandle} />
-      {!compact && (
-        <>
-          <FormattingToolbarController formattingToolbar={TextBar} />
-          <SideMenuController sideMenu={BlockSideMenu} />
-        </>
+      {kind !== "mini" && (
+        <FormattingToolbarController
+          formattingToolbar={TextBar}
+          floatingUIOptions={isNote ? OVER_SCROLL : undefined}
+        />
       )}
+      {kind === "page" && <SideMenuController sideMenu={BlockSideMenu} />}
     </ComponentsContext.Provider>
   );
 }

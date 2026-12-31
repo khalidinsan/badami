@@ -1,6 +1,5 @@
-import type { editorSchema } from "./schema";
-
-type NotesEditor = typeof editorSchema.BlockNoteEditor;
+import { storeBlob, storedFileUrl } from "@/lib/storedFiles";
+import type { NotesEditor } from "./schema";
 
 export function toDataUrl(blob: Blob): Promise<string> {
   return new Promise<string>((resolve, reject) => {
@@ -25,6 +24,9 @@ const waiting = new Map<string, NewImage["read"]>();
 
 export const uploadFile = async (file: File, blockId?: string) =>
   toDataUrl(await ((blockId && waiting.get(blockId)?.()) || file));
+
+/** `uploadFile` for an editor that points to a stored file instead of holding it */
+export const uploadToStore = async (file: File) => storedFileUrl(await storeBlob(file.name, file));
 
 /** Puts each image in its place at once, and fills it when it is read. One that fails goes away again. */
 export async function addImages(editor: NotesEditor, images: NewImage[], onFailed: (image: FailedImage) => void) {

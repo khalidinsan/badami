@@ -1,69 +1,19 @@
 import { FormattingToolbarExtension, getDefaultSlashMenuItems } from "@blocknote/core/extensions";
-import { useEditorState, useExtensionState } from "@blocknote/react";
-import {
-  Bold,
-  Code,
-  Heading1,
-  Image,
-  Italic,
-  Link as LinkIcon,
-  List,
-  ListChecks,
-  Quote,
-  Sparkles,
-  Table2,
-} from "lucide-react";
-import { isMacOS } from "@/lib/platform";
+import { useExtensionState } from "@blocknote/react";
+import { Image, Link as LinkIcon, Sparkles, Table2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useAiWidgetStore } from "@/stores/aiWidgetStore";
 import { BarButton, BarLine, watchSideEdges } from "./BarButton";
 import { LinkPopover } from "./LinkMenus";
-import type { editorSchema } from "./schema";
-
-type NotesEditor = typeof editorSchema.BlockNoteEditor;
-
-const BLOCKS = {
-  heading: { label: "Heading", icon: Heading1, block: { type: "heading", props: { level: 1 } } },
-  bulletListItem: { label: "Bulleted list", icon: List, block: { type: "bulletListItem" } },
-  checkListItem: { label: "To-do list", icon: ListChecks, block: { type: "checkListItem" } },
-  quote: { label: "Quote", icon: Quote, block: { type: "quote" } },
-  codeBlock: { label: "Code", icon: Code, block: { type: "codeBlock" } },
-} as const;
-type BlockType = keyof typeof BLOCKS;
+import type { NotesEditor } from "./schema";
+import { useFormatting } from "./useFormatting";
 
 /** The most used formatting, always in reach. Everything else is in the "/" menu. */
 export function EditorToolbar({ editor }: { editor: NotesEditor }) {
-  const { type, bold, italic } = useEditorState({
-    editor,
-    selector: ({ editor }) => {
-      const styles = editor.getActiveStyles();
-      return {
-        type: editor.getTextCursorPosition().block.type as string,
-        bold: !!styles.bold,
-        italic: !!styles.italic,
-      };
-    },
-  });
+  const { block, style } = useFormatting(editor);
 
   // One bar at a time: the one at the selected text has all of this too
   const isSelecting = useExtensionState(FormattingToolbarExtension, { editor });
-
-  const toggleBlock = (next: BlockType) => {
-    editor.focus();
-    const selected = editor.getSelection()?.blocks ?? [editor.getTextCursorPosition().block];
-    // Others, such as tables and images, would lose what is in them.
-    const text = selected.filter((block) => Array.isArray(block.content));
-    editor.transact(() => {
-      for (const block of text) {
-        editor.updateBlock(block, type === next ? { type: "paragraph" } : BLOCKS[next].block);
-      }
-    });
-  };
-
-  const toggleStyle = (style: "bold" | "italic") => {
-    editor.focus();
-    editor.toggleStyles({ [style]: true });
-  };
 
   /** The same as picking it in the "/" menu */
   const insert = (key: "table" | "image") => {
@@ -98,34 +48,11 @@ export function EditorToolbar({ editor }: { editor: NotesEditor }) {
             ref={watchSideEdges}
             className="note-fade-x flex min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]"
           >
-            <BarButton
-              label={BLOCKS.heading.label}
-              icon={BLOCKS.heading.icon}
-              active={type === "heading"}
-              onClick={() => toggleBlock("heading")}
-            />
-            <BarButton
-              label="Bold"
-              keys={isMacOS() ? "⌘B" : "Ctrl+B"}
-              icon={Bold}
-              active={bold}
-              onClick={() => toggleStyle("bold")}
-            />
-            <BarButton
-              label="Italic"
-              keys={isMacOS() ? "⌘I" : "Ctrl+I"}
-              icon={Italic}
-              active={italic}
-              onClick={() => toggleStyle("italic")}
-            />
+            <BarButton {...block("heading")} />
+            <BarButton {...style("bold")} />
+            <BarButton {...style("italic")} />
             {(["bulletListItem", "checkListItem", "quote", "codeBlock"] as const).map((key) => (
-              <BarButton
-                key={key}
-                label={BLOCKS[key].label}
-                icon={BLOCKS[key].icon}
-                active={type === key}
-                onClick={() => toggleBlock(key)}
-              />
+              <BarButton key={key} {...block(key)} />
             ))}
             <BarButton label="Insert table" icon={Table2} onClick={() => insert("table")} />
             <LinkPopover editor={editor}>

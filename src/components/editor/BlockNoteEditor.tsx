@@ -16,10 +16,9 @@ import { useResolvedTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { EditorMenus, NO_DEFAULT_MENUS } from "./EditorMenus";
 import { EditorToolbar } from "./EditorToolbar";
+import { useFileUrls } from "./fileUrls";
 import { addImages, uploadFile, type FailedImage } from "./images";
-import { editorSchema, parseEditorContent } from "./schema";
-
-type NotesEditor = typeof editorSchema.BlockNoteEditor;
+import { editorSchema, parseEditorContent, type NotesEditor } from "./schema";
 
 const IMAGE_EXTS = new Set([
   "jpg",
@@ -55,6 +54,7 @@ export const dictionary = {
 function createEditor(
   content: string | null | undefined,
   onFailed: (image: FailedImage) => void,
+  resolveFileUrl: (url: string) => Promise<string>,
 ): NotesEditor {
   const create = (initialContent: unknown) =>
     Editor.create({
@@ -62,6 +62,7 @@ function createEditor(
       dictionary,
       initialContent: initialContent as any,
       uploadFile,
+      resolveFileUrl,
       pasteHandler: ({ event, editor, defaultPasteHandler }) => {
         const files = Array.from(event.clipboardData?.items ?? [])
           .filter((item) => item.type.startsWith("image/"))
@@ -117,7 +118,8 @@ export const BlockNoteEditor = memo(function BlockNoteEditor({
 }: BlockNoteEditorProps) {
   const [failed, setFailed] = useState<FailedImage[]>([]);
   const [onFailed] = useState(() => (image: FailedImage) => setFailed((all) => [...all, image]));
-  const [editor] = useState(() => createEditor(initialContent, onFailed));
+  const resolveFileUrl = useFileUrls();
+  const [editor] = useState(() => createEditor(initialContent, onFailed, resolveFileUrl));
   const theme = useResolvedTheme();
   const rootRef = useRef<HTMLDivElement>(null);
   const [dropHint, setDropHint] = useState<DropHint | null>(null);

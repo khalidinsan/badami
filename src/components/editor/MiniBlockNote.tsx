@@ -6,6 +6,7 @@ import "./editor.css";
 import { useCallback, useRef, useEffect } from "react";
 import { useResolvedTheme } from "@/lib/theme";
 import { EditorMenus, NO_DEFAULT_MENUS } from "./EditorMenus";
+import { useFileUrls } from "./fileUrls";
 import { uploadFile } from "./images";
 import { editorSchema, parseEditorContent } from "./schema";
 
@@ -20,10 +21,12 @@ interface MiniBlockNoteProps {
 
 export function MiniBlockNote({ initialContent, onChange }: MiniBlockNoteProps) {
   const theme = useResolvedTheme();
+  const resolveFileUrl = useFileUrls();
   const editor = useCreateBlockNote({
     schema: editorSchema,
     dictionary,
     uploadFile,
+    resolveFileUrl,
     initialContent: parseEditorContent(initialContent) as any,
   });
 
@@ -68,7 +71,7 @@ export function MiniBlockNote({ initialContent, onChange }: MiniBlockNoteProps) 
   return (
     <div className="sticky-mini-editor" onBlur={applyWaiting}>
       <BlockNoteView editor={editor} onChange={handleChange} theme={theme} {...NO_DEFAULT_MENUS}>
-        <EditorMenus compact />
+        <EditorMenus kind="mini" />
       </BlockNoteView>
     </div>
   );

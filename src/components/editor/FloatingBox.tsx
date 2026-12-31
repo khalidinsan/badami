@@ -1,7 +1,8 @@
-import { useLayoutEffect, useState, type ReactNode } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { popupSurface } from "@/components/ui/menu";
 import { cn } from "@/lib/utils";
+import { MenuRoomContext } from "./menuRoom";
 
 const GAP = 10;
 const EDGE = 8;
@@ -26,11 +27,23 @@ export function FloatingBox({
 } & Omit<React.ComponentProps<"div">, "children"> & { children: ReactNode }) {
   const [place, setPlace] = useState<{ left: number; top?: number; bottom?: number; maxHeight: number } | null>(null);
 
+  const askRoom = useContext(MenuRoomContext);
+  const asked = useRef(0);
+  useEffect(() => {
+    if (asked.current) askRoom(asked.current);
+    return () => askRoom(null);
+  }, [askRoom]);
+
   // On every render: the text above it can move the line
   useLayoutEffect(() => {
     const update = () => {
       const line = rect();
       if (!line) return;
+      const needed = Math.ceil(line.bottom + GAP + room + EDGE);
+      if (needed !== asked.current) {
+        asked.current = needed;
+        askRoom(needed);
+      }
       const below = window.innerHeight - line.bottom - GAP - EDGE;
       const above = line.top - GAP - EDGE;
       const isAbove = below < room && above > below;

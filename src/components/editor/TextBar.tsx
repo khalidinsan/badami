@@ -11,6 +11,7 @@ import {
   Download,
   Ellipsis,
   Eye,
+  FolderOpen,
   Heading1,
   Heading2,
   Heading3,
@@ -46,11 +47,13 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { toastError } from "@/lib/errors";
 import { openInOS } from "@/lib/osOpen";
 import { isMacOS } from "@/lib/platform";
+import { parseStoredFileUrl, revealStoredFile } from "@/lib/storedFiles";
 import { cn } from "@/lib/utils";
 import { BarButton, BarLine, watchSideEdges } from "./BarButton";
 import { ColorGrid } from "./ColorGrid";
 import { FilePanel } from "./FilePanel";
 import { LinkPopover } from "./LinkMenus";
+import { useMenuRoom } from "./menuRoom";
 
 interface BlockKind {
   label: string;
@@ -278,8 +281,9 @@ function BarMenu({
   children?: React.ReactNode;
 }) {
   const editor = useBlockNoteEditor<any, any, any>();
+  const askRoom = useMenuRoom();
   return (
-    <DropdownMenu>
+    <DropdownMenu onOpenChange={askRoom}>
       <DropdownMenuTrigger asChild>
         <BarButton label={label} icon={icon} />
       </DropdownMenuTrigger>
@@ -302,6 +306,7 @@ function BarMenu({
 /** What the selected lines are, and what they can become */
 function KindMenu({ blocks }: { blocks: any[] }) {
   const editor = useBlockNoteEditor<any, any, any>();
+  const askRoom = useMenuRoom();
   const [first] = blocks;
   const isKind = ({ type, props }: BlockKind) =>
     first.type === type && Object.entries(props ?? {}).every(([key, value]) => (first.props[key] ?? false) === value);
@@ -335,7 +340,7 @@ function KindMenu({ blocks }: { blocks: any[] }) {
 
   return (
     <>
-      <DropdownMenu>
+      <DropdownMenu onOpenChange={askRoom}>
         <DropdownMenuTrigger asChild>
           <button
             type="button"
@@ -374,9 +379,12 @@ function FileTools({ block, children }: { block: any; children: React.ReactNode 
   const what = block.type === "audio" ? "sound" : ["image", "video"].includes(block.type) ? block.type : "file";
   const has = (prop: string, kind: "string" | "boolean") => blockHasType(block, editor, block.type, { [prop]: kind });
   const { url } = block.props;
+  const stored = parseStoredFileUrl(url);
+  const askRoom = useMenuRoom();
 
   const download = () => {
-    if (/^https?:/i.test(url)) void openInOS(url).catch((err) => toastError(`Couldn't open the ${what}`, err));
+    if (stored) void revealStoredFile(stored.id).catch((err) => toastError(`Couldn't show the ${what}`, err));
+    else if (/^https?:/i.test(url)) void openInOS(url).catch((err) => toastError(`Couldn't open the ${what}`, err));
     else window.open(url);
   };
 
@@ -384,7 +392,7 @@ function FileTools({ block, children }: { block: any; children: React.ReactNode 
     <>
       {children}
       {has("caption", "string") && <TextPopover block={block} prop="caption" label="Caption" icon={Captions} />}
-      <Popover>
+      <Popover onOpenChange={askRoom}>
         <PopoverTrigger asChild>
           <BarButton label={`Replace the ${what}`} icon={Replace} />
         </PopoverTrigger>
@@ -393,7 +401,13 @@ function FileTools({ block, children }: { block: any; children: React.ReactNode 
         </PopoverContent>
       </Popover>
       {has("name", "string") && <TextPopover block={block} prop="name" label="Name" icon={Pencil} />}
-      {url && <BarButton label={`Download the ${what}`} icon={Download} onClick={download} />}
+      {url && (
+        <BarButton
+          label={stored ? `Show the ${what} in its folder` : `Download the ${what}`}
+          icon={stored ? FolderOpen : Download}
+          onClick={download}
+        />
+      )}
       {has("showPreview", "boolean") && (
         <BarButton
           label="Preview"

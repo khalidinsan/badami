@@ -19,6 +19,7 @@ import {
   File,
   FileVideo,
   Folder,
+  Heading,
   Heading1,
   Heading2,
   Heading3,
@@ -47,6 +48,7 @@ import { getFileName } from "@/lib/fileSystem";
 import { isMacOS } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import { FloatingBox } from "./FloatingBox";
+import { withSystemDialog } from "./systemDialog";
 
 interface Entry {
   group: string;
@@ -105,7 +107,7 @@ const splitBadge = (badge: string) =>
 
 async function insertMention(editor: any, kind: "file" | "folder") {
   try {
-    const path = await openDialog({ multiple: false, directory: kind === "folder" });
+    const path = await withSystemDialog(() => openDialog({ multiple: false, directory: kind === "folder" }));
     if (typeof path !== "string") return;
     const name = await getFileName(path);
     editor.insertInlineContent([{ type: "fileMention", props: { name, path, kind } }, " "]);
@@ -163,9 +165,41 @@ function slashItems(editor: any): SlashItem[] {
     });
 }
 
-async function findItems(editor: any, query: string): Promise<SlashItem[]> {
-  const found = filterSuggestionItems(slashItems(editor), query);
+/** What the short menu of Quick add shows first, with what can be typed instead */
+const SHORT: Record<string, { title: string; keys: string[]; icon?: JSX.Element }> = {
+  heading: { title: "Heading", keys: ["#"], icon: <Heading /> },
+  bullet_list: { title: "List", keys: ["-"] },
+  check_list: { title: "Checklist", keys: ["[", "]"] },
+  quote: { title: "Quote", keys: [">"] },
+  code_block: { title: "Code", keys: ["```"] },
+};
+const FILE_ITEMS = ["image", "video", "audio", "file"];
+
+function noteItems(editor: any, onPickFile: () => void): SlashItem[] {
+  const items = slashItems(editor)
+    .filter((item) => !FILE_ITEMS.includes(item.key))
+    .map((item) => ({ ...item, ...SHORT[item.key] }));
+  const pick: SlashItem = {
+    key: "pick_file",
+    title: "Picture or file",
+    group: "Media",
+    icon: <Image />,
+    aliases: [...FILE_ITEMS, "photo", "attachment", "document"],
+    onItemClick: onPickFile,
+  };
+  return [...items, pick];
+}
+
+async function findItems(editor: any, query: string, onPickFile?: () => void): Promise<SlashItem[]> {
+  const all = onPickFile ? noteItems(editor, onPickFile) : slashItems(editor);
   const text = query.trim().toLowerCase();
+  if (!text && onPickFile) {
+    // Six rows need no names of groups
+    return all
+      .filter((item) => item.key in SHORT || item.key === "pick_file")
+      .map((item) => ({ ...item, group: "" }));
+  }
+  const found = filterSuggestionItems(all, query);
   if (!text) return found;
   // A name that starts with it comes first
   const rank = (item: SlashItem) => (item.title.toLowerCase().startsWith(text) ? 0 : 1);
@@ -252,7 +286,7 @@ function SlashList({ items, onItemClick, loadingState }: SuggestionMenuProps<Sla
     <FloatingBox
       rect={() => state?.referencePos}
       width={256}
-      room={320}
+      room={items.length <= 6 ? 232 : 320}
       id="bn-suggestion-menu"
       role="listbox"
       aria-label="Add to the notes"
@@ -268,7 +302,7 @@ function SlashList({ items, onItemClick, loadingState }: SuggestionMenuProps<Sla
           <RowRegion scroll>
             {items.map((item, i) => (
               <div key={item.key} role="presentation">
-                {!query && item.group !== items[i - 1]?.group && <div className={popupLabel}>{item.group}</div>}
+                {!query && item.group && item.group !== items[i - 1]?.group && <div className={popupLabel}>{item.group}</div>}
                 <div
                   id={slashId(i)}
                   role="option"
@@ -342,9 +376,9 @@ function EmojiGrid({ items, onItemClick, loadingState }: GridSuggestionMenuProps
 }
 
 /** What "/" and ":" open while typing. */
-export function TypingMenus() {
+export function TypingMenus({ onPickFile }: { onPickFile?: () => void }) {
   const editor = useBlockNoteEditor<any, any, any>();
-  const [getItems] = useState(() => (query: string) => findItems(editor, query));
+  const [getItems] = useState(() => (query: string) => findItems(editor, query, onPickFile));
   const [getEmoji] = useState(() => (query: string) => getDefaultReactEmojiPickerItems(editor, query));
   return (
     <>
