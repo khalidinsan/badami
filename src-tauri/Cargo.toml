@@ -1,6 +1,6 @@
 [package]
 name = "badami"
-version = "2.1.0"
+version = "2.1.1"
 description = "A Tauri App"
 authors = ["you"]
 edition = "2021"
@@ -40,7 +40,9 @@ socket2 = { version = "0.6", features = ["all"] }
 suppaftp = { version = "6", features = ["native-tls", "deprecated"] }
 
 # OS Keychain (macOS Keychain + Windows Credential Manager)
-keyring = { version = "3", features = ["apple-native", "windows-native"] }
+# Without a feature for the system, it accepts passwords and forgets them. On Linux it
+# is the Secret Service (GNOME Keyring, KWallet), with libdbus built in.
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust", "vendored"] }
 
 # Encryption for PEM key storage
 aes-gcm = { version = "0.10", features = ["zeroize"] }

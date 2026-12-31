@@ -133,7 +133,8 @@ impl DeviceKeyStore for SystemKeyStore {
     }
 }
 
-/// `keyring` has no persistent backend here, so the key stays derived.
+/// Not every Linux desktop has a keychain, and existing vaults were made with the derived
+/// key, so it stays derived.
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub(super) struct SystemKeyStore;
 
