@@ -597,7 +597,9 @@ pub async fn ld_provision_status() -> Result<ProvisionStatus, String> {
 pub async fn ld_provision_select(role: String, version: String) -> Result<RuntimeManifest, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let paths = discovery::build_runtime_paths()?;
-        select_version(Path::new(&paths.runtime), &role, &version)
+        let manifest = select_version(Path::new(&paths.runtime), &role, &version)?;
+        super::runtime_updater::refresh_commands();
+        Ok(manifest)
     })
     .await
     .map_err(|e| format!("ld_provision_select task failed: {e}"))?

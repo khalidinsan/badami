@@ -149,6 +149,46 @@ describe("starting", () => {
   });
 });
 
+describe("bootstrapInstall", () => {
+  const dns = (status: string) => ({ ...nginx(status), id: "dnsmasq", label: "DNS", kind: { kind: "dns_masq" } });
+  const install = (pkg: "dns_only" | "dns_high_port", status: string, ok = true) => {
+    commands.ld_refresh_specs = commands.ld_service_status = () => [dns(status)];
+    for (const action of ["start", "stop", "restart"]) {
+      commands[`ld_service_${action}`] = () => ({ status: { status: action === "stop" ? "stopped" : "running" } });
+    }
+    commands.ld_bootstrap_install = () => ({
+      dry_run: false,
+      privileged_attempted: true,
+      privileged_ok: ok,
+      notes: ["osascript stderr: User canceled. (-128)"],
+    });
+    useLocalDevStore.setState({ services: [dns(status)] as never });
+    return useLocalDevStore
+      .getState()
+      .bootstrapInstall({ package: pkg, dry_run: false, attempt_privileged_install: true });
+  };
+
+  it("starts DNS on the port that the resolver file names now", async () => {
+    await install("dns_high_port", "stopped");
+    expect(calls.indexOf("ld_service_start")).toBeGreaterThan(calls.indexOf("ld_refresh_specs"));
+    expect(calls).toContain("ld_dns_probe");
+    calls.length = 0;
+    await install("dns_high_port", "running");
+    expect(calls).toContain("ld_service_restart");
+  });
+
+  it("hands over to the helper", async () => {
+    await install("dns_only", "running");
+    expect(calls).toContain("ld_service_stop");
+    expect(calls).not.toContain("ld_service_start");
+  });
+
+  it("leaves DNS alone when the password prompt is cancelled", async () => {
+    await install("dns_high_port", "running", false);
+    expect(calls.filter((c) => c.startsWith("ld_service_re") || c === "ld_service_stop")).toEqual([]);
+  });
+});
+
 describe("bootstrapUninstall", () => {
   const uninstall = (executed: boolean) => {
     commands.ld_bootstrap_uninstall = () => ({

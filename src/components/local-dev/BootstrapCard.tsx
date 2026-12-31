@@ -27,18 +27,20 @@ import type {
 
 const PACKAGES: { id: BootstrapPackageId; label: string; icon: LucideIcon; sub: string; description: string }[] = [
   {
-    id: "dns_only",
+    id: "dns_high_port",
     label: "DNS",
     icon: Network,
     sub: "Site addresses work",
-    description: "Makes site addresses resolve, through a small system helper. Start with this one.",
+    description:
+      "Tells macOS to ask Badami for site addresses, and starts Badami's DNS. Start with this one.",
   },
   {
-    id: "dns_high_port",
-    label: "DNS without a helper",
+    id: "dns_only",
+    label: "DNS with a helper",
     icon: Network,
-    sub: "On a high port",
-    description: "DNS on a high port that needs no system helper.",
+    sub: "Runs from the start of your Mac",
+    description:
+      "The same, but a small system helper answers. Site addresses then work before Badami is open.",
   },
   {
     id: "http_80",
@@ -52,15 +54,15 @@ const PACKAGES: { id: BootstrapPackageId; label: string; icon: LucideIcon; sub: 
     label: "DNS and port 80",
     icon: Layers,
     sub: "Both helpers at once",
-    description: "Both helpers at once.",
+    description: "The DNS helper and the port 80 helper at once.",
   },
   {
     id: "resync",
     label: "Copy the configs again",
     icon: RotateCw,
-    sub: "After a new PHP version or HTTPS",
+    sub: "After you change a site",
     description:
-      "The port 80 helper reads its own copy of the configs. Copy them again after you change the PHP version or HTTPS of a site.",
+      "The helpers run their own copy of the programs and configs. Copy them again after you change a site or install a new nginx.",
   },
 ];
 
@@ -114,7 +116,7 @@ export function BootstrapCard() {
   const bootstrapInstall = useLocalDevStore((s) => s.bootstrapInstall);
   const bootstrapUninstall = useLocalDevStore((s) => s.bootstrapUninstall);
 
-  const [pkg, setPkg] = useState<BootstrapPackageId>("dns_only");
+  const [pkg, setPkg] = useState<BootstrapPackageId>("dns_high_port");
   const [refreshing, setRefreshing] = useState(false);
   const settingsBusy = useLocalDevStore((s) => s.settingsBusy);
   const loadError = useLocalDevStore((s) => s.loadErrors.bootstrap);

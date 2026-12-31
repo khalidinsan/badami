@@ -25,8 +25,8 @@ use super::discovery::build_runtime_paths;
 const MARKER_START: &str = "# >>> badami local-dev >>>";
 const MARKER_END: &str = "# <<< badami local-dev <<<";
 
-/// A launcher pins one PHP version, so it is written per version.
-const PHP_VERSIONS: &[(&str, &str)] = &[("8.4", "84"), ("7.4", "74")];
+/// In every launcher, so a refresh replaces only those
+const LAUNCHER_NOTE: &str = "# Badami local-dev launcher";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ShellIntegrationStatus {
@@ -71,93 +71,87 @@ fn bin_dir() -> Result<PathBuf, String> {
     Ok(PathBuf::from(build_runtime_paths()?.local_dev_root).join("bin"))
 }
 
-/// Commands the launchers expose. Each entry is the name plus the absolute
-/// binary it delegates to; a missing binary is skipped rather than written.
-fn launchers(paths: &super::discovery::RuntimePaths) -> Vec<(String, String, Option<String>)> {
-    let runtime = Path::new(&paths.runtime);
-    let mut out: Vec<(String, String, Option<String>)> = Vec::new();
+/// Commands the launchers expose: the name, the program, and its `php.ini`. They follow
+/// the versions that are in use, like the services. A missing program is left out.
+fn launchers(paths: &super::discovery::RuntimePaths) -> Vec<(String, PathBuf, Option<PathBuf>)> {
+    let manifest = super::runtime_manifest::load(Path::new(&paths.runtime));
+    let folder = |c: &super::runtime_manifest::RuntimeComponent| {
+        Path::new(&c.binary).parent().map(Path::to_path_buf).unwrap_or_default()
+    };
+    let mut out = Vec::new();
 
-    // The version the supervisor would run. `php` answers to it, so a plain
-    // `php` in the terminal matches what the sites actually execute.
-    let manifest = super::runtime_manifest::load(runtime);
-    let default_version = manifest
-        .selected_for("php", None)
-        .map(|c| c.version.clone());
-
-    // PHP CLI, one launcher per provisioned version. The default version also
-    // answers to plain `php`.
-    for (version, tag) in PHP_VERSIONS {
-        let cli = runtime.join("php").join(version).join(format!("php{tag}"));
-        if !cli.is_file() {
-            continue;
+    let in_use = manifest.selected_for("php", None).map(|c| &c.version);
+    for php in manifest.for_role("php") {
+        let tag = php.version.replace('.', "");
+        let Some(cli) = php_cli(php) else { continue };
+        let ini = Path::new(&paths.php_config).join(&tag).join("php.ini");
+        if in_use == Some(&php.version) {
+            out.push(("php".into(), cli.clone(), Some(ini.clone())));
         }
-        let ini = Path::new(&paths.php_config).join(tag).join("php.ini");
-        let ini_arg = ini.is_file().then(|| ini.to_string_lossy().into_owned());
-        let target = cli.to_string_lossy().into_owned();
-        out.push((format!("php{tag}"), target.clone(), ini_arg.clone()));
-
-        let is_default = default_version.as_deref() == Some(*version);
-        if is_default {
-            out.push(("php".into(), target, ini_arg));
-        }
-    }
-    // A manifest with no selection leaves `php` unset; fall back to the newest
-    // installed version so the command exists either way.
-    if !out.iter().any(|(n, _, _)| n == "php") {
-        if let Some((_, target, ini)) = out.iter().find(|(n, _, _)| n == "php84") {
-            out.push(("php".into(), target.clone(), ini.clone()));
-        } else if let Some((_, target, ini)) = out.iter().find(|(n, _, _)| n == "php74") {
-            out.push(("php".into(), target.clone(), ini.clone()));
-        }
+        out.push((format!("php{tag}"), cli, Some(ini)));
     }
 
-    // MariaDB client. The directory also carries `mysql` and `mysqladmin`
-    // aliases, so one entry covers both spellings.
-    let mariadb_bin = find_selected(runtime, "mariadb")
-        .map(|d| d.join("bin"))
-        .filter(|d| d.is_dir());
-    if let Some(dir) = mariadb_bin {
-        out.push(("mysql".into(), dir.join("mysql").to_string_lossy().into_owned(), None));
-        out.push(("mariadb".into(), dir.join("mariadb").to_string_lossy().into_owned(), None));
+    if let Some(dir) = manifest.selected_for("mariadb", None).map(folder) {
+        let client = dir.join("mariadb");
+        let mysql = Some(dir.join("mysql")).filter(|p| p.is_file()).unwrap_or_else(|| client.clone());
+        out.push(("mysql".into(), mysql, None));
+        out.push(("mariadb".into(), client, None));
     }
-
-    // redis-cli, for a quick look at the cache.
-    if let Some(dir) = find_selected(runtime, "redis") {
-        let cli = dir.join("redis-cli");
-        if cli.is_file() {
-            out.push(("redis-cli".into(), cli.to_string_lossy().into_owned(), None));
-        }
+    if let Some(dir) = manifest.selected_for("redis", None).map(folder) {
+        out.push(("redis-cli".into(), dir.join("redis-cli"), None));
     }
-
+    out.retain(|(_, program, _)| program.is_file());
     out
 }
 
-/// Highest version directory under `runtime/<role>/`, which is what a launcher
-/// should point at when the manifest is unavailable.
-fn find_selected(runtime: &Path, role: &str) -> Option<PathBuf> {
-    let dir = runtime.join(role);
-    let mut versions: Vec<PathBuf> = fs::read_dir(&dir)
-        .ok()?
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| p.is_dir())
-        .collect();
-    // Lexical order is wrong for `10.11.6` vs `9.x`; compare numerically per
-    // dotted segment so the newest wins.
-    versions.sort_by(|a, b| version_cmp(a, b));
-    versions.pop()
+/// The `php` command next to php-fpm: `php84` in an imported version, `php` in a
+/// downloaded one
+pub fn php_cli(php: &super::runtime_manifest::RuntimeComponent) -> Option<PathBuf> {
+    let dir = Path::new(&php.binary).parent()?;
+    [format!("php{}", php.version.replace('.', "")), "php".into()]
+        .into_iter()
+        .map(|name| dir.join(name))
+        .find(|path| path.is_file())
 }
 
-fn version_cmp(a: &Path, b: &Path) -> std::cmp::Ordering {
-    let key = |p: &Path| -> Vec<u64> {
-        p.file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("")
-            .split('.')
-            .map(|s| s.parse::<u64>().unwrap_or(0))
-            .collect()
-    };
-    key(a).cmp(&key(b))
+/// Replaces the launchers with one for each command there is now
+fn write_launchers(paths: &super::discovery::RuntimePaths, dir: &Path) -> Result<Vec<String>, String> {
+    let launchers = launchers(paths);
+    if let Ok(entries) = fs::read_dir(dir) {
+        for path in entries.flatten().map(|e| e.path()) {
+            if fs::read_to_string(&path).is_ok_and(|text| text.contains(LAUNCHER_NOTE)) {
+                fs::remove_file(&path).map_err(|e| format!("remove {}: {e}", path.display()))?;
+            }
+        }
+    }
+    fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+    let mut written = Vec::new();
+    for (name, program, ini) in launchers {
+        if let Some(ini) = ini.as_ref().filter(|ini| !ini.is_file()) {
+            let tag = ini.parent().and_then(Path::file_name).unwrap_or_default().to_string_lossy();
+            super::provision::write_php_ini(paths, &tag)?;
+        }
+        let ini = ini.map(|p| p.to_string_lossy().into_owned());
+        let path = dir.join(&name);
+        fs::write(&path, launcher_script(&name, &program.to_string_lossy(), ini.as_deref()))
+            .map_err(|e| format!("write {}: {e}", path.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
+                .map_err(|e| format!("chmod {}: {e}", path.display()))?;
+        }
+        written.push(name);
+    }
+    Ok(written)
+}
+
+/// Brings the launchers in line with the versions, when they are on `PATH`
+pub fn refresh() -> Result<(), String> {
+    if status()?.installed {
+        write_launchers(&build_runtime_paths()?, &bin_dir()?)?;
+    }
+    Ok(())
 }
 
 /// The launcher script for one command.
@@ -168,7 +162,7 @@ fn version_cmp(a: &Path, b: &Path) -> std::cmp::Ordering {
 fn launcher_script(name: &str, target: &str, ini: Option<&str>) -> String {
     let mut s = String::new();
     s.push_str("#!/bin/sh\n");
-    s.push_str(&format!("# Badami local-dev launcher for `{name}`. Generated; do not edit.\n"));
+    s.push_str(&format!("{LAUNCHER_NOTE} for `{name}`. Generated; do not edit.\n"));
     if let Some(ini) = ini {
         s.push_str(&format!("PHPRC=\"{ini}\"\nexport PHPRC\n"));
     }
@@ -226,27 +220,9 @@ pub fn install() -> Result<ShellIntegrationResult, String> {
     let dir = bin_dir()?;
     let mut notes = Vec::new();
 
-    fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
-
-    let mut written = Vec::new();
-    for (name, target, ini) in launchers(&paths) {
-        if !Path::new(&target).is_file() {
-            notes.push(format!("skipped {name}: {target} is missing"));
-            continue;
-        }
-        let path = dir.join(&name);
-        fs::write(&path, launcher_script(&name, &target, ini.as_deref()))
-            .map_err(|e| format!("write {}: {e}", path.display()))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
-                .map_err(|e| format!("chmod {}: {e}", path.display()))?;
-        }
-        written.push(name);
-    }
+    let written = write_launchers(&paths, &dir)?;
     if written.is_empty() {
-        return Err("no runtime binaries found; provision the runtime first".into());
+        return Err("There are no commands to add yet. Install PHP, MariaDB, or Redis under Versions first.".into());
     }
     notes.push(format!("wrote {} launcher(s) to {}", written.len(), dir.display()));
 
@@ -267,7 +243,10 @@ pub fn install() -> Result<ShellIntegrationResult, String> {
     text.push_str(&block);
     fs::write(&profile, &text).map_err(|e| format!("write {}: {e}", profile.display()))?;
     notes.push(format!("updated {}", profile.display()));
-    notes.push("open a new terminal, or run: source ~/.zshrc".into());
+    notes.push(format!(
+        "Open a new terminal, or run: source ~/{}",
+        profile.file_name().unwrap_or_default().to_string_lossy()
+    ));
 
     Ok(ShellIntegrationResult {
         installed: true,
@@ -358,10 +337,50 @@ mod tests {
     }
 
     #[test]
-    fn newest_version_wins_over_lexical_order() {
-        // `10.11.6` must beat `9.6.0`, which plain string order gets wrong.
-        let a = PathBuf::from("/r/mariadb/9.6.0");
-        let b = PathBuf::from("/r/mariadb/10.11.6");
-        assert_eq!(version_cmp(&a, &b), std::cmp::Ordering::Less);
+    fn every_php_version_gets_a_command() {
+        use super::super::discovery::{runtime_paths_from_root, RuntimePaths};
+        use super::super::runtime_manifest::{self, RuntimeComponent};
+        let root = std::env::temp_dir().join(format!("badami launchers {}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let paths: RuntimePaths = runtime_paths_from_root(root.clone());
+        let mut manifest = runtime_manifest::RuntimeManifest::default();
+        let mut add = |role: &str, version: &str, programs: &[&str], selected: bool| {
+            let dir = Path::new(&paths.runtime).join(role).join(version);
+            fs::create_dir_all(&dir).unwrap();
+            for name in programs {
+                fs::write(dir.join(name), "").unwrap();
+            }
+            manifest.upsert(RuntimeComponent {
+                role: role.into(),
+                version: version.into(),
+                binary: dir.join(programs[0]).to_string_lossy().into_owned(),
+                sha256: String::new(),
+                source: "manual".into(),
+                arch: "arm64".into(),
+                installed_at: String::new(),
+                selected,
+            });
+        };
+        add("php", "7.4", &["php74-fpm", "php74"], false);
+        add("php", "8.3", &["php-fpm", "php"], true);
+        add("php", "8.5", &["php-fpm"], false);
+        add("mariadb", "10.11.6", &["mariadbd", "mariadb", "mysql"], true);
+        add("mariadb", "11.8.3", &["mariadbd", "mariadb"], false);
+        runtime_manifest::save(Path::new(&paths.runtime), &manifest).unwrap();
+
+        let bin = root.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        fs::write(bin.join("php82"), launcher_script("php82", "/gone", None)).unwrap();
+        fs::write(bin.join("mine"), "#!/bin/sh\n").unwrap();
+        let mut names = write_launchers(&paths, &bin).unwrap();
+        names.sort();
+        assert_eq!(names, ["mariadb", "mysql", "php", "php74", "php83"]);
+        let read = |name: &str| fs::read_to_string(bin.join(name)).unwrap();
+        assert!(read("php").contains("/php/8.3/php\""));
+        assert!(read("php74").contains("/php/7.4/php74\""));
+        assert!(read("mysql").contains("10.11.6"));
+        assert!(Path::new(&paths.php_config).join("83/php.ini").is_file());
+        assert!(!bin.join("php82").exists() && bin.join("mine").exists());
+        let _ = fs::remove_dir_all(&root);
     }
 }

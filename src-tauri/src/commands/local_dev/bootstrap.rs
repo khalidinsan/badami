@@ -18,12 +18,13 @@
 //! - `dns_high_port` — D2: high-port resolver + unprivileged dnsmasq conf
 //! - `http_80`       — Mode B nginx LaunchDaemon on :80 (DNS must be healthy)
 //! - `full`          — dns_only + http_80
-//! - `resync`        — re-copy user configs → root staging dir and reload
+//! - `resync`        — install the present helpers again with the current configs
 //!
 //! Safety: never invokes any third-party privileged helper; never deletes the
-//! MariaDB datadir; never touches `/etc/resolver/*` without an explicit uninstall
-//! and marker check.
+//! MariaDB datadir; never changes a file in `/etc/resolver` that another tool wrote,
+//! unless the user removes it.
 
+use super::config_gen::{dnsmasq_conf, write_dnsmasq_conf};
 use super::discovery::{build_runtime_paths, discover, RuntimePaths};
 use super::doctor::{launchd_unit_info_for, parse_resolver_port};
 use super::service_specs::{parse_dnsmasq_port, parse_nginx_http_port};
@@ -1298,7 +1299,13 @@ fn launchctl_bootstrap_argv(label: &str, plist_path: &str) -> Vec<Vec<String>> {
         vec![
             "/bin/sh".into(),
             "-c".into(),
-            format!("launchctl bootout system/{qlabel} 2>/dev/null || true"),
+            // launchd needs a moment to let go of the old one
+            format!(
+                "launchctl bootout system/{qlabel} 2>/dev/null || true; \
+                 for i in 1 2 3 4 5 6 7 8 9 10; do \
+                   launchctl print system/{qlabel} >/dev/null 2>&1 || break; sleep 0.5; \
+                 done"
+            ),
         ],
         vec![
             "launchctl".into(),
@@ -1319,18 +1326,6 @@ fn launchctl_bootstrap_argv(label: &str, plist_path: &str) -> Vec<Vec<String>> {
     ]
 }
 
-/// Simple reload (resync): `launchctl kickstart -k` wrapped in `|| true` so a
-/// unit that isn't loaded doesn't fail the whole batch.
-fn launchctl_reload_argv(label: &str) -> Vec<Vec<String>> {
-    let qlabel = shell_single_quote(label);
-    vec![vec![
-        "/bin/sh".into(),
-        "-c".into(),
-        format!("launchctl kickstart -k system/{qlabel} 2>/dev/null || true"),
-    ]]
-}
-
-
 // ── Public types ────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1344,8 +1339,8 @@ pub enum BootstrapPackage {
     Http80,
     /// dns_only + http_80.
     Full,
-    /// Re-copy user-side configs to root staging and reload loaded units.
-    /// No privilege change — only works when the units are already installed.
+    /// Install the helpers that are there once more, with the current configs and
+    /// programs.
     Resync,
 }
 
@@ -1595,17 +1590,11 @@ pub fn bootstrap_status_for(
             .to_string(),
     ];
 
-    let recommended_package = if !dns_bootstrap_complete {
-        if resolver_present && resolver_port.unwrap_or(53) != 53 {
-            "dns_high_port"
-        } else {
-            "dns_only"
-        }
-    } else if !http_bootstrap_complete {
-        "http_80"
-    } else {
-        "resync"
-    };
+    let recommended_package = recommend(
+        dns_bootstrap_complete,
+        http_bootstrap_complete,
+        resolver_present.then_some((resolver_effective_port, resolver_marker_present)),
+    );
 
     Ok(BootstrapStatus {
         dnsmasq,
@@ -1627,18 +1616,61 @@ pub fn bootstrap_status_for(
     })
 }
 
+/// What to set up next. `resolver` is the port in the resolver file, and whether Badami
+/// wrote that file.
+fn recommend(dns_helper: bool, http_helper: bool, resolver: Option<(u16, bool)>) -> &'static str {
+    match resolver {
+        // The helper runs, but macOS never asks it
+        None if dns_helper => "dns_only",
+        None => "dns_high_port",
+        // Only a helper can answer on a port below 1024
+        Some((port, by_badami)) if port < 1024 && !dns_helper => {
+            if by_badami { "dns_high_port" } else { "dns_only" }
+        }
+        _ if !http_helper => "http_80",
+        _ => "resync",
+    }
+}
+
 // ── Install (scaffold / optional privileged) ────────────────────────
 
+/// What an install finds on this Mac
+#[derive(Default)]
+struct Installed {
+    dns_helper: bool,
+    http_helper: bool,
+    /// The port in a resolver file that Badami didn't write. That file stays as it is.
+    foreign_resolver: Option<u16>,
+}
+
+impl Installed {
+    fn read(identifier: &str, tld: &str) -> Self {
+        let helper = |role| {
+            Path::new(SYSTEM_LAUNCH_DAEMONS).join(format!("{}.plist", ld_label(identifier, role))).is_file()
+        };
+        let resolver = PathBuf::from(format!("/etc/resolver/{tld}"));
+        let foreign = resolver.is_file() && !resolver_file_has_marker(&resolver);
+        Self {
+            dns_helper: helper("dnsmasq"),
+            http_helper: helper("nginx"),
+            foreign_resolver: foreign
+                .then(|| parse_resolver_port(fs::read_to_string(&resolver).ok().as_deref()).unwrap_or(53)),
+        }
+    }
+}
+
 pub fn bootstrap_install(req: BootstrapInstallRequest) -> Result<BootstrapInstallResult, String> {
+    let identifier = req.identifier.as_deref().filter(|s| !s.is_empty()).unwrap_or(DEFAULT_LD_IDENTIFIER);
+    let installed = Installed::read(identifier, req.tld.as_deref().unwrap_or("test"));
+    install_on(req, &installed)
+}
+
+fn install_on(req: BootstrapInstallRequest, installed: &Installed) -> Result<BootstrapInstallResult, String> {
     let package = BootstrapPackage::parse(&req.package)?;
     let dry_run = req.dry_run.unwrap_or(true);
     let attempt_priv = req.attempt_privileged_install.unwrap_or(false) && !dry_run;
     let tld = req.tld.as_deref().unwrap_or("test");
     let loopback = req.loopback.as_deref().unwrap_or("127.0.0.1");
-    let dns_port = req.dns_port.unwrap_or(match package {
-        BootstrapPackage::DnsHighPort => DEFAULT_HIGH_DNS_PORT,
-        _ => 53,
-    });
     let identifier = req
         .identifier
         .as_deref()
@@ -1652,7 +1684,31 @@ pub fn bootstrap_install(req: BootstrapInstallRequest) -> Result<BootstrapInstal
     validate_tld(tld)?;
     validate_loopback(loopback)?;
 
+    let is_resync = matches!(package, BootstrapPackage::Resync);
+    let need_dns = matches!(
+        package,
+        BootstrapPackage::DnsOnly | BootstrapPackage::Full | BootstrapPackage::DnsHighPort
+    ) || (is_resync && installed.dns_helper);
+    let need_http = matches!(package, BootstrapPackage::Http80 | BootstrapPackage::Full)
+        || (is_resync && installed.http_helper);
+    if !need_dns && !need_http {
+        return Err("No helper is installed, so there is nothing to copy.".into());
+    }
+
     let paths = build_runtime_paths()?;
+    let high_port = matches!(package, BootstrapPackage::DnsHighPort);
+    // DNS has to answer where macOS asks, and Badami doesn't change a file of another tool
+    let dns_port = match installed.foreign_resolver {
+        _ if is_resync => parse_dnsmasq_port(&paths),
+        Some(port) if high_port && port < 1024 => {
+            return Err(format!(
+                "Another tool wrote /etc/resolver/{tld} for port {port}. Remove the resolver file under Remove the setup, or choose DNS."
+            ));
+        }
+        Some(port) => port,
+        None => req.dns_port.unwrap_or(if high_port { DEFAULT_HIGH_DNS_PORT } else { 53 }),
+    };
+
     let report = discover().ok();
     let launchd_dir = PathBuf::from(&paths.local_dev_root).join("launchd");
     fs::create_dir_all(&launchd_dir).map_err(|e| format!("mkdir launchd: {e}"))?;
@@ -1699,39 +1755,29 @@ pub fn bootstrap_install(req: BootstrapInstallRequest) -> Result<BootstrapInstal
         })
         .unwrap_or_default();
 
-    let need_dns = matches!(
-        package,
-        BootstrapPackage::DnsOnly | BootstrapPackage::Full | BootstrapPackage::DnsHighPort
-    );
-    let need_http = matches!(package, BootstrapPackage::Http80 | BootstrapPackage::Full);
-    let is_resync = matches!(package, BootstrapPackage::Resync);
+    if attempt_priv {
+        for (needed, name, binary) in [
+            (need_dns, "dnsmasq", &dnsmasq_bin),
+            (need_http, "nginx", &nginx_bin),
+        ] {
+            if needed && !Path::new(binary).is_file() {
+                return Err(format!("{name} isn't installed yet. Install it under Versions first."));
+            }
+        }
+    }
+
+    if need_dns && !is_resync && installed.foreign_resolver.is_none() {
+        // The admin shell writes this text itself. The draft is only there to read.
+        let draft = write_resolver_draft(&launchd_dir, tld, loopback, dns_port, &mut written)?;
+        install_instructions.push(format!("Write /etc/resolver/{tld}, as in {draft}"));
+        privileged_argv.push(resolver_install_argv(&resolver_file_contents(tld, loopback, dns_port), tld)?);
+    }
 
     if need_dns {
         match package {
-            BootstrapPackage::DnsHighPort => {
-                let resolver_draft =
-                    write_resolver_draft(&launchd_dir, tld, loopback, dns_port, &mut written)?;
-                notes.push(format!(
-                    "D2: wrote resolver draft at {resolver_draft} (user-side audit copy; the privileged shell writes /etc/resolver/{tld} atomically from in-process content, NOT from this draft)"
-                ));
-                notes.push(format!(
-                    "D2: regenerate dnsmasq with dns_port={dns_port} via ld_generate_dnsmasq_conf; run unprivileged (no LaunchDaemon required for DNS)"
-                ));
-                install_instructions.push(format!(
-                    "Resolver draft (preview only): {resolver_draft} — the admin shell writes /etc/resolver/{tld} from Badami-in-process content with the `# managed-by: badami` marker"
-                ));
-                install_instructions.push(format!(
-                    "Ensure Badami dnsmasq.conf uses port {dns_port} (ld_generate_dnsmasq_conf dns_port={dns_port})"
-                ));
-
-                // argv-only privileged command for the resolver install step.
-                // The AppleScript body is composed in Rust from the exact
-                // resolver content Badami generated in-process, embedded as
-                // a shell-single-quoted argv — the user-writable draft is
-                // never read as root.
-                let resolver_content = resolver_file_contents(tld, loopback, dns_port);
-                privileged_argv.push(resolver_install_argv(&resolver_content, tld)?);
-            }
+            BootstrapPackage::DnsHighPort => install_instructions.push(format!(
+                "Let Badami's dnsmasq answer on port {dns_port}, without a helper"
+            )),
             _ => {
                 // D1: privileged dnsmasq LaunchDaemon on :53
                 if dnsmasq_bin.is_empty() || !Path::new(&dnsmasq_bin).is_file() {
@@ -1740,33 +1786,21 @@ pub fn bootstrap_install(req: BootstrapInstallRequest) -> Result<BootstrapInstal
                             .into(),
                     );
                 }
-                let user_conf = PathBuf::from(&paths.local_dev_root)
-                    .join("dnsmasq")
-                    .join("dnsmasq.conf");
-                if !user_conf.is_file() {
-                    notes.push(
-                        "dnsmasq.conf missing — run ld_generate_configs before loading the unit"
-                            .into(),
-                    );
-                }
+                let user_conf = pending_dir.join("dnsmasq.source.conf");
+                fs::write(&user_conf, dnsmasq_conf(&paths, tld, loopback, dns_port)?)
+                    .map_err(|e| format!("write {}: {e}", user_conf.display()))?;
 
                 let root_dir = root_staging_dir("dnsmasq");
-                let root_bin = root_dir.join("dnsmasq");
+                let root_bin = root_dir.join("bin/dnsmasq");
                 let root_conf = root_dir.join("dnsmasq.conf");
-                let root_pid = root_dir.join("dnsmasq.pid");
-                let root_log = root_dir.join("dnsmasq.log");
                 let label = ld_label(&identifier, "dnsmasq");
                 validate_launchd_label(&label)?;
 
                 let args = vec![
                     root_bin.to_string_lossy().into_owned(),
                     "--keep-in-foreground".into(),
-                    "--conf-file".into(),
-                    root_conf.to_string_lossy().into_owned(),
-                    "--pid-file".into(),
-                    root_pid.to_string_lossy().into_owned(),
-                    "--log-facility".into(),
-                    root_log.to_string_lossy().into_owned(),
+                    // dnsmasq takes this one only with an equals sign
+                    format!("--conf-file={}", root_conf.display()),
                 ];
                 let stdout = root_dir
                     .join(format!("{label}.out.log"))
@@ -1854,7 +1888,7 @@ pub fn bootstrap_install(req: BootstrapInstallRequest) -> Result<BootstrapInstal
         }
 
         let root_dir = root_staging_dir("nginx");
-        let root_bin = root_dir.join("nginx");
+        let root_bin = root_dir.join("bin/nginx");
         let root_conf = root_dir.join("nginx.conf");
         let root_prefix = root_dir.clone();
         let label = ld_label(&identifier, "nginx");
@@ -1941,72 +1975,6 @@ pub fn bootstrap_install(req: BootstrapInstallRequest) -> Result<BootstrapInstal
         ));
     }
 
-    if is_resync {
-        // Resync re-stages root variants of the current user configs into the
-        // root-owned staging dirs and reloads the two units if they are
-        // already installed. No install happens here — this is strictly a
-        // "I regenerated configs, mirror them to the root tree so launchd
-        // sees the change" shortcut, with the same TOCTOU-safe hash check as
-        // first-install.
-        let dnsmasq_label = ld_label(&identifier, "dnsmasq");
-        let nginx_label = ld_label(&identifier, "nginx");
-        validate_launchd_label(&dnsmasq_label)?;
-        validate_launchd_label(&nginx_label)?;
-        let user_nginx_dir = PathBuf::from(&paths.nginx);
-        let user_dnsmasq_conf = PathBuf::from(&paths.local_dev_root)
-            .join("dnsmasq")
-            .join("dnsmasq.conf");
-        let nginx_root = root_staging_dir("nginx");
-        let dnsmasq_root = root_staging_dir("dnsmasq");
-
-        let nginx_variants = if user_nginx_dir.is_dir() {
-            let v = render_nginx_root_variants(&NginxRootVariantInput {
-                user_nginx_dir: &user_nginx_dir,
-                user_logs_dir: Path::new(&paths.logs),
-                user_pids_dir: Path::new(&paths.pids),
-                root_nginx_dir: &nginx_root,
-                pending_dir: &pending_dir,
-            })?;
-            for f in &v {
-                written.push(f.pending_src.clone());
-            }
-            v
-        } else {
-            notes.push("resync: user nginx dir missing — skipping nginx re-stage".into());
-            Vec::new()
-        };
-        let dnsmasq_variants = render_dnsmasq_root_variants(&DnsmasqRootVariantInput {
-            user_dnsmasq_conf: &user_dnsmasq_conf,
-            user_logs_dir: Path::new(&paths.logs),
-            user_pids_dir: Path::new(&paths.pids),
-            root_dnsmasq_dir: &dnsmasq_root,
-            pending_dir: &pending_dir,
-        })?;
-        for f in &dnsmasq_variants {
-            written.push(f.pending_src.clone());
-        }
-
-        // Nginx re-stage: reclaim ancestors → install → verify → kickstart (|| true).
-        if !nginx_variants.is_empty() {
-            let rollback = vec![nginx_root.to_string_lossy().into_owned()];
-            privileged_argv.extend(reclaim_ancestor_chain_argv(&nginx_root.to_string_lossy()));
-            privileged_argv.extend(install_pending_files_argv(&nginx_variants));
-            privileged_argv.extend(verify_hashes_argv(&nginx_variants, &rollback));
-            privileged_argv.extend(launchctl_reload_argv(&nginx_label));
-        }
-        if !dnsmasq_variants.is_empty() {
-            let rollback = vec![dnsmasq_root.to_string_lossy().into_owned()];
-            privileged_argv.extend(reclaim_ancestor_chain_argv(&dnsmasq_root.to_string_lossy()));
-            privileged_argv.extend(install_pending_files_argv(&dnsmasq_variants));
-            privileged_argv.extend(verify_hashes_argv(&dnsmasq_variants, &rollback));
-            privileged_argv.extend(launchctl_reload_argv(&dnsmasq_label));
-        }
-        notes.push(
-            "resync: re-renders root variants of user-side configs + hash-verifies before launchctl kickstart (|| true if unit absent)"
-                .into(),
-        );
-    }
-
     // Build the single AppleScript command the privileged step executes.
     // Everything is argv-escaped in Rust; no user-writable file is sourced as
     // root (TOCTOU hazard: a user process could replace the file between the
@@ -2068,13 +2036,18 @@ pub fn bootstrap_install(req: BootstrapInstallRequest) -> Result<BootstrapInstal
                 }
             }
         } else {
-            notes.push("No privileged steps for this package; nothing to run".into());
+            // The resolver file of another tool already names a port that needs no admin
+            privileged_ok = true;
         }
     } else if !dry_run {
         notes.push(
             "dry_run=false but attempt_privileged_install not set — scaffolds only (safe default)"
                 .into(),
         );
+    }
+
+    if privileged_ok && need_dns && !is_resync {
+        write_dnsmasq_conf(&paths, tld, loopback, dns_port, &mut written)?;
     }
 
     // Best-effort pending cleanup. We leave it in place when privileged_ok is
@@ -2405,6 +2378,29 @@ fn build_unit_pending_files(
         mode: "755",
     });
 
+    // The libraries keep their place next to the program, inside the root-owned folder
+    let staging_dir = final_binary.parent().and_then(Path::parent).ok_or("the helper has no folder")?;
+    let libraries_dir = pending_dir.join(format!("{bin_name}-libraries"));
+    for (source, place) in super::bottles::own_libraries(user_bin_path)? {
+        let place = place
+            .strip_prefix("..")
+            .ok()
+            .filter(|p| p.components().all(|part| matches!(part, std::path::Component::Normal(_))))
+            .ok_or_else(|| format!("{} is outside of its package", source.display()))?;
+        let pending = libraries_dir.join(place);
+        if let Some(dir) = pending.parent() {
+            fs::create_dir_all(dir).map_err(|e| format!("mkdir {}: {e}", dir.display()))?;
+        }
+        let bytes = fs::read(&source).map_err(|e| format!("read {}: {e}", source.display()))?;
+        fs::write(&pending, &bytes).map_err(|e| format!("write {}: {e}", pending.display()))?;
+        files.push(PendingFile {
+            pending_src: pending.to_string_lossy().into_owned(),
+            final_dst: staging_dir.join(place).to_string_lossy().into_owned(),
+            sha256_hex: sha256_hex(&bytes),
+            mode: "755",
+        });
+    }
+
     Ok(files)
 }
 
@@ -2528,6 +2524,7 @@ pub fn validate_plist_argv(argv: &[String]) -> Result<(), String> {
         ));
     }
     for a in &argv[1..] {
+        let a = a.split_once("=/").map_or(a.as_str(), |(flag, _)| &a[flag.len() + 1..]);
         if looks_like_path(a) && !is_root_safe_path(a) {
             return Err(format!(
                 "plist ProgramArguments contains non-root path: {a}"
@@ -2589,10 +2586,9 @@ fn write_scaffold(path: &Path, body: &str, written: &mut Vec<String>) -> Result<
 pub fn resolver_file_contents(tld: &str, loopback: &str, port: u16) -> String {
     format!(
         "{marker}\n\
-         # Badami Local Dev — macOS resolver(5) draft for *.{tld}\n\
+         # Badami Local Dev: where macOS asks for *.{tld}\n\
          # Install: Badami writes this file atomically from the osascript \
 privileged shell; do not edit by hand.\n\
-         # D2 high-port DNS (KD23) — nameserver on non-53 port.\n\
          nameserver {loopback}\n\
          port {port}\n",
         marker = RESOLVER_MARKER,
@@ -2677,6 +2673,66 @@ mod tests {
     // Backwards-compat test labels (match the Phase A pre-refactor constants).
     const TEST_DNSMASQ_LABEL: &str = "com.khalid.badami.local-dev.dnsmasq";
     const TEST_NGINX_LABEL: &str = "com.khalid.badami.local-dev.nginx";
+
+    fn install_on_clean_mac(req: BootstrapInstallRequest) -> Result<BootstrapInstallResult, String> {
+        install_on(req, &Installed::default())
+    }
+
+    fn setup(package: &str) -> BootstrapInstallRequest {
+        BootstrapInstallRequest {
+            package: package.into(),
+            dry_run: Some(true),
+            tld: Some("test".into()),
+            loopback: None,
+            dns_port: None,
+            nginx_binary: Some("/usr/bin/true".into()),
+            dnsmasq_binary: Some("/usr/bin/true".into()),
+            attempt_privileged_install: None,
+            identifier: None,
+        }
+    }
+
+    #[test]
+    fn suggests_the_dns_that_works_on_its_own() {
+        assert_eq!(recommend(false, false, None), "dns_high_port");
+        assert_eq!(recommend(true, false, None), "dns_only");
+        // Left behind when the helper was removed
+        assert_eq!(recommend(false, false, Some((53, true))), "dns_high_port");
+        assert_eq!(recommend(false, false, Some((53, false))), "dns_only");
+        assert_eq!(recommend(false, false, Some((53535, true))), "http_80");
+        assert_eq!(recommend(true, true, Some((53, true))), "resync");
+    }
+
+    #[test]
+    fn every_dns_setup_writes_the_resolver_file_with_its_port() {
+        for (package, port) in [("dns_only", 53), ("full", 53), ("dns_high_port", 53535)] {
+            let cmd = install_on_clean_mac(setup(package)).unwrap().install_command.unwrap();
+            assert!(cmd.contains("/etc/resolver/test") && cmd.contains(&format!("port {port}\n")), "{package}: {cmd}");
+        }
+        let http = install_on_clean_mac(setup("http_80")).unwrap().install_command.unwrap();
+        assert!(!http.contains("/etc/resolver"));
+    }
+
+    #[test]
+    fn a_resolver_file_of_another_tool_stays() {
+        let valet = Installed { foreign_resolver: Some(53), ..Default::default() };
+        let cmd = install_on(setup("dns_only"), &valet).unwrap().install_command.unwrap();
+        assert!(!cmd.contains("/etc/resolver"));
+        assert!(install_on(setup("dns_high_port"), &valet).unwrap_err().contains("Another tool"));
+        let high = Installed { foreign_resolver: Some(5454), ..Default::default() };
+        assert!(install_on(setup("dns_high_port"), &high).unwrap().install_command.is_none());
+        let conf = install_on(setup("dns_only"), &high).unwrap();
+        let staged = conf.written.iter().find(|p| p.ends_with("dnsmasq.conf")).unwrap();
+        assert!(fs::read_to_string(staged).unwrap().contains("port=5454"));
+    }
+
+    #[test]
+    fn copying_again_only_touches_helpers_that_are_there() {
+        assert!(install_on_clean_mac(setup("resync")).is_err());
+        let dns = Installed { dns_helper: true, ..Default::default() };
+        let cmd = install_on(setup("resync"), &dns).unwrap().install_command.unwrap();
+        assert!(cmd.contains("local-dev-root/dnsmasq/bin/dnsmasq") && !cmd.contains("local-dev-root/nginx"));
+    }
 
     #[test]
     fn package_parse() {
@@ -2828,7 +2884,7 @@ mod tests {
 
     #[test]
     fn bootstrap_install_dns_only_writes_root_safe_plist() {
-        let res = bootstrap_install(BootstrapInstallRequest {
+        let res = install_on_clean_mac(BootstrapInstallRequest {
             package: "dns_only".into(),
             dry_run: Some(true),
             tld: Some("test".into()),
@@ -2868,7 +2924,7 @@ mod tests {
 
     #[test]
     fn bootstrap_install_full_renders_both_units() {
-        let res = bootstrap_install(BootstrapInstallRequest {
+        let res = install_on_clean_mac(BootstrapInstallRequest {
             package: "full".into(),
             dry_run: Some(true),
             tld: Some("test".into()),
@@ -2887,27 +2943,8 @@ mod tests {
     }
 
     #[test]
-    fn bootstrap_install_resync_only_builds_privileged_command() {
-        let res = bootstrap_install(BootstrapInstallRequest {
-            package: "resync".into(),
-            dry_run: Some(true),
-            tld: None,
-            loopback: None,
-            dns_port: None,
-            nginx_binary: None,
-            dnsmasq_binary: None,
-            attempt_privileged_install: None,
-            identifier: None,
-        })
-        .expect("install");
-        assert!(res.units.is_empty());
-        let cmd = res.install_command.unwrap();
-        assert!(cmd.contains("kickstart"));
-    }
-
-    #[test]
     fn bootstrap_install_high_port_resolver_has_marker() {
-        let res = bootstrap_install(BootstrapInstallRequest {
+        let res = install_on_clean_mac(BootstrapInstallRequest {
             package: "dns_high_port".into(),
             dry_run: Some(true),
             tld: Some("test".into()),
@@ -2932,7 +2969,7 @@ mod tests {
 
     #[test]
     fn bootstrap_install_rejects_bad_tld() {
-        let err = bootstrap_install(BootstrapInstallRequest {
+        let err = install_on_clean_mac(BootstrapInstallRequest {
             package: "dns_only".into(),
             dry_run: Some(true),
             tld: Some("../etc".into()),
@@ -3434,7 +3471,7 @@ http {
 
     #[test]
     fn bootstrap_install_dns_rejects_hostile_identifier() {
-        let err = bootstrap_install(BootstrapInstallRequest {
+        let err = install_on_clean_mac(BootstrapInstallRequest {
             package: "dns_only".into(),
             dry_run: Some(true),
             tld: Some("test".into()),
@@ -3754,7 +3791,7 @@ http {
     /// in-process resolver content, not a draft file reference.
     #[test]
     fn bootstrap_install_dns_high_port_uses_in_process_content() {
-        let res = bootstrap_install(BootstrapInstallRequest {
+        let res = install_on_clean_mac(BootstrapInstallRequest {
             package: "dns_high_port".into(),
             dry_run: Some(true),
             tld: Some("test".into()),
@@ -3952,7 +3989,7 @@ include "/Library/Application Support/Badami/local-dev-root/nginx/sites/*.conf";
     /// prelude in each unit's privileged argv.
     #[test]
     fn bootstrap_install_full_emits_reclaim_prelude() {
-        let res = bootstrap_install(BootstrapInstallRequest {
+        let res = install_on_clean_mac(BootstrapInstallRequest {
             package: "full".into(),
             dry_run: Some(true),
             tld: Some("test".into()),
@@ -3980,47 +4017,6 @@ include "/Library/Application Support/Badami/local-dev-root/nginx/sites/*.conf";
             .find("'launchctl' 'bootstrap'")
             .expect("launchctl bootstrap");
         assert!(reclaim_pos < launchctl_pos);
-    }
-
-    /// Resync (re-stage user configs) must also prepend reclaim before
-    /// install_pending_files_argv. Otherwise an attacker can swap the
-    /// pending→final destination between kickstart calls.
-    #[test]
-    fn bootstrap_install_resync_emits_reclaim_prelude() {
-        // Build a user-side tree so resync has content to re-stage.
-        let (_root, _nginx, _logs, _pids) = build_user_nginx_tree("resync-reclaim");
-        let res = bootstrap_install(BootstrapInstallRequest {
-            package: "resync".into(),
-            dry_run: Some(true),
-            tld: None,
-            loopback: None,
-            dns_port: None,
-            nginx_binary: None,
-            dnsmasq_binary: None,
-            attempt_privileged_install: None,
-            identifier: None,
-        })
-        .expect("install");
-        // Resync builds its command even when nginx dir is missing — in that
-        // case install_command may be None. Guard before unwrap.
-        if let Some(cmd) = res.install_command {
-            // If anything was actually re-staged, both role leaves + a reclaim
-            // prelude must appear. If nothing re-stages, kickstart || true
-            // still shows up but no `install -o root` is emitted. Either way
-            // the command must NOT contain an `install -o root` without a
-            // preceding reclaim.
-            if cmd.contains("'/usr/bin/install' '-o' 'root'") {
-                let reclaim_pos =
-                    cmd.find("badami: ancestor").expect("reclaim prelude in resync");
-                let install_pos = cmd
-                    .find("'/usr/bin/install' '-o' 'root'")
-                    .expect("install step");
-                assert!(
-                    reclaim_pos < install_pos,
-                    "resync reclaim must precede install"
-                );
-            }
-        }
     }
 
     /// Uninstall must emit the reclaim prelude BEFORE the `rm -rf` of the

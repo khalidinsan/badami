@@ -796,6 +796,13 @@ pub async fn ld_runtime_install(source_id: String) -> Result<RuntimeComponent, S
     } else {
         extract(&archive, source.archive, &extract_dir, binary_hint(&source.role))
     };
+    let unpacked = match unpacked {
+        Ok(fpm) if source.role == "php" => {
+            let cli = fpm.with_file_name("php");
+            add_php_cli(&source, &staging, &cli).await.map(|()| fpm)
+        }
+        other => other,
+    };
     let staged_binary = match unpacked {
         Ok(path) => path,
         Err(e) => {
@@ -850,7 +857,55 @@ pub async fn ld_runtime_install(source_id: String) -> Result<RuntimeComponent, S
         return Err(e);
     }
     let _ = fs::remove_dir_all(&staging);
+    refresh_commands();
     Ok(component)
+}
+
+/// The terminal commands follow the versions. A failure there is no reason to report the
+/// change itself as failed.
+pub(super) fn refresh_commands() {
+    if let Err(e) = super::shell_integration::refresh() {
+        eprintln!("[local-dev] the terminal commands were not updated: {e}");
+    }
+}
+
+/// php-fpm serves sites. The `php` command is a download of its own.
+async fn add_php_cli(fpm: &UpdateSource, staging: &Path, dest: &Path) -> Result<(), String> {
+    let source = UpdateSource {
+        id: fpm.id.replace("-php-", "-php-command-"),
+        url: fpm.url.replace("-fpm-", "-cli-"),
+        ..fpm.clone()
+    };
+    let dir = staging.join("command");
+    fs::create_dir_all(&dir).map_err(|e| format!("mkdir {}: {e}", dir.display()))?;
+    let archive = download(&source, &dir, &mut |_: u64, _: Option<u64>| {}).await?;
+    let cli = extract(&archive, source.archive, &dir.join("extracted"), "php")?;
+    probe_version(&cli, "php")?;
+    fs::copy(&cli, dest).map_err(|e| format!("copy to {}: {e}", dest.display()))?;
+    Ok(())
+}
+
+/// Badami 2.1.1 and older installed PHP without its command. Returns the versions that
+/// still have none.
+pub async fn add_missing_php_clis() -> Result<Vec<String>, String> {
+    let runtime_root = PathBuf::from(build_runtime_paths()?.runtime);
+    let sources = catalog();
+    let mut missing = Vec::new();
+    for php in runtime_manifest::load(&runtime_root).for_role("php") {
+        if super::shell_integration::php_cli(php).is_some() {
+            continue;
+        }
+        let staging = runtime_root.join(STAGING_DIR).join(format!("php-command-{}", sanitize(&php.version)));
+        let added = match find_source(&sources, &php.source) {
+            Some(source) => add_php_cli(source, &staging, &Path::new(&php.binary).with_file_name("php")).await,
+            None => Err("it was not downloaded by Badami".into()),
+        };
+        let _ = fs::remove_dir_all(&staging);
+        if let Err(e) = added {
+            missing.push(format!("PHP {} has no command: {e}", php.version));
+        }
+    }
+    Ok(missing)
 }
 
 /// Whether a new version may take over without a question. MariaDB changes its data for
@@ -902,7 +957,11 @@ async fn blocking<T: Send + 'static>(
 #[tauri::command]
 pub async fn ld_runtime_uninstall(role: String, version: String) -> Result<RuntimeManifest, String> {
     let runtime_root = PathBuf::from(build_runtime_paths()?.runtime);
-    tokio::task::spawn_blocking(move || uninstall(&runtime_root, &role, &version))
+    tokio::task::spawn_blocking(move || {
+        let manifest = uninstall(&runtime_root, &role, &version)?;
+        refresh_commands();
+        Ok(manifest)
+    })
         .await
         .map_err(|e| format!("ld_runtime_uninstall task failed: {e}"))?
 }
@@ -1276,6 +1335,14 @@ mod tests {
         let manifest = runtime_manifest::load(Path::new(&paths.runtime));
         assert_eq!(manifest.selected_for("mariadb", None).unwrap().version, old.version);
         assert_eq!(fs::read(data.join("mariadb_upgrade_info")).unwrap(), before);
+
+        let shell = crate::commands::local_dev::shell_integration::install().unwrap();
+        assert_eq!(shell.commands, ["php", "php84", "mysql", "mariadb"]);
+        for name in &shell.commands {
+            let out = Command::new(Path::new(&shell.bin_dir).join(name)).arg("--version").output().unwrap();
+            assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+            println!("{name}: {}", String::from_utf8_lossy(&out.stdout).lines().next().unwrap_or_default());
+        }
 
         config_gen::generate_configs(serde_json::from_value(serde_json::json!({
             "http_port": 18080, "php_tags": ["84"], "default_php_tag": "84"

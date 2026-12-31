@@ -274,9 +274,13 @@ pub async fn ld_shell_integration_status() -> Result<ShellIntegrationStatus, Str
 /// Write the launchers and append the marked block to the shell profile.
 #[tauri::command]
 pub async fn ld_shell_integration_install() -> Result<ShellIntegrationResult, String> {
-    tokio::task::spawn_blocking(shell_integration::install)
+    let missing = runtime_updater::add_missing_php_clis().await?;
+    let mut result = tokio::task::spawn_blocking(shell_integration::install)
         .await
-        .map_err(|e| format!("ld_shell_integration_install task failed: {e}"))?
+        .map_err(|e| format!("ld_shell_integration_install task failed: {e}"))??;
+    // The last note is the one the user sees
+    result.notes.extend(missing);
+    Ok(result)
 }
 
 /// Remove the marked block and the launchers. Touches nothing else.

@@ -699,13 +699,22 @@ pub fn write_dnsmasq_conf(
     dns_port: u16,
     written: &mut Vec<String>,
 ) -> Result<(), String> {
-    validate_tld(tld)?;
-    validate_loopback(loopback)?;
-
+    let body = dnsmasq_conf(paths, tld, loopback, dns_port)?;
     let dir = PathBuf::from(&paths.local_dev_root).join("dnsmasq");
     ensure_dir(&dir)?;
+    write_file(&dir.join("dnsmasq.conf"), &body, written)
+}
+
+pub fn dnsmasq_conf(
+    paths: &RuntimePaths,
+    tld: &str,
+    loopback: &str,
+    dns_port: u16,
+) -> Result<String, String> {
+    validate_tld(tld)?;
+    validate_loopback(loopback)?;
     let port_s = dns_port.to_string();
-    let body = replace_all(
+    Ok(replace_all(
         include_str!("../../../resources/local-dev/templates/dnsmasq/dnsmasq.conf.tpl").to_string(),
         &[
             ("{{TLD}}", tld),
@@ -715,8 +724,7 @@ pub fn write_dnsmasq_conf(
             ("{{PIDS_DIR}}", &paths.pids),
             ("{{LOGS_DIR}}", &paths.logs),
         ],
-    );
-    write_file(&dir.join("dnsmasq.conf"), &body, written)
+    ))
 }
 
 /// Write MariaDB **wrapper** my.cnf only. Never runs install_db. Never rewrites

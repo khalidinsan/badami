@@ -1484,7 +1484,11 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
       if (bootstrapResult.dry_run) {
         job.succeed("Setup files written", "Nothing was installed yet");
       } else if (bootstrapResult.privileged_ok) {
-        job.succeed(`${what} set up`);
+        if (request.package.startsWith("dns") || request.package === "full") {
+          await finishDnsSetup(job, request.package === "dns_high_port");
+        } else {
+          job.succeed(`${what} set up`);
+        }
       } else if (bootstrapResult.privileged_attempted) {
         const cancelled = notes.some((n) => n.includes("(-128)"));
         job.fail(
@@ -1721,7 +1725,7 @@ const SETUP_NAMES: Record<string, string> = {
   dns_high_port: "DNS",
   http_80: "port 80",
   full: "DNS and port 80",
-  resync: "the port 80 copy",
+  resync: "the copies of the helpers",
 };
 const PASSWORD_WAIT = "macOS may be waiting for your password";
 
@@ -2448,6 +2452,39 @@ async function applyStackConfig(
     return failed(err);
   } finally {
     set({ settingsBusy: false });
+  }
+}
+
+/**
+ * After a DNS setup macOS asks a new port. Move Badami's own dnsmasq there, or stop it
+ * when the helper answers from now on, and check that addresses resolve.
+ */
+async function finishDnsSetup(job: Job, ownDnsmasq: boolean) {
+  const get = useLocalDevStore.getState;
+  const dns = get().services.find((s) => s.id === "dnsmasq");
+  const running = !!dns && isServiceRunning(dns.status);
+  await get().refreshSpecs();
+  let failure: string | null = null;
+  if (ownDnsmasq || running) {
+    job.update(ownDnsmasq ? "Starting DNS" : "Switching to the helper");
+    const action = !ownDnsmasq ? "stop" : running ? "restart" : "start";
+    ({ failure } = await runServiceCommand(action, "dnsmasq"));
+  }
+  // macOS takes a moment to read the new resolver file
+  for (let tries = 0; tries < 6; tries++) {
+    if (tries > 0) await new Promise((resolve) => setTimeout(resolve, 1000));
+    await get().probeDns();
+    if (get().dnsProbe?.healthy) break;
+  }
+  await get().refreshStatus();
+  const { dnsProbe, settings } = get();
+  if (dnsProbe?.healthy) {
+    job.succeed("DNS works", `Addresses that end in .${settings.tld || "test"} open on this Mac.`);
+  } else {
+    job.fail("DNS is set up, but addresses don't resolve yet", failure ?? dnsProbe?.error, {
+      label: "Open Doctor",
+      run: () => openTab("doctor"),
+    });
   }
 }
 

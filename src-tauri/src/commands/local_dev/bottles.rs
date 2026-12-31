@@ -214,6 +214,35 @@ fn library_refs(data: &[u8]) -> Vec<LibraryRef> {
     refs
 }
 
+/// Every library that `program` loads from its own package, as its path and its place
+/// relative to the program
+pub fn own_libraries(program: &Path) -> Result<Vec<(PathBuf, PathBuf)>, String> {
+    let mut found: Vec<(PathBuf, PathBuf)> = vec![(program.to_path_buf(), PathBuf::new())];
+    let mut next = 0;
+    while next < found.len() {
+        let (path, place) = found[next].clone();
+        next += 1;
+        let data = fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        for library in library_refs(&data) {
+            let Some(rest) = library.name.strip_prefix("@loader_path/") else { continue };
+            let source = path.parent().unwrap_or(Path::new("")).join(rest);
+            let mut target = place.parent().unwrap_or(Path::new("")).to_path_buf();
+            for part in Path::new(rest).components() {
+                match part {
+                    Component::ParentDir if target.file_name().is_some_and(|name| name != "..") => {
+                        target.pop();
+                    }
+                    part => target.push(part),
+                }
+            }
+            if !found.iter().any(|(_, place)| *place == target) {
+                found.push((source, target));
+            }
+        }
+    }
+    Ok(found.split_off(1))
+}
+
 /// The formula and file name of a library that Homebrew would have installed
 fn homebrew_library(name: &str) -> Option<(&str, &str)> {
     let rest = name.strip_prefix(PREFIX).or_else(|| name.strip_prefix(CELLAR))?;
@@ -558,6 +587,21 @@ mod tests {
             let out = Command::new(&program).arg(if *role == "nginx" { "-v" } else { "--version" }).output().unwrap();
             assert!(out.status.success(), "{formula}: {}", String::from_utf8_lossy(&out.stderr));
             println!("{formula}: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+
+            // The helpers copy the program with its libraries to a folder of their own
+            if matches!(*role, "nginx" | "dnsmasq") {
+                let helper = root.join(format!("helper {role}")).join("bin");
+                fs::create_dir_all(helper.join("../lib")).unwrap();
+                fs::copy(&program, helper.join(role)).unwrap();
+                for (source, place) in own_libraries(&program).unwrap() {
+                    println!("  {role} brings {}", place.display());
+                    fs::copy(source, helper.join(place)).unwrap();
+                }
+                fs::rename(&dest, root.join("away")).unwrap();
+                let out = Command::new(helper.join(role)).arg(if *role == "nginx" { "-V" } else { "--version" }).output().unwrap();
+                fs::rename(root.join("away"), &dest).unwrap();
+                assert!(out.status.success(), "{role}: {}", String::from_utf8_lossy(&out.stderr));
+            }
 
             if *role == "mariadb" {
                 let data = root.join(format!("data {formula}"));
