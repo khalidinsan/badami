@@ -80,16 +80,12 @@
   "Press": "Tekan",
   ". The list has PHP 8.0 to 8.5 from": ". Daftarnya berisi PHP 8.0 sampai 8.5 dari",
   "static-php-cli": "static-php-cli",
-  "and dnsmasq from Homebrew.": "dan dnsmasq dari Homebrew.",
   "Install": "Install",
   "next to the version you want. Badami downloads it, unpacks it, and runs it once to see that it works. If that fails, nothing changes.": "di samping versi yang Anda inginkan. Badami mengunduhnya, mengekstraknya, dan menjalankannya sekali untuk memastikan versi itu berfungsi. Jika gagal, tidak ada yang berubah.",
   "to change to another version, or the bin to remove one. The only version of a program can't be removed.": "untuk beralih ke versi lain, atau ikon tempat sampah untuk menghapusnya. Satu-satunya versi dari sebuah program tidak bisa dihapus.",
   "The PHP version of your sites is set in another place: with": "Versi PHP untuk situs Anda diatur di tempat lain: lewat",
   "Default PHP": "Default PHP",
   "in Settings, or for each site.": "di Settings, atau untuk tiap situs.",
-  "Not everything can be downloaded in the app": "Tidak semuanya bisa diunduh di aplikasi",
-  "nginx, Redis, and MariaDB are not in the list of version 2.1.0. When you have nginx or Redis from Homebrew, Badami finds and uses it. MariaDB only runs when Badami's folder already has both a version of it and database files, for example from an earlier setup. PHP 7.4 is in the list, but there is no download for it, so installing it fails.": "nginx, Redis, dan MariaDB tidak ada di daftar versi 2.1.0. Jika Anda punya nginx atau Redis dari Homebrew, Badami menemukan dan memakainya. MariaDB hanya berjalan jika folder Badami sudah berisi versinya dan berkas database, misalnya dari penyiapan sebelumnya. PHP 7.4 ada di daftar, tetapi tidak ada unduhannya, jadi pemasangannya gagal.",
-  "dnsmasq is compared with its published checksum before it is unpacked. The PHP downloads have none, and the list says so:": "dnsmasq dicocokkan dengan checksum yang diterbitkan sebelum diekstrak. Unduhan PHP tidak memilikinya, dan daftarnya menyebutkan itu:",
   "No checksum published": "No checksum published",
   "Add site": "Add site",
   "and choose what to add:": "lalu pilih apa yang ditambahkan:",
@@ -247,5 +243,9 @@
   "If you trusted the certificates,": "Jika Anda mempercayai sertifikatnya,",
   "take that away in Keychain Access": "cabut kepercayaan itu di Keychain Access",
   "Run PHP sites at .test addresses on your Mac, with nginx, PHP-FPM, MariaDB, Redis, and dnsmasq managed by Badami.": "Jalankan situs PHP dengan alamat .test di Mac Anda, dengan nginx, PHP-FPM, MariaDB, Redis, dan dnsmasq yang dikelola Badami.",
-  ", and for a site added with One project,": ", dan untuk situs yang ditambahkan lewat One project,"
+  ", and for a site added with One project,": ", dan untuk situs yang ditambahkan lewat One project,",
+  "and nginx, MariaDB, Redis, and dnsmasq as packages of Homebrew, which doesn't have to be installed.": "serta nginx, MariaDB, Redis, dan dnsmasq sebagai paket Homebrew. Homebrew-nya sendiri tidak perlu dipasang.",
+  "A new series of MariaDB waits for you": "Seri MariaDB yang baru menunggu Anda",
+  "With the first MariaDB, Badami also makes an empty database, with the user root and no password. It only listens on this Mac. When you add another series later, such as 11.8 beside 10.11, the old one stays in use until you press Use, because your databases may not open in the older one again. Export them first.": "Bersama MariaDB pertama, Badami juga membuat database kosong dengan pengguna root tanpa kata sandi. Database itu hanya bisa diakses dari Mac ini. Jika nanti Anda menambah seri lain, misalnya 11.8 di samping 10.11, yang lama tetap dipakai sampai Anda menekan Use, karena database Anda mungkin tidak bisa dibuka lagi di versi lama. Ekspor dulu database Anda.",
+  "The packages of Homebrew are compared with their published checksum before they are unpacked. The PHP downloads have none, and the list says so:": "Paket Homebrew dicocokkan dengan checksum yang diterbitkan sebelum diekstrak. Unduhan PHP tidak memilikinya, dan daftarnya menyebutkan itu:"
 }

@@ -182,6 +182,6 @@
   "Connect to MySQL, MariaDB, PostgreSQL, and SQLite, edit rows, run queries, see a diagram, and import or export data.": "Hubungkan ke MySQL, MariaDB, PostgreSQL, dan SQLite, edit baris, jalankan query, lihat diagram, serta impor atau ekspor data.",
   "Language": "Bahasa",
   "Open MySQL, MariaDB, PostgreSQL, and SQLite databases, look through the tables, edit rows, and run queries.": "Buka database MySQL, MariaDB, PostgreSQL, dan SQLite, telusuri tabelnya, edit baris, dan jalankan query.",
-  "On Linux Badami can't use a keychain yet, so a password is kept only until you quit.": "Di Linux, Badami belum bisa memakai keychain, jadi kata sandi hanya disimpan sampai Anda keluar dari aplikasi.",
-  "Database": "Database"
+  "Database": "Database",
+  "On Linux that needs a desktop with a keychain, such as GNOME Keyring or KWallet.": "Di Linux, ini perlu desktop yang punya keychain, seperti GNOME Keyring atau KWallet."
 }

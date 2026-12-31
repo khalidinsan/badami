@@ -19,8 +19,6 @@
   "What it asks first": "Yang ditanyakan dulu",
   "Undo": "Undo",
   "A chat that can work in the whole app: plan tasks, check a server, or write a query. You bring your own provider, and it asks before anything risky.": "Chat yang bisa bekerja di seluruh aplikasi: merencanakan tugas, memeriksa server, atau menulis query. Anda memakai penyedia sendiri, dan asisten bertanya dulu sebelum melakukan hal yang berisiko.",
-  "The AI Chat page with the list of chats, a few suggestions, and the message field": "Halaman AI Chat dengan daftar chat, beberapa saran, dan kolom pesan",
-  "A new chat on the AI Chat page": "Chat baru di halaman AI Chat",
   "Settings → AI assistant": "Settings → AI assistant",
   "Add provider": "Add provider",
   "Paste your API key. For a custom provider, enter its": "Tempel API key Anda. Untuk penyedia custom, isi",
@@ -101,5 +99,8 @@
   "Chats are saved in Badami's database without encryption, and sync to your other computers when sync is on. With a master password, results from the vault are left out of the saved chat, but an answer can still name an item.": "Chat disimpan di database Badami tanpa enkripsi, dan ikut disinkronkan ke komputer Anda yang lain saat sinkronisasi aktif. Dengan master password, hasil dari brankas tidak disimpan di chat, tetapi jawaban masih bisa menyebut nama item.",
   "Every reply needs a connection to the provider. A custom provider can be a server on your own computer, and then nothing has to leave it.": "Setiap balasan memerlukan koneksi ke penyedia. Penyedia custom bisa berupa server di komputer Anda sendiri, sehingga tidak ada yang perlu keluar dari sana.",
   "Chat with OpenAI, Anthropic, OpenRouter, or your own server in Badami: setup, what the assistant can do, what it asks first, and what is sent.": "Chat dengan OpenAI, Anthropic, OpenRouter, atau server Anda sendiri di Badami: penyiapan, yang bisa dilakukan asisten, yang ditanyakan dulu, dan apa yang dikirim.",
-  "Badami AI": "Badami AI"
+  "Badami AI": "Badami AI",
+  "A chat with Badami AI: what it looked up, and its answer": "Percakapan dengan Badami AI: apa yang dicarinya, dan jawabannya",
+  "Your messages are on the right, and the answers on the left. The steps it took, such as a search, are listed between them.": "Pesan Anda ada di kanan, dan jawabannya di kiri. Langkah yang diambilnya, misalnya pencarian, ditampilkan di antaranya.",
+  "A chat with its steps and the answer": "Percakapan dengan langkah-langkah dan jawabannya"
 }

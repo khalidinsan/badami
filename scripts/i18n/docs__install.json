@@ -56,7 +56,7 @@
   "Pictures and files you added to notes and the Shelf.": "Gambar dan file yang Anda tambahkan ke catatan dan Shelf.",
   "Encrypted recovery copies of the credential vault.": "Salinan pemulihan terenkripsi dari brankas kredensial.",
   "On Linux, the shortcuts of Quick Access and Quick add are in": "Di Linux, pintasan Quick Access dan Quick add berada di",
-  ". On macOS and Windows, passwords for servers are in the keychain of your system. On a Mac, Local Dev has a folder of its own,": ". Di macOS dan Windows, kata sandi server berada di keychain sistem Anda. Di Mac, Local Dev punya folder sendiri, yaitu",
+  ". Passwords for servers are in the keychain of your system. On a Mac, Local Dev has a folder of its own,": ". Kata sandi server berada di keychain sistem Anda. Di Mac, Local Dev punya folder sendiri, yaitu",
   "A copy of the folder may not be enough for your credentials": "Salinan folder mungkin tidak cukup untuk kredensial Anda",
   "Without a master password, saved secrets can only be read with a key in the keychain of this computer. Set a master password, or export the vault, before you move to another computer.": "Tanpa kata sandi utama, rahasia yang tersimpan hanya bisa dibaca dengan kunci di keychain komputer ini. Atur kata sandi utama, atau ekspor brankas, sebelum Anda pindah ke komputer lain.",
   "Uninstalling": "Menghapus instalasi",

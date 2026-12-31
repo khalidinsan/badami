@@ -73,7 +73,6 @@
   "Finishing a task also finishes its open steps. Cancelled ones stay cancelled. If you reopen the task, its steps stay done.": "Menyelesaikan tugas juga menyelesaikan langkahnya yang masih terbuka. Yang dibatalkan tetap dibatalkan. Kalau Anda membuka tugasnya lagi, langkahnya tetap selesai.",
   "Repeating tasks": "Tugas berulang",
   "When you finish a repeating task, Badami makes the next one. Its date comes after both the due date and today, so a task you finish late does not come back in the past. Without a due date, it counts from today.": "Saat Anda menyelesaikan tugas berulang, Badami membuat yang berikutnya. Tanggalnya jatuh setelah tenggat dan setelah hari ini, jadi tugas yang terlambat diselesaikan tidak muncul lagi di masa lalu. Tanpa tanggal jatuh tempo, hitungannya mulai hari ini.",
-  "The next one has the same title, notes, priority, project, time, and estimate. The star, labels, steps, and reminders are not copied. A monthly task on the 31st falls on the last day of a shorter month.": "Tugas berikutnya punya judul, catatan, prioritas, proyek, jam, dan perkiraan yang sama. Bintang, label, langkah, dan pengingat tidak disalin. Tugas bulanan pada tanggal 31 jatuh pada hari terakhir di bulan yang lebih pendek.",
   "Reminders": "Pengingat",
   "If a task has a due time, you can choose": "Kalau tugas punya jam, Anda bisa memilih",
   "or 15 minutes, 30 minutes, 1 hour, or 1 day before.": "atau 15 menit, 30 menit, 1 jam, atau 1 hari sebelumnya.",
@@ -156,5 +155,6 @@
   "Move": "Move",
   "Delete": "Delete",
   "Tasks · Badami": "Tugas · Badami",
-  "How tasks work in Badami: lists, filters, steps, repeating tasks, reminders, and the board.": "Cara kerja tugas di Badami: daftar, filter, langkah, tugas berulang, pengingat, dan papan."
+  "How tasks work in Badami: lists, filters, steps, repeating tasks, reminders, and the board.": "Cara kerja tugas di Badami: daftar, filter, langkah, tugas berulang, pengingat, dan papan.",
+  "The next one has the same title, notes, priority, project, time, and estimate, and the same reminders before its own date. The star, labels, and steps are not copied. A monthly task on the 31st falls on the last day of a shorter month.": "Tugas berikutnya punya judul, catatan, prioritas, proyek, jam, dan perkiraan yang sama, juga pengingat yang sama sebelum tanggalnya sendiri. Bintang, label, dan langkah tidak disalin. Tugas bulanan pada tanggal 31 jatuh pada hari terakhir di bulan yang lebih pendek."
 }

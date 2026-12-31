@@ -124,6 +124,6 @@
   "Sync is not a backup": "Sinkronisasi bukan cadangan",
   "What you delete on one computer is deleted on the others too. For a copy you can go back to, quit Badami and copy its": "Yang Anda hapus di satu komputer juga terhapus di komputer lain. Untuk salinan yang bisa dipulihkan, keluar dari Badami lalu salin",
   "data folder": "folder datanya",
-  "Server and database passwords and key passphrases that you saved there on macOS or Windows. Enter them on each computer, or use a credential from the vault, which does sync.": "Kata sandi server dan database serta passphrase kunci yang Anda simpan di sana di macOS atau Windows. Masukkan di setiap komputer, atau pakai kredensial dari brankas, yang ikut disinkronkan.",
-  "Sync needs the keychain of macOS or Windows for the token, so it can't be turned on under Linux yet.": "Sinkronisasi menyimpan tokennya di keychain macOS atau Windows, jadi di Linux belum bisa dinyalakan."
+  "Server and database passwords and key passphrases that you saved there. Enter them on each computer, or use a credential from the vault, which does sync.": "Kata sandi server dan database serta passphrase kunci yang Anda simpan di sana. Masukkan di setiap komputer, atau pakai kredensial dari brankas, yang ikut disinkronkan.",
+  "The access token is kept in the keychain of your system. On Linux that needs a desktop with a keychain, such as GNOME Keyring or KWallet.": "Token akses disimpan di keychain sistem Anda. Di Linux, ini perlu desktop yang punya keychain, seperti GNOME Keyring atau KWallet."
 }

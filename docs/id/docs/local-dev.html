@@ -9,6 +9,8 @@
     <link rel="stylesheet" href="../../assets/site.css" />
     
     
+    
+    
     <!-- seo:start -->
     <link rel="canonical" href="https://khalidinsan.github.io/badami/id/docs/local-dev.html" />
     <link rel="alternate" hreflang="en" href="https://khalidinsan.github.io/badami/docs/local-dev.html" />
@@ -200,7 +202,7 @@
           <ol class="steps">
             <li>
               Tekan <strong>Add version</strong>. Daftarnya berisi PHP 8.0 sampai 8.5 dari <a href="https://static-php.dev/">static-php-cli</a>
-              dan dnsmasq dari Homebrew.
+              serta nginx, MariaDB, Redis, dan dnsmasq sebagai paket Homebrew. Homebrew-nya sendiri tidak perlu dipasang.
             </li>
             <li>
               Tekan <strong>Install</strong> di samping versi yang Anda inginkan. Badami mengunduhnya, mengekstraknya, dan menjalankannya sekali untuk memastikan versi itu berfungsi. Jika gagal, tidak ada yang berubah.
@@ -215,14 +217,12 @@
           </p>
           <div class="note warn">
             <div>
-              <strong>Tidak semuanya bisa diunduh di aplikasi</strong>
-              <p>
-                nginx, Redis, dan MariaDB tidak ada di daftar versi 2.1.0. Jika Anda punya nginx atau Redis dari Homebrew, Badami menemukan dan memakainya. MariaDB hanya berjalan jika folder Badami sudah berisi versinya dan berkas database, misalnya dari penyiapan sebelumnya. PHP 7.4 ada di daftar, tetapi tidak ada unduhannya, jadi pemasangannya gagal.
-              </p>
+              <strong>Seri MariaDB yang baru menunggu Anda</strong>
+              <p>Bersama MariaDB pertama, Badami juga membuat database kosong dengan pengguna root tanpa kata sandi. Database itu hanya bisa diakses dari Mac ini. Jika nanti Anda menambah seri lain, misalnya 11.8 di samping 10.11, yang lama tetap dipakai sampai Anda menekan Use, karena database Anda mungkin tidak bisa dibuka lagi di versi lama. Ekspor dulu database Anda.</p>
             </div>
           </div>
           <p>
-            dnsmasq dicocokkan dengan checksum yang diterbitkan sebelum diekstrak. Unduhan PHP tidak memilikinya, dan daftarnya menyebutkan itu:
+            Paket Homebrew dicocokkan dengan checksum yang diterbitkan sebelum diekstrak. Unduhan PHP tidak memilikinya, dan daftarnya menyebutkan itu:
             <strong>No checksum published</strong>.
           </p>
 

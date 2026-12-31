@@ -7,8 +7,6 @@
     <meta name="description" content="Sync Badami between your computers with your own Turso database, and what stays on one computer." />
     <link rel="icon" href="../assets/icon.png" />
     <link rel="stylesheet" href="../assets/site.css" />
-    
-    
     <!-- seo:start -->
     <link rel="canonical" href="https://khalidinsan.github.io/badami/docs/sync.html" />
     <link rel="alternate" hreflang="en" href="https://khalidinsan.github.io/badami/docs/sync.html" />
@@ -175,7 +173,7 @@
                 </tr>
                 <tr>
                   <td>Passwords in the keychain of your system</td>
-                  <td>Server and database passwords and key passphrases that you saved there on macOS or Windows. Enter them on each computer, or use a credential from the vault, which does sync.</td>
+                  <td>Server and database passwords and key passphrases that you saved there. Enter them on each computer, or use a credential from the vault, which does sync.</td>
                 </tr>
                 <tr>
                   <td>Private keys under Settings, Keys</td>
@@ -246,7 +244,7 @@
           <h2 id="turning-it-off">Turning it off</h2>
           <p>Press <strong>Turn off sync</strong>. Badami syncs one last time and copies the data to this computer, so you go on with everything you had. The Turso database is not deleted, and your other computers keep syncing. Later changes here no longer reach them.</p>
           <p>If the last sync fails, Badami asks whether to go on. With <strong>Turn off anyway</strong>, recent changes from your other computers may be missing here. They stay in the Turso database.</p>
-          <p>Sync needs the keychain of macOS or Windows for the token, so it can't be turned on under Linux yet.</p>
+          <p>The access token is kept in the keychain of your system. On Linux that needs a desktop with a keychain, such as GNOME Keyring or KWallet.</p>
           <div class="note warn">
             <div>
               <strong>Protect the Turso database</strong>

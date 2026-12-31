@@ -161,7 +161,7 @@ def build_block(path: Path, head: dict[str, str]) -> str:
 
 def strip_old_block(html: str) -> str:
     """Removes a previous run, plus any tags it owned before the markers existed."""
-    html = re.sub(re.escape(START) + r".*?" + re.escape(END), "", html, flags=re.S)
+    html = re.sub(r"\s*" + re.escape(START) + r".*?" + re.escape(END) + r"\s*(?=</head>)", "\n  ", html, flags=re.S)
     # The first version of this script wrote these without markers.
     for pattern in [
         r'\s*<meta property="og:title"[^>]*/>',

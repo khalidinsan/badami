@@ -53,7 +53,6 @@
   "A terminal on a server": "Terminal di sebuah server",
   "Ask Badami AI": "Tanya Badami AI",
   "Use your own key for OpenAI, Anthropic, or OpenRouter, or your own server. It looks things up in the app, and asks you before anything risky.": "Pakai kunci Anda sendiri untuk OpenAI, Anthropic, atau OpenRouter, atau server Anda sendiri. Badami AI mencari data di dalam aplikasi, dan bertanya dulu sebelum melakukan hal yang berisiko.",
-  "The start of a new chat with Badami AI": "Awal percakapan baru dengan Badami AI",
   "Each part works by itself, and they know about each other.": "Setiap bagian bisa dipakai sendiri, dan semuanya saling terhubung.",
   "Write down a task from any app, and sort pictures, files, and links later.": "Catat tugas dari aplikasi mana pun, dan pilah gambar, berkas, dan tautan nanti.",
   "Steps, labels, due dates, repeats, and reminders, as a list or a board.": "Langkah, label, tenggat, pengulangan, dan pengingat, sebagai daftar atau papan.",
@@ -68,5 +67,6 @@
   "~/code/badami": "~/code/badami",
   "badami in Aksara Sunda": "badami dalam Aksara Sunda",
   "A plan for each day, a calendar, and a small window with a focus timer.": "Rencana untuk setiap hari, kalender, dan jendela kecil dengan timer fokus.",
-  "PHP sites on your Mac, with nginx, PHP, MariaDB, and Redis started for you.": "Situs PHP di Mac Anda, dengan nginx, PHP, MariaDB, dan Redis yang dijalankan untuk Anda."
+  "PHP sites on your Mac, with nginx, PHP, MariaDB, and Redis started for you.": "Situs PHP di Mac Anda, dengan nginx, PHP, MariaDB, dan Redis yang dijalankan untuk Anda.",
+  "A chat with Badami AI: what it looked up, and its answer": "Percakapan dengan Badami AI: apa yang dicarinya, dan jawabannya"
 }

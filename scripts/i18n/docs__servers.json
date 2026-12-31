@@ -226,5 +226,5 @@
   "Servers": "Server",
   "Language": "Bahasa",
   "Keep your servers in one list, and open a terminal, the files, or a code editor on any of them. Passwords stay in the keychain of your system.": "Simpan server Anda dalam satu daftar, lalu buka terminal, file, atau editor kode di server mana pun. Password tetap tersimpan di keychain sistem Anda.",
-  "On Linux Badami can't use a keychain yet, so they are kept only until you quit.": "Di Linux, Badami belum bisa memakai keychain, jadi semuanya hanya disimpan sampai Anda keluar dari aplikasi."
+  "On Linux that needs a desktop with a keychain, such as GNOME Keyring or KWallet.": "Di Linux, ini perlu desktop yang punya keychain, seperti GNOME Keyring atau KWallet."
 }

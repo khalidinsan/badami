@@ -91,7 +91,7 @@ cek server toko besok jam 9 @Kopi Shop !tinggi
 
 | **Credentials** in an encrypted vault | **Badami AI** with your own API key |
 |---|---|
-| ![A login with its password hidden](docs/assets/screenshots/credentials.webp) | ![The start of a new AI chat](docs/assets/screenshots/ai.webp) |
+| ![A login with its password hidden](docs/assets/screenshots/credentials.webp) | ![A chat with Badami AI](docs/assets/screenshots/ai.webp) |
 
 - **Credentials** hold logins, API keys, one-time codes, and more. A master password also
   encrypts names, usernames, and addresses. On a Mac you can unlock with Touch ID.
@@ -192,8 +192,7 @@ cd src-tauri && cargo test --lib       # Rust tests
 ### Local Dev on your Mac
 
 Badami serves local `*.test` sites with nginx, PHP-FPM, MariaDB, Redis, and dnsmasq. It
-downloads PHP and dnsmasq itself, and uses nginx, MariaDB, and Redis from Homebrew.
-Its own binaries live under `runtime/<role>/<version>/` with a SHA-256 manifest, and the
+downloads them itself, so neither Homebrew nor anything else has to be on the Mac. They live under `runtime/<role>/<version>/` with a SHA-256 manifest, and the
 database under `data/mariadb`.
 
 Nothing is added to your system paths by default, so `php` and `mysql` are not in a
