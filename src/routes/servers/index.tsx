@@ -35,7 +35,7 @@ import { LoadFailed } from "@/components/server/LoadFailed";
 import { openServerForm } from "@/components/server/openServerForm";
 import { ServerCards, ServerCardsLoading } from "@/components/server/ServerCard";
 import { OpenSessionsButton, ServerSessionOutlet } from "@/components/server/ServerSessionHost";
-import { useServerSessionStore } from "@/stores/serverSessionStore";
+import { SERVERS_PAGE, shownSession, useServerSessionStore } from "@/stores/serverSessionStore";
 import { useServerStore } from "@/stores/serverStore";
 import { EmptyState } from "@/components/ui/view-state";
 import { useTabKeydown } from "@/components/layout/TabActive";
@@ -129,7 +129,7 @@ function ChoiceMenu<T extends string>({
 export function ServersPage() {
   const { servers, serversLoaded, serversError, loadServers } = useServerStore();
   const [projects, setProjects] = useState<ProjectRow[]>([]);
-  const { visible: sessionsVisible, setVisible } = useServerSessionStore();
+  const sessionsVisible = useServerSessionStore((s) => shownSession(s, SERVERS_PAGE) !== null);
   const connectedCount = useServerSessionStore(
     (s) => new Set(s.tabs.filter((t) => t.status === "connected").map((t) => t.server.id)).size,
   );
@@ -177,7 +177,7 @@ export function ServersPage() {
   }, [highlightedId]);
 
   useOpenIntent("servers", async (intent) => {
-    setVisible(false);
+    useServerSessionStore.getState().showList(SERVERS_PAGE);
     if (intent.type === "create") {
       addServer();
       return;
@@ -330,7 +330,7 @@ export function ServersPage() {
   const addServer = () => openServerForm({ onSaved: handleSaved });
 
   // Session view (full page takeover)
-  if (sessionsVisible) return <ServerSessionOutlet />;
+  if (sessionsVisible) return <ServerSessionOutlet place={SERVERS_PAGE} />;
 
   return (
     <div className="flex h-full flex-col">
@@ -347,7 +347,7 @@ export function ServersPage() {
         }
         actions={
           <>
-            <OpenSessionsButton />
+            <OpenSessionsButton place={SERVERS_PAGE} />
             {servers.length > 0 && (
               <Button onClick={addServer}>
                 <Plus />
@@ -490,6 +490,7 @@ export function ServersPage() {
                     </div>
                   )}
                   <ServerCards
+                    place={SERVERS_PAGE}
                     servers={group.servers}
                     projectNameOf={(server) =>
                       groupKey !== "project" && server.project_id ? projectMap.get(server.project_id)?.name : null

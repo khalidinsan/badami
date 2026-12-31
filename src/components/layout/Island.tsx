@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 import { sortActivities, useActivityStore, type Activity } from "@/stores/activityStore";
 import { useAppTabStore } from "@/stores/appTabStore";
 import { usePomodoroStore } from "@/stores/pomodoroStore";
-import { useServerSessionStore } from "@/stores/serverSessionStore";
+import { shownSession, useServerSessionStore } from "@/stores/serverSessionStore";
 
 const clock = (seconds: number) =>
   `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
@@ -184,7 +184,7 @@ function Controls({ activity, short }: { activity: Activity; short?: boolean }) 
 function useSessionOnScreen() {
   const appTab = useAppTabStore((s) => s.activeTabId);
   return useServerSessionStore((s) =>
-    s.visible && s.shownInTab !== null && s.shownInTab === appTab ? s.activeTabId : null,
+    s.shownInTab !== null && s.shownInTab === appTab ? shownSession(s, s.place) : null,
   );
 }
 

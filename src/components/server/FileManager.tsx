@@ -433,7 +433,7 @@ export function FileManager({ server, sessionTabId, onOpenTerminal }: FileManage
                   onRetry={() => void fm.openCurrentFolder()}
                   // Every folder above it was tried too, so the way back is the list of servers
                   actions={
-                    <Button variant="secondary" onClick={() => useServerSessionStore.getState().setVisible(false)}>
+                    <Button variant="secondary" onClick={() => useServerSessionStore.getState().showList()}>
                       <ArrowLeft />
                       Go to servers
                     </Button>

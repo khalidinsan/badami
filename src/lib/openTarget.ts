@@ -6,7 +6,7 @@ import { requestIntent, type IntentPage } from "@/lib/openIntent";
 import { quickAddWindow } from "@/lib/quickAdd/window";
 import { useAppTabStore } from "@/stores/appTabStore";
 import { openDoctorEmitter, useLocalDevStore } from "@/stores/localDevStore";
-import { useServerSessionStore, type SessionType } from "@/stores/serverSessionStore";
+import { SERVERS_PAGE, useServerSessionStore, type SessionType } from "@/stores/serverSessionStore";
 import { showProjectSection } from "@/stores/projectViewStore";
 import type { SmartListType } from "@/types/task";
 
@@ -87,7 +87,7 @@ async function openServer(id: string, session: SessionType) {
   try {
     const server = await getServerById(id);
     if (!server) throw new Error("The server no longer exists.");
-    useServerSessionStore.getState().openSession(server, session);
+    useServerSessionStore.getState().openSession(server, session, SERVERS_PAGE);
     useAppTabStore.getState().openPath("/servers");
   } catch (err) {
     toastError("Couldn't open the server", err);

@@ -45,7 +45,7 @@ export function SessionConnecting({
   onRetry,
 }: SessionConnectingProps) {
   const seconds = useElapsed(connecting);
-  const { closeTab, setVisible } = useServerSessionStore.getState();
+  const { closeTab, showList } = useServerSessionStore.getState();
   const problem = connecting ? null : explainConnectionError(error ?? "Not connected.", server);
   const slow = connecting && seconds >= SLOW_AFTER_SECONDS;
   const state = problem ? "failed" : slow ? "slow" : "connecting";
@@ -81,7 +81,7 @@ export function SessionConnecting({
                 <RefreshCw />
                 Try again
               </Button>
-              <Button variant="secondary" onClick={() => setVisible(false)}>
+              <Button variant="secondary" onClick={() => showList()}>
                 <List />
                 Go to servers
               </Button>

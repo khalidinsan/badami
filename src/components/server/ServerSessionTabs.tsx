@@ -33,7 +33,14 @@ import { sessionLabel, sessionTone } from "./session/sessionStatus";
 import { useLastSessions } from "./session/useLastSessions";
 import type { ServerCredentialRow } from "@/types/db";
 import { TabActiveProvider, useTabActive } from "@/components/layout/TabActive";
-import { useServerSessionStore, type SessionTab, type SessionType } from "@/stores/serverSessionStore";
+import {
+  isInPlace,
+  SERVERS_PAGE,
+  shownSession,
+  useServerSessionStore,
+  type SessionTab,
+  type SessionType,
+} from "@/stores/serverSessionStore";
 import { useServerStore } from "@/stores/serverStore";
 
 const DOTS = {
@@ -84,7 +91,7 @@ function SessionPane({ tab }: { tab: SessionTab }) {
   const row = useServerStore((s) => s.servers.find((r) => r.id === tab.server.id));
   const server = row ?? tab.server;
   const { tabId, isActive: pageActive } = useTabActive();
-  const selected = useServerSessionStore((s) => s.activeTabId === tab.id);
+  const selected = useServerSessionStore((s) => shownSession(s, s.place) === tab.id);
   const isActive = pageActive && selected;
   const active = useMemo(() => ({ tabId, isActive }), [tabId, isActive]);
 
@@ -132,8 +139,9 @@ const OPEN_LABELS: Record<SessionType, string> = {
 const viewsOf = (server: Pick<ServerCredentialRow, "protocol">) =>
   TYPE_OPTIONS.filter((o) => o.value === "files" || server.protocol === "ssh");
 
-function tabMenu(tab: SessionTab, server: ServerCredentialRow): MenuDef {
-  const { tabs, openSession, setActiveTab, closeTab, closeTabs, reconnect } = useServerSessionStore.getState();
+/** `tabs` are the ones beside it. A project leaves the sessions of other servers alone. */
+function tabMenu(tab: SessionTab, server: ServerCredentialRow, tabs: SessionTab[]): MenuDef {
+  const { openSession, setActiveTab, closeTab, closeTabs, reconnect } = useServerSessionStore.getState();
   const others = tabs.filter((t) => t.id !== tab.id).map((t) => t.id);
   return {
     header: {
@@ -188,9 +196,9 @@ const SEARCH_FROM = 7;
 
 /** Choose a server and a view. Always starts a new session. */
 function OpenSessionList({ onDone }: { onDone: () => void }) {
-  const servers = useServerStore((s) => s.servers);
-  const { tabs, addTab } = useServerSessionStore();
-  const lastSessions = useLastSessions();
+  const { tabs, place, addTab } = useServerSessionStore();
+  const servers = useServerStore((s) => s.servers).filter((s) => isInPlace(s, place));
+  const lastSessions = useLastSessions(place);
   const [query, setQuery] = useState("");
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -203,7 +211,7 @@ function OpenSessionList({ onDone }: { onDone: () => void }) {
         <Button
           onClick={() => {
             onDone();
-            openServerForm();
+            openServerForm({ projectId: place === SERVERS_PAGE ? undefined : place });
           }}
         >
           <Plus />
@@ -316,8 +324,10 @@ function OpenSessionList({ onDone }: { onDone: () => void }) {
 
 export function ServerSessionTabs() {
   const servers = useServerStore((s) => s.servers);
-  const { tabs, activeTabId, openSession, closeTab, setActiveTab, setVisible } =
-    useServerSessionStore();
+  const store = useServerSessionStore();
+  const { openSession, closeTab, setActiveTab, showList } = store;
+  const activeTabId = shownSession(store, store.place);
+  const tabs = store.tabs.filter((t) => isInPlace(t.server, store.place));
   const [addPopoverOpen, setAddPopoverOpen] = useState(false);
   const pillId = useId();
   const active = tabs.find((t) => t.id === activeTabId);
@@ -334,7 +344,7 @@ export function ServerSessionTabs() {
     <div className="flex h-full flex-col">
       <div className="flex shrink-0 items-center pl-6">
         <Tip label="Back to the server list. Sessions stay connected.">
-          <Button variant="outline" size="icon-sm" onClick={() => setVisible(false)} aria-label="Back to the server list">
+          <Button variant="outline" size="icon-sm" onClick={() => showList()} aria-label="Back to the server list">
             <ArrowLeft />
           </Button>
         </Tip>
@@ -372,7 +382,7 @@ export function ServerSessionTabs() {
               const selected = activeTabId === tab.id;
               const row = servers.find((s) => s.id === tab.server.id) ?? tab.server;
               // Two tabs of one server differ by their folder
-              const place = tab.folder && (tab.folder.split("/").filter(Boolean).pop() ?? "/");
+              const folder = tab.folder && (tab.folder.split("/").filter(Boolean).pop() ?? "/");
               return (
                 <motion.div
                   key={tab.id}
@@ -411,8 +421,8 @@ export function ServerSessionTabs() {
                           <StatusMark tab={tab} />
                           <Icon className="size-3.5 shrink-0" />
                           <span className="max-w-[140px] truncate">{row.name}</span>
-                          {place && (
-                            <span className="max-w-24 truncate text-xs font-normal text-muted-foreground">{place}</span>
+                          {folder && (
+                            <span className="max-w-24 truncate text-xs font-normal text-muted-foreground">{folder}</span>
                           )}
                         </button>
                         <button
@@ -424,7 +434,7 @@ export function ServerSessionTabs() {
                         </button>
                       </div>
                     </ContextMenuTrigger>
-                    <ContextMenuContent menu={() => tabMenu(tab, row)} />
+                    <ContextMenuContent menu={() => tabMenu(tab, row, tabs)} />
                   </ContextMenu>
                 </motion.div>
               );
@@ -448,7 +458,8 @@ export function ServerSessionTabs() {
 
       {/* Content panels */}
       <div className="relative min-h-0 flex-1 overflow-hidden">
-        {tabs.map((tab) => (
+        {/* All of them, so that they stay connected while a project shows only its own */}
+        {store.tabs.map((tab) => (
           <SessionPane key={tab.id} tab={tab} />
         ))}
       </div>

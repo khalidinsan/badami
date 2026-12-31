@@ -3,7 +3,7 @@ import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SkeletonSwap } from "@/components/ui/motion";
 import { EmptyState } from "@/components/ui/view-state";
-import { useServerSessionStore } from "@/stores/serverSessionStore";
+import { SERVERS_PAGE, shownSession, useServerSessionStore } from "@/stores/serverSessionStore";
 import { useServerStore } from "@/stores/serverStore";
 import { LoadFailed } from "./LoadFailed";
 import { openServerForm } from "./openServerForm";
@@ -17,7 +17,8 @@ interface ServerListProps {
 export function ServerList({ projectId }: ServerListProps) {
   const { servers: allServers, serversLoaded, serversError, loadServers } = useServerStore();
   const [savedId, setSavedId] = useState<string | null>(null);
-  const sessionsVisible = useServerSessionStore((s) => s.visible);
+  const place = projectId ?? SERVERS_PAGE;
+  const sessionsVisible = useServerSessionStore((s) => shownSession(s, place) !== null);
 
   const servers = useMemo(
     () =>
@@ -42,7 +43,7 @@ export function ServerList({ projectId }: ServerListProps) {
   }, [savedId]);
 
   // Full-content session view
-  if (sessionsVisible) return <ServerSessionOutlet />;
+  if (sessionsVisible) return <ServerSessionOutlet place={place} />;
 
   const addButton = (
     <Button onClick={() => openServerForm({ projectId, onSaved: setSavedId })}>
@@ -56,7 +57,7 @@ export function ServerList({ projectId }: ServerListProps) {
       <div className="flex-1 overflow-auto px-6 pt-4 pb-24">
         <div className="mb-4 flex flex-wrap items-center gap-2">
           <h2 className="mr-auto font-display text-[17px] font-semibold">Servers</h2>
-          <OpenSessionsButton />
+          <OpenSessionsButton place={place} />
           {servers.length > 0 && addButton}
         </div>
 
@@ -71,7 +72,7 @@ export function ServerList({ projectId }: ServerListProps) {
               action={addButton}
             />
           ) : (
-            <ServerCards servers={servers} highlightedId={savedId} onSaved={setSavedId} />
+            <ServerCards place={place} servers={servers} highlightedId={savedId} onSaved={setSavedId} />
           )}
         </SkeletonSwap>
       </div>

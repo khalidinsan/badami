@@ -4,7 +4,7 @@ import type { TileName } from "@/components/ui/app-tile";
 import type { StatusTone } from "@/components/ui/status-pill";
 import { useAppTabStore } from "@/stores/appTabStore";
 import { useDbStore } from "@/stores/dbStore";
-import { useServerSessionStore, type SessionTab } from "@/stores/serverSessionStore";
+import { SERVERS_PAGE, shownSession, useServerSessionStore, type SessionTab } from "@/stores/serverSessionStore";
 
 export interface OpenThing {
   id: string;
@@ -46,7 +46,7 @@ const ENGINES: Record<string, string> = {
 export function useOpenNow(): OpenThing[] {
   const page = useAppTabStore((s) => s.tabs.find((t) => t.id === s.activeTabId)?.type);
   const sessions = useServerSessionStore((s) => s.tabs);
-  const shownSession = useServerSessionStore((s) => (s.visible ? s.activeTabId : null));
+  const sessionShown = useServerSessionStore((s) => shownSession(s, SERVERS_PAGE));
   const connections = useDbStore((s) => s.connections);
   const activePoolIds = useDbStore((s) => s.activePoolIds);
   const lostPools = useDbStore((s) => s.lostPools);
@@ -68,11 +68,9 @@ export function useOpenNow(): OpenThing[] {
         icon,
         tile: "servers",
         ...SESSION_STATUS[session.status],
-        isShown: page === "servers" && session.id === shownSession,
+        isShown: page === "servers" && session.id === sessionShown,
         open: () => {
-          const { setActiveTab, setVisible } = useServerSessionStore.getState();
-          setActiveTab(session.id);
-          setVisible(true);
+          useServerSessionStore.getState().setActiveTab(session.id, SERVERS_PAGE);
           useAppTabStore.getState().openPath("/servers");
         },
       };
@@ -97,5 +95,5 @@ export function useOpenNow(): OpenThing[] {
         };
       });
     return [...servers, ...databases];
-  }, [page, sessions, shownSession, connections, activePoolIds, lostPools, shownDatabase]);
+  }, [page, sessions, sessionShown, connections, activePoolIds, lostPools, shownDatabase]);
 }

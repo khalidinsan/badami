@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { TabActiveProvider, useTabActive } from "@/components/layout/TabActive";
 import { useAppTabStore } from "@/stores/appTabStore";
-import { useServerSessionStore } from "@/stores/serverSessionStore";
+import { isInPlace, useServerSessionStore, type SessionPlace } from "@/stores/serverSessionStore";
 import { Tip } from "@/components/ui/tooltip";
 import { ServerFormHost } from "./ServerForm";
 import { ServerSessionTabs } from "./ServerSessionTabs";
@@ -39,7 +39,7 @@ export function ServerSessionHost() {
 }
 
 /** Where a page shows the sessions. The one in the visible app tab gets them. */
-export function ServerSessionOutlet() {
+export function ServerSessionOutlet({ place }: { place: SessionPlace }) {
   const ref = useRef<HTMLDivElement>(null);
   const { tabId, isActive } = useTabActive();
 
@@ -49,17 +49,17 @@ export function ServerSessionOutlet() {
     const el = ref.current;
     if (!el || !isActive) return;
     if (sessionRoot.parentNode !== el) el.appendChild(sessionRoot);
-    const { setShownInTab } = useServerSessionStore.getState();
-    setShownInTab(tabId);
-    return () => setShownInTab(null);
-  }, [tabId, isActive]);
+    const { setShown } = useServerSessionStore.getState();
+    setShown(tabId, place);
+    return () => setShown(null, place);
+  }, [tabId, isActive, place]);
 
   return <div ref={ref} className="h-full" />;
 }
 
 /** After a restart. Nothing connects before the user asks for it. */
-function ReopenSessionsButton() {
-  const { names, reopen, dismiss } = useLastSessions();
+function ReopenSessionsButton({ place }: { place: SessionPlace }) {
+  const { names, reopen, dismiss } = useLastSessions(place);
   if (names.length === 0) return null;
   return (
     <div className="elev-card flex items-center rounded-full bg-card">
@@ -85,12 +85,14 @@ function ReopenSessionsButton() {
 }
 
 /** Returns from the server list to the sessions still running, or to those of the last time. */
-export function OpenSessionsButton() {
-  const count = useServerSessionStore((s) => s.tabs.length);
-  const setVisible = useServerSessionStore((s) => s.setVisible);
-  if (count === 0) return <ReopenSessionsButton />;
+export function OpenSessionsButton({ place }: { place: SessionPlace }) {
+  const sessions = useServerSessionStore((s) => s.tabs).filter((t) => isInPlace(t.server, place));
+  const lastId = useServerSessionStore((s) => s.views[place]?.id);
+  const count = sessions.length;
+  if (count === 0) return <ReopenSessionsButton place={place} />;
+  const next = sessions.find((t) => t.id === lastId) ?? sessions[count - 1];
   return (
-    <Button variant="outline" className="text-blue-ink" onClick={() => setVisible(true)}>
+    <Button variant="outline" className="text-blue-ink" onClick={() => useServerSessionStore.getState().setActiveTab(next.id, place)}>
       <Terminal />
       {count} open session{count !== 1 ? "s" : ""}
     </Button>

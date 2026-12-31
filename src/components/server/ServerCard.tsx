@@ -28,7 +28,7 @@ import { Tip } from "@/components/ui/tooltip";
 import { confirmAction } from "@/lib/confirm";
 import { toastError } from "@/lib/errors";
 import { cn } from "@/lib/utils";
-import { useServerSessionStore } from "@/stores/serverSessionStore";
+import { useServerSessionStore, type SessionPlace } from "@/stores/serverSessionStore";
 import { useServerStore } from "@/stores/serverStore";
 import type { ServerCredentialRow } from "@/types/db";
 import { DEFAULT_PORTS, ENVIRONMENT_LABELS, type ServerEnvironment, type ServerProtocol } from "@/types/server";
@@ -80,6 +80,8 @@ const copyAddress = (server: ServerCredentialRow) => {
 };
 
 interface ServerCardProps {
+  /** Where the sessions it opens are shown */
+  place: SessionPlace;
   server: ServerCredentialRow;
   projectName?: string | null;
   /** Scroll to this card and mark it for a moment */
@@ -87,7 +89,7 @@ interface ServerCardProps {
   onSaved: (id: string) => void;
 }
 
-function ServerCard({ server, projectName, highlighted = false, onSaved }: ServerCardProps) {
+function ServerCard({ place, server, projectName, highlighted = false, onSaved }: ServerCardProps) {
   const env = server.environment as ServerEnvironment;
   const address = serverAddress(server);
   const ssh = server.protocol === "ssh";
@@ -123,15 +125,15 @@ function ServerCard({ server, projectName, highlighted = false, onSaved }: Serve
       },
       tiles: ssh
         ? [
-            { label: "Terminal", icon: Terminal, checked: isOpen("terminal"), onSelect: () => openSession(server, "terminal") },
-            { label: "Files", icon: FolderOpen, checked: isOpen("files"), onSelect: () => openSession(server, "files") },
-            { label: "Code", icon: Code2, checked: isOpen("ide"), onSelect: () => openSession(server, "ide") },
+            { label: "Terminal", icon: Terminal, checked: isOpen("terminal"), onSelect: () => openSession(server, "terminal", place) },
+            { label: "Files", icon: FolderOpen, checked: isOpen("files"), onSelect: () => openSession(server, "files", place) },
+            { label: "Code", icon: Code2, checked: isOpen("ide"), onSelect: () => openSession(server, "ide", place) },
           ]
         : [],
       groups: [
         {
           items: [
-            !ssh && { label: "Open files", icon: FolderOpen, onSelect: () => openSession(server, "files") },
+            !ssh && { label: "Open files", icon: FolderOpen, onSelect: () => openSession(server, "files", place) },
             { label: "Edit", icon: Pencil, onSelect: () => openServerForm({ server, onSaved }) },
             { label: "Copy address", icon: Copy, onSelect: () => copyAddress(server) },
             { label: "Test connection", icon: PlugZap, onSelect: () => void testServer(server) },
@@ -197,17 +199,17 @@ function ServerCard({ server, projectName, highlighted = false, onSaved }: Serve
 
           <div className="mt-auto flex items-center gap-1">
             {ssh && (
-              <Button variant="secondary" onClick={() => openSession(server, "terminal")}>
+              <Button variant="secondary" onClick={() => openSession(server, "terminal", place)}>
                 <Terminal />
                 Terminal
               </Button>
             )}
-            <Button variant={ssh ? "ghost" : "secondary"} onClick={() => openSession(server, "files")}>
+            <Button variant={ssh ? "ghost" : "secondary"} onClick={() => openSession(server, "files", place)}>
               <FolderOpen />
               Files
             </Button>
             {ssh && (
-              <Button variant="ghost" onClick={() => openSession(server, "ide")}>
+              <Button variant="ghost" onClick={() => openSession(server, "ide", place)}>
                 <Code2 />
                 Code
               </Button>
@@ -232,11 +234,13 @@ function ServerCard({ server, projectName, highlighted = false, onSaved }: Serve
 
 /** The cards of one group. They glide when the order changes. */
 export function ServerCards({
+  place,
   servers,
   projectNameOf,
   highlightedId,
   onSaved,
 }: {
+  place: SessionPlace;
   servers: ServerCredentialRow[];
   projectNameOf?: (server: ServerCredentialRow) => string | null | undefined;
   highlightedId: string | null;
@@ -256,6 +260,7 @@ export function ServerCards({
             className="grid min-w-0 grid-cols-1"
           >
             <ServerCard
+              place={place}
               server={server}
               projectName={projectNameOf?.(server)}
               highlighted={server.id === highlightedId}

@@ -20,7 +20,7 @@ import {
 } from "@/lib/serverSettings";
 import { isVaultLocked, readCredential } from "@/lib/vaultItems";
 import { useAppTabStore } from "@/stores/appTabStore";
-import { useServerSessionStore } from "@/stores/serverSessionStore";
+import { SERVERS_PAGE, useServerSessionStore } from "@/stores/serverSessionStore";
 import { useServerStore } from "@/stores/serverStore";
 import type { FileBookmarkRow, SavedCommandRow, ServerCredentialRow } from "@/types/db";
 import { serverFileTools } from "./serverFiles";
@@ -699,7 +699,7 @@ const openServer = preparedTool({
       : findSshServer(args.server_id, `show a ${args.view}`, "Use the files view."),
   approval: (server, { view }) => readApproval(server, `Open the ${view} of ${server.name}?`),
   run: async (server, { view }) => {
-    useServerSessionStore.getState().openSession(server, VIEWS[view as keyof typeof VIEWS]);
+    useServerSessionStore.getState().openSession(server, VIEWS[view as keyof typeof VIEWS], SERVERS_PAGE);
     useAppTabStore.getState().openPath("/servers");
     return { data: { opened: view } };
   },
