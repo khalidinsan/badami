@@ -128,6 +128,25 @@ export function RuntimeCard() {
     if (confirmed) void uninstallRuntimeVersion(role, version);
   };
 
+  /** MariaDB changes its data for a new series, such as 10.11 to 11.8, and there is no way back. */
+  const use = async (role: string, version: string) => {
+    const series = (v: string) => v.split(".").slice(0, 2).join(".");
+    const current = roles.find((r) => r.role === role)?.installed.find((v) => v.selected)?.version;
+    if (role === "mariadb" && current && series(current) !== series(version)) {
+      const confirmed = await confirmAction({
+        title: `Switch MariaDB to ${version}?`,
+        description: `Your databases may not open in ${current} again once ${version} has used them. Export the ones you need first.`,
+        icon: Database,
+        tone: "amber",
+        confirmLabel: `Switch to ${version}`,
+        cancelLabel: `Stay on ${current}`,
+        destructive: true,
+      });
+      if (!confirmed) return;
+    }
+    void selectRuntimeVersion(role, version);
+  };
+
   useEffect(() => {
     void loadProvisionStatus();
     void loadUpdateSources();
@@ -142,12 +161,13 @@ export function RuntimeCard() {
   );
   const preflight = migrationPreflight;
 
-  /** Sources not already installed, so the picker never offers a no-op. Null until loaded. */
+  /** What can be installed and is not yet. Null until loaded. */
   const installable =
     updateSources &&
     provisionStatus &&
     updateSources.filter(
       (source) =>
+        source.url &&
         !roles.some(
           (r) => r.role === source.role && r.installed.some((v) => v.version === source.version),
         ),
@@ -222,7 +242,7 @@ export function RuntimeCard() {
                 </span>
                 {role.installed.length === 0 ? (
                   <span className="text-[13px] leading-8 text-muted-foreground">
-                    {role.missing_reason ?? "Not installed"}
+                    Not installed
                   </span>
                 ) : (
                   <ul className="min-w-0 flex-1">
@@ -252,7 +272,7 @@ export function RuntimeCard() {
                                 size="xs"
                                 variant="secondary"
                                 disabled={roleBusy}
-                                onClick={() => void selectRuntimeVersion(role.role, version.version)}
+                                onClick={() => void use(role.role, version.version)}
                               >
                                 Use
                               </Button>
@@ -446,7 +466,7 @@ export function RuntimeCard() {
               <EmptyState
                 compact
                 icon={CircleCheck}
-                title={updateSources?.length ? "Everything available is installed" : "No versions for this Mac right now"}
+                title={updateSources?.some((s) => s.url) ? "Everything available is installed" : "No versions for this Mac right now"}
               />
             ) : (
               <>

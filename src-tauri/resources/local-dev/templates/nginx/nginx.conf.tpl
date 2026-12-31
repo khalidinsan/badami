@@ -23,7 +23,7 @@ http {
     server_names_hash_bucket_size 128;
 
     access_log off;
-
+{{TEMP_PATHS}}
     include "{{NGINX_DIR}}/sites/*.conf";
     include "{{NGINX_DIR}}/badami.conf";
 }

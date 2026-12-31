@@ -8,13 +8,12 @@
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-#[cfg(target_os = "macos")]
-use std::io::Read;
 use std::io::Write;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
+use super::bottles;
 use super::discovery::build_runtime_paths;
 use super::runtime_manifest::{self, RuntimeComponent, RuntimeManifest};
 
@@ -52,7 +51,6 @@ pub struct UpdateSource {
 const PHP_SNAPSHOT: &[&str] = &["8.0.30", "8.1.34", "8.2.32", "8.3.32", "8.4.23", "8.5.8"];
 
 const SPC_BASE: &str = "https://dl.static-php.dev/static-php-cli/common";
-const BREW_DNSMASQ_API: &str = "https://formulae.brew.sh/api/formula/dnsmasq.json";
 const STAGING_DIR: &str = ".staging";
 
 /// static-php-cli starts at PHP 8.0, so there is no upstream static build for
@@ -69,23 +67,9 @@ fn spc_arch() -> &'static str {
     }
 }
 
-/// Homebrew bottle keys, newest macOS first. arm64 and Intel keys differ.
-fn bottle_keys() -> &'static [&'static str] {
-    if cfg!(target_arch = "aarch64") {
-        &[
-            "arm64_tahoe",
-            "arm64_sequoia",
-            "arm64_sonoma",
-            "arm64_golden_gate",
-        ]
-    } else {
-        &["tahoe", "sequoia", "sonoma", "ventura"]
-    }
-}
-
-/// Badami keys PHP on the minor series (`8.4`), matching the `config/php/<tag>/`
-/// ini directories.
-fn php_series(patch: &str) -> String {
+/// `8.4` of `8.4.23`. Badami keys PHP on it, matching the `config/php/<tag>/` ini
+/// directories, and MariaDB keeps its data format within it.
+fn series(patch: &str) -> String {
     let mut parts = patch.split('.');
     match (parts.next(), parts.next()) {
         (Some(major), Some(minor)) => format!("{major}.{minor}"),
@@ -115,7 +99,7 @@ pub fn catalog() -> Vec<UpdateSource> {
             label: format!("PHP {patch} (static-php-cli)"),
             role: "php".to_string(),
             url: format!("{SPC_BASE}/php-{patch}-fpm-macos-{arch}.tar.gz"),
-            version: php_series(patch),
+            version: series(patch),
             archive: ArchiveKind::TarGz,
             sha256: None,
             note: "static-php-cli publishes no checksum for this build; the download will be unverified"
@@ -135,22 +119,19 @@ pub fn catalog() -> Vec<UpdateSource> {
     out
 }
 
-/// Catalog plus the sources that have to be read live: the Homebrew bottle API
-/// for dnsmasq.
+/// Catalog plus the Homebrew packages, whose current versions are read live.
 ///
 /// A source that cannot be read appears as an entry with an empty url and the
-/// reason in `note`, so the UI can list it without offering an install.
+/// reason in `note`, so the UI can say so without offering an install.
 pub async fn resolve_catalog() -> Result<Vec<UpdateSource>, String> {
     let client = http_client()?;
+    let found = futures_util::future::join_all(
+        bottles::OFFERED.iter().map(|(role, formula)| bottles::source(&client, role, formula)),
+    )
+    .await;
     let mut out = catalog();
-    match brew_dnsmasq(&client).await {
-        Ok(source) => out.push(source),
-        Err(e) => out.push(unavailable(
-            "homebrew-dnsmasq",
-            "dnsmasq",
-            "dnsmasq (Homebrew bottle)",
-            &e,
-        )),
+    for (found, (role, formula)) in found.into_iter().zip(bottles::OFFERED) {
+        out.push(found.unwrap_or_else(|e| unavailable(&format!("homebrew-{formula}"), role, formula, &e)));
     }
     Ok(out)
 }
@@ -177,59 +158,13 @@ pub fn find_source<'a>(sources: &'a [UpdateSource], id: &str) -> Option<&'a Upda
 /// Client shared by every catalog read and download. The read timeout is
 /// generous because bottles and PHP archives are tens of megabytes, but a
 /// stalled connection still fails.
-fn http_client() -> Result<reqwest::Client, String> {
+pub(super) fn http_client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .user_agent(concat!("Badami/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(std::time::Duration::from_secs(20))
         .read_timeout(std::time::Duration::from_secs(120))
         .build()
         .map_err(|e| format!("build HTTP client: {e}"))
-}
-
-/// dnsmasq bottle from the Homebrew formula API. Only dnsmasq is offered from
-/// Homebrew: it was measured to have no runtime dependencies, while other
-/// bottles would need their whole dependency closure relocated.
-async fn brew_dnsmasq(client: &reqwest::Client) -> Result<UpdateSource, String> {
-    let body: serde_json::Value = client
-        .get(BREW_DNSMASQ_API)
-        .send()
-        .await
-        .map_err(|e| format!("GET {BREW_DNSMASQ_API}: {e}"))?
-        .json()
-        .await
-        .map_err(|e| format!("parse {BREW_DNSMASQ_API}: {e}"))?;
-    let version = body
-        .pointer("/versions/stable")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| format!("{BREW_DNSMASQ_API} has no versions.stable"))?;
-    let files = body
-        .pointer("/bottle/stable/files")
-        .ok_or_else(|| format!("{BREW_DNSMASQ_API} has no bottle.stable.files"))?;
-    let (key, file) = bottle_keys()
-        .iter()
-        .find_map(|key| files.get(*key).map(|file| (*key, file)))
-        .ok_or_else(|| format!("{BREW_DNSMASQ_API} has no bottle for this macOS version"))?;
-    let url = file
-        .get("url")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| format!("dnsmasq bottle {key} has no url"))?;
-    let sha256 = file
-        .get("sha256")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| format!("dnsmasq bottle {key} has no sha256"))?;
-    Ok(UpdateSource {
-        id: format!("homebrew-dnsmasq-{version}"),
-        label: format!("dnsmasq {version} (Homebrew bottle)"),
-        role: "dnsmasq".to_string(),
-        url: url.to_string(),
-        version: version.to_string(),
-        archive: ArchiveKind::TarGz,
-        sha256: Some(sha256.to_string()),
-        note: format!(
-            "Homebrew bottle {key}; sha256 published by formulae.brew.sh. Homebrew is the \
-             secondary source and only dnsmasq is offered from it."
-        ),
-    })
 }
 
 /// Stream a source archive into `dest_dir`, hashing as it goes, and return the
@@ -352,8 +287,9 @@ async fn ghcr_token(client: &reqwest::Client, source: &UpdateSource) -> Result<O
 
 /// Formula name inside a GHCR blob URL, or `None` for any other host.
 fn ghcr_formula(url: &str) -> Option<String> {
+    // A formula with a version has two parts: `mariadb/11.8`
     let rest = url.strip_prefix("https://ghcr.io/v2/homebrew/core/")?;
-    let name = rest.split('/').next()?;
+    let name = rest.split("/blobs/").next()?;
     (!name.is_empty()).then(|| name.to_string())
 }
 
@@ -669,10 +605,6 @@ pub fn install(
         rollback(&dest, parked.as_deref());
         return Err(e);
     }
-    if let Err(e) = relink_outside_refs(&dest, &binary) {
-        rollback(&dest, parked.as_deref());
-        return Err(e);
-    }
     match probe_version(&binary, &source.role) {
         Ok(text) if !text.trim().is_empty() => {}
         Ok(_) => {
@@ -787,245 +719,6 @@ fn probe_version(binary: &Path, role: &str) -> Result<String, String> {
     Ok(text)
 }
 
-/// Point every dylib reference that leaves the version directory at the copy
-/// inside it, then re-sign: rewriting load commands invalidates the signature.
-///
-/// Same treatment as `provision.rs::relink_absolute_dylibs`; the two must
-/// converge on one helper rather than drift apart.
-#[cfg(target_os = "macos")]
-fn relink_outside_refs(dest: &Path, primary: &Path) -> Result<Vec<String>, String> {
-    // Every rewrite points at a sibling `lib/`, so without one there is nothing
-    // to do and no reason to require the Xcode command line tools. Static builds
-    // (PHP, nginx, dnsmasq) and redis (which resolves via @executable_path)
-    // install untouched on a machine that has never run xcode-select.
-    let lib_dir = dest.join("lib");
-    if !lib_dir.is_dir() {
-        return Ok(Vec::new());
-    }
-    let candidates = mach_o_candidates(dest, primary);
-    if candidates.is_empty() {
-        return Ok(Vec::new());
-    }
-    let install_name_tool = find_tool("install_name_tool").ok_or_else(|| {
-        "install_name_tool not found in PATH; cannot relink the downloaded binaries \
-         (install the Xcode command line tools)"
-            .to_string()
-    })?;
-    let otool = find_tool("otool").ok_or_else(|| {
-        "otool not found in PATH; cannot inspect the downloaded binaries \
-         (install the Xcode command line tools)"
-            .to_string()
-    })?;
-    let codesign = find_tool("codesign")
-        .ok_or_else(|| "codesign not found in PATH; cannot re-sign relinked binaries".to_string())?;
-
-    let mut relinked = Vec::new();
-    for binary in candidates {
-        let mut seen = std::collections::HashSet::new();
-        let mut changed = false;
-        for dep in otool_dependencies(&otool, &binary)? {
-            if !seen.insert(dep.clone()) {
-                continue;
-            }
-            let Some(replacement) = loader_ref(&binary, &lib_dir, &dep) else {
-                continue;
-            };
-            let out = Command::new(&install_name_tool)
-                .arg("-change")
-                .arg(&dep)
-                .arg(&replacement)
-                .arg(&binary)
-                .output()
-                .map_err(|e| format!("run install_name_tool on {}: {e}", binary.display()))?;
-            if !out.status.success() {
-                return Err(format!(
-                    "install_name_tool failed on {}: {}",
-                    binary.display(),
-                    String::from_utf8_lossy(&out.stderr).trim()
-                ));
-            }
-            changed = true;
-        }
-        if !changed {
-            continue;
-        }
-        let out = Command::new(&codesign)
-            .arg("--force")
-            .arg("-s")
-            .arg("-")
-            .arg(&binary)
-            .output()
-            .map_err(|e| format!("run codesign on {}: {e}", binary.display()))?;
-        if !out.status.success() {
-            return Err(format!(
-                "codesign failed on {}: {}",
-                binary.display(),
-                String::from_utf8_lossy(&out.stderr).trim()
-            ));
-        }
-        relinked.push(binary.to_string_lossy().into_owned());
-    }
-    Ok(relinked)
-}
-
-#[cfg(not(target_os = "macos"))]
-fn relink_outside_refs(_dest: &Path, _primary: &Path) -> Result<Vec<String>, String> {
-    // These sources are macOS builds; there is nothing to relink elsewhere.
-    Ok(Vec::new())
-}
-
-/// `@loader_path` reference for a dylib that ships inside the version dir, or
-/// `None` when the reference is already relative or has no local counterpart.
-#[cfg(target_os = "macos")]
-fn loader_ref(owner: &Path, lib_dir: &Path, dep: &str) -> Option<String> {
-    const PREFIX: &str = "@@HOMEBREW_PREFIX@@";
-    let from_homebrew = dep.starts_with(PREFIX);
-    if dep.starts_with('@') && !from_homebrew {
-        return None;
-    }
-    let path = Path::new(dep.strip_prefix(PREFIX).unwrap_or(dep));
-    if !from_homebrew && !path.is_absolute() {
-        return None;
-    }
-    if path.starts_with(lib_dir) {
-        return None;
-    }
-    let name = path.file_name()?.to_string_lossy().into_owned();
-    if !lib_dir.join(&name).is_file() {
-        return None;
-    }
-    let rel = relative_from(owner.parent()?, lib_dir)?;
-    Some(if rel == "." {
-        format!("@loader_path/{name}")
-    } else {
-        format!("@loader_path/{rel}/{name}")
-    })
-}
-
-/// Relative walk from `from_dir` down to `to_dir`, both absolute.
-#[cfg(target_os = "macos")]
-fn relative_from(from_dir: &Path, to_dir: &Path) -> Option<String> {
-    let from: Vec<Component> = from_dir.components().collect();
-    let to: Vec<Component> = to_dir.components().collect();
-    let common = from
-        .iter()
-        .zip(to.iter())
-        .take_while(|(a, b)| a == b)
-        .count();
-    if common == 0 {
-        return None;
-    }
-    let mut parts: Vec<String> = Vec::new();
-    for _ in common..from.len() {
-        parts.push("..".to_string());
-    }
-    for component in &to[common..] {
-        parts.push(component.as_os_str().to_string_lossy().into_owned());
-    }
-    Some(if parts.is_empty() {
-        ".".to_string()
-    } else {
-        parts.join("/")
-    })
-}
-
-/// Executables and dylibs worth inspecting. Every catalog layout keeps them in
-/// bin/, sbin/, or lib/; the primary's own directory is added for archives that
-/// wrap everything in a top-level folder.
-#[cfg(target_os = "macos")]
-fn mach_o_candidates(dest: &Path, primary: &Path) -> Vec<PathBuf> {
-    let mut roots: Vec<PathBuf> = ["bin", "sbin", "lib"]
-        .iter()
-        .map(|sub| dest.join(sub))
-        .collect();
-    if let Some(parent) = primary.parent() {
-        roots.push(parent.to_path_buf());
-    }
-    let mut out = Vec::new();
-    for root in roots {
-        collect_mach_o(&root, &mut out);
-    }
-    if is_mach_o(primary) && !out.iter().any(|p| p == primary) {
-        out.push(primary.to_path_buf());
-    }
-    out
-}
-
-#[cfg(target_os = "macos")]
-fn collect_mach_o(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        if kind.is_dir() {
-            collect_mach_o(&path, out);
-        } else if kind.is_file() && is_mach_o(&path) {
-            out.push(path);
-        }
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn is_mach_o(path: &Path) -> bool {
-    let Ok(mut file) = fs::File::open(path) else {
-        return false;
-    };
-    let mut magic = [0u8; 4];
-    if file.read_exact(&mut magic).is_err() {
-        return false;
-    }
-    matches!(
-        &magic,
-        [0xcf, 0xfa, 0xed, 0xfe]
-            | [0xfe, 0xed, 0xfa, 0xcf]
-            | [0xce, 0xfa, 0xed, 0xfe]
-            | [0xfe, 0xed, 0xfa, 0xce]
-            | [0xca, 0xfe, 0xba, 0xbe]
-    )
-}
-
-/// Dylib references reported by `otool -L`. Non-Mach-O files yield no refs.
-#[cfg(target_os = "macos")]
-fn otool_dependencies(otool: &Path, binary: &Path) -> Result<Vec<String>, String> {
-    let out = Command::new(otool)
-        .arg("-L")
-        .arg(binary)
-        .output()
-        .map_err(|e| format!("run otool on {}: {e}", binary.display()))?;
-    if !out.status.success() {
-        return Ok(Vec::new());
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
-    let mut deps = Vec::new();
-    for (index, line) in text.lines().enumerate() {
-        // Line 0 is the file itself, not a dependency.
-        if index == 0 {
-            continue;
-        }
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        let path = line.split(" (").next().unwrap_or(line).trim();
-        if !path.is_empty() {
-            deps.push(path.to_string());
-        }
-    }
-    Ok(deps)
-}
-
-#[cfg(target_os = "macos")]
-fn find_tool(name: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|dir| dir.join(name))
-        .find(|p| p.is_file())
-}
-
 /// Remove a component and its version directory.
 ///
 /// Refuses to remove the selected version when it is the only one for its role,
@@ -1098,12 +791,12 @@ pub async fn ld_runtime_install(source_id: String) -> Result<RuntimeComponent, S
         }
     };
     let extract_dir = staging.join("extracted");
-    let staged_binary = match extract(
-        &archive,
-        source.archive,
-        &extract_dir,
-        binary_hint(&source.role),
-    ) {
+    let unpacked = if source.id.starts_with("homebrew-") {
+        unpack_bottle(&source, &archive, &extract_dir, &staging).await
+    } else {
+        extract(&archive, source.archive, &extract_dir, binary_hint(&source.role))
+    };
+    let staged_binary = match unpacked {
         Ok(path) => path,
         Err(e) => {
             let _ = fs::remove_dir_all(&staging);
@@ -1115,7 +808,6 @@ pub async fn ld_runtime_install(source_id: String) -> Result<RuntimeComponent, S
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_default();
 
-    // Unpacking MariaDB and relinking its 87 executables is blocking work.
     let root = runtime_root.clone();
     let task_source = source.clone();
     let task_binary = staged_binary.clone();
@@ -1126,7 +818,7 @@ pub async fn ld_runtime_install(source_id: String) -> Result<RuntimeComponent, S
     .await
     .map_err(|e| format!("ld_runtime_install task failed: {e}"))?;
 
-    let component = match installed {
+    let mut component = match installed {
         Ok(component) => component,
         Err(e) => {
             let _ = fs::remove_dir_all(&staging);
@@ -1134,11 +826,22 @@ pub async fn ld_runtime_install(source_id: String) -> Result<RuntimeComponent, S
         }
     };
 
-    // Exactly one component per role is selected, so a fresh install wins.
     let mut manifest = runtime_manifest::load(&runtime_root);
+    if component.role == "mariadb" {
+        if let Err(e) = prepare_database(&component).await {
+            let _ = fs::remove_dir_all(&staging);
+            let _ = fs::remove_dir_all(runtime_manifest::component_dir(&runtime_root, "mariadb", &component.version));
+            return Err(e);
+        }
+    }
+    let in_use = manifest.selected_for(&component.role, None).map(|c| c.version.clone());
+    if in_use.as_deref().is_some_and(|old| !may_replace(&component.role, old, &component.version)) {
+        component.selected = false;
+    }
+    // Exactly one component per role is selected
     for existing in manifest.components.iter_mut() {
         if existing.role == component.role {
-            existing.selected = false;
+            existing.selected = !component.selected && Some(&existing.version) == in_use.as_ref();
         }
     }
     manifest.upsert(component.clone());
@@ -1148,6 +851,51 @@ pub async fn ld_runtime_install(source_id: String) -> Result<RuntimeComponent, S
     }
     let _ = fs::remove_dir_all(&staging);
     Ok(component)
+}
+
+/// Whether a new version may take over without a question. MariaDB changes its data for
+/// a new series, such as 10.11 to 11.8, and an older one can't open it afterwards.
+fn may_replace(role: &str, old: &str, new: &str) -> bool {
+    role != "mariadb" || series(old) == series(new)
+}
+
+async fn unpack_bottle(
+    source: &UpdateSource,
+    archive: &Path,
+    dest: &Path,
+    staging: &Path,
+) -> Result<PathBuf, String> {
+    let (from, to, hint) = (archive.to_path_buf(), dest.to_path_buf(), binary_hint(&source.role));
+    blocking(move || bottles::unpack(&from, &to)).await?;
+    bottles::add_libraries(&http_client()?, dest, staging).await?;
+    let root = dest.to_path_buf();
+    blocking(move || bottles::relink(&root).and_then(|()| find_binary(&root, hint))).await
+}
+
+/// A new Mac has no database yet. One that is there stays as it is.
+async fn prepare_database(component: &RuntimeComponent) -> Result<(), String> {
+    use super::mariadb_guard::{datadir_is_nonempty, load_wrapper_config};
+    let paths = build_runtime_paths()?;
+    let datadir = PathBuf::from(&paths.data).join("mariadb");
+    let used = load_wrapper_config(&Path::new(&paths.mariadb).join("my.cnf")).map(|config| config.datadir);
+    if datadir_is_nonempty(&datadir) || used.is_ok_and(|dir| datadir_is_nonempty(&dir)) {
+        return Ok(());
+    }
+    let basedir = Path::new(&component.binary)
+        .parent()
+        .and_then(Path::parent)
+        .ok_or("MariaDB has no folder")?
+        .to_path_buf();
+    let version = component.version.clone();
+    blocking(move || bottles::create_database(&basedir, &datadir, &version)).await
+}
+
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|e| format!("The installation stopped: {e}"))?
 }
 
 /// Remove an installed component and its version directory.
@@ -1237,6 +985,22 @@ mod tests {
     }
 
     #[test]
+    fn only_mariadb_waits_before_it_takes_over_a_new_series() {
+        assert!(may_replace("mariadb", "10.11.6", "10.11.20"));
+        assert!(!may_replace("mariadb", "10.11.6", "11.8.10"));
+        assert!(!may_replace("mariadb", "11.8.10", "10.11.20"));
+        assert!(may_replace("redis", "7.4.7", "8.12.2"));
+    }
+
+    #[test]
+    fn reads_formulas_with_a_version_from_their_url() {
+        let url = |name: &str| format!("https://ghcr.io/v2/homebrew/core/{name}/blobs/sha256:ab");
+        assert_eq!(ghcr_formula(&url("nginx")).as_deref(), Some("nginx"));
+        assert_eq!(ghcr_formula(&url("mariadb/11.8")).as_deref(), Some("mariadb/11.8"));
+        assert_eq!(ghcr_formula("https://dl.static-php.dev/x"), None);
+    }
+
+    #[test]
     fn php_74_is_reported_unavailable_instead_of_attempted() {
         let catalog = catalog();
         let entry = find_source(&catalog, "static-php-cli-php-7.4").expect("7.4 must be listed");
@@ -1266,7 +1030,7 @@ mod tests {
             if !source.url.is_empty() {
                 assert!(
                     source.url.starts_with("https://dl.static-php.dev/")
-                        || source.url.starts_with("https://formulae.brew.sh/"),
+                        || source.url.starts_with("https://ghcr.io/v2/homebrew/core/"),
                     "{} points at an unvetted host: {}",
                     source.id,
                     source.url
@@ -1484,5 +1248,64 @@ mod tests {
         assert!(runtime_manifest::verify(&component));
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&staging);
+    }
+
+    /// A Mac without anything, through the commands the app calls. Run the test program
+    /// itself with HOME at a new folder below /tmp: it stops anywhere else.
+    /// Downloads about 200 MB.
+    #[tokio::test]
+    #[ignore]
+    async fn a_new_mac_gets_a_running_server_and_database() {
+        use crate::commands::local_dev::{config_gen, mariadb_guard::load_wrapper_config};
+        let paths = build_runtime_paths().unwrap();
+        assert!(paths.runtime.starts_with("/tmp/"), "set HOME to a new folder below /tmp");
+        let sources = resolve_catalog().await.unwrap();
+        let id = |start: &str| sources.iter().find(|s| s.id.starts_with(start)).unwrap().id.clone();
+
+        let php = ld_runtime_install(id("static-php-cli-php-8.4")).await.unwrap();
+        let nginx = ld_runtime_install(id("homebrew-nginx")).await.unwrap();
+        let old = ld_runtime_install(id("homebrew-mariadb-10.11")).await.unwrap();
+        assert!(php.selected && nginx.selected && old.selected);
+        let data = Path::new(&paths.data).join("mariadb");
+        assert!(data.join("ibdata1").is_file());
+
+        // A new series waits for the user, and the data stays as it is
+        let before = fs::read(data.join("mariadb_upgrade_info")).unwrap();
+        let new = ld_runtime_install(id("homebrew-mariadb-11.8")).await.unwrap();
+        assert!(!new.selected);
+        let manifest = runtime_manifest::load(Path::new(&paths.runtime));
+        assert_eq!(manifest.selected_for("mariadb", None).unwrap().version, old.version);
+        assert_eq!(fs::read(data.join("mariadb_upgrade_info")).unwrap(), before);
+
+        config_gen::generate_configs(serde_json::from_value(serde_json::json!({
+            "http_port": 18080, "php_tags": ["84"], "default_php_tag": "84"
+        })).unwrap()).unwrap();
+        let conf = Path::new(&paths.nginx).join("nginx.conf");
+        for dir in [&paths.logs, &paths.pids] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        let out = Command::new(&nginx.binary).arg("-t").arg("-c").arg(&conf).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+
+        let wrapper = Path::new(&paths.mariadb).join("my.cnf");
+        let config = load_wrapper_config(&wrapper).unwrap();
+        assert_eq!(config.datadir, data);
+        assert!(old.binary.starts_with(&*config.basedir.to_string_lossy()));
+        let mut server = Command::new(&old.binary)
+            .arg(format!("--defaults-file={}", wrapper.display()))
+            .args(["--port=13306", "--socket=/tmp/badami-new-mac.sock"])
+            .spawn()
+            .unwrap();
+        let mut up = false;
+        for _ in 0..40 {
+            up = std::net::TcpStream::connect("127.0.0.1:13306").is_ok();
+            if up {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+        let _ = server.kill();
+        let _ = server.wait();
+        assert!(up, "MariaDB didn't start");
     }
 }

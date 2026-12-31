@@ -4,6 +4,7 @@
 //! preflight, sites, process supervisor, doctor, and bootstrap.
 
 pub mod bootstrap;
+pub mod bottles;
 pub mod config_gen;
 pub mod datadir_migration;
 pub mod discovery;

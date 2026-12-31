@@ -1357,7 +1357,7 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
       open: "settings",
     });
     try {
-      const { role, version } = await invoke<RuntimeComponent>("ld_runtime_install", {
+      const { role, version, selected } = await invoke<RuntimeComponent>("ld_runtime_install", {
         sourceId,
       });
       job.update("Updating the configs");
@@ -1365,6 +1365,8 @@ export const useLocalDevStore = create<LocalDevState>((set, get) => ({
       const restart = restartAction(role, version);
       const title = `${roleName(role)} ${version} is installed`;
       if (notes.length > 0) job.fail(title, notes[0], rebuildConfigs);
+      // Only MariaDB does that, to keep the data in its present format
+      else if (!selected) job.succeed(title, "Press Use beside it to switch");
       else if (restart) {
         job.ask(title, "Restart the service to use it", restart);
       } else job.succeed(title, "Ready to start");

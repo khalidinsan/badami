@@ -352,6 +352,21 @@ pub fn write_valet_config(
     write_file(&dir.join("config.json"), &text, written)
 }
 
+/// nginx from Homebrew was built to keep its temporary files in Homebrew's own folder,
+/// which may not exist. Others may lack these modules, and stop at an unknown name.
+fn nginx_temp_paths(paths: &RuntimePaths) -> String {
+    let manifest = super::runtime_manifest::load(Path::new(&paths.runtime));
+    let from_homebrew = manifest
+        .selected_for("nginx", None)
+        .is_some_and(|nginx| nginx.source.starts_with("homebrew-"));
+    if !from_homebrew {
+        return String::new();
+    }
+    ["client_body", "proxy", "fastcgi", "uwsgi", "scgi"]
+        .map(|name| format!("    {name}_temp_path \"{}/{name}_temp\";\n", paths.nginx))
+        .concat()
+}
+
 /// Write nginx.conf + badami.conf + static helpers (mime.types, fastcgi_params).
 pub fn write_nginx_configs(
     paths: &RuntimePaths,
@@ -392,6 +407,7 @@ pub fn write_nginx_configs(
             ("{{LOGS_DIR}}", logs),
             ("{{PIDS_DIR}}", pids),
             ("{{NGINX_DIR}}", &paths.nginx),
+            ("{{TEMP_PATHS}}", &nginx_temp_paths(paths)),
         ],
     );
     write_file(&nginx_dir.join("nginx.conf"), &nginx_conf, written)?;
