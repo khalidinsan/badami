@@ -113,7 +113,7 @@ export function Messages({
         <div
           ref={contentRef}
           className={cn(
-            "mx-auto flex w-full max-w-[760px] flex-col pt-2 pb-[calc(var(--composer,0px)+1.5rem)]",
+            "@container mx-auto flex w-full max-w-[760px] flex-col pt-2 pb-[calc(var(--composer,0px)+1.5rem)]",
             compact && "px-3.5",
             (isEmpty || load !== "ready") && "min-h-full",
           )}
@@ -181,17 +181,10 @@ function ChatSkeleton() {
   return (
     <div role="status" className="view-state-delayed space-y-5">
       <span className="sr-only">Opening the chat</span>
-      <Skeleton className="ml-auto h-10 w-2/5 rounded-2xl" />
-      <div className="space-y-2">
-        <Skeleton className="h-3.5 w-11/12" />
-        <Skeleton className="h-3.5 w-4/5" />
-        <Skeleton className="h-3.5 w-3/5" />
-      </div>
-      <Skeleton className="ml-auto h-10 w-1/3 rounded-2xl" />
-      <div className="space-y-2">
-        <Skeleton className="h-3.5 w-10/12" />
-        <Skeleton className="h-3.5 w-2/3" />
-      </div>
+      <Skeleton className="ml-auto h-10 w-2/5 rounded-2xl rounded-br-md" />
+      <Skeleton className="h-24 w-4/5 rounded-2xl rounded-bl-md" />
+      <Skeleton className="ml-auto h-10 w-1/3 rounded-2xl rounded-br-md" />
+      <Skeleton className="h-16 w-3/5 rounded-2xl rounded-bl-md" />
     </div>
   );
 }
@@ -218,16 +211,16 @@ function StreamingReply({ id, compact }: { id: string; compact?: boolean }) {
     ) : null;
   }
   return (
-    <div className="mt-4">
+    <Bubble isUser={false} className="mt-4">
       {text ? (
         <Markdown text={text} streaming />
       ) : (
-        <p className="flex items-center gap-2 py-1 text-[13px] text-muted-foreground">
+        <p className="flex items-center gap-2 text-[13px] text-muted-foreground">
           <Spinner className="text-primary" />
           {stopping ? "Stopping" : "Thinking"}
         </p>
       )}
-    </div>
+    </Bubble>
   );
 }
 
@@ -351,16 +344,18 @@ const MessageItem = memo(function MessageItem({
   return (
     <div className="space-y-2.5">
       {content && (
-        <Bubble isUser={isUser} className={canRegenerate ? "pb-9" : undefined}>
-          {isUser ? (
-            <div className="whitespace-pre-wrap break-words leading-relaxed">{content}</div>
-          ) : (
-            <Markdown text={content} />
-          )}
+        <div className={cn("group relative", canRegenerate && "pb-9")}>
+          <Bubble isUser={isUser}>
+            {isUser ? (
+              <div className="whitespace-pre-wrap break-words leading-relaxed">{content}</div>
+            ) : (
+              <Markdown text={content} />
+            )}
+          </Bubble>
           <div
             className={cn(
               "absolute z-10 flex rounded-full transition-opacity",
-              isUser ? "right-0" : canRegenerate ? "-left-1.5" : "left-0",
+              isUser ? "right-0" : canRegenerate ? "left-1" : "left-0",
               canRegenerate
                 ? "bottom-0"
                 : "elev-card pointer-events-none -bottom-5 bg-card p-0.5 opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-within:opacity-100",
@@ -388,12 +383,16 @@ const MessageItem = memo(function MessageItem({
             )}
             {regenerateButton}
           </div>
-        </Bubble>
+        </div>
       )}
       {cut && (
         <p className="text-xs text-muted-foreground">{CUT_TEXT[cut]}</p>
       )}
-      {activities && <ToolActivities chatId={chatId} activities={activities} />}
+      {activities && (
+        <div className="@lg:max-w-[88%]">
+          <ToolActivities chatId={chatId} activities={activities} />
+        </div>
+      )}
       {!content && regenerateButton && <div>{regenerateButton}</div>}
       <NoticeSlot>
         {againError !== null && (
@@ -481,6 +480,7 @@ function MessageEditor({
   );
 }
 
+/** What was said: questions on the right in blue, answers on the left on a card */
 function Bubble({
   isUser,
   className,
@@ -491,12 +491,13 @@ function Bubble({
   children: ReactNode;
 }) {
   return (
-    <div className={cn("flex", isUser && "justify-end")}>
+    <div className={cn("flex", isUser && "justify-end", className)}>
       <div
         className={cn(
-          "group relative min-w-0 text-sm text-foreground",
-          isUser ? "bg-lead max-w-[80%] rounded-2xl px-4 py-2.5 text-white" : "w-full",
-          className,
+          "min-w-0 rounded-2xl px-4 py-2.5 text-sm",
+          isUser
+            ? "bg-lead max-w-[80%] rounded-br-md text-white"
+            : "elev-card max-w-[94%] rounded-bl-md bg-card text-foreground @lg:max-w-[88%]",
         )}
       >
         {children}
