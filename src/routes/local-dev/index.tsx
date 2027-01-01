@@ -110,7 +110,7 @@ export function LocalDevPage() {
     probeDns,
   ]);
 
-  const openBootstrap = useCallback(() => setTab("settings"), [setTab]);
+  const openSettings = useCallback(() => setTab("settings"), [setTab]);
 
   // Toast actions emit via `openDoctorEmitter` so the store never imports a
   // router — subscribe here and switch tab in response. One listener per
@@ -175,7 +175,7 @@ export function LocalDevPage() {
       <div key={tab} className="motion-page min-h-0 flex-1">
         {tab === "services" && <ServicesPanel active={localDevActive} />}
         {tab === "sites" && <SitesPanel />}
-        {tab === "doctor" && <DoctorPanel onOpenBootstrap={openBootstrap} />}
+        {tab === "doctor" && <DoctorPanel onOpenSettings={openSettings} />}
         {tab === "settings" && <BinarySettings />}
       </div>
     </div>

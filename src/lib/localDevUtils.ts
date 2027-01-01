@@ -106,9 +106,6 @@ export function plainReason(reason: string, port: number | null): string {
     return `Port ${port ?? 80} needs your Mac password, and it wasn't entered.`;
   }
   if (/failed health checks/i.test(reason)) return "It started but didn't answer in time.";
-  if (/datadir already in use|possible datadir lock/i.test(reason)) {
-    return "Another MariaDB already uses the same database files.";
-  }
   const output = /failed to start: ([\s\S]+?) \(startup output from [^)]*\)$/.exec(reason);
   return output ? output[1] : reason;
 }

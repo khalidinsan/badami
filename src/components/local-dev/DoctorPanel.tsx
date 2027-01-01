@@ -8,7 +8,7 @@ import { StatusPill } from "@/components/ui/status-pill";
 import { LoadErrorNote, LoadingLine } from "@/components/local-dev/LoadErrorNote";
 import { RecentEventsCard } from "@/components/local-dev/RecentEventsCard";
 import { Fact, Section } from "@/components/local-dev/Section";
-import { useLocalDevStore } from "@/stores/localDevStore";
+import { siteActionKey, useLocalDevStore } from "@/stores/localDevStore";
 import {
   formatBytes,
   type DoctorDnsMode,
@@ -24,7 +24,7 @@ function mariadbPreflightDetail(result: MariadbPreflight): string {
     case "ok_to_start":
       return "Ready to start";
     case "adopt":
-      return `Already runs and will be used: ${result.reason}`;
+      return `Running. ${result.reason}`;
     case "hard_fail":
       return result.reason;
   }
@@ -50,26 +50,35 @@ interface FindingFix {
   run: () => void;
 }
 
-/**
- * Turn a finding into a button.
- *
- * Doctor already emits stable machine-readable ids plus a prose `hint`; leaving
- * the hint as unclickable text is what made Doctor a tab you had to remember to
- * visit. Ids not listed here stay informational — no fabricated fix.
- */
+/** The buttons that fix a finding. An id that isn't listed here has none. */
 function fixesFor(finding: DoctorFinding, actions: FixActions): FindingFix[] {
   switch (true) {
-    // Specific beats generic: when the two halves of DNS name different ports,
-    // the fix is a conf rewrite, not the LaunchDaemon `dns.unhealthy` suggests.
     case finding.id === "dns.port_mismatch":
       return [{ label: "Repair DNS", busyKey: "dns", run: actions.fixDnsPort }];
-    case finding.id === "dns.unhealthy" || finding.id === "dns.resolver_without_nameserver":
+    case finding.id === "dns.not_set_up":
+      return [{ label: "Set up DNS", run: actions.openSettings }];
+    case finding.id === "dns.not_answering":
       return [
         ...(actions.dnsStartable
           ? [{ label: "Start DNS", busyKey: "dnsmasq", run: actions.startDnsmasq }]
           : []),
-        { label: "Set up DNS", run: actions.openBootstrap },
+        { label: "Set up DNS", run: actions.openSettings },
       ];
+    case finding.id.startsWith("binary."):
+    case finding.id === "tls.ca_not_trusted":
+      return [{ label: "Open Settings", run: actions.openSettings }];
+    case finding.id.startsWith("tls.cert_missing."): {
+      const site = finding.id.slice("tls.cert_missing.".length);
+      return [{ label: "Make a new one", busyKey: siteActionKey(site), run: () => actions.renewCertificate(site) }];
+    }
+    case finding.id.startsWith("fpm.chdir.bad."):
+      return [{ label: "Rebuild configs", busyKey: "configs", run: actions.generateConfigs }];
+    case finding.id.startsWith("fpm.socket.stale."): {
+      const tag = finding.id.slice("fpm.socket.stale.".length);
+      if (!/^\d{2,}$/.test(tag)) return [];
+      const service = `php-fpm-${tag[0]}.${tag.slice(1)}`;
+      return [{ label: "Start again", busyKey: service, run: () => actions.restart(service) }];
+    }
     case finding.id === "nginx.test_failed":
       return [
         { label: "Rebuild configs", busyKey: "configs", run: actions.generateConfigs },
@@ -103,7 +112,9 @@ interface FixActions {
   dnsStartable: boolean;
   startDnsmasq: () => void;
   fixDnsPort: () => void;
-  openBootstrap: () => void;
+  openSettings: () => void;
+  renewCertificate: (site: string) => void;
+  restart: (service: string) => void;
   generateConfigs: () => void;
   installResources: () => void;
   showNginxLog: () => void;
@@ -118,7 +129,7 @@ function FindingRow({
 }: {
   finding: DoctorFinding;
   actions: FixActions;
-  fixBusy: Record<string, boolean>;
+  fixBusy: Record<string, unknown>;
 }) {
   const { icon: Icon, label, className } = SEVERITY[finding.severity];
   const fixes = fixesFor(finding, actions);
@@ -128,9 +139,6 @@ function FindingRow({
       <div className="min-w-0 flex-1">
         <p className="text-sm font-medium break-words">{finding.message}</p>
         {finding.hint && <p className="mt-0.5 text-[13px] break-words text-ink-2">{finding.hint}</p>}
-        <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">
-          {finding.category}, {finding.id}
-        </p>
       </div>
       {fixes.length > 0 && (
         <div className="flex shrink-0 flex-wrap justify-end gap-1.5">
@@ -161,11 +169,10 @@ function relativeTime(ts: number): string {
 }
 
 interface DoctorPanelProps {
-  /** Jump to Settings, where the DNS / Mode B bootstrap card lives. */
-  onOpenBootstrap?: () => void;
+  onOpenSettings?: () => void;
 }
 
-export function DoctorPanel({ onOpenBootstrap }: DoctorPanelProps = {}) {
+export function DoctorPanel({ onOpenSettings }: DoctorPanelProps = {}) {
   const doctorReport = useLocalDevStore((s) => s.doctorReport);
   const refreshSpecs = useLocalDevStore((s) => s.refreshSpecs);
   const doctorRanAt = useLocalDevStore((s) => s.doctorRanAt);
@@ -173,6 +180,8 @@ export function DoctorPanel({ onOpenBootstrap }: DoctorPanelProps = {}) {
   const fixBusy = useLocalDevStore((s) => s.fixBusy);
   const services = useLocalDevStore((s) => s.services);
   const serviceBusy = useLocalDevStore((s) => s.serviceBusy);
+  const siteBusy = useLocalDevStore((s) => s.siteBusy);
+  const secureSite = useLocalDevStore((s) => s.secureSite);
   const runDoctor = useLocalDevStore((s) => s.runDoctor);
   const loadSettings = useLocalDevStore((s) => s.loadSettings);
   const startService = useLocalDevStore((s) => s.startService);
@@ -215,7 +224,15 @@ export function DoctorPanel({ onOpenBootstrap }: DoctorPanelProps = {}) {
       await runDoctor({ force: true });
     },
     fixDnsPort: () => void fixDnsPortMismatch(),
-    openBootstrap: () => onOpenBootstrap?.(),
+    openSettings: () => onOpenSettings?.(),
+    renewCertificate: async (site) => {
+      await secureSite(site);
+      await runDoctor({ force: true });
+    },
+    restart: async (service) => {
+      await restartService(service);
+      await runDoctor({ force: true });
+    },
     generateConfigs: () => void generateConfigs(),
     installResources: () => void installRuntimeResources(),
     showNginxLog: () => openServiceLog("nginx"),
@@ -227,7 +244,8 @@ export function DoctorPanel({ onOpenBootstrap }: DoctorPanelProps = {}) {
   };
   const mergedFixBusy = {
     ...fixBusy,
-    dnsmasq: !!serviceBusy["dnsmasq"],
+    ...siteBusy,
+    ...serviceBusy,
     recheck: doctorBusy,
   };
 
@@ -364,7 +382,7 @@ export function DoctorPanel({ onOpenBootstrap }: DoctorPanelProps = {}) {
                       variant={b.present ? "secondary" : "destructive"}
                       title={b.path ?? undefined}
                     >
-                      {b.role.replace(/^php-fpm-/, "PHP ")}
+                      {b.role}
                       {b.present ? "" : ", missing"}
                     </Badge>
                   ))}

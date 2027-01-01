@@ -10,7 +10,7 @@ use super::mariadb_guard::{
     MariadbPreflightReport,
 };
 use super::service_specs::{
-    build_specs_from_discovery, parse_dnsmasq_port, parse_nginx_http_port, ServiceSpec,
+    build_specs_from_discovery, parse_dnsmasq_port, parse_nginx_http_port, ServiceKind, ServiceSpec,
 };
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -510,18 +510,8 @@ pub fn run_doctor_for(identifier: &str, req: DoctorRequest) -> Result<DoctorRepo
                 id: format!("binary.{}.missing", b.service_id),
                 severity,
                 category: "binary".into(),
-                message: format!(
-                    "Binary for {} not found{}",
-                    b.service_id,
-                    b.path
-                        .as_ref()
-                        .map(|p| format!(" (expected {p})"))
-                        .unwrap_or_default()
-                ),
-                hint: Some(
-                    "Provision the runtime (ld_provision_plan) or install Homebrew packages."
-                        .into(),
-                ),
+                message: format!("{} isn't installed", b.role),
+                hint: Some("Install it in Settings, under Versions, with Add version.".into()),
             });
         }
     }
@@ -535,10 +525,7 @@ pub fn run_doctor_for(identifier: &str, req: DoctorRequest) -> Result<DoctorRepo
                 id: format!("port.{}.in_use", p.port),
                 severity: FindingSeverity::Info,
                 category: "port".into(),
-                message: format!(
-                    "Port {} ({}) is accepting connections on 127.0.0.1",
-                    p.port, p.label
-                ),
+                message: format!("Port {} ({}) is in use", p.port, p.label),
                 hint: p.note.clone(),
             });
         } else if matches!(p.port, 8080 | 80) {
@@ -562,7 +549,7 @@ pub fn run_doctor_for(identifier: &str, req: DoctorRequest) -> Result<DoctorRepo
     })
     .unwrap_or_else(|e| MariadbPreflightReport {
         result: MariadbPreflight::HardFail {
-            reason: format!("preflight error: {e}"),
+            reason: format!("The check couldn't run: {e}"),
         },
         wrapper_mycnf: None,
         datadir: None,
@@ -579,7 +566,7 @@ pub fn run_doctor_for(identifier: &str, req: DoctorRequest) -> Result<DoctorRepo
                 id: "mariadb.ok_to_start".into(),
                 severity: FindingSeverity::Info,
                 category: "mariadb".into(),
-                message: "MariaDB preflight: OkToStart".into(),
+                message: "MariaDB is ready to start".into(),
                 hint: None,
             });
         }
@@ -588,11 +575,11 @@ pub fn run_doctor_for(identifier: &str, req: DoctorRequest) -> Result<DoctorRepo
                 id: "mariadb.adopt".into(),
                 severity: FindingSeverity::Info,
                 category: "mariadb".into(),
-                message: format!(
-                    "MariaDB preflight: Adopt{} — {reason}",
-                    pid.map(|p| format!(" (pid {p})")).unwrap_or_default()
-                ),
-                hint: Some("Do not start a second mysqld/mariadbd on this datadir.".into()),
+                message: match pid {
+                    Some(pid) => format!("MariaDB is running (process {pid})"),
+                    None => "MariaDB is running".into(),
+                },
+                hint: Some(reason.clone()),
             });
         }
         MariadbPreflight::HardFail { reason } => {
@@ -600,11 +587,8 @@ pub fn run_doctor_for(identifier: &str, req: DoctorRequest) -> Result<DoctorRepo
                 id: "mariadb.hard_fail".into(),
                 severity: FindingSeverity::Error,
                 category: "mariadb".into(),
-                message: format!("MariaDB preflight HardFail: {reason}"),
-                hint: Some(
-                    "Fix wrapper my.cnf / datadir lock before starting MariaDB. Never delete a datadir."
-                        .into(),
-                ),
+                message: "MariaDB can't start".into(),
+                hint: Some(reason.clone()),
             });
         }
     }
@@ -612,70 +596,51 @@ pub fn run_doctor_for(identifier: &str, req: DoctorRequest) -> Result<DoctorRepo
     // ── DNS resolve probe (not resolver-file-only) ──────────────────
     let dns = run_dns_probe_for(identifier, tld, loopback, req.dns_probe_label.as_deref(), skip_live);
     if !dns.healthy && !skip_live {
+        let conf_port = parse_dnsmasq_port(&paths);
+        let port = dns.resolver_port;
+        let (id, hint) = if !dns.resolver_present {
+            (
+                "dns.not_set_up",
+                format!("Your Mac doesn't know yet that Badami answers for .{tld}. Set up DNS once to fix it."),
+            )
+        } else if port != conf_port {
+            (
+                "dns.port_mismatch",
+                format!("Your Mac asks on port {port}, but Badami's DNS uses port {conf_port}. Repair DNS makes them the same, without your password."),
+            )
+        } else if !dns.resolved.is_empty() {
+            (
+                "dns.not_answering",
+                format!("They go to {} instead of {loopback}. Set up DNS again.", dns.resolved.join(", ")),
+            )
+        } else {
+            (
+                "dns.not_answering",
+                format!("Your Mac asks on port {port}, but gets no answer. Start DNS. If it already runs, set up DNS again."),
+            )
+        };
         findings.push(DoctorFinding {
-            id: "dns.unhealthy".into(),
+            id: id.into(),
             severity: FindingSeverity::Error,
             category: "dns".into(),
-            message: format!(
-                "DNS resolve probe failed for {} (mode {:?})",
-                dns.hostname, dns.mode
-            ),
-            hint: Some(
-                "Resolver file alone is not healthy DNS. Install DNS Mode B-lite (D1), use high-port resolver (D2), or adopt an existing :53 listener (D0)."
-                    .into(),
-            ),
+            message: format!("Addresses that end in .{tld} don't work"),
+            hint: Some(hint),
         });
-
-        // Far more specific, and far more common after a default change: the two
-        // halves of DNS name different ports, so nothing can ever resolve. Emit
-        // this alongside `dns.unhealthy` because the generic advice above would
-        // otherwise send the user to install a :53 LaunchDaemon they don't need.
-        let conf_port = parse_dnsmasq_port(&paths);
-        let resolver_effective = dns.resolver_port;
-        if dns.resolver_present && resolver_effective != conf_port {
-            findings.push(DoctorFinding {
-                id: "dns.port_mismatch".into(),
-                severity: FindingSeverity::Error,
-                category: "dns".into(),
-                message: format!(
-                    "{} points at port {} but dnsmasq.conf binds {}",
-                    dns.resolver_path, resolver_effective, conf_port
-                ),
-                hint: Some(format!(
-                    "Regenerate dnsmasq.conf on port {resolver_effective} to match the resolver file. No admin needed — the resolver file is already in place."
-                )),
-            });
-        }
     } else if dns.healthy {
         findings.push(DoctorFinding {
             id: "dns.healthy".into(),
             severity: FindingSeverity::Info,
             category: "dns".into(),
-            message: format!(
-                "DNS resolve probe OK: {} → {:?} (mode {:?})",
-                dns.hostname, dns.resolved, dns.mode
-            ),
+            message: format!("Addresses that end in .{tld} work"),
             // This probe goes through the *system* resolver, which is the only
             // thing `/etc/resolver/<tld>` governs. A browser doing DNS-over-HTTPS
             // sends queries straight to its own provider, which has never heard
             // of `.test` — so it fails while this check stays green. Worth saying
             // out loud, because nothing Badami can measure would reveal it.
             hint: Some(
-                "Measured via the system resolver. If a browser still cannot reach *.test, turn off its secure DNS / DNS-over-HTTPS — that bypasses /etc/resolver entirely (Chrome: Settings → Privacy → Use secure DNS)."
+                "If a site still doesn't open in your browser, turn off secure DNS in the settings of the browser."
                     .into(),
             ),
-        });
-    }
-    if dns.resolver_present && !dns.healthy && !skip_live {
-        findings.push(DoctorFinding {
-            id: "dns.resolver_without_nameserver".into(),
-            severity: FindingSeverity::Warn,
-            category: "dns".into(),
-            message: format!(
-                "{} exists but resolve probe failed — not counting as healthy",
-                dns.resolver_path
-            ),
-            hint: Some("Something must answer on the resolver nameserver/port (D0/D1/D2).".into()),
         });
     }
     notes.extend(dns.notes.iter().cloned());
@@ -687,22 +652,20 @@ pub fn run_doctor_for(identifier: &str, req: DoctorRequest) -> Result<DoctorRepo
             id: "nginx.test_failed".into(),
             severity: FindingSeverity::Error,
             category: "nginx".into(),
-            message: "nginx -t failed".into(),
-            hint: Some(
-                nginx_test
-                    .stderr
-                    .lines()
-                    .take(3)
-                    .collect::<Vec<_>>()
-                    .join(" | "),
-            ),
+            message: "nginx found a mistake in its config".into(),
+            hint: nginx_test
+                .stderr
+                .lines()
+                .find(|l| l.contains("[emerg]"))
+                .or_else(|| nginx_test.stderr.lines().next())
+                .map(|l| l.trim_start_matches("nginx: ").trim_start_matches("[emerg] ").to_string()),
         });
     } else if nginx_test.ran && nginx_test.ok {
         findings.push(DoctorFinding {
             id: "nginx.test_ok".into(),
             severity: FindingSeverity::Info,
             category: "nginx".into(),
-            message: "nginx -t passed".into(),
+            message: "The nginx config has no mistakes".into(),
             hint: None,
         });
     } else if let Some(ref reason) = nginx_test.skip_reason {
@@ -710,8 +673,8 @@ pub fn run_doctor_for(identifier: &str, req: DoctorRequest) -> Result<DoctorRepo
             id: "nginx.test_skipped".into(),
             severity: FindingSeverity::Info,
             category: "nginx".into(),
-            message: format!("nginx -t skipped: {reason}"),
-            hint: None,
+            message: "The nginx config wasn't checked".into(),
+            hint: Some(reason.clone()),
         });
     }
 
@@ -726,8 +689,11 @@ pub fn run_doctor_for(identifier: &str, req: DoctorRequest) -> Result<DoctorRepo
                 ),
                 severity: FindingSeverity::Warn,
                 category: "fpm".into(),
-                message: format!("FPM socket present but not accepting: {}", s.path),
-                hint: Some("Stale socket inode? Start php-fpm or clear stale sock under local-dev/socks.".into()),
+                message: match s.php_tag.as_deref().and_then(php_version_of_tag) {
+                    Some(version) => format!("PHP {version} doesn't answer"),
+                    None => format!("{} is left over from a program that stopped", path_basename(&s.path)),
+                },
+                hint: Some("It didn't close properly. Starting it again fixes this.".into()),
             });
         }
     }
@@ -740,11 +706,8 @@ pub fn run_doctor_for(identifier: &str, req: DoctorRequest) -> Result<DoctorRepo
                 id: format!("fpm.chdir.bad.{}", path_basename(&c.conf_path)),
                 severity: FindingSeverity::Error,
                 category: "fpm".into(),
-                message: format!(
-                    "FPM pool missing or wrong chdir: {} (expected under valet-server)",
-                    c.conf_path
-                ),
-                hint: Some("Regenerate configs with ld_generate_configs (KD24 chdir = valet-server).".into()),
+                message: format!("The PHP config {} has a wrong folder", path_basename(&c.conf_path)),
+                hint: Some("Sites with this PHP version may not open. Rebuild the configs, then restart PHP.".into()),
             });
         }
     }
@@ -756,11 +719,8 @@ pub fn run_doctor_for(identifier: &str, req: DoctorRequest) -> Result<DoctorRepo
             id: "logs.total_large".into(),
             severity: FindingSeverity::Warn,
             category: "logs".into(),
-            message: format!(
-                "logs/ total size {} exceeds 500 MiB warning threshold",
-                format_bytes(logs.total_bytes)
-            ),
-            hint: Some("Rotate or prune logs under local-dev/logs (supervisor rotates per-file at 50 MiB).".into()),
+            message: format!("The logs take up {}", format_bytes(logs.total_bytes)),
+            hint: Some("You can delete old logs in the logs folder.".into()),
         });
     }
     for f in &logs.large_files {
@@ -769,12 +729,8 @@ pub fn run_doctor_for(identifier: &str, req: DoctorRequest) -> Result<DoctorRepo
                 id: format!("logs.file_large.{}", path_basename(&f.path)),
                 severity: FindingSeverity::Warn,
                 category: "logs".into(),
-                message: format!(
-                    "Log file {} is {} (> 50 MiB)",
-                    f.path,
-                    format_bytes(f.bytes)
-                ),
-                hint: Some("Supervisor will rotate on next ld_log_tail; or truncate manually.".into()),
+                message: format!("{} is {}", path_basename(&f.path), format_bytes(f.bytes)),
+                hint: Some("Badami starts a new file when you open this log or start the service again.".into()),
             });
         }
     }
@@ -789,10 +745,7 @@ pub fn run_doctor_for(identifier: &str, req: DoctorRequest) -> Result<DoctorRepo
             id: "bootstrap.dnsmasq.installed".into(),
             severity: FindingSeverity::Info,
             category: "bootstrap".into(),
-            message: format!(
-                "Badami dnsmasq LaunchDaemon installed ({})",
-                launchd_dnsmasq.system_plist_path
-            ),
+            message: "The DNS helper is installed".into(),
             hint: None,
         });
     }
@@ -801,10 +754,7 @@ pub fn run_doctor_for(identifier: &str, req: DoctorRequest) -> Result<DoctorRepo
             id: "bootstrap.nginx.installed".into(),
             severity: FindingSeverity::Info,
             category: "bootstrap".into(),
-            message: format!(
-                "Badami nginx LaunchDaemon installed ({})",
-                launchd_nginx.system_plist_path
-            ),
+            message: "The port 80 helper is installed".into(),
             hint: None,
         });
     }
@@ -815,15 +765,14 @@ pub fn run_doctor_for(identifier: &str, req: DoctorRequest) -> Result<DoctorRepo
             id: "runtime.valet_server.missing".into(),
             severity: FindingSeverity::Warn,
             category: "runtime".into(),
-            message: "valet-server/server.php missing under local-dev".into(),
-            hint: Some("Run ld_install_runtime_resources.".into()),
+            message: "A file that opens your sites is missing".into(),
+            hint: Some("Sites don't open without it. Install the runtime files to put it back.".into()),
         });
     }
 
     // ── TLS (Phase B) ───────────────────────────────────────────────
     // Read-only: never generates certs here. If the CA is on disk but the
-    // keychain probe fails, surface a hint — the UI's "Trust CA" button maps
-    // to `ld_tls_trust_ca`. When secured sites have no matching cert files
+    // keychain probe fails, surface a hint — the UI leads to the HTTPS settings. When secured sites have no matching cert files
     // the merged conf will fail `nginx -t` with a cryptic error; raise an
     // explicit finding instead so the user knows to re-run `ld_secure`.
     let tls_status = super::tls::tls_status_at(&paths, skip_live);
@@ -832,22 +781,18 @@ pub fn run_doctor_for(identifier: &str, req: DoctorRequest) -> Result<DoctorRepo
             id: "tls.ca_not_trusted".into(),
             severity: FindingSeverity::Warn,
             category: "tls".into(),
-            message: format!(
-                "Badami local CA cert exists but was not found in the macOS System keychain ({})",
-                tls_status.ca_common_name
-            ),
-            hint: Some("Run ld_tls_trust_ca (admin) to install the CA; browsers will reject *.test certs until you do.".into()),
+            message: "Your Mac doesn't trust Badami's certificates yet".into(),
+            hint: Some("Browsers show a warning on HTTPS sites until you trust them in Settings, under HTTPS.".into()),
         });
     } else if tls_status.ca_exists && tls_status.ca_trusted {
         findings.push(DoctorFinding {
             id: "tls.ca_trusted".into(),
             severity: FindingSeverity::Info,
             category: "tls".into(),
-            message: format!(
-                "Badami local CA cert installed in System keychain ({}); {} secured site(s)",
-                tls_status.ca_common_name,
-                tls_status.secured_sites.len()
-            ),
+            message: match tls_status.secured_sites.len() {
+                1 => "HTTPS is ready, and 1 site uses it".into(),
+                n => format!("HTTPS is ready, and {n} sites use it"),
+            },
             hint: None,
         });
     } else if !tls_status.ca_exists {
@@ -855,8 +800,8 @@ pub fn run_doctor_for(identifier: &str, req: DoctorRequest) -> Result<DoctorRepo
             id: "tls.ca_absent".into(),
             severity: FindingSeverity::Info,
             category: "tls".into(),
-            message: "Badami local CA not generated (ld_secure creates it on first use)".into(),
-            hint: None,
+            message: "No site uses HTTPS yet".into(),
+            hint: Some("Badami makes the certificates when you turn it on for a site.".into()),
         });
     }
     // Catch secured conf markers that no longer have matching cert files on
@@ -886,11 +831,8 @@ pub fn run_doctor_for(identifier: &str, req: DoctorRequest) -> Result<DoctorRepo
                         id: format!("tls.cert_missing.{}", info.name),
                         severity: FindingSeverity::Error,
                         category: "tls".into(),
-                        message: format!(
-                            "Site {}.{} conf claims secured but cert/key files are missing — nginx -t will fail",
-                            info.name, info.tld
-                        ),
-                        hint: Some("Run ld_secure to reissue, or ld_unsecure to drop the conf.".into()),
+                        message: format!("The certificate of {}.{} is missing", info.name, info.tld),
+                        hint: Some("nginx can't start without it. Make a new one to fix this.".into()),
                     });
                 }
             }
@@ -952,11 +894,29 @@ fn binary_missing_severity(service_id: &str) -> FindingSeverity {
     }
 }
 
+fn program_name(kind: &ServiceKind) -> String {
+    match kind {
+        ServiceKind::Nginx => "nginx".into(),
+        ServiceKind::PhpFpm { version } => format!("PHP {version}"),
+        ServiceKind::MariaDb => "MariaDB".into(),
+        ServiceKind::MySql => "MySQL".into(),
+        ServiceKind::Redis => "Redis".into(),
+        ServiceKind::DnsMasq => "dnsmasq".into(),
+    }
+}
+
+/// `84` → `8.4`; `None` for a socket that isn't PHP's
+fn php_version_of_tag(tag: &str) -> Option<String> {
+    let (major, minor) = tag.split_at_checked(1)?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    (digits(major) && digits(minor)).then(|| format!("{major}.{minor}"))
+}
+
 fn collect_binary_checks(specs: &[ServiceSpec]) -> Vec<BinaryCheck> {
     specs
         .iter()
         .map(|s| BinaryCheck {
-            role: format!("{:?}", s.kind).to_ascii_lowercase(),
+            role: program_name(&s.kind),
             service_id: s.id.clone(),
             path: if s.binary_path.as_os_str().is_empty() {
                 None
@@ -970,11 +930,11 @@ fn collect_binary_checks(specs: &[ServiceSpec]) -> Vec<BinaryCheck> {
 
 fn collect_port_checks(http_port: u16, skip_live: bool) -> Vec<PortCheck> {
     let mut defs: Vec<(u16, &str, Option<String>)> = vec![
-        (80, "http_privileged", Some("Mode B nginx".into())),
-        (http_port, "http_mode_a", Some("Mode A unprivileged nginx".into())),
-        (3306, "mariadb", None),
-        (6379, "redis", None),
-        (53, "dns", Some("TCP probe only; DNS is often UDP".into())),
+        (80, "web", Some("Addresses need no port number when nginx uses it".into())),
+        (http_port, "web", None),
+        (3306, "MariaDB", None),
+        (6379, "Redis", None),
+        (53, "DNS", None),
     ];
     // Avoid duplicate if http_port is 80
     defs.dedup_by(|a, b| a.0 == b.0);
@@ -1145,7 +1105,7 @@ fn run_nginx_test(
             binary: None,
             stdout: String::new(),
             stderr: String::new(),
-            skip_reason: Some("skip_nginx_test".into()),
+            skip_reason: Some("This check was turned off.".into()),
         };
     }
 
@@ -1158,7 +1118,7 @@ fn run_nginx_test(
             binary: None,
             stdout: String::new(),
             stderr: String::new(),
-            skip_reason: Some("nginx.conf missing — run ld_generate_configs".into()),
+            skip_reason: Some("There is no config yet. Badami makes it when you start nginx.".into()),
         };
     }
 
@@ -1178,7 +1138,7 @@ fn run_nginx_test(
             binary: None,
             stdout: String::new(),
             stderr: String::new(),
-            skip_reason: Some("nginx binary not found".into()),
+            skip_reason: Some("nginx isn't installed.".into()),
         };
     };
 
@@ -1208,8 +1168,8 @@ fn run_nginx_test(
             conf_path: Some(conf.to_string_lossy().into_owned()),
             binary: Some(bin),
             stdout: String::new(),
-            stderr: format!("failed to spawn nginx: {e}"),
-            skip_reason: Some("spawn failed".into()),
+            stderr: String::new(),
+            skip_reason: Some(format!("nginx didn't run: {e}")),
         },
     }
 }
@@ -1375,6 +1335,15 @@ mod tests {
     }
 
     #[test]
+    fn php_sockets_are_told_from_others() {
+        assert_eq!(php_version_of_tag("84").as_deref(), Some("8.4"));
+        assert_eq!(php_version_of_tag("810").as_deref(), Some("8.10"));
+        for other in ["mariadb", "8", "", "é4"] {
+            assert_eq!(php_version_of_tag(other), None, "{other}");
+        }
+    }
+
+    #[test]
     fn binary_severity_core_vs_optional() {
         assert_eq!(binary_missing_severity("nginx"), FindingSeverity::Error);
         assert_eq!(binary_missing_severity("mariadb"), FindingSeverity::Error);
@@ -1451,6 +1420,10 @@ mod tests {
         .expect("doctor");
         assert!(!report.findings.is_empty() || report.overall == "ok" || report.overall == "warn" || report.overall == "error");
         assert_eq!(report.dns.hostname, "unit-test.test");
+        for f in &report.findings {
+            let text = format!("{} {}", f.message, f.hint.as_deref().unwrap_or(""));
+            assert!(!["ld_", "HardFail", "OkToStart", "LaunchDaemon"].iter().any(|w| text.contains(w)), "{text}");
+        }
         assert!(!report.dns.healthy); // skipped
     }
 

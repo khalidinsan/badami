@@ -78,7 +78,7 @@ pub struct WrapperConfig {
 pub fn load_wrapper_config(path: &Path) -> Result<WrapperConfig, String> {
     if !path.is_file() {
         return Err(format!(
-            "wrapper my.cnf missing: {} — run ld_generate_configs with mariadb input first",
+            "Its config file {} is missing. Rebuild the configs.",
             path.display()
         ));
     }
@@ -88,24 +88,24 @@ pub fn load_wrapper_config(path: &Path) -> Result<WrapperConfig, String> {
 
     let datadir = map
         .get("datadir")
-        .ok_or_else(|| "wrapper my.cnf missing datadir".to_string())?;
+        .ok_or_else(|| "Its config file has no datadir. Rebuild the configs.".to_string())?;
     let basedir = map
         .get("basedir")
-        .ok_or_else(|| "wrapper my.cnf missing basedir".to_string())?;
+        .ok_or_else(|| "Its config file has no basedir. Rebuild the configs.".to_string())?;
     let socket = map
         .get("socket")
-        .ok_or_else(|| "wrapper my.cnf missing socket".to_string())?;
+        .ok_or_else(|| "Its config file has no socket. Rebuild the configs.".to_string())?;
     let port = map
         .get("port")
         .map(|s| s.parse::<u16>())
         .transpose()
-        .map_err(|e| format!("invalid port in wrapper my.cnf: {e}"))?
+        .map_err(|e| format!("The port in its config file isn't a number: {e}"))?
         .unwrap_or(3306);
 
     let datadir_pb = PathBuf::from(datadir);
     let basedir_pb = PathBuf::from(basedir);
     if !datadir_pb.is_absolute() || !basedir_pb.is_absolute() {
-        return Err("datadir and basedir in wrapper must be absolute".into());
+        return Err("The folders in its config file aren't full paths. Rebuild the configs.".into());
     }
 
     Ok(WrapperConfig {
@@ -439,7 +439,7 @@ pub fn clear_stale_pid_file(
         // Do not delete arbitrary files. Unparseable content outside safe roots is HardFail territory.
         if read_pid_file(path).is_none() {
             return Err(format!(
-                "refusing to clear non-safe pid path {} (not under local-dev/pids or datadir)",
+                "The file {} is in the way and isn't Badami's. Check it, then delete it.",
                 path.display()
             ));
         }
@@ -547,7 +547,7 @@ pub fn run_preflight(req: MariadbPreflightRequest) -> Result<MariadbPreflightRep
         let b = exp.canonicalize().unwrap_or(exp);
         if a != b {
             let reason = format!(
-                "wrapper datadir {} does not match expected {}",
+                "Its config file uses the folder {}, not {}",
                 cfg.datadir.display(),
                 expected
             );
@@ -600,15 +600,15 @@ pub fn run_preflight(req: MariadbPreflightRequest) -> Result<MariadbPreflightRep
         if sock_live || tcp_up {
             let reason = if sock_live && tcp_up {
                 format!(
-                    "socket and TCP {} already accepting — adopt, do not spawn second process",
+                    "It already answers on port {}, so Badami uses it.",
                     cfg.port
                 )
             } else if sock_live {
-                "MariaDB Unix socket accepting connections — adopt, do not spawn second process"
+                "It already answers on its socket, so Badami uses it."
                     .into()
             } else {
                 format!(
-                    "TCP {host}:{} accepting — adopt existing instance, do not double-open datadir",
+                    "Something already answers on port {}, so Badami uses it.",
                     cfg.port
                 )
             };
@@ -649,7 +649,7 @@ pub fn run_preflight(req: MariadbPreflightRequest) -> Result<MariadbPreflightRep
                             cfg,
                             checks,
                             format!(
-                                "stale_socket: dead socket at {sock} with no live process — remove manually or relocate socket under local-dev/socks"
+                                "An old socket file is in the way. Delete {sock}, then try again."
                             ),
                         ));
                     }
@@ -674,8 +674,7 @@ pub fn run_preflight(req: MariadbPreflightRequest) -> Result<MariadbPreflightRep
                     if let Some(pid) = read_pid_file(pf) {
                         if pid_is_alive(pid) {
                             let reason = format!(
-                                "pid file {} points to live PID {pid} — refuse start (possible datadir lock)",
-                                pf.display()
+                                "Another MariaDB (process {pid}) uses the same database files. Stop it first."
                             );
                             checks.push(format!("pid_file: hard-fail — {reason}"));
                             return Ok(report_fail(cfg, checks, reason));
@@ -700,8 +699,7 @@ pub fn run_preflight(req: MariadbPreflightRequest) -> Result<MariadbPreflightRep
             if let Some(pid) = read_pid_file(pf) {
                 if pid_is_alive(pid) {
                     let reason = format!(
-                        "pid file {} points to live PID {pid} — refuse start (possible datadir lock)",
-                        pf.display()
+                        "Another MariaDB (process {pid}) uses the same database files. Stop it first."
                     );
                     checks.push(format!("pid_file: hard-fail — {reason}"));
                     return Ok(report_fail(cfg, checks, reason));
@@ -723,10 +721,9 @@ pub fn run_preflight(req: MariadbPreflightRequest) -> Result<MariadbPreflightRep
 
     // Datadir-internal pid files: if live foreign → hard-fail; if stale → clear only when mutating.
     match scan_datadir_pids(&cfg.datadir, &pids_dir, &mut checks, allow_mutate) {
-        DatadirPidScan::LiveForeign { pid, path } => {
+        DatadirPidScan::LiveForeign { pid } => {
             let reason = format!(
-                "MariaDB datadir already in use by PID {pid} (pid file {}) — stop that instance or adopt it",
-                path.display()
+                "Another MariaDB (process {pid}) uses the same database files. Stop it first."
             );
             checks.push(format!("datadir_pid: hard-fail — {reason}"));
             return Ok(report_fail(cfg, checks, reason));
@@ -771,7 +768,7 @@ fn report_fail(cfg: WrapperConfig, checks: Vec<String>, reason: String) -> Maria
 
 enum DatadirPidScan {
     Clean,
-    LiveForeign { pid: u32, path: PathBuf },
+    LiveForeign { pid: u32 },
 }
 
 fn find_live_pid_in_datadir(datadir: &Path) -> Option<u32> {
@@ -802,7 +799,7 @@ fn scan_datadir_pids(
         }
         if let Some(pid) = read_pid_file(&p) {
             if pid_is_alive(pid) {
-                return DatadirPidScan::LiveForeign { pid, path: p };
+                return DatadirPidScan::LiveForeign { pid };
             }
             if allow_mutate {
                 match clear_stale_pid_file(&p, pids_dir, datadir) {
@@ -975,8 +972,7 @@ mod tests {
         fs::create_dir_all(&pids).unwrap();
         fs::create_dir_all(&data).unwrap();
         // Outside both roots → Err for unparseable
-        let err = clear_stale_pid_file(&evil, &pids, &data).unwrap_err();
-        assert!(err.contains("refusing") || err.contains("non-safe"));
+        assert!(clear_stale_pid_file(&evil, &pids, &data).is_err());
         assert!(evil.is_file(), "must not delete outside roots");
 
         // Under pids, unparseable → delete ok

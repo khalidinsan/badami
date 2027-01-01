@@ -1373,7 +1373,7 @@ mod smoke_write {
             crate::commands::local_dev::mariadb_guard::MariadbPreflight::OkToStart => {}
             crate::commands::local_dev::mariadb_guard::MariadbPreflight::Adopt { .. } => {}
             crate::commands::local_dev::mariadb_guard::MariadbPreflight::HardFail { ref reason } => {
-                let live_holder = reason.contains("points to live PID");
+                let live_holder = reason.contains("uses the same database files");
                 assert!(
                     live_holder,
                     "unexpected hard fail: {reason:?} checks={:?}",
@@ -1386,7 +1386,7 @@ mod smoke_write {
         let refused_live_holder = matches!(
             report.result,
             crate::commands::local_dev::mariadb_guard::MariadbPreflight::HardFail { ref reason }
-                if reason.contains("points to live PID")
+                if reason.contains("uses the same database files")
         );
         assert!(
             report.ready_for_mariadb_start

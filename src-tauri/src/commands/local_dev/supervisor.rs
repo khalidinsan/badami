@@ -1409,7 +1409,7 @@ async fn start_one(
                     message: reason.clone(),
                 };
                 inner.runtimes.entry(service_id.to_string()).or_default().status = status.clone();
-                return Err(format!("MariaDB preflight HardFail: {reason}"));
+                return Err(reason);
             }
         }
     }
