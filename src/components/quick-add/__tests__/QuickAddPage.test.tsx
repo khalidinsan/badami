@@ -148,3 +148,18 @@ it("goes back to the former destination with Esc in the list of projects", async
   expect(hidden()).toBe(0);
   expect(pill()).toBe("Goes to Tasks");
 });
+
+it("opens the menu on a whole click, so letting go of the mouse chooses nothing", async () => {
+  const button = document.querySelector<HTMLElement>('[aria-label^="Goes to"]')!;
+  const menu = () => document.querySelector('[role="menu"]');
+  const mouse = (type: string) =>
+    act(async () => void button.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0 })));
+  await mouse("pointerdown");
+  await settle();
+  expect(menu()).toBeNull();
+  await mouse("pointerup");
+  await mouse("click");
+  await settle();
+  expect(menu()).not.toBeNull();
+  expect(search()).toBeNull();
+});

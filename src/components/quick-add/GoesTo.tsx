@@ -121,7 +121,13 @@ export function GoesTo({
         }}
       >
         <PopoverAnchor asChild>
-          <DropdownMenuTrigger asChild>
+          {/* Opens on the click, not on the press: the window grows, which puts the menu under the
+              pointer, and letting go there would choose an item. */}
+          <DropdownMenuTrigger
+            asChild
+            onPointerDown={(e) => e.preventDefault()}
+            onClick={() => void show(current.current === "menu" ? null : "menu")}
+          >
             <button
               type="button"
               aria-label={`Goes to ${name}`}
