@@ -530,6 +530,10 @@ fn build_redis_spec(paths: &RuntimePaths, report: &DiscoveryReport) -> ServiceSp
         pid_file.to_string_lossy().into_owned(),
         "--logfile".into(),
         log_file.to_string_lossy().into_owned(),
+        // Redis saves in the folder it starts in, which is `/` for an app. It can't write
+        // there, and then it refuses to stop.
+        "--dir".into(),
+        paths.data.clone(),
     ]);
 
     let health = HealthCheck::Composite {

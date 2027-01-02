@@ -6,12 +6,13 @@
 //! - Never shell out with concatenated untrusted strings
 //! - Never deletes the MariaDB datadir
 
-use super::bootstrap::{ld_label, DEFAULT_LD_IDENTIFIER};
+use super::bootstrap::{ld_label, DEFAULT_LD_IDENTIFIER, ROOT_STAGING_PREFIX};
 use super::discovery::{build_runtime_paths, discover};
 use super::mariadb_guard::{
-    pid_is_alive, read_pid_file, run_preflight, tcp_accepting, unix_socket_accepting,
+    read_pid_file, run_preflight, tcp_accepting, unix_socket_accepting,
     MariadbPreflight, MariadbPreflightRequest,
 };
+use super::mariadb_guard;
 use super::service_specs::{
     build_all_specs, check_requires_config, find_spec, resolve_mariadb_admin, stack_start_order,
     stack_stop_order, validate_service_id, HealthCheck, ServiceKind, ServiceSpec,
@@ -276,6 +277,41 @@ fn proc_pid_path(pid: u32) -> Option<PathBuf> {
 #[cfg(not(target_os = "macos"))]
 fn proc_pid_path(_pid: u32) -> Option<PathBuf> {
     None
+}
+
+/// Whether `pid` runs. On port 80 nginx belongs to root, and macOS refuses to signal it,
+/// so an nginx that can't be signalled still counts when its program can be seen.
+pub(super) fn pid_is_alive(pid: u32) -> bool {
+    mariadb_guard::pid_is_alive(pid) || proc_pid_path(pid).is_some_and(|path| is_nginx(&path))
+}
+
+fn is_nginx(program: &Path) -> bool {
+    program
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with("nginx"))
+}
+
+/// The program of `pid` is the copy that the port 80 helper runs.
+pub(super) fn runs_from_helper(pid: u32) -> bool {
+    proc_pid_path(pid).is_some_and(|path| path_under(Path::new(ROOT_STAGING_PREFIX), &path))
+}
+
+/// Run a shell command as an admin, after macOS asks for the password.
+pub(super) fn run_as_admin(shell: &str) -> Result<(), String> {
+    let script = format!(
+        "do shell script \"{}\" with administrator privileges",
+        applescript_string(shell)
+    );
+    let out = std::process::Command::new("osascript")
+        .args(["-e", &script])
+        .output()
+        .map_err(|e| format!("osascript: {e}"))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+    }
 }
 
 /// Strict binary identity for adopt/stop safety.
@@ -597,6 +633,7 @@ fn probe_running(spec: &ServiceSpec) -> ServiceStatus {
 ///
 /// Root-owned masters (Mode B / admin elevate) often omit a user-readable pid file;
 /// matching on cmdline is how we keep the Services card in sync with reality.
+/// macOS hides the arguments of a root process, so that one is known by its program.
 fn find_our_nginx_master(spec: &ServiceSpec) -> Option<u32> {
     let conf = spec.requires_config.first()?;
     let conf_s = conf.to_string_lossy();
@@ -614,10 +651,20 @@ fn find_our_nginx_master(spec: &ServiceSpec) -> Option<u32> {
     if !out.status.success() {
         return None;
     }
+    let own_programs: Vec<PathBuf> = build_runtime_paths()
+        .map(|p| Path::new(&p.runtime).join("nginx"))
+        .into_iter()
+        .chain([Path::new(ROOT_STAGING_PREFIX).join("nginx")])
+        .collect();
     let text = String::from_utf8_lossy(&out.stdout);
     for line in text.lines() {
-        let line = line.trim();
-        if line.is_empty() {
+        let Some((pid, command)) = line.trim().split_once(' ') else { continue };
+        let Ok(pid) = pid.parse::<u32>() else { continue };
+        let command = command.trim();
+        if hides_arguments(command) {
+            if proc_pid_path(pid).is_some_and(|path| own_programs.iter().any(|dir| path_under(dir, &path))) {
+                return Some(pid);
+            }
             continue;
         }
         // Master only (not workers).
@@ -630,9 +677,6 @@ fn find_our_nginx_master(spec: &ServiceSpec) -> Option<u32> {
         if !line.contains(marker) && !line.contains("local-dev/nginx") {
             continue;
         }
-        // Parse leading PID.
-        let pid_str = line.split_whitespace().next()?;
-        let pid: u32 = pid_str.parse().ok()?;
         if pid == 0 || !pid_is_alive(pid) {
             continue;
         }
@@ -650,6 +694,12 @@ fn find_our_nginx_master(spec: &ServiceSpec) -> Option<u32> {
         return Some(pid);
     }
     None
+}
+
+/// `ps` shows only the name of an nginx that belongs to root, such as `nginx-arm64`.
+/// Workers carry a title, so they never look like this.
+fn hides_arguments(command: &str) -> bool {
+    !command.contains(' ') && is_nginx(Path::new(command))
 }
 
 // Privileged nginx: binding a port below 1024 needs a privileged helper.
@@ -678,7 +728,7 @@ fn launchctl_unit_loaded(label: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn shell_single_quote(s: &str) -> String {
+pub(super) fn shell_single_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\"'\"'"))
 }
 
@@ -940,7 +990,7 @@ async fn spawn_service(spec: &ServiceSpec) -> Result<u32, String> {
 
     // Ensure runtime dirs
     if let Ok(paths) = build_runtime_paths() {
-        for d in [&paths.pids, &paths.logs, &paths.socks] {
+        for d in [&paths.pids, &paths.logs, &paths.socks, &paths.data] {
             let _ = fs::create_dir_all(d);
         }
     }
@@ -1582,6 +1632,14 @@ async fn stop_one(
         }
         wait_until_dead(pid, DEFAULT_STOP_GRACE_SECS).await;
     } else {
+        if matches!(spec.kind, ServiceKind::Redis) {
+            if let (Some(port), Ok(paths)) = (health_tcp_port(&spec.health), build_runtime_paths()) {
+                let cli = spec.binary_path.with_file_name("redis-cli");
+                if let Err(e) = stop_redis_without_a_folder(&cli, port, Path::new(&paths.data)) {
+                    notes.push(format!("redis: {e}"));
+                }
+            }
+        }
         // Generic: SIGTERM (never SIGKILL)
         if let Some(p) = pid {
             if pid_is_alive(p) {
@@ -1649,6 +1707,36 @@ async fn stop_one(
         message,
         notes: notes.clone(),
     })
+}
+
+/// Badami 2.1.3 and older started Redis in `/`, where it can't save, so it refuses to stop.
+/// Copy what it holds to the data folder, then stop it without a save. An older save there
+/// is kept as `dump.old.rdb`. When the copy fails, Redis keeps running with its data.
+fn stop_redis_without_a_folder(cli: &Path, port: u16, data: &Path) -> Result<(), String> {
+    let port = port.to_string();
+    let ask = |args: &[&str]| {
+        std::process::Command::new(cli)
+            .args(["-h", "127.0.0.1", "-p", &port])
+            .args(args)
+            .output()
+            .map_err(|e| format!("redis-cli: {e}"))
+    };
+    let folder = ask(&["CONFIG", "GET", "dir"])?;
+    if String::from_utf8_lossy(&folder.stdout).lines().nth(1) != Some("/") {
+        return Ok(());
+    }
+    fs::create_dir_all(data).map_err(|e| e.to_string())?;
+    let (dump, copy) = (data.join("dump.rdb"), data.join("dump.new.rdb"));
+    let out = ask(&["--rdb", &copy.to_string_lossy()])?;
+    if !out.status.success() || !fs::read(&copy).is_ok_and(|bytes| bytes.starts_with(b"REDIS")) {
+        let _ = fs::remove_file(&copy);
+        return Err(format!("couldn't copy its data: {}", String::from_utf8_lossy(&out.stderr).trim()));
+    }
+    if dump.is_file() {
+        fs::rename(&dump, data.join("dump.old.rdb")).map_err(|e| e.to_string())?;
+    }
+    fs::rename(&copy, &dump).map_err(|e| e.to_string())?;
+    ask(&["SHUTDOWN", "NOSAVE"]).map(|_| ())
 }
 
 fn path_under(root: &Path, path: &Path) -> bool {
@@ -3212,6 +3300,80 @@ mod tests {
         if p.is_file() {
             assert!(path_same_binary(p, p));
         }
+    }
+
+    #[test]
+    #[ignore = "needs Badami's nginx running on port 80; only looks at it"]
+    fn finds_the_nginx_that_runs_on_port_80() {
+        let specs = build_all_specs().unwrap();
+        let spec = find_spec(&specs, "nginx").unwrap();
+        let pid = find_our_nginx_master(spec).expect("no nginx found");
+        assert!(pid_is_alive(pid));
+        assert!(!mariadb_guard::pid_is_alive(pid), "this nginx doesn't belong to root");
+    }
+
+    #[test]
+    #[ignore = "needs an installed Redis; runs its own on another port"]
+    fn a_redis_that_started_in_the_root_folder_can_stop() {
+        let specs = build_all_specs().unwrap();
+        let program = &find_spec(&specs, "redis").unwrap().binary_path;
+        let port = 56379;
+        let data = std::env::temp_dir().join(format!("badami redis {}", std::process::id()));
+        fs::create_dir_all(&data).unwrap();
+        fs::write(data.join("dump.rdb"), b"older").unwrap();
+        let mut redis = std::process::Command::new(program)
+            .args(["--port", &port.to_string(), "--bind", "127.0.0.1"])
+            .current_dir("/")
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let wait = |done: &mut dyn FnMut() -> bool| {
+            (0..50).any(|_| {
+                std::thread::sleep(Duration::from_millis(100));
+                done()
+            })
+        };
+        assert!(wait(&mut || tcp_accepting("127.0.0.1", port)));
+        signal_term(redis.id()).unwrap();
+        std::thread::sleep(Duration::from_secs(1));
+        let stuck = redis.try_wait().unwrap().is_none();
+        let cli = program.with_file_name("redis-cli");
+        let ask = |args: &[&str]| {
+            let out = std::process::Command::new(&cli).args(["-p", &port.to_string()]).args(args).output();
+            String::from_utf8_lossy(&out.unwrap().stdout).trim().to_string()
+        };
+        ask(&["SET", "cup", "latte"]);
+        let result = stop_redis_without_a_folder(&cli, port, &data);
+        let stopped = wait(&mut || redis.try_wait().unwrap().is_some());
+        let _ = redis.kill();
+        let mut next = std::process::Command::new(program)
+            .args(["--port", &port.to_string(), "--bind", "127.0.0.1", "--dir"])
+            .arg(&data)
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        wait(&mut || tcp_accepting("127.0.0.1", port));
+        let kept = ask(&["GET", "cup"]);
+        signal_term(next.id()).unwrap();
+        let next_stopped = wait(&mut || next.try_wait().unwrap().is_some());
+        let _ = next.kill();
+        let older = fs::read(data.join("dump.old.rdb")).unwrap_or_default();
+        let _ = fs::remove_dir_all(&data);
+        assert!(stuck, "this Redis stopped on its own, so the test shows nothing");
+        assert_eq!(result, Ok(()));
+        assert!(stopped);
+        assert_eq!(kept, "latte");
+        assert!(next_stopped);
+        assert_eq!(older, b"older");
+    }
+
+    #[test]
+    fn a_root_nginx_shows_only_its_name() {
+        assert!(hides_arguments("nginx-arm64"));
+        assert!(hides_arguments("nginx"));
+        assert!(!hides_arguments("nginx: worker process"));
+        assert!(!hides_arguments("nginx: master process /x/nginx -c /x/local-dev/nginx/nginx.conf"));
+        assert!(!hides_arguments("redis-server"));
     }
 
     #[test]

@@ -1155,7 +1155,10 @@ fn run_nginx_test(
     {
         Ok(out) => NginxTestResult {
             ran: true,
-            ok: out.status.success(),
+            ok: super::sites::nginx_config_ok(
+                out.status.success(),
+                &String::from_utf8_lossy(&out.stderr),
+            ),
             conf_path: Some(conf.to_string_lossy().into_owned()),
             binary: Some(bin),
             stdout: String::from_utf8_lossy(&out.stdout).into_owned(),

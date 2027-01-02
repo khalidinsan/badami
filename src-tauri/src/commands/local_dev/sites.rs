@@ -19,8 +19,9 @@ use super::config_gen::{
     SiteConfOptions,
 };
 use super::discovery::{build_runtime_paths, discover, RuntimePaths};
-use super::mariadb_guard::{pid_is_alive, read_pid_file};
+use super::mariadb_guard::{self, read_pid_file};
 use super::service_specs::parse_nginx_http_port;
+use super::supervisor::{pid_is_alive, run_as_admin, runs_from_helper, shell_single_quote};
 use super::tls::{self, TlsPaths};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -1364,7 +1365,7 @@ fn nginx_pid_path(paths: &RuntimePaths) -> Result<PathBuf, String> {
 }
 
 /// Guard before HUP: pid file must be under local-dev/pids and process alive.
-fn check_nginx_pid_for_reload(paths: &RuntimePaths, notes: &mut Vec<String>) -> Result<(), String> {
+fn check_nginx_pid_for_reload(paths: &RuntimePaths, notes: &mut Vec<String>) -> Result<u32, String> {
     let pid_path = nginx_pid_path(paths)?;
     let Some(pid) = read_pid_file(&pid_path) else {
         return Err(
@@ -1380,7 +1381,17 @@ fn check_nginx_pid_for_reload(paths: &RuntimePaths, notes: &mut Vec<String>) -> 
     notes.push(format!(
         "pid gate: nginx.pid={pid} alive under local-dev/pids"
     ));
-    Ok(())
+    Ok(pid)
+}
+
+/// What `nginx -t` found. It also opens the ports, and only an admin may open port 80,
+/// so being refused there says nothing about the config.
+pub(super) fn nginx_config_ok(success: bool, stderr: &str) -> bool {
+    let mut problems = stderr.lines().filter(|line| line.contains("[emerg]")).peekable();
+    success
+        || stderr.contains("syntax is ok")
+            && problems.peek().is_some()
+            && problems.all(|line| line.contains("bind()") && line.contains("Permission denied"))
 }
 
 /// `nginx -t` then `nginx -s reload` against Badami-generated conf.
@@ -1406,21 +1417,24 @@ pub fn reload_nginx_at(paths: &RuntimePaths) -> Result<ReloadNginxResult, String
     }
 
     // Pid ownership gate before any signal.
-    if let Err(e) = check_nginx_pid_for_reload(paths, &mut notes) {
-        return Ok(ReloadNginxResult {
-            ok: false,
-            test_ok: false,
-            reloaded: false,
-            binary: None,
-            conf: Some(conf.to_string_lossy().into_owned()),
-            stdout: String::new(),
-            stderr: String::new(),
-            notes: {
-                notes.push(e);
-                notes
-            },
-        });
-    }
+    let pid = match check_nginx_pid_for_reload(paths, &mut notes) {
+        Ok(pid) => pid,
+        Err(e) => {
+            return Ok(ReloadNginxResult {
+                ok: false,
+                test_ok: false,
+                reloaded: false,
+                binary: None,
+                conf: Some(conf.to_string_lossy().into_owned()),
+                stdout: String::new(),
+                stderr: String::new(),
+                notes: {
+                    notes.push(e);
+                    notes
+                },
+            });
+        }
+    };
 
     let Some(binary) = find_nginx_binary() else {
         return Ok(ReloadNginxResult {
@@ -1439,6 +1453,7 @@ pub fn reload_nginx_at(paths: &RuntimePaths) -> Result<ReloadNginxResult, String
     };
 
     let (test_ok, t_out, t_err) = run_nginx(&binary, &conf, &prefix, &["-t"]);
+    let test_ok = nginx_config_ok(test_ok, &t_err);
     notes.push(if test_ok {
         "nginx -t: ok".into()
     } else {
@@ -1458,7 +1473,23 @@ pub fn reload_nginx_at(paths: &RuntimePaths) -> Result<ReloadNginxResult, String
         });
     }
 
-    let (reload_ok, r_out, r_err) = run_nginx(&binary, &conf, &prefix, &["-s", "reload"]);
+    let (reload_ok, r_out, r_err) = if mariadb_guard::pid_is_alive(pid) {
+        run_nginx(&binary, &conf, &prefix, &["-s", "reload"])
+    } else if runs_from_helper(pid) {
+        let how = "the port 80 helper has its own copy of the configs. Choose Copy the configs again in Settings";
+        (false, String::new(), how.to_string())
+    } else {
+        let reload = format!(
+            "{} -c {} -p {} -s reload",
+            shell_single_quote(&binary.to_string_lossy()),
+            shell_single_quote(&conf.to_string_lossy()),
+            shell_single_quote(&prefix.to_string_lossy()),
+        );
+        match run_as_admin(&reload) {
+            Ok(()) => (true, String::new(), String::new()),
+            Err(e) => (false, String::new(), e),
+        }
+    };
     notes.push(if reload_ok {
         "nginx -s reload: ok".into()
     } else {
@@ -1835,6 +1866,18 @@ mod tests {
         let un = unisolate_site_at(&tmp.paths, "badami_iso_test").expect("unisolate");
         assert_eq!(un.action, "unisolated");
         assert!(!Path::new(&conf).exists());
+    }
+
+    #[test]
+    fn a_refused_port_is_not_a_config_mistake() {
+        let syntax = "nginx: the configuration file /x/nginx.conf syntax is ok\n";
+        let refused = "2027/01/02 15:39:50 [emerg] 1#1: bind() to 127.0.0.1:80 failed (13: Permission denied)\n";
+        let missing = "2027/01/02 15:39:50 [emerg] 1#1: open() \"/x/a.log\" failed (13: Permission denied)\n";
+        assert!(nginx_config_ok(true, ""));
+        assert!(nginx_config_ok(false, &format!("{syntax}{refused}")));
+        assert!(!nginx_config_ok(false, "[emerg] unknown directive \"serverr\" in /x/nginx.conf:1"));
+        assert!(!nginx_config_ok(false, &format!("{syntax}{missing}")));
+        assert!(!nginx_config_ok(false, syntax));
     }
 
     #[test]
